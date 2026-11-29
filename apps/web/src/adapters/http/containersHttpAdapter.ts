@@ -863,10 +863,13 @@ export function createHttpContainersAdapter(
 
     terminalMode: terminal.terminalMode,
     connectTerminal: terminal.connectTerminal,
+    attachTerminal: terminal.attachTerminal,
     sendTerminalInput: terminal.sendTerminalInput,
     resizeTerminal: terminal.resizeTerminal,
     acknowledgeTerminal: terminal.acknowledgeTerminal,
+    claimTerminalInput: terminal.claimTerminalInput,
     disconnectTerminal: terminal.disconnectTerminal,
+    endTerminal: terminal.endTerminal,
     cancelTerminalConnect: terminal.cancelTerminalConnect,
 
     async requestAction(containerId, action: ContainerAction) {

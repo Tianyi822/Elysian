@@ -15,7 +15,24 @@ export class TestTerminalSocket implements TerminalSocket {
   }
   emit(type: string, event = {}) { for (const listener of this.listeners.get(type) ?? []) listener(event as never) }
   open() { this.readyState = 1; this.emit('open') }
-  ready(id = 'session-1') { this.open(); this.emit('message', { data: JSON.stringify({ type: 'ready', protocol: 2, session: { id, user: 'root', hostLabel: 'host' } }) }) }
+  /** 服务端首帧 ready（protocol=3）：open 的回执。 */
+  ready(id = 'session-1', session: Record<string, unknown> = {}) {
+    this.open()
+    this.emit('message', { data: JSON.stringify({
+      type: 'ready', protocol: 3, session: { id, kind: 'host', user: 'root', hostLabel: 'host', ...session },
+      cols: 100, rows: 30, attached: 1, input: true, own: true,
+    }) })
+  }
+  /** 服务端首帧 attached（protocol=3）：attach 的回执，默认是只读接管、全量重放自 0 起、无前缀。 */
+  attached(id = 'session-1', fields: Record<string, unknown> = {}, session: Record<string, unknown> = {}) {
+    this.open()
+    this.emit('message', { data: JSON.stringify({
+      type: 'attached', protocol: 3, session: { id, kind: 'host', user: 'root', hostLabel: 'host', ...session },
+      from: 0, end: 0, truncated: false, prefixBytes: 0, cols: 100, rows: 30, attached: 1, input: false, own: true, ...fields,
+    }) })
+  }
+  /** 以给定文本原样作为服务端消息送达（不经 JSON 改写）。 */
+  text(data: string) { this.emit('message', { data }) }
   send(data: string | Uint8Array<ArrayBuffer>) { this.sent.push(data) }
   close(code = 1000, reason = '') { this.readyState = 3; this.closed = { code, reason }; this.emit('close', { code, reason }) }
 }
