@@ -5,12 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -19,15 +19,64 @@ import (
 	"elysian/server/internal/agent/harness/worker"
 	"elysian/server/internal/agent/tools"
 	filetools "elysian/server/internal/agent/tools/files"
-	cliclient "elysian/server/internal/cli/client"
 	"elysian/server/internal/files"
 	"elysian/server/internal/security"
+
+	"github.com/go-chi/chi/v5"
 )
 
+func agentHTTPJSON[T any](t *testing.T, handler http.Handler, method, path string, input any, status int) T {
+	t.Helper()
+	var body []byte
+	if input != nil {
+		var err error
+		body, err = json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	response := runtimeRouteRequest(handler, method, path, string(body))
+	if response.Code != status {
+		t.Fatalf("%s %s 返回 %d，期望 %d：%s", method, path, response.Code, status, response.Body.String())
+	}
+	var result T
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatalf("%s %s 回执无效：%v", method, path, err)
+	}
+	return result
+}
+
+func uploadAgentImageHTTP(t *testing.T, handler http.Handler, png []byte) MessageAttachment {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", "测试.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(png); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "http://localhost/api/agent/attachments", &body)
+	req.Header.Set("Origin", "http://localhost")
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	router := chi.NewRouter()
+	router.Mount("/api/agent", handler)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, req)
+	var uploaded struct{ Items []MessageAttachment }
+	if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &uploaded) != nil || len(uploaded.Items) != 1 || uploaded.Items[0].ID == "" {
+		t.Fatalf("图片上传回执无效：%d %s", response.Code, response.Body.String())
+	}
+	return uploaded.Items[0]
+}
+
 // 真实 Harness、SQLite/JSONL、HTTP 路由和 worker 子进程；替身只提供受控模型响应。
-func TestCLIAndWebHTTPShareImagesEditsHistoryAndCancellation(t *testing.T) {
-	ctx := context.Background()
-	bridge, extensions, _ := cliFileIntegrationTools(t)
+func TestWebHTTPImagesEditsHistoryAndCancellation(t *testing.T) {
+	bridge, extensions, _ := httpFileIntegrationTools(t)
 	var sawImage atomic.Bool
 	var block atomic.Bool
 	var ask atomic.Bool
@@ -58,56 +107,35 @@ func TestCLIAndWebHTTPShareImagesEditsHistoryAndCancellation(t *testing.T) {
 			return worker.Spawn(ctx, worker.Options{Path: os.Args[0], Args: []string{"-test.run=^TestRuntimeWorkerHelper$"}, Env: []string{"HOME=/tmp", "ELYSIAN_RUNTIME_TEST_CHILD=1"}})
 		}
 	})
-	server := httptest.NewServer(http.StripPrefix("/api/agent", m.Router()))
-	defer server.Close()
-	cli := cliclient.New(server.URL)
-	// 使用 Web 的 JSON/HTTP 契约改名，再由 CLI 回读同一会话。
-	body := strings.NewReader(`{"title":"Web 与 CLI 共用"}`)
-	req, _ := http.NewRequest("PUT", server.URL+"/api/agent/sessions/"+s.ID+"/title", body)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", server.URL)
-	resp, err := server.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != 200 {
-		t.Fatal(resp.StatusCode)
-	}
-	session, err := cli.GetSession(ctx, s.ID)
-	if err != nil || session.Title != "Web 与 CLI 共用" {
-		t.Fatalf("会话互读失败：%+v %v", session, err)
+	router := m.Router()
+	sessionPath := "/sessions/" + s.ID
+	agentHTTPJSON[Session](t, router, "PUT", sessionPath+"/title", RenameSessionInput{Title: "Web 对话"}, http.StatusOK)
+	session := agentHTTPJSON[Session](t, router, "GET", sessionPath, nil, http.StatusOK)
+	if session.Title != "Web 对话" {
+		t.Fatalf("会话标题未更新：%+v", session)
 	}
 	secret := "controlled-provider"
 	profile, err := m.deps.Profiles.Create(model.Input{Provider: model.ProviderOpenAICompatible, APIFormat: model.FormatChatCompletions, BaseURL: "http://127.0.0.1:9/v1", Model: "image-model", ContextTokens: 65536, OutputTokens: 4096, Capabilities: model.Capabilities{Text: true, Tools: true, Image: true, Source: "manual"}, Active: true, Credential: &secret})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = cli.SwitchSessionModel(ctx, s.ID, cliclient.SwitchModelInput{ModelProfileID: profile.ID, ModelRevision: profile.Revision}); err != nil {
-		t.Fatal(err)
-	}
+	agentHTTPJSON[Session](t, router, "PUT", sessionPath+"/model", SwitchModelInput{ModelProfileID: profile.ID, ModelRevision: profile.Revision}, http.StatusOK)
 	raw := testPNGBytes(t, 2, 3)
-	image, err := cli.UploadImage(ctx, "测试.png", raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	first, err := cli.CreateTask(ctx, s.ID, cliclient.AgentInput{RequestID: "cli-image-first", Content: "查看图片", Attachments: []cliclient.AttachmentRef{{ID: image.ID}}, AuthorizationMode: "on-demand", ExtensionMode: "enabled"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	image := uploadAgentImageHTTP(t, router, raw)
+	first := agentHTTPJSON[Run](t, router, "POST", sessionPath+"/tasks", AgentInput{
+		RequestID: "web-image-first", Content: "查看图片", Attachments: []AttachmentRef{{ID: image.ID}},
+		AuthorizationMode: "on-demand", ExtensionMode: "enabled",
+	}, http.StatusAccepted)
 	finished := runtimeFinished(t, m, first.ID)
 	if finished.Status != StateSucceeded || !sawImage.Load() {
 		t.Fatalf("图片未到实际内核：%+v", finished)
 	}
-	found, err := cli.ListRuns(ctx, s.ID, "cli-image-first", "")
-	if err != nil || len(found.Items) != 1 || found.Items[0].ID != first.ID {
-		t.Fatalf("精确 pending 回读失败：%+v %v", found, err)
+	found := agentHTTPJSON[Page[Run]](t, router, "GET", "/runs?sessionId="+s.ID+"&requestId=web-image-first", nil, http.StatusOK)
+	if len(found.Items) != 1 || found.Items[0].ID != first.ID {
+		t.Fatalf("精确 pending 回读失败：%+v", found)
 	}
-	messages, err := cli.ListMessages(ctx, s.ID, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var user cliclient.Message
+	messages := agentHTTPJSON[Page[Message]](t, router, "GET", sessionPath+"/messages", nil, http.StatusOK)
+	var user Message
 	for _, msg := range messages.Items {
 		if msg.Role == "user" {
 			user = msg
@@ -116,36 +144,25 @@ func TestCLIAndWebHTTPShareImagesEditsHistoryAndCancellation(t *testing.T) {
 	if len(user.Attachments) != 1 {
 		t.Fatal("公开消息未带图片引用")
 	}
-	exported, err := cli.AttachmentContent(ctx, image.ID)
-	if err != nil || !bytes.Equal(raw, exported) {
+	exported := runtimeRouteRequest(router, "GET", "/attachments/"+image.ID, "")
+	if exported.Code != http.StatusOK || !bytes.Equal(raw, exported.Body.Bytes()) {
 		t.Fatal("已发送图片无法导出")
 	}
-	edited, err := cli.ContinueTask(ctx, first.TaskID, cliclient.AgentInput{RequestID: "cli-edit", Content: "编辑后的图片问题", ReplaceMessageID: user.ID, Attachments: []cliclient.AttachmentRef{{ID: image.ID}}, AuthorizationMode: "on-demand", ExtensionMode: "enabled"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	continuePath := "/tasks/" + first.TaskID + "/runs"
+	edited := agentHTTPJSON[Run](t, router, "POST", continuePath, AgentInput{
+		RequestID: "web-edit", Content: "编辑后的图片问题", ReplaceMessageID: user.ID,
+		Attachments: []AttachmentRef{{ID: image.ID}}, AuthorizationMode: "on-demand", ExtensionMode: "enabled",
+	}, http.StatusAccepted)
 	if done := runtimeFinished(t, m, edited.ID); done.Status != StateSucceeded {
 		t.Fatalf("编辑失败：%+v", done)
 	}
-	response, err := server.Client().Get(server.URL + "/api/agent/sessions/" + s.ID + "/messages")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var public cliclient.Page[cliclient.Message]
-	err = json.NewDecoder(response.Body).Decode(&public)
-	_ = response.Body.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	public := agentHTTPJSON[Page[Message]](t, router, "GET", sessionPath+"/messages", nil, http.StatusOK)
 	for _, msg := range public.Items {
 		if msg.ID == user.ID {
 			t.Fatal("被替换轮次重新混入 Web 公开历史")
 		}
 	}
-	requests, err := cli.ModelRequests(ctx, first.ID, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requests := agentHTTPJSON[Page[ModelRequestRecord]](t, router, "GET", "/runs/"+first.ID+"/model-requests", nil, http.StatusOK)
 	foundReasoning := false
 	for _, request := range requests.Items {
 		if request.Response != nil && request.Response.Reasoning == "历史完整思考" {
@@ -155,32 +172,26 @@ func TestCLIAndWebHTTPShareImagesEditsHistoryAndCancellation(t *testing.T) {
 	if !foundReasoning {
 		t.Fatal("旧 Run 完整思考无法回读")
 	}
-	timeline, err := cli.TimelineSnapshot(ctx, edited.ID)
-	if err != nil || timeline.Usage == nil || timeline.Usage.ActualTokens == nil {
-		t.Fatalf("实际用量未返回：%+v %v", timeline, err)
+	timeline := agentHTTPJSON[ChatTimelineSnapshot](t, router, "GET", "/runs/"+edited.ID+"/timeline", nil, http.StatusOK)
+	if timeline.Usage.ActualTokens == nil {
+		t.Fatalf("实际用量未返回：%+v", timeline)
 	}
 	block.Store(true)
-	running, err := cli.ContinueTask(ctx, first.TaskID, cliclient.AgentInput{RequestID: "cli-cancel", Content: "等待并取消"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = cli.CancelRun(ctx, running.ID); err != nil {
-		t.Fatal(err)
-	}
+	running := agentHTTPJSON[Run](t, router, "POST", continuePath, AgentInput{RequestID: "web-cancel", Content: "等待并取消"}, http.StatusAccepted)
+	agentHTTPJSON[Run](t, router, "POST", "/runs/"+running.ID+"/cancel", struct{}{}, http.StatusAccepted)
 	if done := runtimeFinished(t, m, running.ID); done.Status != StateCancelled {
 		t.Fatalf("取消未收敛：%+v", done)
 	}
 	runtimeEventually(t, func() bool { return m.Info().Agent.Available })
 	block.Store(false)
 	ask.Store(true)
-	waiting, err := cli.ContinueTask(ctx, first.TaskID, cliclient.AgentInput{RequestID: "cli-input", Content: "请确认范围"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	waiting := agentHTTPJSON[Run](t, router, "POST", continuePath, AgentInput{RequestID: "web-input", Content: "请确认范围"}, http.StatusAccepted)
 	question := waitUserInput(t, m, waiting.ID)
-	receipt, err := cli.AnswerUserInput(ctx, waiting.ID, question.ID, cliclient.AnswerUserInputInput{RequestID: "cli-answer", Answers: map[string]cliclient.UserInputAnswer{"scope": {OptionID: "panel"}, "period": {Text: "最近一次采样"}}})
-	if err != nil || receipt.UserInput.Status != "answered" || receipt.Run.ID != waiting.ID {
-		t.Fatalf("澄清回答未续接原 Run：%+v %v", receipt, err)
+	receipt := agentHTTPJSON[UserInputReceipt](t, router, "POST", "/runs/"+waiting.ID+"/user-inputs/"+question.ID+"/answer", AnswerUserInput{
+		RequestID: "web-answer", Answers: map[string]UserInputAnswer{"scope": {OptionID: "panel"}, "period": {Text: "最近一次采样"}},
+	}, http.StatusOK)
+	if receipt.UserInput.Status != "answered" || receipt.Run.ID != waiting.ID {
+		t.Fatalf("澄清回答未续接原 Run：%+v", receipt)
 	}
 	if done := runtimeFinished(t, m, waiting.ID); done.Status != StateSucceeded {
 		t.Fatalf("澄清未完成：%+v", done)
@@ -188,12 +199,12 @@ func TestCLIAndWebHTTPShareImagesEditsHistoryAndCancellation(t *testing.T) {
 }
 
 // 文件门面、能力目录和授权检查沿用生产实现，只写容器内的隔离业务目录。
-func cliFileIntegrationTools(t *testing.T) (*toolbridge.Bridge, *Extensions, string) {
+func httpFileIntegrationTools(t *testing.T) (*toolbridge.Bridge, *Extensions, string) {
 	t.Helper()
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
 		t.Skip("真实文件授权验收要求 Linux root 测试容器")
 	}
-	mount, err := os.MkdirTemp("/var/lib", "ely-cli-integration-")
+	mount, err := os.MkdirTemp("/var/lib", "ely-http-integration-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,11 +243,11 @@ func cliFileIntegrationTools(t *testing.T) (*toolbridge.Bridge, *Extensions, str
 	return bridge, extensions, root
 }
 
-func TestCLIApprovalDispatchesRealFileToolWithoutSessionAuthorization(t *testing.T) {
+func TestWebHTTPApprovalDispatchesRealFileToolWithoutSessionAuthorization(t *testing.T) {
 	for _, mode := range []string{"ask", "assist", "full"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
-			bridge, extensions, root := cliFileIntegrationTools(t)
+			bridge, extensions, root := httpFileIntegrationTools(t)
 			var count atomic.Int32
 			m, s, _ := agentManager(t, func(_ context.Context, _ model.Profile, r model.Request) (model.Response, error) {
 				if r.ToolChoice == "store_working_memory" {
@@ -256,34 +267,32 @@ func TestCLIApprovalDispatchesRealFileToolWithoutSessionAuthorization(t *testing
 					return worker.Spawn(ctx, worker.Options{Path: os.Args[0], Args: []string{"-test.run=^TestRuntimeWorkerHelper$"}, Env: []string{"HOME=/tmp", "ELYSIAN_RUNTIME_TEST_CHILD=1"}})
 				}
 			})
-			server := httptest.NewServer(http.StripPrefix("/api/agent", m.Router()))
-			defer server.Close()
-			cli := cliclient.New(server.URL)
-			run, err := cli.CreateTask(ctx, s.ID, cliclient.AgentInput{RequestID: "cli-real-approval", Content: "写入隔离测试文件", AuthorizationMode: "on-demand", ExtensionMode: "enabled", PermissionMode: mode})
-			if err != nil {
-				t.Fatal(err)
-			}
+			router := m.Router()
+			run := agentHTTPJSON[Run](t, router, "POST", "/sessions/"+s.ID+"/tasks", AgentInput{
+				RequestID: "web-real-approval", Content: "写入隔离测试文件", AuthorizationMode: "on-demand",
+				ExtensionMode: "enabled", PermissionMode: PermissionMode(mode),
+			}, http.StatusAccepted)
+			approvalsPath := "/approvals?runId=" + run.ID
 			if mode != "full" {
 				approval := waitingApproval(t, m, run.ID)
-				if _, err = os.Stat(filepath.Join(root, "approved.txt")); !os.IsNotExist(err) {
+				if _, err := os.Stat(filepath.Join(root, "approved.txt")); !os.IsNotExist(err) {
 					t.Fatal("批准前已执行写操作")
 				}
-				approvals, err := cli.ListApprovalsByRun(ctx, run.ID)
-				if err != nil || len(approvals) != 1 || approvals[0].Access == nil {
-					t.Fatalf("CLI 未读到授权卡：%+v %v", approvals, err)
+				approvals := agentHTTPJSON[[]Approval](t, router, "GET", approvalsPath, nil, http.StatusOK)
+				if len(approvals) != 1 || approvals[0].Access == nil {
+					t.Fatalf("Web 未读到授权卡：%+v", approvals)
 				}
-				a := approvals[0]
-				_, err = cli.DecideAccess(ctx, approval.ID, cliclient.AccessDecisionInput{RequestID: "cli-allow-file", ExpectedRevision: a.Access.Revision, ExpectedDigest: a.Access.Digest, Decision: "once"})
-				if err != nil {
-					t.Fatal(err)
-				}
+				access := approvals[0].Access
+				agentHTTPJSON[Approval](t, router, "POST", "/approvals/"+approval.ID+"/access-decision", AccessDecision{
+					RequestID: "web-allow-file", ExpectedRevision: access.Revision, ExpectedDigest: access.Digest, Decision: "once",
+				}, http.StatusOK)
 			} else {
 				if done := runtimeFinished(t, m, run.ID); done.Status != StateSucceeded {
 					t.Fatalf("完全开放未执行: %+v", done)
 				}
-				approvals, err := cli.ListApprovalsByRun(ctx, run.ID)
-				if err != nil || len(approvals) != 0 {
-					t.Fatalf("完全开放仍询问: %+v %v", approvals, err)
+				approvals := agentHTTPJSON[[]Approval](t, router, "GET", approvalsPath, nil, http.StatusOK)
+				if len(approvals) != 0 {
+					t.Fatalf("完全开放仍询问：%+v", approvals)
 				}
 			}
 			if done := runtimeFinished(t, m, run.ID); done.Status != StateSucceeded {
@@ -296,10 +305,7 @@ func TestCLIApprovalDispatchesRealFileToolWithoutSessionAuthorization(t *testing
 			if rows, err := m.SessionAuthorizations(ctx, s.ID); err != nil || len(rows) != 0 {
 				t.Fatalf("逐次审批不应创建会话授权: %+v %v", rows, err)
 			}
-			calls, err := cli.ListCalls(ctx, run.ID, "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			calls := agentHTTPJSON[Page[Call]](t, router, "GET", "/runs/"+run.ID+"/calls", nil, http.StatusOK)
 			found := false
 			for _, call := range calls.Items {
 				if call.Tool == "file_write" && call.Status == "succeeded" {

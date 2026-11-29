@@ -18,7 +18,6 @@ import (
 	"elysian/server/internal/agent/tools"
 	webtool "elysian/server/internal/agent/tools/webfetch"
 	"elysian/server/internal/agent/webfetch"
-	cliclient "elysian/server/internal/cli/client"
 )
 
 func webFetchTestBridge(t *testing.T) (*toolbridge.Bridge, *atomic.Int32) {
@@ -94,20 +93,17 @@ func TestWebFetchChatDiscoveryResultsAndSharedHistory(t *testing.T) {
 				seen = string(raw)
 				return finalReply("依据网页访问结果回答，来源：[文档](" + test.target + ")"), nil
 			}, func(d *Deps) { d.Tools, d.Catalog = bridge, &Extensions{} })
-			router := httptest.NewServer(http.StripPrefix("/api/agent", m.Router()))
-			defer router.Close()
-			cli := cliclient.New(router.URL)
-			run, err := cli.CreateTask(context.Background(), session.ID, cliclient.AgentInput{RequestID: "web-" + test.name, Content: "读取这个 URL 并总结", ExtensionMode: "enabled", AuthorizationMode: "on-demand"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			router := m.Router()
+			run := agentHTTPJSON[Run](t, router, "POST", "/sessions/"+session.ID+"/tasks", AgentInput{
+				RequestID: "web-" + test.name, Content: "读取这个 URL 并总结", ExtensionMode: "enabled", AuthorizationMode: "on-demand",
+			}, http.StatusAccepted)
 			finished := runtimeFinished(t, m, run.ID)
 			if finished.Status != StateSucceeded || hits.Load() != test.hits {
 				t.Fatalf("运行失败或请求数不符: %+v hits=%d", finished, hits.Load())
 			}
-			page, err := cli.ListCalls(context.Background(), run.ID, "")
-			if err != nil || len(page.Items) != 2 || page.Items[0].Tool != toolSearchName || page.Items[1].Tool != "web_fetch" {
-				t.Fatalf("调用历史不符: %+v %v", page, err)
+			page := agentHTTPJSON[Page[Call]](t, router, "GET", "/runs/"+run.ID+"/calls", nil, http.StatusOK)
+			if len(page.Items) != 2 || page.Items[0].Tool != toolSearchName || page.Items[1].Tool != "web_fetch" {
+				t.Fatalf("调用历史不符：%+v", page)
 			}
 			stored, err := m.Calls(context.Background(), run.ID, "", 50)
 			if err != nil {
@@ -138,9 +134,9 @@ func TestWebFetchChatDiscoveryResultsAndSharedHistory(t *testing.T) {
 			if !strings.Contains(string(records), "web_fetch") || strings.Contains(string(records), "secret-error-body") {
 				t.Fatal("JSONL 缺少调用事实或包含错误正文")
 			}
-			messages, err := cli.ListMessages(context.Background(), session.ID, "")
-			if err != nil || len(messages.Items) < 2 {
-				t.Fatalf("公开历史不可回读: %+v %v", messages, err)
+			messages := agentHTTPJSON[Page[Message]](t, router, "GET", "/sessions/"+session.ID+"/messages", nil, http.StatusOK)
+			if len(messages.Items) < 2 {
+				t.Fatalf("公开历史不可回读：%+v", messages)
 			}
 		})
 	}
