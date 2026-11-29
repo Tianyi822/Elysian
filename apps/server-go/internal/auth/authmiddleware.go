@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -146,7 +147,7 @@ func (r resolvedDeps) requestUsername(request *http.Request) (string, error) {
 //   - Cookie 解析（seam.ParseSessionCookie，取最后一个 elysian_session 段）失败 → 401；
 //   - 每次直读凭据取 epoch，sessions.validate 失败 → 401；统一 {"error":"未登录或会话已过期"}。
 //
-// 会话身份不注入路由上下文：单用户，没有任何端点需要区分身份。
+// 只向装配层传递已验证的 CLI 类别。
 // 凭据/会话文件读取的 IO 故障（fail-closed 集合之外）按 500 原文上抛。
 func RequireSession(deps Deps) func(http.Handler) http.Handler {
 	resolved := resolveDeps(deps)
@@ -182,7 +183,22 @@ func RequireSession(deps Deps) func(http.Handler) http.Handler {
 				shared.SendError(w, http.StatusUnauthorized, UnauthorizedMessage)
 				return
 			}
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, withSessionClient(r, session))
 		})
 	}
+}
+
+type cliSessionKey struct{}
+
+func withSessionClient(r *http.Request, session *PanelSession) *http.Request {
+	if session.Client == SessionClientCLI {
+		return r.WithContext(context.WithValue(r.Context(), cliSessionKey{}, true))
+	}
+	return r
+}
+
+// IsCLISession reports the category of a session already validated by auth.
+func IsCLISession(r *http.Request) bool {
+	isCLI, _ := r.Context().Value(cliSessionKey{}).(bool)
+	return isCLI
 }

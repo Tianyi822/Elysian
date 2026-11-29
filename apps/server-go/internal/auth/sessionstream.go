@@ -42,20 +42,19 @@ func requireSessionStream(deps Deps, startTicks func() (<-chan time.Time, func()
 			// 登记，cancel 会被撤销表调用，不能留下通过旧校验后迟到的长连接。
 			unregister := resolved.sessionConns.Register(id, cancel)
 			defer unregister()
-			check := func() (bool, error) {
+			check := func() (*PanelSession, error) {
 				epoch, err := resolved.currentPwdEpoch()
 				if err != nil {
-					return false, err
+					return nil, err
 				}
-				session, err := resolved.sessions.Check(id, epoch)
-				return session != nil, err
+				return resolved.sessions.Check(id, epoch)
 			}
-			valid, err := check()
+			session, err := check()
 			if err != nil {
 				shared.SendError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			if !valid || ctx.Err() != nil {
+			if session == nil || ctx.Err() != nil {
 				shared.SendError(w, http.StatusUnauthorized, UnauthorizedMessage)
 				return
 			}
@@ -70,13 +69,13 @@ func requireSessionStream(deps Deps, startTicks func() (<-chan time.Time, func()
 					case <-ctx.Done():
 						return
 					case <-ticks:
-						valid, err := check()
+						session, err := check()
 						if err != nil {
 							resolved.diag("会话输出流复验失败：%v\n", err)
 							cancel()
 							return
 						}
-						if !valid {
+						if session == nil {
 							resolved.sessionConns.Revoke(id)
 							cancel()
 							return
@@ -92,7 +91,7 @@ func requireSessionStream(deps Deps, startTicks func() (<-chan time.Time, func()
 				// 等待监控退出后再复原，避免迟到的取消把后续复用连接的请求截断。
 				_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 			}()
-			next.ServeHTTP(stream, req.WithContext(ctx))
+			next.ServeHTTP(stream, withSessionClient(req.WithContext(ctx), session))
 		})
 	}
 }

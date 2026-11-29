@@ -63,7 +63,7 @@ const (
 const (
 	// SessionClientWeb 浏览器类别：缺省值，存储与落盘都用空串表达（client 键省略）。
 	SessionClientWeb = ""
-	// SessionClientCLI ely CLI/TUI 类别。
+	// SessionClientCLI ely 维护 CLI 类别。
 	SessionClientCLI = "cli"
 )
 

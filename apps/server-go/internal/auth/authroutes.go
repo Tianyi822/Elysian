@@ -107,7 +107,7 @@ func (l *loginLimiter) take() (bool, int) {
 }
 
 // loginBody 登录请求体。Client 是可选的会话客户端类别（NormalizeSessionClient 归一后
-// 的空串 web 或 "cli"；缺省 web），供 ely CLI/TUI 与浏览器分道登录。
+// 的空串 web 或 "cli"；缺省 web），供 ely 维护 CLI 与浏览器分道登录。
 type loginBody struct {
 	Username string
 	Password string
