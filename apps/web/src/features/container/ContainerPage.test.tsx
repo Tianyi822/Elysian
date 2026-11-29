@@ -34,6 +34,13 @@ function pageGateway(overrides: Partial<ElysianGateway['containers']> = {}): Ely
       createPolicy: () => base.containers.createPolicy(),
       connectTerminal: (id: string, handlers: Parameters<typeof base.containers.connectTerminal>[1]) =>
         base.containers.connectTerminal(id, handlers),
+      attachTerminal: (
+        sessionId: string,
+        offset: number,
+        handlers: Parameters<typeof base.containers.attachTerminal>[2],
+      ) => base.containers.attachTerminal(sessionId, offset, handlers),
+      claimTerminalInput: (sessionId: string) => base.containers.claimTerminalInput(sessionId),
+      endTerminal: (sessionId: string) => base.containers.endTerminal(sessionId),
       terminalMode: base.containers.terminalMode,
       sendTerminalInput: (id: string, data: Uint8Array) => base.containers.sendTerminalInput(id, data),
       resizeTerminal: (id: string, cols: number, rows: number) => base.containers.resizeTerminal(id, cols, rows),
@@ -634,16 +641,23 @@ describe('容器详情面板', () => {
 })
 
 describe('第三方演示终端接线', () => {
-  it('打开演示终端，关闭确认后释放会话', async () => {
+  it('打开演示终端；关闭只离开窗口（不弹确认），会话不被结束', async () => {
     const user = userEvent.setup()
-    renderApp('/docker', { gateway: pageGateway() })
+    const gateway = pageGateway()
+    const disconnectTerminal = vi.spyOn(gateway.containers, 'disconnectTerminal')
+    const endTerminal = vi.spyOn(gateway.containers, 'endTerminal')
+    renderApp('/docker', { gateway })
     const card = await screen.findByRole('listitem', { name: 'nginx-proxy' })
     await user.click(within(card).getByRole('button', { name: '终端' }))
     const dialog = await screen.findByRole('dialog', { name: 'nginx-proxy 终端' })
     expect(dialog).toHaveTextContent('演示终端 · 待接入真实执行')
+    expect(within(dialog).getByRole('button', { name: '另开一条' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '结束会话' })).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: '关闭终端' }))
-    await user.click(await screen.findByRole('button', { name: '确认关闭' }))
+    expect(screen.queryByRole('dialog', { name: '确认关闭终端？' })).not.toBeInTheDocument()
     expect(useContainersStore.getState().terminal).toBeUndefined()
+    expect(disconnectTerminal).toHaveBeenCalledTimes(1)
+    expect(endTerminal).not.toHaveBeenCalled()
   })
 })
 
