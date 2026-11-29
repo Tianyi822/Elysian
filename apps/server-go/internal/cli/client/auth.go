@@ -6,8 +6,7 @@ import (
 )
 
 // auth 片消费（/api/auth）：登录固定携带 client:"cli"（会话按客户端类别分道，
-// 不替换浏览器会话，ADR-0022 修订语义）；启动判活用 ?passive=1（不续期），TUI
-// 常驻期间的滑动续期由后续 /api/agent 业务请求自然完成。
+// 不替换浏览器会话）。启动判活用 ?passive=1（不续期）。
 
 // Login 以 CLI 类别登录：成功时从 Set-Cookie 提取 elysian_session 并保存到本
 // 客户端；失败（401 凭据错误／429 限流）以 *Error 返回服务端中文消息。
@@ -59,16 +58,4 @@ func (c *Client) ProbeSession(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	return out.Authenticated, nil
-}
-
-// Logout 销毁当前会话并清空本地 Cookie 状态；幂等（服务端无会话同样 200）。
-func (c *Client) Logout(ctx context.Context) error {
-	var out struct {
-		OK bool `json:"ok"`
-	}
-	if _, err := c.do(ctx, "POST", "/api/auth/logout", nil, struct{}{}, &out, ""); err != nil {
-		return err
-	}
-	c.SetSessionCookie("")
-	return nil
 }

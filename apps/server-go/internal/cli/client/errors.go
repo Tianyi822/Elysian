@@ -9,8 +9,7 @@ import (
 )
 
 // Kind 连接与服务错误分类（CLI 方案 §3.1 的五态口径）：未启动／连接异常／无权限／
-// Agent 服务不可用与一般服务端错误；「运行失败」态由 RunOutcome 从 Run 终态判定，
-// 不是传输层错误。TUI 按 Kind 给出可操作中文提示，不崩溃。
+// 维护服务不可用与一般服务端错误。
 type Kind int
 
 const (
@@ -22,7 +21,7 @@ const (
 	KindUnauthorized
 	// KindForbidden 403：同源守卫拒绝，CLI 与面板版本可能错位。
 	KindForbidden
-	// KindUnavailable 503：Agent 服务不可用（装配失败或存储冻结）。
+	// KindUnavailable 503：服务不可用。
 	KindUnavailable
 	// KindServer 其余服务端拒绝（4xx/5xx），消息取服务端中文原文。
 	KindServer
@@ -56,7 +55,7 @@ func HintFor(kind Kind) string {
 	case KindForbidden:
 		return "请求来源校验失败：CLI 与面板版本可能错位，请升级：bash scripts/install.sh"
 	case KindUnavailable:
-		return "Agent 服务不可用"
+		return "面板维护服务不可用"
 	default:
 		return ""
 	}
@@ -117,8 +116,8 @@ func serverError(status int, body []byte, retryAfter int) *Error {
 	}
 	e.Hint = HintFor(e.Kind)
 	if e.Kind == KindUnavailable && parsed.Error != "" {
-		// 503 的服务端正文即不可用原因（如装配失败 reason），提示保留正文。
-		e.Hint = "Agent 服务不可用：" + parsed.Error
+		// 503 的服务端正文即不可用原因，提示保留正文。
+		e.Hint = "面板维护服务不可用：" + parsed.Error
 	}
 	return e
 }

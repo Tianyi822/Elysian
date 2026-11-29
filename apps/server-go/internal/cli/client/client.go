@@ -13,8 +13,7 @@ import (
 )
 
 // 请求时限与响应体积上限：JSON 端点单请求 30 秒（后端普通 JSON 读写接缝 15/60 秒
-// 之内）、响应体读取上限 4 MiB（模型目录是最大的常规响应）；SSE 流式端点由后续
-// 聊天阶段单独建接缝，不经本 Client。
+// 之内）、响应体读取上限 4 MiB。
 const (
 	requestTimeout = 30 * time.Second
 	responseLimit  = 4 << 20

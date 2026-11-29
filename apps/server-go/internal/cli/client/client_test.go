@@ -90,21 +90,21 @@ func TestOriginAndCookieInjectionEveryRequest(t *testing.T) {
 			http.Error(w, "origin mismatch", http.StatusForbidden)
 			return
 		}
-		respondJSON(200, `{"items":[],"nextCursor":"","hasMore":false}`)(w, r)
+		respondJSON(200, `{"available":true}`)(w, r)
 	}
 	rec := newRecordingServer(map[string]http.HandlerFunc{
-		"/api/agent/sessions": sameOriginGuard,
+		"/api/panel/update": sameOriginGuard,
 	})
 	defer rec.Close()
 
 	c := New(rec.URL())
 	c.SetSessionCookie("sess-1")
-	page, err := c.ListSessionsByActivity(context.Background(), "")
+	update, err := c.CheckPanelUpdate(context.Background(), "github", "release")
 	if err != nil {
 		t.Fatalf("GET 应通过同源判定：%v", err)
 	}
-	if len(page.Items) != 0 {
-		t.Fatalf("空页解析失败：%+v", page)
+	if !update.Available {
+		t.Fatalf("更新回执解析失败：%+v", update)
 	}
 	got := rec.last()
 	if got.Origin != "http://"+got.Host {
@@ -113,12 +113,12 @@ func TestOriginAndCookieInjectionEveryRequest(t *testing.T) {
 	if got.Cookie != "elysian_session=sess-1" {
 		t.Fatalf("Cookie 应注入 elysian_session：%q", got.Cookie)
 	}
-	if got.Query != "limit=50&sort=activity" {
-		t.Fatalf("会话列表应带活动排序与 50 页大小：%q", got.Query)
+	if got.Query != "channel=release&source=github" {
+		t.Fatalf("更新检查应带策略和来源：%q", got.Query)
 	}
 
 	// 写请求（POST）在同源判定下同样通过，且带 JSON Content-Type。
-	if _, err := c.CreateSession(context.Background(), CreateSessionInput{Title: "t", ModelProfileID: "p1", ModelRevision: 3}); err != nil {
+	if _, err := c.SubmitPanelUpdate(context.Background(), PanelUpdateInput{Source: "github", Channel: "release"}); err != nil {
 		t.Fatalf("POST 应通过同源判定：%v", err)
 	}
 	write := rec.last()
@@ -214,7 +214,7 @@ func TestProbeSessionPassiveQuery(t *testing.T) {
 }
 
 // TestKindClassificationMatrix 五态分类矩阵：连接拒绝→未启动；超时→连接异常；
-// 401→无权限；403→版本错位；503→Agent 不可用；其余→服务端错误。
+// 401→无权限；403→版本错位；503→维护不可用；其余→服务端错误。
 func TestKindClassificationMatrix(t *testing.T) {
 	// 连接拒绝：取空闲端口（无监听者）后立即请求。
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -224,7 +224,7 @@ func TestKindClassificationMatrix(t *testing.T) {
 	deadURL := "http://" + listener.Addr().String()
 	listener.Close()
 	c := New(deadURL)
-	_, err = c.GetSession(context.Background(), "s1")
+	_, err = c.PanelInfo(context.Background())
 	if e, ok := err.(*Error); !ok || e.Kind != KindNotRunning {
 		t.Fatalf("连接拒绝应判未启动：%v", err)
 	}
@@ -237,7 +237,7 @@ func TestKindClassificationMatrix(t *testing.T) {
 	defer slow.Close()
 	c = New(slow.URL)
 	c.http.Timeout = 80 * time.Millisecond
-	if _, err := c.GetSession(context.Background(), "s1"); err == nil {
+	if _, err := c.PanelInfo(context.Background()); err == nil {
 		t.Fatal("超时应报错")
 	} else if e, ok := err.(*Error); !ok || e.Kind != KindUnreachable {
 		t.Fatalf("超时应判连接异常：%v", err)
@@ -254,10 +254,10 @@ func TestKindClassificationMatrix(t *testing.T) {
 		{409, KindServer},
 	} {
 		rec := newRecordingServer(map[string]http.HandlerFunc{
-			"/api/agent/sessions/s1": respondJSON(tc.status, `{"error":"服务端消息","code":"some-code"}`),
+			"/api/panel/": respondJSON(tc.status, `{"error":"服务端消息","code":"some-code"}`),
 		})
 		c := New(rec.URL())
-		_, err := c.GetSession(context.Background(), "s1")
+		_, err := c.PanelInfo(context.Background())
 		rec.Close()
 		e, ok := err.(*Error)
 		if !ok || e.Kind != tc.kind || e.Status != tc.status {
@@ -275,12 +275,12 @@ func TestKindClassificationMatrix(t *testing.T) {
 // TestBadResponseClassified 2xx 但响应体非契约 JSON：判 KindBadResponse，不静默。
 func TestBadResponseClassified(t *testing.T) {
 	rec := newRecordingServer(map[string]http.HandlerFunc{
-		"/api/agent/sessions/s1": respondJSON(200, `{"id":42}`),
+		"/api/panel/": respondJSON(200, `{"available":42}`),
 	})
 	defer rec.Close()
 	c := New(rec.URL())
-	if _, err := c.GetSession(context.Background(), "s1"); err == nil {
-		t.Fatal("id 非字符串应解析失败")
+	if _, err := c.PanelInfo(context.Background()); err == nil {
+		t.Fatal("available 非布尔值应解析失败")
 	} else if e, ok := err.(*Error); !ok || e.Kind != KindBadResponse {
 		t.Fatalf("解析失败应判 KindBadResponse：%v", err)
 	}
