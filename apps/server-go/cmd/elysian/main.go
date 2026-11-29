@@ -112,6 +112,10 @@ func run() (runErr error) {
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{"commit": panel.Commit, "buildTime": panel.BuildTime, "os": runtime.GOOS, "arch": runtime.GOARCH, "dockerFirewall": "v1"})
 	}
 
+	// 安装链接 ely 仅分发用户命令。面板 Worker 和 supervisor 从各自的二进制路径启动。
+	if isElyInvocation(os.Args[0]) {
+		return cliExit(cli.Run(cli.Info{Commit: panel.Commit, BuildTime: panel.BuildTime}, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "agent-exec-supervisor" {
 		if len(os.Args) != 2 {
 			return errors.New("容器 supervisor 不接受额外参数")
@@ -124,13 +128,6 @@ func run() (runErr error) {
 			return errors.New("Agent Worker 不接受额外命令行参数")
 		}
 		return worker.Serve(os.Stdin, os.Stdout, os.Stderr)
-	}
-	// ely 别名分发（CLI 方案 §2）：argv0 精确等于 ely 时进入交互 CLI，先于 config.Load，
-	// 不依赖服务端环境变量装配，也不透传 elysian 子命令语义；supervisor／Worker 等内部
-	// 子命令判定在前，不受影响。安装形态为 /usr/local/bin/ely → current/elysian 符号
-	// 链接，在线维护只切 current，ely 自动跟随版本。
-	if isElyInvocation(os.Args[0]) {
-		return cliExit(cli.Run(cli.Info{Commit: panel.Commit, BuildTime: panel.BuildTime}, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	cfg := config.Load()
 	// 运行模式互斥（go-plan §3.1）：Docker 与裸机直执同设即配置错误，启动即失败。

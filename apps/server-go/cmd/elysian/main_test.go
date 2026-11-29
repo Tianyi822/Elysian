@@ -144,18 +144,23 @@ func TestElyAliasUnknownArgReturnsExitCode(t *testing.T) {
 	}
 	defer ef.Close()
 	previousArgs, previousStdout, previousStderr := os.Args, os.Stdout, os.Stderr
-	os.Args, os.Stdout, os.Stderr = []string{"/usr/local/bin/ely", "unknown-command"}, f, ef
+	os.Stdout, os.Stderr = f, ef
 	t.Cleanup(func() { os.Args, os.Stdout, os.Stderr = previousArgs, previousStdout, previousStderr })
-	err = run()
-	var ec exitError
-	if !errors.As(err, &ec) || ec.code != 2 {
-		t.Fatalf("未知 ely 命令应以退出码 2 拒绝：%v", err)
+	for _, args := range [][]string{
+		{"unknown-command"}, {"agent"}, {"agent", "--help"}, {"help", "agent"}, {"agent-exec-supervisor"}, {"__agent-worker"},
+	} {
+		os.Args = append([]string{"/usr/local/bin/ely"}, args...)
+		err := run()
+		var ec exitError
+		if !errors.As(err, &ec) || ec.code != 2 {
+			t.Fatalf("%v 应以退出码 2 拒绝：%v", args, err)
+		}
 	}
 	raw, err := os.ReadFile(errFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), "用法") {
-		t.Fatalf("stderr 应打印用法：%s", raw)
+	if !strings.Contains(string(raw), "用法") || strings.Contains(string(raw), "Agent 终端") {
+		t.Fatalf("错误帮助应只列出现有命令：%s", raw)
 	}
 }
