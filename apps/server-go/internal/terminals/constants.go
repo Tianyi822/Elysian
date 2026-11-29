@@ -9,6 +9,8 @@ const (
 	TERMINAL_INPUT_MAX_BYTES     = 32 * 1024
 	TERMINAL_DATA_MAX_BYTES      = 32 * 1024
 	TERMINAL_CREDIT_BYTES        = 256 * 1024
+	TERMINAL_REPLAY_BYTES        = 512 * 1024 // 每条会话的原始输出环形缓冲容量
+	TERMINAL_REPLAY_BLOCK_BYTES  = 16 * 1024  // 环形缓冲的淘汰粒度，容量是它的整数倍
 	TERMINAL_COLS                = 100
 	TERMINAL_ROWS                = 30
 	TERMINAL_LIMIT_REASON        = "并发终端会话已达上限（5）"
