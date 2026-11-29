@@ -11,7 +11,7 @@ import (
 )
 
 func TestCommandHelpWithoutTerminalOrPanel(t *testing.T) {
-	for _, args := range [][]string{{"help"}, {"-h"}, {"--help"}, {"help", "agent"}, {"help", "resetpwd"}, {"help", "upgrade"}, {"help", "uninstall"}, {"help", "help"}, {"agent", "--help"}, {"resetpwd", "-h"}, {"upgrade", "--help"}, {"uninstall", "-h"}, {"uninstall", "--help"}} {
+	for _, args := range [][]string{{"help"}, {"-h"}, {"--help"}, {"help", "resetpwd"}, {"help", "upgrade"}, {"help", "uninstall"}, {"help", "help"}, {"resetpwd", "-h"}, {"upgrade", "--help"}, {"uninstall", "-h"}, {"uninstall", "--help"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			var out, errOut bytes.Buffer
 			d := fakeDeps()
@@ -25,7 +25,7 @@ func TestCommandHelpWithoutTerminalOrPanel(t *testing.T) {
 }
 
 func TestUpgradeArgumentValidationBeforeExecution(t *testing.T) {
-	for _, args := range [][]string{{"upgrade", "--source", "gitee"}, {"upgrade", "--source", "other"}, {"upgrade", "--channel", "stable"}, {"upgrade", "--password", "x"}, {"upgrade", "extra"}, {"agent", "extra"}, {"resetpwd", "--yes"}, {"help", "missing"}, {"help", "upgrade", "extra"}, {"upgrade"}} {
+	for _, args := range [][]string{{"upgrade", "--source", "gitee"}, {"upgrade", "--source", "other"}, {"upgrade", "--channel", "stable"}, {"upgrade", "--password", "x"}, {"upgrade", "extra"}, {"resetpwd", "--yes"}, {"help", "missing"}, {"help", "upgrade", "extra"}, {"upgrade"}} {
 		var out, errOut bytes.Buffer
 		d := fakeDeps()
 		d.runUpgrade = func(upgradeOptions, *os.File, io.Writer, io.Writer) int {
@@ -140,15 +140,15 @@ func TestDirectResetPasswordPreservesResult(t *testing.T) {
 
 func TestMenuUpgradeAndHelp(t *testing.T) {
 	m := newMenuModel(testInfo, fakeDeps())
-	m.cursor = 2
+	m.cursor = 1
 	m, cmd := pressWithCmd(t, m, keyEnter())
 	if m.action != menuActionUpgrade || !quits(t, cmd) {
 		t.Fatal("更新菜单没有分派")
 	}
 	m = newMenuModel(testInfo, fakeDeps())
-	m.cursor = 3
+	m.cursor = 2
 	m, cmd = pressWithCmd(t, m, keyEnter())
-	if !m.help || cmd != nil || !strings.Contains(m.View(), "ely agent") {
+	if !m.help || cmd != nil || !strings.Contains(m.View(), "ely upgrade") {
 		t.Fatal("帮助菜单没有内容")
 	}
 	m = press(t, m, tea.WindowSizeMsg{Width: 60, Height: 12})

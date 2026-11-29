@@ -13,7 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// 主菜单：Agent 终端、重置密码、面板更新、使用帮助与退出，方向键 ↑/↓（含
+// 主菜单：重置密码、面板更新、使用帮助与退出，方向键 ↑/↓（含
 // j/k）、Enter 确认、Esc 返回上级（主菜单层即退出）、Ctrl+C 即时退出（退出码 0）；
 // 头部常驻 CLI 版本与面板版本（health commit）及不一致标注。
 
@@ -24,7 +24,6 @@ const (
 	menuActionNone menuAction = iota
 	menuActionExit
 	menuActionResetPassword
-	menuActionAgent
 	menuActionUpgrade
 )
 
@@ -48,7 +47,7 @@ func newMenuModel(info Info, d deps) menuModel {
 	return menuModel{
 		info:  info,
 		deps:  d,
-		items: []string{"Agent 终端", "重置密码", "面板更新", "使用帮助", "退出"},
+		items: []string{"重置密码", "面板更新", "使用帮助", "退出"},
 		width: 78, height: 24,
 		helpViewport: viewport.New(78, 16),
 		panel:        panelStatus{kind: panelProbing},
@@ -119,16 +118,13 @@ func (m menuModel) updateMain(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cursor = (m.cursor + 1) % len(m.items)
 	case "enter":
 		switch m.cursor {
-		case 0: // Agent 终端：退出菜单程序后由 Run 启动 TUI（终端让渡给 bubbletea）。
-			m.action = menuActionAgent
-			return m, tea.Quit
-		case 1: // 重置密码：退出菜单程序后由 Run 执行（改密流程自管 termios）。
+		case 0: // 重置密码：退出菜单程序后由 Run 执行（改密流程自管 termios）。
 			m.action = menuActionResetPassword
 			return m, tea.Quit
-		case 2:
+		case 1:
 			m.action = menuActionUpgrade
 			return m, tea.Quit
-		case 3:
+		case 2:
 			m.help = true
 			m.sizeHelp()
 			return m, nil
@@ -163,8 +159,8 @@ func (m menuModel) View() string {
 	}
 	b.WriteString(termui.Hints(m.panelView(), m.width))
 	b.WriteString("\n\n")
-	commands := []string{"ely agent", "ely resetpwd", "ely upgrade", "ely help", ""}
-	descriptions := []string{"继续会话、查看执行过程与处理审批", "重置本机管理员密码，全部会话失效", "通过 GitHub 更新并验证运行版本", "查看命令、参数、默认值与示例", "返回系统终端"}
+	commands := []string{"ely resetpwd", "ely upgrade", "ely help", ""}
+	descriptions := []string{"重置本机管理员密码，全部会话失效", "更新面板并验证运行版本", "查看命令、参数、默认值与示例", "返回系统终端"}
 	for i, item := range m.items {
 		if i == m.cursor {
 			b.WriteString(menuSelStyle.Render("❯ "+item) + menuMetaStyle.Render("    "+commands[i]))

@@ -19,7 +19,7 @@ import (
 
 // 菜单程序的真机交互测试（先例 auth 域 tty_linux_test.go 的 pty 驱动）：pty slave 作为
 // stdin 进入 bubbletea 原始模式、signalWriter 作为渲染输出，首帧渲染后（输入读取器已
-// 就绪、原始模式切换的 TCSAFLUSH 已发生）再写入 j/j/Enter 选中「退出」，锚定菜单真实
+// 就绪、原始模式切换的 TCSAFLUSH 已发生）再写入 j/j/j/Enter 选中「退出」，锚定菜单真实
 // 消费按键并以退出码 0 收敛、头部呈现面板探测结果。环境无可用 pty 时跳过（dev-check
 // 容器内正常执行）。
 
@@ -62,8 +62,8 @@ func TestMenuProgramInteractiveQuitViaPty(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("菜单首帧未在时限内渲染")
 	}
-	// 首帧后再写按键：j/j 移动焦点到「退出」，Enter 确认退出。
-	if _, err := master.Write([]byte("jjjj\r")); err != nil {
+	// 首帧后再写按键：j/j/j 移动焦点到「退出」，Enter 确认退出。
+	if _, err := master.Write([]byte("jjj\r")); err != nil {
 		t.Fatalf("写入按键失败：%v", err)
 	}
 	select {
@@ -75,7 +75,10 @@ func TestMenuProgramInteractiveQuitViaPty(t *testing.T) {
 		t.Fatal("菜单未在时限内退出（按键未被消费）")
 	}
 	rendered := out.String()
-	for _, want := range []string{"Elysian CLI", "Agent 终端", "重置密码", "退出", "面板未启动"} {
+	if strings.Contains(rendered, "Agent") {
+		t.Fatal("主菜单仍显示 Agent")
+	}
+	for _, want := range []string{"Elysian CLI", "重置密码", "面板更新", "使用帮助", "退出", "面板未启动"} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("菜单渲染应含 %q：%q", want, rendered)
 		}
@@ -119,8 +122,8 @@ func TestMenuResetPasswordRoundTripViaPty(t *testing.T) {
 	done := make(chan int, 1)
 	go func() { done <- runMenu(testInfo, tty, out, errOut, d) }()
 	<-out.first
-	// j 下移到「重置密码」，Enter 进入门禁与改密流程。
-	if _, err := master.Write([]byte("j\r")); err != nil {
+	// Enter 选择首项「重置密码」。
+	if _, err := master.Write([]byte("\r")); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, out, "门禁路径提示", func(s string) bool { return strings.Contains(s, home+"/config/panel-credentials.json") })
@@ -137,7 +140,7 @@ func TestMenuResetPasswordRoundTripViaPty(t *testing.T) {
 	// 返回菜单后再次探测到「面板未启动」（第二次出现）再退出：确保新菜单程序已完成
 	// 原始模式切换，后续按键不被 TCSAFLUSH 丢弃。
 	waitFor(t, out, "菜单重启", func(s string) bool { return strings.Count(s, "面板未启动") >= 2 })
-	if _, err := master.Write([]byte("jjjj\r")); err != nil {
+	if _, err := master.Write([]byte("jjj\r")); err != nil {
 		t.Fatal(err)
 	}
 	select {

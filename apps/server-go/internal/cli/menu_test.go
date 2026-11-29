@@ -9,7 +9,7 @@ import (
 )
 
 // 菜单模型 Update 纯状态机测试（CLI 方案 §8）：方向键与 j/k 导航（含回绕）、Enter
-// 确认（Agent 说明页／重置密码退出／退出）、Esc 与 Ctrl+C 退出路径、面板版本回填与
+// 确认（重置密码／退出）、Esc 与 Ctrl+C 退出路径、面板版本回填与
 // 五态头部呈现。全部为纯函数断言，不起真实 TTY。
 
 func press(t *testing.T, m menuModel, msg tea.Msg) menuModel {
@@ -65,12 +65,11 @@ func TestMenuNavigationWraps(t *testing.T) {
 	}
 	m = press(t, m, keyDown())
 	m = press(t, m, keyDown())
-	m = press(t, m, keyDown())
 	if m.cursor != 0 {
 		t.Fatalf("末尾下移应回绕到第一项，得到 %d", m.cursor)
 	}
 	m = press(t, m, keyUp())
-	if m.cursor != 4 {
+	if m.cursor != 3 {
 		t.Fatalf("顶部上移应回绕到末项，得到 %d", m.cursor)
 	}
 }
@@ -107,7 +106,6 @@ func TestMenuBatchedRunesReducedPerKey(t *testing.T) {
 
 func TestMenuEnterResetPasswordQuitsWithAction(t *testing.T) {
 	m := newMenuModel(testInfo, fakeDeps())
-	m = press(t, m, keyDown()) // 焦点：重置密码
 	m, cmd := pressWithCmd(t, m, keyEnter())
 	if m.action != menuActionResetPassword {
 		t.Fatalf("Enter 应选中重置密码，得到 action=%d", m.action)
@@ -126,17 +124,6 @@ func TestMenuEnterExitQuitsWithAction(t *testing.T) {
 	}
 }
 
-func TestMenuEnterAgentQuitsWithAction(t *testing.T) {
-	m := newMenuModel(testInfo, fakeDeps())
-	m, cmd := pressWithCmd(t, m, keyEnter()) // 焦点：Agent 终端
-	if m.action != menuActionAgent {
-		t.Fatalf("Enter 应选中 Agent 终端，得到 action=%d", m.action)
-	}
-	if !quits(t, cmd) {
-		t.Fatal("Agent 终端应退出菜单程序（终端让渡给 TUI 流程）")
-	}
-}
-
 func TestMenuEscAndCtrlCQuitFromMain(t *testing.T) {
 	m, cmd := pressWithCmd(t, newMenuModel(testInfo, fakeDeps()), keyEsc())
 	if m.action != menuActionExit || !quits(t, cmd) {
@@ -148,25 +135,26 @@ func TestMenuEscAndCtrlCQuitFromMain(t *testing.T) {
 	}
 }
 
-func TestMenuCtrlCQuitsFromNotice(t *testing.T) {
+func TestMenuCtrlCQuitsFromHelp(t *testing.T) {
 	m := newMenuModel(testInfo, fakeDeps())
-	m, _ = pressWithCmd(t, m, keyEnter()) // 进入说明页
+	m.cursor = 2
+	m, _ = pressWithCmd(t, m, keyEnter()) // 进入帮助
 	m, cmd := pressWithCmd(t, m, keyCtrlC())
 	if m.action != menuActionExit || !quits(t, cmd) {
-		t.Fatalf("说明页 Ctrl+C 应即时退出：action=%d", m.action)
+		t.Fatalf("帮助页 Ctrl+C 应即时退出：action=%d", m.action)
 	}
 }
 
 func TestMenuViewRendersItemsAndVersions(t *testing.T) {
 	m := newMenuModel(testInfo, fakeDeps())
 	view := m.View()
-	for _, want := range []string{"Agent 终端", "重置密码", "退出", "CLI 版本：abc1234", "构建于", "面板版本：检测中", "↑/↓"} {
+	for _, want := range []string{"重置密码", "面板更新", "使用帮助", "退出", "CLI 版本：abc1234", "构建于", "面板版本：检测中", "↑/↓"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("菜单视图应含 %q：%q", want, view)
 		}
 	}
-	// 初始焦点在第一项：选中标记指向 Agent 终端。
-	if !strings.Contains(view, "❯ Agent 终端") || strings.Contains(view, "❯ 重置密码") {
+	// 初始焦点在第一项。
+	if !strings.Contains(view, "❯ 重置密码") || strings.Contains(view, "❯ 面板更新") {
 		t.Errorf("初始焦点标记应只在第一项：%q", view)
 	}
 }

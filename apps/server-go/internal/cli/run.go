@@ -1,6 +1,6 @@
 // Package cli 提供 ely 全局命令的交互入口（CLI 方案 §2／§5）：同一 elysian 单二进制
 // 经 argv0 别名分发进入（cmd/elysian 顶部判定 Base(argv0)=="ely"），提供主菜单
-// （Agent／重置密码／更新／帮助／退出）与直接子命令；不进入服务端装配。
+// （重置密码／更新／帮助／退出）与直接子命令。
 //
 // CLI 与面板的通信只走 127.0.0.1 回环 HTTP（面板发现与五态区分见 panelhost.go）；
 // 重置密码复用 internal/auth 的既有安全流程，本地授权门禁收口在本包。
@@ -14,7 +14,6 @@ import (
 	"os"
 
 	"elysian/server/internal/auth"
-	"elysian/server/internal/cli/tui"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mattn/go-isatty"
@@ -38,9 +37,6 @@ type deps struct {
 	probePanel func(ctx context.Context) panelStatus
 	// runResetAt 执行既有改密流程（生产为 auth.RunResetPasswordCLIAt）。
 	runResetAt func(panelHome string, stdin io.Reader, stdout io.Writer) int
-	// agentDeps 构造 Agent 终端依赖（生产为 productionTUIDeps；测试注入）。
-	agentDeps  func() tui.Deps
-	runAgent   func(*os.File, io.Writer) error
 	runUpgrade func(upgradeOptions, *os.File, io.Writer, io.Writer) int
 	// runUninstall 转交已安装的卸载脚本（生产为 execUninstallScript 的 syscall.Exec）。
 	runUninstall func(scriptArgs []string, stderr io.Writer) int
@@ -62,8 +58,6 @@ func productionDeps() deps {
 		}
 		return probePanelAt(ctx, home, defaultBackendPort)
 	}
-	d.agentDeps = func() tui.Deps { return productionTUIDeps(d) }
-	d.runAgent = func(in *os.File, out io.Writer) error { return tui.Run(in, out, d.agentDeps()) }
 	d.runUpgrade = func(opts upgradeOptions, in *os.File, out, errOut io.Writer) int {
 		return runUpgrade(opts, in, out, errOut, d)
 	}
@@ -101,20 +95,6 @@ func runWithDeps(info Info, args []string, stdin *os.File, stdout, stderr io.Wri
 		return 0
 	case "resetpwd":
 		return runResetPassword(stdout, stdin, d)
-	case "agent":
-		if stdin == nil || !isatty.IsTerminal(stdin.Fd()) {
-			fmt.Fprintln(stderr, "ely agent 需要交互式终端；参数帮助：ely help agent")
-			return 1
-		}
-		run := d.runAgent
-		if run == nil {
-			run = func(in *os.File, out io.Writer) error { return tui.Run(in, out, d.agentDeps()) }
-		}
-		if err := run(stdin, stdout); err != nil && !errors.Is(err, tui.ErrExitCLI) {
-			fmt.Fprintln(stderr, "Agent 终端运行失败：", err)
-			return 1
-		}
-		return 0
 	case "upgrade":
 		if stdin == nil || !isatty.IsTerminal(stdin.Fd()) {
 			if !opts.Yes {
@@ -143,7 +123,7 @@ func runWithDeps(info Info, args []string, stdin *os.File, stdout, stderr io.Wri
 }
 
 // runMenu 菜单主循环：菜单程序退出后按最终 action 分派——退出／Esc／Ctrl+C 回 0；
-// 重置密码与 Agent 终端都先退出菜单程序（终端让渡给各自流程），完成后重新进入
+// 重置密码与面板更新都先退出菜单程序（终端让渡给各自流程），完成后重新进入
 // 菜单。每轮重建模型，面板版本随每轮重新探测。
 func runMenu(info Info, stdin *os.File, stdout, stderr io.Writer, d deps) int {
 	for {
@@ -169,15 +149,6 @@ func runMenu(info Info, stdin *os.File, stdout, stderr io.Writer, d deps) int {
 		case menuActionUpgrade:
 			if d.runUpgrade(upgradeOptions{}, stdin, stdout, stderr) == 130 {
 				return 0
-			}
-			fmt.Fprintln(stdout)
-		case menuActionAgent:
-			if err := tui.Run(stdin, stdout, d.agentDeps()); err != nil {
-				if errors.Is(err, tui.ErrExitCLI) {
-					return 0
-				}
-				fmt.Fprintf(stderr, "Agent 终端运行失败：%v\n", err)
-				return 1
 			}
 			fmt.Fprintln(stdout)
 		default:
