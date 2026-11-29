@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"elysian/server/internal/seam"
+	"elysian/server/internal/terminals"
 )
 
 // 仅创建自己的临时容器。可选的官方程序安装完成后立即断网，不复用或修改已有容器。
@@ -365,4 +366,182 @@ func (o *liveTerminalOutput) String() string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.buffer.String()
+}
+
+// TestLiveDockerTerminalRegistryRoundtrip（v3，ELYSIAN_TEST_DOCKER_EXEC=1 显式启用）：
+// 打开 → 离开 → 接管 → 结束。容器 exec 终端经 execSessions 的连接胶水接入 terminals
+// 登记簿：首帧 open 建 container 会话，离开只注销订阅者（会话保留、exec 进程不死），
+// attach 从流起点重放并回显，登记簿 Kill 结束会话并以 4004 关闭接管连接。确定性断言
+// 在 terminals 域的单元测试里，这里只做真机冒烟。
+func TestLiveDockerTerminalRegistryRoundtrip(t *testing.T) {
+	if os.Getenv("ELYSIAN_TEST_DOCKER_EXEC") != "1" {
+		t.Skip("需要显式启用真实 Docker 终端联调")
+	}
+	runner := liveDockerTerminalContainer(t, false)
+	reg, kit := terminals.NewRegistry(terminals.RegistryDeps{})
+	t.Cleanup(func() { _ = reg.Close("面板正在关闭，终端会话已结束", 3*time.Second) })
+	sessions := newExecSessions(execSessionsConfig{
+		kit:              kit,
+		createExecRunner: func(string) execRunner { return runner },
+		identityForContainer: func(containerID string) seam.TerminalIdentity {
+			return seam.TerminalIdentity{User: "root", HostLabel: "live", HomeDir: "/"}
+		},
+	})
+	id := strings.Repeat("d", 64)
+
+	// 打开：首帧 open，读到 ready。
+	first := &liveTerminalConn{}
+	open := sessions.CreateConnEvents(context.Background(), id, "cookie-live")
+	open.OnOpen(first)
+	open.OnMessage(first, []byte(`{"type":"open"}`))
+	sessionID := liveWaitForReady(t, first)
+	open.(seam.TerminalBinaryConnEvents).OnBinaryMessage(first, []byte("answer=retained; printf 'SHELL-%s\\n' \"$answer\"\r"))
+	liveWaitForOutput(t, first, "SHELL-retained\r\n")
+
+	// 离开：连接关闭只注销订阅者，会话保留。
+	open.OnClose()
+	if count := len(reg.List(seam.TerminalLoginTagOf("cookie-live"))); count != 1 {
+		t.Fatalf("离开后登记簿应保留会话：%d", count)
+	}
+
+	// 接管必须走统一终端入口。新登录默认只读，从流起点重放。
+	second := &liveTerminalConn{}
+	reattach := kit.NewConnEvents(context.Background(), seam.TerminalTarget{Kind: "host"}, seam.TerminalHostDeps{}, nil, nil, "cookie-live-2")
+	reattach.OnOpen(second)
+	defer reattach.OnClose()
+	reattach.OnMessage(second, []byte(`{"type":"attach","session":"`+sessionID+`"}`))
+	var frame struct {
+		Type       string
+		Input, Own bool
+		Session    struct {
+			Kind string
+			ID   string
+		}
+	}
+	if err := json.Unmarshal([]byte(second.sentText()), &frame); err != nil || frame.Type != "attached" ||
+		frame.Session.ID != sessionID || frame.Session.Kind != "container" || frame.Input || frame.Own {
+		t.Fatalf("接管回执：%s (%v)", second.sentText(), err)
+	}
+	liveWaitForOutput(t, second, "SHELL-retained\r\n")
+	reattach.OnMessage(second, []byte(`{"type":"claim"}`))
+	liveWaitForFrame(t, second, `{"type":"control","input":true}`)
+	reattach.(seam.TerminalBinaryConnEvents).OnBinaryMessage(second, []byte("printf 'RESUMED-%s\\n' \"$answer\"\r"))
+	liveWaitForOutput(t, second, "RESUMED-retained\r\n")
+
+	// 结束：登记簿 Kill → 接管连接 4004、列表清空。
+	if found, err := reg.Kill(sessionID); !found || err != nil {
+		t.Fatal("kill 失败")
+	}
+	if code := second.closeCode(); code != 4004 {
+		t.Fatalf("结束的关闭码：%d", code)
+	}
+	if count := len(reg.List(seam.TerminalLoginTagOf("cookie-live"))); count != 0 {
+		t.Fatalf("kill 后列表未清空：%d", count)
+	}
+}
+
+// liveTerminalConn seam.WsConn + BinaryWsConn 的真机替身：记录文本帧、二进制帧与关闭。
+type liveTerminalConn struct {
+	mu     sync.Mutex
+	sent   []string
+	binary []byte
+	closes []struct {
+		code   int
+		reason string
+	}
+}
+
+func (c *liveTerminalConn) SendText(text string) bool {
+	c.mu.Lock()
+	c.sent = append(c.sent, text)
+	c.mu.Unlock()
+	return true
+}
+
+func (c *liveTerminalConn) SendBinary(data []byte) bool {
+	c.mu.Lock()
+	c.binary = append(c.binary, data...)
+	c.mu.Unlock()
+	return true
+}
+
+func (c *liveTerminalConn) BufferedAmount() int64 { return 0 }
+
+func (c *liveTerminalConn) Close(code int, reason string) {
+	c.mu.Lock()
+	c.closes = append(c.closes, struct {
+		code   int
+		reason string
+	}{code, reason})
+	c.mu.Unlock()
+}
+
+func (c *liveTerminalConn) ReadMessage() (int, []byte, error) {
+	select {}
+}
+
+func (c *liveTerminalConn) sentText() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return strings.Join(c.sent, "")
+}
+
+func (c *liveTerminalConn) binaryString() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return string(c.binary)
+}
+
+func (c *liveTerminalConn) closeCode() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.closes) == 1 {
+		return c.closes[0].code
+	}
+	return 0
+}
+
+func liveWaitForOutput(t *testing.T, conn *liveTerminalConn, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(conn.binaryString(), want) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("输出中没有 %q：%q", want, conn.binaryString())
+}
+
+func liveWaitForReady(t *testing.T, conn *liveTerminalConn) string {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		text := conn.sentText()
+		if strings.Contains(text, `"type":"ready"`) {
+			var frame struct {
+				Session struct {
+					ID string `json:"id"`
+				} `json:"session"`
+			}
+			if json.Unmarshal([]byte(text), &frame) == nil && frame.Session.ID != "" {
+				return frame.Session.ID
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("ready 未到达：%s", conn.sentText())
+	return ""
+}
+
+func liveWaitForFrame(t *testing.T, conn *liveTerminalConn, needle string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(conn.sentText(), needle) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("%q 未到达：%s", needle, conn.sentText())
 }

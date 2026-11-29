@@ -337,12 +337,12 @@ func TestRoutesTerminalGuardChain(t *testing.T) {
 		t.Fatalf("旧协议未拒绝: %d %s", recorder.Code, recorder.Body.String())
 	}
 	// 非法 id 400（带同源头）。
-	recorder = doGet(router, "/containers/%24bad/terminal?protocol=2", sameOriginHeaders())
+	recorder = doGet(router, "/containers/%24bad/terminal?protocol=3", sameOriginHeaders())
 	if recorder.Code != 400 || recorder.Body.String() != `{"error":"容器 ID 格式无效"}` {
 		t.Fatalf("非法 id 400：%d %s", recorder.Code, recorder.Body.String())
 	}
 	// 不存在 404。
-	recorder = doGet(router, "/containers/"+strings.Repeat("e", 64)+"/terminal?protocol=2", sameOriginHeaders())
+	recorder = doGet(router, "/containers/"+strings.Repeat("e", 64)+"/terminal?protocol=3", sameOriginHeaders())
 	if recorder.Code != 404 || recorder.Body.String() != `{"error":"容器不存在"}` {
 		t.Fatalf("404：%d %s", recorder.Code, recorder.Body.String())
 	}
@@ -365,7 +365,7 @@ func TestRoutesTerminalPaused409AndAudit(t *testing.T) {
 		execSessions: newExecSessionsWithFakeKit(engine),
 		logs:         logs,
 	})
-	recorder := doGet(router, "/containers/"+strings.Repeat("c", 64)+"/terminal?protocol=2", sameOriginHeaders())
+	recorder := doGet(router, "/containers/"+strings.Repeat("c", 64)+"/terminal?protocol=3", sameOriginHeaders())
 	if recorder.Code != 409 || recorder.Body.String() != `{"error":"只有运行中的容器可以打开终端"}` {
 		t.Fatalf("paused 409：%d %s", recorder.Code, recorder.Body.String())
 	}
@@ -487,7 +487,7 @@ func TestRoutesTerminalUpgradeAudit(t *testing.T) {
 	// 升级需要真实 WS 握手：httptest 不便驱动 gorilla 升级，改为断言升级前审计已按
 	// 200 登记（TS 版在 recordPanelOperation 之后才升级）。用伪装 Upgrade 请求驱动
 	// 到升级一步：gorilla 拒绝非 WS 握手，handler 返回且审计已落。
-	recorder := doGet(router, "/containers/"+strings.Repeat("c", 64)+"/terminal?protocol=2", sameOriginHeaders())
+	recorder := doGet(router, "/containers/"+strings.Repeat("c", 64)+"/terminal?protocol=3", sameOriginHeaders())
 	_ = recorder
 	if len(logs.operations) != 1 {
 		t.Fatalf("升级路径应记审计：%+v", logs.operations)
@@ -517,33 +517,10 @@ func newExecSessionsWithFakeKit(engine *fakeEngine) *execSessions {
 	})
 }
 
-// fakeTerminalKit 会话机替身：TryOpen 恒成功（会话编排行为归 terminals 域测试）。
+// fakeTerminalKit 会话机替身：会话编排行为归 terminals 域测试，路由测试只关心守卫链。
 type fakeTerminalKit struct{}
 
-func (k *fakeTerminalKit) NewService(deps seam.TerminalHostDeps, spec seam.ShellSessionSpec,
-	identity func() seam.TerminalIdentity, maxSessions int) seam.TerminalsService {
-	return &fakeTerminalsService{}
-}
-
-func (k *fakeTerminalKit) NewTotalLimitedService(inner seam.TerminalsService, getActive func() int, max int) seam.TerminalsService {
-	return inner
-}
-
-func (k *fakeTerminalKit) NewConnEvents(svc seam.TerminalsService, revocation seam.SessionConnections, sessionID string) seam.TerminalConnEvents {
+func (k *fakeTerminalKit) NewConnEvents(_ context.Context, target seam.TerminalTarget, spawn seam.TerminalHostDeps,
+	identity func() seam.TerminalIdentity, revocation seam.SessionConnections, sessionID string) seam.TerminalConnEvents {
 	return &fakeConnEvents{}
 }
-
-type fakeTerminalsService struct{}
-
-func (s *fakeTerminalsService) TryOpen() (seam.TerminalSession, bool) { return &fakeSession{}, true }
-func (s *fakeTerminalsService) ActiveCount() int                      { return 0 }
-
-type fakeSession struct{}
-
-func (s *fakeSession) ID() string { return "fake" }
-
-type fakeConnEvents struct{}
-
-func (e *fakeConnEvents) OnOpen(conn seam.WsConn)              {}
-func (e *fakeConnEvents) OnMessage(conn seam.WsConn, t []byte) {}
-func (e *fakeConnEvents) OnClose()                             {}

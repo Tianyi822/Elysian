@@ -484,7 +484,16 @@ func terminalHandler(deps routerDeps) http.HandlerFunc {
 			shared.SendError(w, http.StatusForbidden, "请求来源不允许")
 			return
 		}
-		if req.URL.Query().Get("protocol") != "2" {
+		// 协议门（v3）：protocol != 3 的 WS 升级照常完成、不审计、不起 exec，立即以
+		// 1008「终端协议已更新，请刷新面板」关闭；非 WS 的普通请求仍回 400 同一文案。
+		if req.URL.Query().Get("protocol") != "3" {
+			if websocket.IsWebSocketUpgrade(req) {
+				conn, err := middleware.Upgrade(w, req)
+				if err == nil {
+					conn.Close(1008, "终端协议已更新，请刷新面板")
+				}
+				return
+			}
 			shared.SendError(w, http.StatusBadRequest, "终端协议已更新，请刷新面板")
 			return
 		}
@@ -515,12 +524,12 @@ func terminalHandler(deps routerDeps) http.HandlerFunc {
 			})
 		}
 		sessionID, _ := seam.ParseSessionCookie(req.Header.Get("Cookie"))
-		events := deps.execSessions.CreateConnEvents(id, sessionID)
 		conn, err := middleware.Upgrade(w, req)
 		if err != nil {
 			// 升级失败：响应已写出，连接不可用。
 			return
 		}
+		events := deps.execSessions.CreateConnEvents(req.Context(), id, sessionID)
 		events.OnOpen(conn)
 		defer events.OnClose()
 		for {

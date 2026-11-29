@@ -110,7 +110,6 @@ func Assemble(deps Deps) (Stack, error) {
 				return seam.TerminalIdentity{User: "root", HostLabel: hostLabelForContainer(containerID), HomeDir: "/"}
 			},
 			sessionConns: deps.SessionConns,
-			now:          now,
 		})
 	}
 

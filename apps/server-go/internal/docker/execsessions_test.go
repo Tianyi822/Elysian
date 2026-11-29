@@ -1,170 +1,122 @@
 package docker
 
 import (
+	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"elysian/server/internal/seam"
 )
 
-// execSessions 对等测试（dockerExecSessions.test.ts 锚点）：合计上限、30 分钟
-// 惰性回收、shellKind 按容器驻留。
+// execSessions 对等测试（连接胶水携带容器目标与身份；会话的创建、上限与生命周期
+// 由 terminals 登记簿裁决，本层不再驻留 service 与清扫）。
 
-// scriptedKit 会话机替身：记录 NewService / NewTotalLimitedService / NewConnEvents 调用。
+// scriptedKit 会话机替身：记录 NewConnEvents 的全部入参。
 type scriptedKit struct {
-	servicesCreated int
-	serviceSpec     seam.ShellSessionSpec
-	serviceIdentity func() seam.TerminalIdentity
-	serviceMax      int
-	wrappersCreated int
-	wrapGetActive   func() int
-	wrapMax         int
-	wrapInner       seam.TerminalsService
-	revocation      seam.SessionConnections
-	sessionID       string
+	target       seam.TerminalTarget
+	spawn        seam.TerminalHostDeps
+	identity     func() seam.TerminalIdentity
+	revocation   seam.SessionConnections
+	sessionID    string
+	calls        int
+	returnEvents *fakeConnEvents
 }
 
-func (k *scriptedKit) NewService(deps seam.TerminalHostDeps, spec seam.ShellSessionSpec,
-	identity func() seam.TerminalIdentity, maxSessions int) seam.TerminalsService {
-	k.servicesCreated++
-	k.serviceSpec = spec
-	k.serviceIdentity = identity
-	k.serviceMax = maxSessions
-	return &countingService{active: 0}
+func (k *scriptedKit) NewConnEvents(_ context.Context, target seam.TerminalTarget, spawn seam.TerminalHostDeps,
+	identity func() seam.TerminalIdentity, revocation seam.SessionConnections, sessionID string) seam.TerminalConnEvents {
+	k.calls++
+	k.target, k.spawn, k.identity, k.revocation, k.sessionID = target, spawn, identity, revocation, sessionID
+	if k.returnEvents == nil {
+		k.returnEvents = &fakeConnEvents{}
+	}
+	return k.returnEvents
 }
 
-func (k *scriptedKit) NewTotalLimitedService(inner seam.TerminalsService, getActive func() int, max int) seam.TerminalsService {
-	k.wrappersCreated++
-	k.wrapInner = inner
-	k.wrapGetActive = getActive
-	k.wrapMax = max
-	return inner
+type fakeConnEvents struct{}
+
+func (*fakeConnEvents) OnOpen(seam.WsConn)            {}
+func (*fakeConnEvents) OnMessage(seam.WsConn, []byte) {}
+func (*fakeConnEvents) OnClose()                      {}
+
+type fakeTerminalRevocations struct{ registrations int }
+
+func (r *fakeTerminalRevocations) Register(string, func()) func() {
+	r.registrations++
+	return func() {}
 }
+func (*fakeTerminalRevocations) Revoke(string)       {}
+func (*fakeTerminalRevocations) RevokeOthers(string) {}
+func (*fakeTerminalRevocations) RevokeAll()          {}
 
-func (k *scriptedKit) NewConnEvents(svc seam.TerminalsService, revocation seam.SessionConnections, sessionID string) seam.TerminalConnEvents {
-	k.revocation, k.sessionID = revocation, sessionID
-	return &fakeConnEvents{}
-}
-
-type countingService struct {
-	active int
-}
-
-func (s *countingService) TryOpen() (seam.TerminalSession, bool) { return &fakeSession{}, true }
-func (s *countingService) ActiveCount() int                      { return s.active }
-
-func newTestExecSessions(now func() time.Time, kit seam.TerminalKit) *execSessions {
+func newTestExecSessions(kit seam.TerminalKit) *execSessions {
 	return newExecSessions(execSessionsConfig{
 		kit: kit,
 		createExecRunner: func(containerID string) execRunner {
 			return &fakeExecRunner{run: func(cmd []string, tty bool, env []string) *execSession {
-				return &execSession{fakeStdout: "bash=yes\n"}
+				return &execSession{fake: true, fakeStdout: "bash=yes\n"}
 			}}
 		},
 		identityForContainer: func(containerID string) seam.TerminalIdentity {
 			return seam.TerminalIdentity{User: "root", HostLabel: containerID[:13], HomeDir: "/"}
 		},
-		now: now,
 	})
 }
 
-func TestExecSessionsSweepAfterIdle(t *testing.T) {
+func TestCreateConnEventsCarriesContainerTargetAndIdentity(t *testing.T) {
 	kit := &scriptedKit{}
-	base := time.UnixMilli(0)
-	current := base
-	sessions := newTestExecSessions(func() time.Time { return current }, kit)
-	_ = sessions.CreateConnEvents(strings.Repeat("a", 64), "cookie-session")
-	if sessions.ManagedCount() != 1 {
-		t.Fatalf("驻留 1：%d", sessions.ManagedCount())
-	}
-	// 29 分钟：未到阈值。
-	current = base.Add(29 * time.Minute)
-	if sessions.ManagedCount() != 1 {
-		t.Fatalf("29 分钟不回收：%d", sessions.ManagedCount())
-	}
-	// 30 分钟 + 1ms：回收。
-	current = base.Add(30*time.Minute + time.Millisecond)
-	if sessions.ManagedCount() != 0 {
-		t.Fatalf("30 分钟回收：%d", sessions.ManagedCount())
-	}
-}
-
-func TestExecSessionsActiveNotSwept(t *testing.T) {
-	kit := &scriptedKit{}
-	base := time.UnixMilli(0)
-	current := base
-	sessions := newTestExecSessions(func() time.Time { return current }, kit)
-	_ = sessions.CreateConnEvents(strings.Repeat("a", 64), "cookie-session")
-	// 容器有活跃会话：即便超过阈值也绝不清。
-	sessions.mu.Lock()
-	sessions.services[strings.Repeat("a", 64)].(*countingService).active = 1
-	sessions.mu.Unlock()
-	current = base.Add(2 * time.Hour)
-	if sessions.ManagedCount() != 1 {
-		t.Fatalf("活跃中不清扫：%d", sessions.ManagedCount())
-	}
-}
-
-func TestExecSessionsLastUsedRefresh(t *testing.T) {
-	kit := &scriptedKit{}
-	base := time.UnixMilli(0)
-	current := base
-	sessions := newTestExecSessions(func() time.Time { return current }, kit)
-	_ = sessions.CreateConnEvents(strings.Repeat("a", 64), "cookie-session")
-	current = base.Add(20 * time.Minute)
-	_ = sessions.CreateConnEvents(strings.Repeat("a", 64), "cookie-session")
-	current = base.Add(45 * time.Minute)
-	if sessions.ManagedCount() != 1 {
-		t.Fatalf("最后使用时间刷新后重新计数：%d", sessions.ManagedCount())
-	}
-	current = base.Add(50*time.Minute + time.Millisecond)
-	if sessions.ManagedCount() != 0 {
-		t.Fatalf("刷新后到点回收：%d", sessions.ManagedCount())
-	}
-}
-
-func TestCreateConnEvents经合计上限包装器且规格身份按容器注入(t *testing.T) {
-	kit := &scriptedKit{}
-	sessions := newTestExecSessions(time.Now, kit)
-	id := strings.Repeat("a", 64)
-	revocation := &testTerminalRevocations{}
+	revocation := &fakeTerminalRevocations{}
+	sessions := newTestExecSessions(kit)
 	sessions.cfg.sessionConns = revocation
-	_ = sessions.CreateConnEvents(id, "cookie-session")
+	id := strings.Repeat("a", 64)
+	events := sessions.CreateConnEvents(context.Background(), id, "cookie-session")
 
-	// 会话机注入按容器解析的身份、撤销表与单容器上限。
-	if kit.servicesCreated != 1 {
-		t.Fatalf("应驻留 1 个按容器 service：%d", kit.servicesCreated)
+	if kit.calls != 1 || events != seam.TerminalConnEvents(kit.returnEvents) {
+		t.Fatalf("NewConnEvents 未被调用或返回错乱：calls=%d", kit.calls)
 	}
-	if kit.sessionID != "cookie-session" || kit.revocation != revocation {
-		t.Fatal("会话身份未传入撤销接缝")
+	// 容器目标：kind=container + 完整容器 ID。
+	if kit.target.Kind != "container" || kit.target.ContainerID != id {
+		t.Fatalf("目标不符：%+v", kit.target)
 	}
-	if len(kit.serviceSpec.Env) != 0 {
-		t.Fatalf("容器 shell 环境由 exec 层准备：%+v", kit.serviceSpec)
+	// 身份函数按容器解析。
+	if kit.identity == nil {
+		t.Fatal("身份函数未注入")
 	}
-	if kit.serviceIdentity == nil {
-		t.Fatal("身份解析应注入")
-	}
-	identity := kit.serviceIdentity()
-	if identity.User != "root" || identity.HostLabel != id[:13] || identity.HomeDir != "/" {
+	if identity := kit.identity(); identity.User != "root" || identity.HostLabel != id[:13] || identity.HomeDir != "/" {
 		t.Fatalf("身份 = %+v，期望 root@%s", identity, id[:13])
 	}
-	if kit.serviceMax != dockerExecMaxSessions {
-		t.Fatalf("单容器上限 = %d", kit.serviceMax)
+	// 撤销表与会话 ID 透传。
+	if kit.revocation != seam.SessionConnections(revocation) || kit.sessionID != "cookie-session" {
+		t.Fatalf("撤销接线：%+v %q", kit.revocation, kit.sessionID)
 	}
-
-	// 合计上限包装器：CreateConnEvents 经 kit 包装，getActive 接全部容器活跃合计。
-	if kit.wrappersCreated != 1 || kit.wrapMax != dockerExecMaxSessions {
-		t.Fatalf("包装器 = %d 个、max = %d，期望 1 个、%d", kit.wrappersCreated, kit.wrapMax, dockerExecMaxSessions)
-	}
-	if kit.wrapGetActive == nil || kit.wrapGetActive() != 0 {
-		t.Fatal("getActive 应接全部容器活跃合计")
+	// 每次调用现场组装：再调一次仍指向各自容器。
+	second := strings.Repeat("b", 64)
+	sessions.CreateConnEvents(context.Background(), second, "cookie-session-2")
+	if kit.calls != 2 || kit.target.ContainerID != second || kit.sessionID != "cookie-session-2" {
+		t.Fatalf("第二次调用未按容器组装：calls=%d %+v %q", kit.calls, kit.target, kit.sessionID)
 	}
 }
 
-type testTerminalRevocations struct{}
-
-func (*testTerminalRevocations) Register(string, func()) func() { return func() {} }
-func (*testTerminalRevocations) Revoke(string)                  {}
-func (*testTerminalRevocations) RevokeOthers(string)            {}
-func (*testTerminalRevocations) RevokeAll()                     {}
+func TestCreateConnEventsSpawnLazilyProbesTheContainerShell(t *testing.T) {
+	kit := &scriptedKit{}
+	sessions := newTestExecSessions(kit)
+	sessions.cfg.createExecRunner = func(containerID string) execRunner {
+		return &fakeExecRunner{run: func(cmd []string, tty bool, env []string) *execSession {
+			if cmd[0] != "/bin/sh" {
+				t.Fatalf("探测命令不符：%v", cmd)
+			}
+			return &execSession{fake: true, fakeStdout: "bash=no\n"}
+		}}
+	}
+	id := strings.Repeat("c", 64)
+	sessions.CreateConnEvents(context.Background(), id, "cookie-session")
+	if kit.spawn.SpawnPty == nil {
+		t.Fatal("启动闭包未注入")
+	}
+	// 惰性 exec：SpawnPty 只返回惰性包装，真正探测发生在首次使用时；本容器没有 bash
+	//（bash=no），对 ErrNoShell 路径按现有语义失败。
+	pty, err := kit.spawn.SpawnPty(context.Background(), seam.ShellSessionSpec{}, kit.identity())
+	if err != nil || pty == nil {
+		t.Fatalf("惰性启动失败：%v", err)
+	}
+	_ = pty.Kill()
+}
