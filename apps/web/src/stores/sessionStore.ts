@@ -8,7 +8,7 @@ import { useOperationLogStore } from './operationLogStore'
 import { usePanelStore } from './panelStore'
 import { useRuntimeLogStore } from './runtimeLogStore'
 import { useSshStore } from './sshStore'
-import { useTerminalsStore } from './terminalsStore'
+import { useTerminalsStore, notifyLeftoverSessions } from './terminalsStore'
 import { useContainersStore } from './containersStore'
 import { useContainerAppsStore } from './containerAppsStore'
 import { useDatabaseStore } from './databaseStore'
@@ -186,6 +186,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     resetLogSession(get().mode)
     // 登录成功即消费一次性提示：它只在「密码刚改过、还没重新登录」的窗口内成立。
     set({ phase: 'authed', username, notice: null })
+    // 上一次登录留下的终端会话只在这次登录结算成功时提示一次（9.2）；刷新与被动探测不算。
+    void notifyLeftoverSessions(gateway)
   },
 
   async logout(gateway) {

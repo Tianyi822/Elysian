@@ -559,3 +559,60 @@ describe('sessionStore.notice', () => {
     expect(useSessionStore.getState().notice).toBe(notice)
   })
 })
+
+/*
+ * 登录后的一次性终端遗留提示（9.2）：只在 login 结算成功的那一次取一次终端会话列表，
+ * 存在 own 为假的会话就向全局消息中心写一条提示；刷新与被动探测不算，读取失败静默跳过。
+ */
+describe('sessionStore 登录后的终端遗留提示', () => {
+  const summary = (overrides: { id?: string; own?: boolean }) => ({
+    id: overrides.id ?? 's1', kind: 'host', user: 'root', hostLabel: 'linux', createdAt: 1, lastActivityAt: 1,
+    cols: 100, rows: 30, attached: 0, starting: false, own: overrides.own ?? true,
+  })
+  const gatewayWithTerminals = (listSessions: ReturnType<typeof vi.fn>) =>
+    ({ session: { login: async () => {} }, terminals: { listSessions } }) as unknown as ElysianGateway
+
+  it('登录成功后取一次终端会话列表，存在非本次登录创建的会话时向消息中心写一条提示', async () => {
+    const listSessions = vi.fn(async () => [summary({ id: 'mine' }), summary({ id: 'left-1', own: false }), summary({ id: 'left-2', own: false })])
+    await useSessionStore.getState().login(gatewayWithTerminals(listSessions), 'dev', 'dev-elysian')
+    expect(listSessions).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(useMessageStore.getState().messages).toHaveLength(1))
+    expect(useMessageStore.getState().messages[0]).toMatchObject({
+      tone: 'warning',
+      message: '上一次登录留下了 2 条终端会话，它们仍在运行。请到终端页核对；修改密码或在面板所在机器执行 ely resetpwd 会结束全部终端会话。',
+    })
+  })
+
+  it('全部会话都是本次登录创建时不写提示', async () => {
+    const listSessions = vi.fn(async () => [summary({}), summary({ id: 's2' })])
+    await useSessionStore.getState().login(gatewayWithTerminals(listSessions), 'dev', 'dev-elysian')
+    expect(listSessions).toHaveBeenCalledTimes(1)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(useMessageStore.getState().messages).toHaveLength(0)
+  })
+
+  it('读取失败静默跳过，不影响登录', async () => {
+    const listSessions = vi.fn(async () => { throw new Error('本机终端不可用') })
+    await expect(useSessionStore.getState().login(gatewayWithTerminals(listSessions), 'dev', 'dev-elysian')).resolves.toBeUndefined()
+    expect(useSessionStore.getState().phase).toBe('authed')
+    expect(useMessageStore.getState().messages).toHaveLength(0)
+  })
+
+  it('登录失败不取列表；刷新与被动探测不取', async () => {
+    const listSessions = vi.fn(async () => [summary({ own: false })])
+    await expect(useSessionStore.getState().login(
+      { session: { login: async () => { throw new Error('用户名或密码错误') } }, terminals: { listSessions } } as unknown as ElysianGateway,
+      'dev', 'wrong',
+    )).rejects.toThrow('用户名或密码错误')
+    expect(listSessions).not.toHaveBeenCalled()
+
+    const probeList = vi.fn(async () => [summary({ own: false })])
+    useSessionStore.setState({ phase: 'anonymous', mode: 'real' })
+    await useSessionStore.getState().probe({ status: async () => statusOf({ authenticated: true }), terminals: { listSessions: probeList } } as unknown as ElysianGateway)
+    expect(probeList).not.toHaveBeenCalled()
+    useSessionStore.setState({ phase: 'authed', mode: 'real' })
+    await useSessionStore.getState().revalidate({ status: async () => statusOf({ authenticated: true }), terminals: { listSessions: probeList } } as unknown as ElysianGateway)
+    expect(probeList).not.toHaveBeenCalled()
+    expect(useMessageStore.getState().messages).toHaveLength(0)
+  })
+})
