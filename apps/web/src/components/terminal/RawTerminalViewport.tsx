@@ -27,5 +27,5 @@ export function RawTerminalViewport({ sessionKey, interactive = true, fontSize =
     element.addEventListener('wheel', zoom, { passive: false })
     return () => element.removeEventListener('wheel', zoom)
   }, [onFontZoom])
-  return <div ref={host} aria-label="终端显示区" className={`min-h-0 min-w-0 flex-1 overflow-hidden p-3 ${className}`} />
+  return <div ref={host} aria-label="终端显示区" className={`min-h-0 min-w-0 flex-1 overflow-auto p-3 ${className}`} />
 }

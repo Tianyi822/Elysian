@@ -19,6 +19,10 @@ export type TerminalShellProps = {
   children: ReactNode
   onClose: () => void
   interactive?: boolean
+  /** 标题栏里的额外动作（如容器窗口的「另开一条」「结束会话」），渲染在关闭按钮之前。 */
+  headerActions?: ReactNode
+  /** 关闭是否弹确认：容器窗口的「关闭」只离开，不弹确认。 */
+  confirmClose?: boolean
   labels: {
     input?: string
     close: string
@@ -83,7 +87,7 @@ export function ConfirmCloseDialog({
   )
 }
 
-export function TerminalShell({ title, banner, subject, children, onClose, interactive = true, labels }: TerminalShellProps) {
+export function TerminalShell({ title, banner, subject, children, onClose, interactive = true, headerActions, confirmClose = true, labels }: TerminalShellProps) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const closeRef = useRef<HTMLButtonElement>(null)
   useEffect(() => { if (!interactive) closeRef.current?.focus() }, [interactive])
@@ -110,7 +114,8 @@ export function TerminalShell({ title, banner, subject, children, onClose, inter
               <span className="shrink-0 rounded bg-warning/15 px-1.5 py-0.5 font-medium text-warning">{banner}</span>
               <span className="truncate text-fg-muted">{subject}</span>
             </div>
-            <Button variant="outline" ref={closeRef} type="button" onClick={() => setConfirmOpen(true)} className="rounded-lg border border-line px-2 py-1 text-xs text-fg-muted transition-colors hover:text-fg">
+            {headerActions ? <div className="flex shrink-0 items-center gap-2">{headerActions}</div> : null}
+            <Button variant="outline" ref={closeRef} type="button" onClick={() => { if (confirmClose) setConfirmOpen(true); else onClose() }} className="rounded-lg border border-line px-2 py-1 text-xs text-fg-muted transition-colors hover:text-fg">
               {labels.close}
             </Button>
           </div>
