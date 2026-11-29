@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -115,5 +116,93 @@ func TestAgentOutputAssemblySharesAuthRevocationRegistry(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("装配未让登出取消 Agent 输出流")
+	}
+}
+
+func TestAgentAssemblyRejectsCLISessions(t *testing.T) {
+	sessionPath := filepath.Join(t.TempDir(), "sessions.json")
+	legacy, _, err := auth.NewFileSessionStore(sessionPath, nil).Create("none", auth.SessionClientCLI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &countedSessionStore{SessionStore: auth.NewFileSessionStore(sessionPath, nil)}
+	connections := auth.NewSessionConnections()
+	var agentRequests int
+	factory := func(*config.Config, seam.DockerViews) (http.Handler, func(context.Context) error, error) {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			agentRequests++
+			w.WriteHeader(http.StatusNoContent)
+		}), nil, nil
+	}
+	deps := auth.Deps{Enabled: true, DevAccount: true, Credentials: fakeCredentialsStore{}, Sessions: store, SessionConns: connections}
+	runtime, err := newAssembly(&config.Config{}, &fakeLogsService{}, deps, factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+	request := func(method, path string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		req := sameOriginRequest(method, path, "{}")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		runtime.ServeHTTP(rec, req)
+		return rec
+	}
+	login := func(body string) *http.Cookie {
+		rec := httptest.NewRecorder()
+		runtime.ServeHTTP(rec, sameOriginRequest(http.MethodPost, "/api/auth/login", body))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("登录失败：%d %s", rec.Code, rec.Body.String())
+		}
+		for _, cookie := range rec.Result().Cookies() {
+			if cookie.Name == "elysian_session" {
+				return cookie
+			}
+		}
+		t.Fatal("登录未签发会话 Cookie")
+		return nil
+	}
+	rejectCLI := func(cookie *http.Cookie) {
+		t.Helper()
+		before := agentRequests
+		for _, route := range []struct{ method, path string }{
+			{http.MethodGet, "/api/agent"},
+			{http.MethodGet, "/api/agent/sessions"},
+			{http.MethodPost, "/api/agent/sessions/s/tasks"},
+			{http.MethodGet, "/api/agent/runs/r/output/"},
+		} {
+			rec := request(route.method, route.path, cookie)
+			if rec.Code != http.StatusForbidden || rec.Body.String() != `{"error":"请在 Web 面板中使用 Agent"}` {
+				t.Fatalf("%s %s 应拒绝 CLI：%d %s", route.method, route.path, rec.Code, rec.Body.String())
+			}
+		}
+		if agentRequests != before {
+			t.Fatal("被拒绝的请求进入了 Agent 路由")
+		}
+		if rec := request(http.MethodGet, "/api/panel/", cookie); rec.Code != http.StatusOK {
+			t.Fatalf("CLI 无法读取面板维护信息：%d %s", rec.Code, rec.Body.String())
+		}
+	}
+	oldCookie := &http.Cookie{Name: "elysian_session", Value: legacy.ID}
+	rejectCLI(oldCookie)
+	web := login(`{"username":"dev","password":"dev-elysian"}`)
+	cli := login(`{"username":"dev","password":"dev-elysian","client":"cli"}`)
+	rejectCLI(cli)
+	const output = "/api/agent/runs/r/output"
+	if rec := request(http.MethodGet, output, oldCookie); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("已替换的会话应返回 401：%d", rec.Code)
+	}
+	if rec := request(http.MethodGet, "/api/agent/sessions", web); rec.Code != http.StatusNoContent {
+		t.Fatalf("Web 会话无法进入 Agent 路由：%d", rec.Code)
+	}
+	validates, checks := store.validates.Load(), store.checks.Load()
+	for range 2 {
+		if rec := request(http.MethodGet, output, web); rec.Code != http.StatusNoContent {
+			t.Fatalf("Web 输出流无法进入 Agent 路由：%d", rec.Code)
+		}
+	}
+	if store.validates.Load() != validates || store.checks.Load() != checks+2 {
+		t.Fatal("Web SSE 连接与重连应只执行被动鉴权")
 	}
 }

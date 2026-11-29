@@ -404,7 +404,7 @@ func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, fact
 		api.Use(panelSessionGuard(authDeps))
 		api.Use(panelManager.WriteGuard)
 		api.Mount("/api/panel", panelManager.Router())
-		api.Mount("/api/agent", agentRouter)
+		api.Mount(agentMount, agentRouter)
 
 		// 存活检查：鉴权豁免清单之首，供容器存活检查。
 		api.Get(shared.HealthPath, func(w http.ResponseWriter, r *http.Request) {
