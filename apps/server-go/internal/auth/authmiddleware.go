@@ -104,6 +104,12 @@ func resolveDeps(deps Deps) resolvedDeps {
 }
 
 // currentPwdEpoch 当前凭据的会话失效 epoch：凭据不可用（文件缺失/损坏）时取哨兵 'none'。
+// CurrentPwdEpoch 暴露当前凭据代次读取（passwordChangedAt 或哨兵 "none"；凭据不可用
+// 返回错误），供 terminals 登记簿做代次轮询与 attach 复核。
+func CurrentPwdEpoch(deps Deps) seam.TerminalEpoch {
+	return seam.TerminalEpoch(resolveDeps(deps).currentPwdEpoch)
+}
+
 func (r resolvedDeps) currentPwdEpoch() (string, error) {
 	credentials, err := r.credentials.Current()
 	if err != nil {

@@ -94,7 +94,11 @@ func requireSessionWebSocket(deps Deps, startTicks func() (<-chan time.Time, fun
 				<-done
 				stopTicks()
 			}()
-			next.ServeHTTP(socket, req.WithContext(ctx))
+			terminalCtx := seam.WithTerminalAuthorization(ctx, epoch, func() bool {
+				session, err := resolved.sessions.Check(id, epoch)
+				return err == nil && session != nil
+			})
+			next.ServeHTTP(socket, req.WithContext(terminalCtx))
 		})
 	}
 }

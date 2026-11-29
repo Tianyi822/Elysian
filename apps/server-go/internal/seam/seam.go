@@ -5,6 +5,7 @@ package seam
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"net/url"
@@ -212,19 +213,84 @@ type TerminalHostDeps struct {
 	SpawnPty func(ctx context.Context, spec ShellSessionSpec, identity TerminalIdentity) (PtyProcess, error)
 }
 
-// TerminalsService 终端会话机：并发上限与活跃计数。
-type TerminalsService interface {
-	// TryOpen 尝试建会话；false = 并发上限（连接层 1008 拒）。
-	TryOpen() (handle TerminalSession, ok bool)
-	ActiveCount() int
+// TerminalEpoch 当前凭据代次：passwordChangedAt 或哨兵 "none"；读取失败表示无法核验
+// （登记簿按保守口径结束全部会话）。
+type TerminalEpoch func() (string, error)
+
+type terminalAuthorizationKey struct{}
+
+type terminalAuthorization struct {
+	epoch string
+	check func() bool
 }
 
-// TerminalSession 一个已建立的终端会话句柄。
-type TerminalSession interface {
-	ID() string
+// WithTerminalAuthorization binds an authenticated upgrade to the credential
+// epoch and a passive login check. The context is canceled by login revocation.
+func WithTerminalAuthorization(ctx context.Context, epoch string, check func() bool) context.Context {
+	return context.WithValue(ctx, terminalAuthorizationKey{}, terminalAuthorization{epoch: epoch, check: check})
 }
 
-// TerminalConnEvents 负责终端控制帧、空闲超时与会话撤销。
+// TerminalAuthorized rechecks terminal admission without renewing the login.
+// Auth-disabled runtimes and direct domain tests have no authorization value.
+func TerminalAuthorized(ctx context.Context, epoch string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	auth, ok := ctx.Value(terminalAuthorizationKey{}).(terminalAuthorization)
+	return !ok || auth.epoch == epoch && auth.check()
+}
+
+// TerminalLoginTag 登录会话 ID 的 SHA-256 摘要：终端登记簿只保存与比较摘要，
+// 不保存登录会话 ID 本身——它是 bearer 凭据，不进响应与日志（ADR-0022）。
+type TerminalLoginTag [32]byte
+
+// TerminalLoginTagOf 登录会话 ID 的摘要。
+func TerminalLoginTagOf(loginSessionID string) TerminalLoginTag {
+	return TerminalLoginTag(sha256.Sum256([]byte(loginSessionID)))
+}
+
+// TerminalTarget 终端会话的打开目标。
+type TerminalTarget struct {
+	Kind        string // "host" | "container"
+	ContainerID string // 仅容器会话
+}
+
+// TerminalSessionInfo 会话描述（列表与 ready／attached 帧共用；不含 PID、凭据代次、
+// 登录会话 ID、路径与任何输出内容）。json 形状由 /api/terminals/sessions 下发。
+type TerminalSessionInfo struct {
+	ID             string `json:"id"`
+	Kind           string `json:"kind"`
+	User           string `json:"user"`
+	HostLabel      string `json:"hostLabel"`
+	ContainerID    string `json:"containerId,omitempty"`
+	CreatedAt      int64  `json:"createdAt"`
+	LastActivityAt int64  `json:"lastActivityAt"`
+	Cols           int    `json:"cols"`
+	Rows           int    `json:"rows"`
+	Attached       int    `json:"attached"`
+	Starting       bool   `json:"starting"`
+	Own            bool   `json:"own"`
+}
+
+// TerminalSessions 终端登记簿视图：terminals 路由（列出、结束）与装配层（面板关闭）消费。
+type TerminalSessions interface {
+	// List 列出全部会话，Own 字段按 requester（请求方登录会话摘要）计算。
+	List(requester TerminalLoginTag) []TerminalSessionInfo
+	// Kill 结束一条会话。false 表示不存在，错误表示回收尚未确认。
+	Kill(id string) (bool, error)
+	// Close 面板优雅退出：对全部会话并行执行结束，最多等待 wait；超时如实返回错误。
+	Close(reason string, wait time.Duration) error
+}
+
+// TerminalKit 终端连接胶水工厂：terminals 路由与本机目标、docker 域与容器目标各自调用。
+type TerminalKit interface {
+	// NewConnEvents 把一条 WS 升级绑定到目标（host／container）、启动依赖与登录撤销表；
+	// 会话在首帧 open 时由登记簿创建，attach 接管既有会话。
+	NewConnEvents(ctx context.Context, target TerminalTarget, spawn TerminalHostDeps, identity func() TerminalIdentity,
+		revocation SessionConnections, sessionID string) TerminalConnEvents
+}
+
+// TerminalConnEvents 负责终端首帧分流、控制帧、握手超时与会话撤销。
 type TerminalConnEvents interface {
 	OnOpen(conn WsConn)
 	OnMessage(conn WsConn, text []byte)
@@ -240,19 +306,6 @@ type TerminalBinaryConnEvents interface {
 // BinaryWsConn 是原始终端所需的可选二进制输出能力。
 type BinaryWsConn interface {
 	SendBinary(data []byte) bool
-}
-
-// TerminalKit 终端会话机工具箱（terminals 域实现；docker 域容器 exec 终端复用）。
-type TerminalKit interface {
-	// NewService creates a byte transport with injected process and identity.
-	NewService(deps TerminalHostDeps, spec ShellSessionSpec, identity func() TerminalIdentity, maxSessions int) TerminalsService
-	// NewTotalLimitedService 合计上限包装器：getActive() 返回的跨服务活跃合计
-	// ≥ max 时 tryOpen 拒绝（连接层 1008 拒、不建 PTY）。docker 容器终端的
-	// 「全部容器合计 5 上限」由此承载——包装器必须由 terminals 域产出，连接胶水
-	// 只认本域会话机类型。
-	NewTotalLimitedService(inner TerminalsService, getActive func() int, max int) TerminalsService
-	// NewConnEvents binds each process to the authenticated panel session.
-	NewConnEvents(svc TerminalsService, revocation SessionConnections, sessionID string) TerminalConnEvents
 }
 
 // ---------- WebSocket 连接形状（middleware 实现 gorilla 封装；terminals/docker/database 共用） ----------
