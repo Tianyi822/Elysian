@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { isValidContainerBuildTag } from '@elysian/contracts'
 import type { ContainerBuildTask } from '@elysian/contracts'
 import type { ContainerAdapter } from '../contracts/adapters'
+import { expectAttachesFromScratch } from './terminalAdapterContract'
 
 /**
  * 轮询等构建任务到终态：任务推进是异步的（真实侧靠 worker，mock 靠注入节奏），
@@ -61,6 +62,25 @@ export function runContainerAdapterContract(make: () => ContainerAdapter): void 
       else await adapter.sendTerminalInput(info.id, Uint8Array.of(3))
       await adapter.disconnectTerminal(info.id)
       await expect(adapter.sendTerminalInput(info.id, Uint8Array.of(3))).rejects.toThrow('终端会话不存在')
+    })
+
+    it('disconnectTerminal 只离开：会话仍可接管，attachTerminal 回 from:0 与 prefixBytes:0，endTerminal 后不能再接管', async () => {
+      const adapter = make()
+      const containers = await adapter.list()
+      const handlers = { onFrame: () => {}, onClose: () => {} }
+      const info = await adapter.connectTerminal(containers[0]!.id, handlers)
+      await adapter.disconnectTerminal(info.id)
+      // 只离开：没有本地连接时不能继续发送，但会话本身还在。
+      await expect(adapter.sendTerminalInput(info.id, Uint8Array.of(3))).rejects.toThrow('终端会话不存在')
+      const attach = await expectAttachesFromScratch(adapter.attachTerminal(info.id, 0, handlers), info.id)
+      expect(attach).toMatchObject({ kind: 'container', containerId: containers[0]!.id, own: true })
+      await adapter.claimTerminalInput(info.id)
+      if (adapter.terminalMode === 'repl') expect((await adapter.executeTerminalCommand!(info.id, 'help')).lines.join(' ')).toContain('可用命令')
+      else await adapter.sendTerminalInput(info.id, Uint8Array.of(3))
+      await adapter.endTerminal(info.id)
+      await expect(adapter.sendTerminalInput(info.id, Uint8Array.of(3))).rejects.toThrow('终端会话不存在')
+      await expect(adapter.attachTerminal(info.id, 0, handlers)).rejects.toThrow()
+      await expect(adapter.endTerminal(info.id)).resolves.toBeUndefined()
     })
 
     it('cancelTerminalConnect（可选）在无 pending 连接时可安全调用', async () => {

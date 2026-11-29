@@ -29,6 +29,7 @@ import type {
   ContainerAdapter,
   HostTerminalHandlers,
   HostTerminalSessionInfo,
+  TerminalAttachInfo,
 } from '../../contracts/adapters'
 import { mockImageArtifact } from './containersData'
 import { autoContainerName } from '@elysian/contracts'
@@ -107,6 +108,23 @@ export class MockContainerAdapter implements ContainerAdapter {
     handlers: HostTerminalHandlers,
   ): Promise<HostTerminalSessionInfo> {
     return this.terminal.connectTerminal(containerId, handlers)
+  }
+
+  async attachTerminal(
+    sessionId: string,
+    offset: number,
+    handlers: HostTerminalHandlers,
+  ): Promise<TerminalAttachInfo> {
+    return this.terminal.attachTerminal(sessionId, offset, handlers)
+  }
+
+  async claimTerminalInput(sessionId: string): Promise<void> {
+    return this.terminal.claimTerminalInput(sessionId)
+  }
+
+  /** 结束会话（与 terminals.endSession 是同一个动作）；演示下删除内存里的会话。 */
+  async endTerminal(sessionId: string): Promise<void> {
+    return this.terminal.endTerminal(sessionId)
   }
 
   async executeTerminalCommand(sessionId: string, command: string) {
