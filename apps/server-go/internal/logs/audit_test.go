@@ -213,6 +213,7 @@ func auditAppWithGate(svc seam.Logs, mode miniEndpointMode, gate func(http.Handl
 	parent.Mount("/api/docker", newDockerMiniRouter())
 	parent.Mount("/api/auth", newAuthMiniRouter(http.StatusUnauthorized))
 	parent.Mount("/api/logs", newLogsMiniRouter())
+	parent.Mount("/api/terminals", newTerminalsMiniRouter())
 	return middleware.EndpointErrorHandler(parent)
 }
 
@@ -277,6 +278,61 @@ func strPtr(p *string) string {
 }
 
 // ① 命中描述符的写请求记一条操作日志 + 一条运行日志镜像，字段全部来自服务端。
+// newTerminalsMiniRouter 结束端点的替身：会话 ID 为 "missing" 时回 404，其余 200。
+func newTerminalsMiniRouter() chi.Router {
+	r := chi.NewRouter()
+	r.Use(middleware.SameOriginGuard())
+	fallback := func(w http.ResponseWriter, req *http.Request) {
+		shared.SendError(w, http.StatusNotFound, fmt.Sprintf("未知端点：%s %s", req.Method, req.URL.Path))
+	}
+	r.NotFound(fallback)
+	r.MethodNotAllowed(fallback)
+	r.Post("/sessions/kill", func(w http.ResponseWriter, req *http.Request) {
+		parsed, err := middleware.ReadJSONBody(w, req, 0)
+		if err != nil {
+			middleware.WriteError(w, err)
+			return
+		}
+		body, _ := parsed.(map[string]any)
+		session, _ := body["session"].(string)
+		if session == "" || session == "missing" {
+			shared.SendError(w, http.StatusNotFound, "终端会话不存在或已结束")
+			return
+		}
+		shared.SendJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+	return r
+}
+
+// 结束终端会话：命中描述符表，200 记 success、404 记 failure，请求体不采集。
+func TestAuditTerminalKillDescriptor(t *testing.T) {
+	sink := &sinkService{}
+	app := auditApp(sink, miniNormal)
+	rec := auditJSON(t, app, http.MethodPost, "/api/terminals/sessions/kill", map[string]any{"session": "0123abcd-1234-4abc-8def-0123abcdabcd"}, nil)
+	if rec.Code != http.StatusOK || rec.Body.String() != `{"ok":true}` {
+		t.Fatalf("kill = %d %s", rec.Code, rec.Body.String())
+	}
+	op := firstOp(t, sink)
+	if op.Category != "terminals" || op.Action != "结束终端会话" || op.Result != "success" ||
+		op.Target != nil || op.Summary != nil || op.Method != "POST" ||
+		op.Path != "/api/terminals/sessions/kill" || op.HTTPStatus == nil || *op.HTTPStatus != 200 {
+		t.Errorf("kill 操作记录不符：%+v", op)
+	}
+	sink2 := &sinkService{}
+	rec = auditJSON(t, auditApp(sink2, miniNormal), http.MethodPost, "/api/terminals/sessions/kill", map[string]any{"session": "missing"}, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("404 kill = %d", rec.Code)
+	}
+	op = firstOp(t, sink2)
+	if op.Result != "failure" || op.HTTPStatus == nil || *op.HTTPStatus != 404 || op.Summary != nil {
+		t.Errorf("404 应记 failure 且不采集请求体：%+v", op)
+	}
+	// 描述符不声明 summarize：请求体（含会话 ID）结构性不读。
+	if desc := operationDescriptors["POST /api/terminals/sessions/kill"]; desc == nil || desc.summarize != nil {
+		t.Errorf("kill 描述符缺失或声明了 summarize：%+v", desc)
+	}
+}
+
 func TestAuditDescriptorHit(t *testing.T) {
 	sink := &sinkService{}
 	app := auditApp(sink, miniNormal)
@@ -771,6 +827,7 @@ func TestShadowMatch(t *testing.T) {
 	}
 	// 凭据端点不声明 summarize（结构性不读体）。
 	for _, key := range []string{
+		"POST /api/terminals/sessions/kill",
 		"POST /api/security/ssh/root-password",
 		"POST /api/security/users",
 		"PUT /api/security/users/:id",

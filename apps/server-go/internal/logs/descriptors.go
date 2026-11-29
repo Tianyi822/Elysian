@@ -171,6 +171,10 @@ func targetOfID(input *opInput) *string {
 
 // operationDescriptors 端点描述符表（键与 TS 版逐字相同；挂载常量展开为字面量）。
 var operationDescriptors = map[string]*opDescriptor{
+	// 终端：结束会话（会话 ID 在请求体里，结构性不读——不声明 summarize）。
+	"POST /api/terminals/sessions/kill": {
+		category: "terminals", action: "结束终端会话",
+	},
 	// 安全区：SSH（/api/security/ssh）
 	"PUT /api/security/ssh/service-enabled": {
 		category: "security", action: "启停 SSH 服务", targetConst: sp("sshd"),
