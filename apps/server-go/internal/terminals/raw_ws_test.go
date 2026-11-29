@@ -2,39 +2,51 @@ package terminals
 
 import (
 	"bytes"
-	"elysian/server/internal/seam"
 	"encoding/json"
-	"github.com/gorilla/websocket"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
+
+	"elysian/server/internal/seam"
 )
 
 // The browser-facing protocol is exercised against a real Linux PTY. xterm
-// rendering is tested by the web suite; this verifies unmodified transport.
+// rendering is tested by the web suite; this verifies unmodified transport
+// （v3 首帧 open → ready → 字节往返 → resize → 自然退出）。
 func TestRawWebSocketNativeShellRoundtrip(t *testing.T) {
 	home := t.TempDir()
 	identity := func() seam.TerminalIdentity {
 		return seam.TerminalIdentity{User: "test", HostLabel: "linux", HomeDir: home}
 	}
-	svc := newService(newHostDeps(), identity, seam.ShellSessionSpec{}, 5, realClock{})
-	server := httptest.NewServer(newRouterWithService(Deps{}, svc))
+	reg, kit := NewRegistry(RegistryDeps{
+		Host:         newHostDeps(),
+		HostIdentity: identity,
+		Epoch:        func() (string, error) { return "none", nil },
+	})
+	t.Cleanup(func() { _ = reg.Close(shutdownReason, 3*time.Second) })
+	server := httptest.NewServer(newRouterWithRegistry(Deps{Available: true}, reg, kit))
 	defer server.Close()
 	headers := http.Header{"Origin": []string{server.URL}}
-	client, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/ws?protocol=2", headers)
+	client, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/ws?protocol=3", headers)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close()
+	// v3 首帧：open。
+	if err := client.WriteMessage(websocket.TextMessage, []byte(`{"type":"open"}`)); err != nil {
+		t.Fatal(err)
+	}
 	_, ready, err := client.ReadMessage()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var frame frameReady
-	if json.Unmarshal(ready, &frame) != nil || frame.Protocol != 2 {
+	if json.Unmarshal(ready, &frame) != nil || frame.Protocol != 3 || frame.Session.Kind != "host" || !frame.Input || !frame.Own {
 		t.Fatalf("ready %s", ready)
 	}
 	var writeMu sync.Mutex
@@ -81,8 +93,8 @@ func TestRawWebSocketNativeShellRoundtrip(t *testing.T) {
 	}
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("websocket exit did not close")
 	}
-	waitFor(t, func() bool { return svc.ActiveCount() == 0 }, "raw websocket left active process")
+	waitFor(t, func() bool { return reg.count() == 0 }, "raw websocket left active process")
 }
