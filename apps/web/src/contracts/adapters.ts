@@ -95,10 +95,76 @@ export interface EventsAdapter {
 
 /** 演示 REPL 的执行结果；编辑、历史与候选展示由第三方组件承担。 */
 export type MockCommandResult = { lines: readonly string[]; clear?: boolean; prompt?: string }
-export type HostTerminalSessionInfo = { id: string; user: string; hostLabel: string; prompt?: string }
+
+/** 终端会话的类别：本机 PTY 会话，或某个容器内的 exec 会话。 */
+export type TerminalSessionKind = 'host' | 'container'
+
+/**
+ * 终端会话身份（ready／attached 帧的 session）。会话归面板管理员身份持有，
+ * 不归任何登录会话：登出、顶替、过期只断开接管连接。containerId 只出现在容器会话上。
+ */
+export type HostTerminalSessionInfo = {
+  id: string
+  kind: TerminalSessionKind
+  user: string
+  hostLabel: string
+  /** 仅容器会话：打开时路径里的容器标识（即容器列表的 id）。 */
+  containerId?: string
+  prompt?: string
+}
+
+/**
+ * 接管现有会话的回执（attached 帧）。流偏移相对会话输出流起点、单调递增，前缀不计入。
+ * - from：重放起点；等于本机请求的偏移即续传，更大则是全量重放（屏幕需从头重建）。
+ * - end：接管时刻的流末端；重放阶段到 xterm 的已处理末端不小于它为止。
+ * - prefixBytes：重放前缀的字节数；大于 0 时该连接上的第一个二进制消息整条是前缀。
+ * - input：本连接是否持有输入权；own 为假时恒为假，取得输入权只能靠 claimInput。
+ * - own：会话是否由本次登录创建；为假的会话默认只读，界面上称「非本次登录创建的会话」。
+ */
+export type TerminalAttachInfo = HostTerminalSessionInfo & {
+  from: number
+  end: number
+  truncated: boolean
+  prefixBytes: number
+  cols: number
+  rows: number
+  attached: number
+  input: boolean
+  own: boolean
+}
+
+/**
+ * 会话列表的一行（GET /api/terminals/sessions）。列表包含面板上全部仍在进行的会话，
+ * 不限于本设备开过的；时间戳为 epoch 毫秒。不含 PID、凭据代次、登录会话 ID 与任何输出内容。
+ * own 缺失或不是布尔时整份列表视为无效——不能默认当作本次登录创建。
+ */
+export type TerminalSessionSummary = {
+  id: string
+  kind: TerminalSessionKind
+  user: string
+  hostLabel: string
+  containerId?: string
+  createdAt: number
+  lastActivityAt: number
+  /** 会话当前的目标尺寸。 */
+  cols: number
+  rows: number
+  /** 当前接管连接数。 */
+  attached: number
+  /** 进程是否尚未就绪。 */
+  starting: boolean
+  own: boolean
+}
+
 export type HostTerminalFrame =
   | { type: 'output'; data: Uint8Array }
   | { type: 'exit'; exitCode: number }
+  /** 会话目标尺寸被另一条连接改变：把 xterm 调到该尺寸且不回发 resize。 */
+  | { type: 'resized'; cols: number; rows: number }
+  /** 接管连接数变化。 */
+  | { type: 'peers'; attached: number }
+  /** 本连接取得或失去输入权。 */
+  | { type: 'control'; input: boolean }
 export type HostTerminalCloseInfo = { code: number; reason: string }
 export type HostTerminalHandlers = {
   onFrame: (sessionId: string, frame: HostTerminalFrame) => void
@@ -106,12 +172,25 @@ export type HostTerminalHandlers = {
 }
 export interface TerminalAdapter {
   readonly mode: 'pty' | 'repl'
+  /** 新建会话；打开者直接持有输入权。 */
   connect(handlers: HostTerminalHandlers): Promise<HostTerminalSessionInfo>
+  /**
+   * 接管现有会话（本机或容器），从 offset 起续传。attach 本身不抢占输入权：
+   * 会话由本次登录创建且没有输入连接时才直接持有，否则以只读接管，由 claimInput 申请。
+   */
+  attach(sessionId: string, offset: number, handlers: HostTerminalHandlers): Promise<TerminalAttachInfo>
+  /** 申请成为本会话的输入连接（后到者优先）；只有明确的用户动作才调用。 */
+  claimInput(sessionId: string): Promise<void>
+  /** 列出面板上全部仍在进行的会话；失败抛中文错误。 */
+  listSessions(): Promise<readonly TerminalSessionSummary[]>
+  /** 结束会话；不存在或已结束时同样视为成功。 */
+  endSession(sessionId: string): Promise<void>
   sendInput(sessionId: string, data: Uint8Array): Promise<void>
   resize(sessionId: string, cols: number, rows: number): Promise<void>
   acknowledge(sessionId: string, bytes: number): void
   executeCommand?(sessionId: string, command: string): Promise<MockCommandResult>
   completions?(sessionId: string, input: string): readonly string[]
+  /** 只离开：关闭本条的接管连接，会话本身保留，可再次 attach。 */
   disconnect(sessionId: string): Promise<void>
   cancelConnect?(): void
 }
@@ -153,13 +232,25 @@ export interface ContainerAdapter {
   /** Docker 运行时读取挂载根与保留端口；mock 返回演示策略。 */
   createPolicy(): Promise<ContainerHostPolicy>
   readonly terminalMode: 'pty' | 'repl'
+  /** 在该容器内新建会话（首帧 open）；打开者直接持有输入权。 */
   connectTerminal(containerId: string, handlers: HostTerminalHandlers): Promise<HostTerminalSessionInfo>
+  /**
+   * 接管现有会话（本机或容器），从 offset 起续传，与本机域的 attach 共用同一端点与语义：
+   * 不抢占输入权，由 claimTerminalInput 申请。这条连接归容器域适配器所有，
+   * 其后的输入、尺寸、确认与申请都经容器域的方法发出。
+   */
+  attachTerminal(sessionId: string, offset: number, handlers: HostTerminalHandlers): Promise<TerminalAttachInfo>
   sendTerminalInput(sessionId: string, data: Uint8Array): Promise<void>
   resizeTerminal(sessionId: string, cols: number, rows: number): Promise<void>
   acknowledgeTerminal(sessionId: string, bytes: number): void
+  /** 申请成为本会话的输入连接（后到者优先）；只有明确的用户动作才调用。 */
+  claimTerminalInput(sessionId: string): Promise<void>
   executeTerminalCommand?(sessionId: string, command: string): Promise<MockCommandResult>
   terminalCompletions?(sessionId: string, input: string): readonly string[]
+  /** 只离开：关闭本条的接管连接，会话本身保留。 */
   disconnectTerminal(sessionId: string): Promise<void>
+  /** 结束会话（与本机域的 endSession 是同一个动作）；不存在或已结束时同样视为成功。 */
+  endTerminal(sessionId: string): Promise<void>
   cancelTerminalConnect?(): void
   /** 请求容器动作（启动/停止/重启）：Docker 运行时落到真实容器，本地演示改写内存数据集。 */
   requestAction(containerId: string, action: ContainerAction): Promise<Container>
