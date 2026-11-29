@@ -11,14 +11,19 @@ import {
   TERMINAL_FONT_SIZE_MIN,
   TERMINAL_FONT_SIZE_STEP,
 } from '../../terminal/terminalFontSize'
-import { hostTerminalBanner, tabLabel, type HostTerminalSession } from '../../stores/terminalsStore'
+import { hostTerminalBanner, sessionTabLabel, type HostTerminalSession } from '../../stores/terminalsStore'
 import { Button } from '../../components/Button'
 
+/** 标签状态文字（9.4）：已连接不显示；服务端会话尚未就绪时显示「启动中」。 */
 const STATUS_TEXT: Record<HostTerminalSession['status'], string | undefined> = {
   connecting: '连接中',
-  error: '已断开',
+  attaching: '接管中',
   connected: undefined,
+  reconnecting: '重连中',
+  disconnected: '已断开',
+  ended: '已结束',
 }
+const STATUS_DANGER: ReadonlySet<HostTerminalSession['status']> = new Set(['disconnected', 'ended'])
 
 /** 组内图标成员比外壳收一档，留出呼吸；外壳高度跟随通知按钮尺寸令牌。 */
 const MEMBER_SIZE = 'size-[calc(var(--ctl-height)_-_8px)]'
@@ -82,7 +87,6 @@ export function TerminalTabBar({
   // 摊开宽度一时量不出来（首帧、测试环境）按 0 算，先摊开，量到后再收。
   const expanded = flatWidth <= availableWidth
   const active = sessions.find((session) => session.id === activeId)
-  const activeLabel = active ? tabLabel(active, sessions) : ''
 
   return (
     <div
@@ -127,7 +131,7 @@ export function TerminalTabBar({
       >
         <GooeySelect
           ariaLabel="终端会话"
-          items={sessions.map((session) => ({ value: session.id, label: tabLabel(session, sessions) }))}
+          items={sessions.map((session) => ({ value: session.id, label: sessionTabLabel(session, sessions) }))}
           value={active ? activeId : undefined}
           onSelect={onSelect}
           fallbackLabel="终端会话"
@@ -138,7 +142,7 @@ export function TerminalTabBar({
         {active ? (
           <span hidden={expanded}>
             <IconButton
-              label={`关闭 ${activeLabel}`}
+              label={`关闭 ${sessionTabLabel(active, sessions)}`}
               variant="ghost"
               tone="danger-hover"
               className={MEMBER_SIZE}
@@ -199,9 +203,10 @@ function TabItems({
   labelled?: boolean
 }) {
   return sessions.map((session) => {
-    const label = tabLabel(session, sessions)
+    const label = sessionTabLabel(session, sessions)
     const selected = session.id === activeId
-    const status = STATUS_TEXT[session.status]
+    const status = session.status === 'connected' && session.starting ? '启动中' : STATUS_TEXT[session.status]
+    const danger = STATUS_DANGER.has(session.status)
     return (
       <div
         key={session.id}
@@ -226,7 +231,7 @@ function TabItems({
             <span
               className={[
                 'ml-2 text-xs font-medium',
-                session.status === 'error' ? 'text-danger' : 'text-fg-muted',
+                danger ? 'text-danger' : 'text-fg-muted',
               ].join(' ')}
             >
               {` ${status}`}
