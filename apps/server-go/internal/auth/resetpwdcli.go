@@ -192,5 +192,3 @@ func (l *nonTTYLineReader) next() (string, error) {
 // 容器与部署目标都是 Linux），darwin 用 golang.org/x/sys/unix 的 TIOCGETA/TIOCSETA
 //（macOS 开发机联调用，标准库 syscall 无对应常量组）；其余平台视为不可用（明文读兜底
 // 由 RunResetPasswordCLI 的 isTTY 判定挡住，不会走到 readHidden 的平台回落分支）。
-// 固定选型不含 golang.org/x/term：auth 直接以 syscall／x/sys/unix 实现 termios，
-// CLI/TUI 生态（glamour）的 x/term 属其传递依赖，auth 不直接引用。
