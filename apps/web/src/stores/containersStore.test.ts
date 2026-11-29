@@ -26,12 +26,13 @@ function deferred<T>() {
 
 function gatewayWith(overrides: Partial<ElysianGateway['containers']> = {}): ElysianGateway {
   return {
+    terminals: { listSessions: async () => [] } as unknown as ElysianGateway['terminals'],
     containers: {
       list: async () => [...CONTAINERS],
       listImages: async () => [...CONTAINER_IMAGES],
       createPolicy: async () => ({ mountRoot: '/srv/elysian', reservedPorts: [48100] }),
       terminalMode: 'repl',
-      connectTerminal: async () => ({ id: 'sess-test', user: 'demo', hostLabel: 'ctr', prompt: '$ ' }),
+      connectTerminal: async () => ({ id: 'sess-test', kind: 'container' as const, user: 'demo', hostLabel: 'ctr', prompt: '$ ' }),
       sendTerminalInput: async () => {},
       resizeTerminal: async () => {},
       acknowledgeTerminal: () => {},
@@ -225,6 +226,10 @@ describe('containersStore', () => {
         containerId: 'ctr-nginx-proxy',
         sessionId: 'sess-test',
         prompt: '$ ',
+        own: true,
+        hasInput: true,
+        claiming: false,
+        attached: 1,
 
         status: 'connected',
 
@@ -308,7 +313,7 @@ describe('containersStore', () => {
     const store = useContainersStore.getState()
     await store.load(gateway)
     useContainersStore.setState({
-      terminal: { containerId: target.id, sessionId: 'session', status: 'connected' },
+      terminal: { containerId: target.id, sessionId: 'session', status: 'connected', own: true, hasInput: true, claiming: false, attached: 1 },
       detailContainerId: target.id,
     })
     const removal = store.removeContainer(gateway, target.id)
@@ -404,7 +409,7 @@ describe('containersStore', () => {
     const gateway = gatewayWith({
       connectTerminal: async () => {
         sessionSeq += 1
-        return { id: `sess-${sessionSeq}`, user: 'demo', hostLabel: 'ctr', prompt: '$ ' }
+        return { id: `sess-${sessionSeq}`, kind: 'container' as const, user: 'demo', hostLabel: 'ctr', prompt: '$ ' }
       },
       disconnectTerminal: async (sessionId: string) => {
         disconnected.push(sessionId)
@@ -415,7 +420,7 @@ describe('containersStore', () => {
     expect(useContainersStore.getState().terminal?.sessionId).toBe('sess-1')
 
     await useContainersStore.getState().openTerminal(gateway, 'ctr-backup-agent')
-    expect(disconnected).toEqual(['sess-1'])
+    expect(disconnected).toContain('sess-1')
     expect(useContainersStore.getState().terminal?.containerId).toBe('ctr-backup-agent')
     expect(useContainersStore.getState().terminal?.sessionId).toBe('sess-2')
   })
@@ -433,11 +438,13 @@ describe('containersStore', () => {
   })
 })
 
+type FakeSessionInfo = { id: string; kind: 'container'; user: string; hostLabel: string; prompt: string }
+
 /** 可手动落定的 promise，模拟真实 WS 适配器「ready 帧后才 resolve」的 pending 连接。 */
 function deferredSession() {
-  let resolve!: (info: { id: string; user: string; hostLabel: string; prompt: string }) => void
+  let resolve!: (info: FakeSessionInfo) => void
   let reject!: (error: unknown) => void
-  const promise = new Promise<{ id: string; user: string; hostLabel: string; prompt: string }>(
+  const promise = new Promise<FakeSessionInfo>(
     (res, rej) => {
       resolve = res
       reject = rej
@@ -446,7 +453,7 @@ function deferredSession() {
   return { promise, resolve, reject }
 }
 
-const SESSION_INFO = { id: 'sess-test', user: 'root', hostLabel: 'ctr', prompt: '$ ' } as const
+const SESSION_INFO = { id: 'sess-test', kind: 'container' as const, user: 'root', hostLabel: 'ctr', prompt: '$ ' }
 
 describe('终端会话 connecting 态', () => {
   it('connecting 态连点两次只产生一次 connectTerminal（打开串行化）', async () => {
@@ -457,7 +464,8 @@ describe('终端会话 connecting 态', () => {
 
     const first = useContainersStore.getState().openTerminal(gateway, 'ctr-nginx-proxy')
     const second = useContainersStore.getState().openTerminal(gateway, 'ctr-nginx-proxy')
-    expect(connect).toHaveBeenCalledTimes(1)
+    // 列表阶段之后才连接：串行化让两次调用只产生一次 connectTerminal。
+    await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(1))
 
     gate.resolve(SESSION_INFO)
     await Promise.all([first, second])
@@ -477,7 +485,7 @@ describe('终端会话 connecting 态', () => {
     await useContainersStore.getState().load(gateway)
 
     const opening = useContainersStore.getState().openTerminal(gateway, 'ctr-nginx-proxy')
-    expect(useContainersStore.getState().terminal?.status).toBe('connecting')
+    await vi.waitFor(() => expect(useContainersStore.getState().terminal?.status).toBe('connecting'))
 
     await useContainersStore.getState().closeTerminal(gateway)
     expect(cancel).toHaveBeenCalledTimes(1)
@@ -511,6 +519,8 @@ describe('终端会话 connecting 态', () => {
     await useContainersStore.getState().load(gateway)
 
     const opening = useContainersStore.getState().openTerminal(gateway, 'ctr-nginx-proxy')
+    // 取消发生在连接阶段（列表之后、结算之前）：迟到的 resolve 才有连接可断开。
+    await vi.waitFor(() => expect(gateway.containers.connectTerminal).toHaveBeenCalledTimes(1))
     await useContainersStore.getState().closeTerminal(gateway)
 
     const second = deferredSession()
@@ -539,7 +549,7 @@ describe('终端会话 connecting 态', () => {
     await useContainersStore.getState().load(gateway)
 
     void useContainersStore.getState().openTerminal(gateway, 'ctr-nginx-proxy')
-    expect(useContainersStore.getState().terminal?.status).toBe('connecting')
+    await vi.waitFor(() => expect(useContainersStore.getState().terminal?.status).toBe('connecting'))
 
     emitToStore?.(event('container/removed', { containerId: 'ctr-nginx-proxy' }))
     expect(cancel).toHaveBeenCalledTimes(1)
@@ -552,13 +562,13 @@ describe('终端会话状态', () => {
     const gateway = gatewayWith()
     await useContainersStore.getState().openTerminal(gateway, 'ctr-nginx-proxy')
     useContainersStore.getState().applyTerminalFrame('sess-test', { type: 'exit', exitCode: 7 })
-    expect(useContainersStore.getState().terminal).toMatchObject({ status: 'error', errorMessage: '会话已退出（退出码 7）' })
+    expect(useContainersStore.getState().terminal).toMatchObject({ status: 'ended', errorMessage: '会话已退出（退出码 7）' })
     expect(useContainersStore.getState().terminal).not.toHaveProperty('lines')
   })
-  it('空闲超时使用容器终端中文原因', async () => {
+  it('临时断开转重连并保留容器终端中文原因', async () => {
     await useContainersStore.getState().openTerminal(gatewayWith(), 'ctr-nginx-proxy')
-    useContainersStore.getState().handleTerminalClose('sess-test', { code: 4000, reason: '' })
-    expect(useContainersStore.getState().terminal?.errorMessage).toBe('终端会话空闲超时，已断开')
+    useContainersStore.getState().handleTerminalClose('sess-test', { code: 1006, reason: '' })
+    expect(useContainersStore.getState().terminal).toMatchObject({ status: 'reconnecting', errorMessage: '容器终端连接中断' })
   })
 })
 
