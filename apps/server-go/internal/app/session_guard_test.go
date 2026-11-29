@@ -51,6 +51,8 @@ func TestOnlyAgentOutputUsesPassiveStreamGuard(t *testing.T) {
 		{http.MethodGet, "/api/agent/runs//output", false, false},
 		{http.MethodGet, "/api/terminals/ws", false, true},
 		{http.MethodGet, "/api/terminals/status", false, false},
+		{http.MethodGet, "/api/terminals/sessions", false, false},
+		{http.MethodPost, "/api/terminals/sessions/kill", false, false},
 		{http.MethodPost, "/api/terminals/ws", false, false},
 		{http.MethodGet, "/api/docker/containers/abc123/terminal", false, true},
 		{http.MethodGet, "/api/docker/containers//terminal", false, false},

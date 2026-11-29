@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	execconfig "elysian/server/internal/agent/execution/config"
 	"elysian/server/internal/agent/harness"
@@ -85,6 +86,11 @@ func New(cfg *config.Config, appLogs seam.Logs) (*Runtime, error) {
 	})
 }
 
+// terminalAvailableOverride 装配测试注入点：非 nil 时终端片的可用性由测试给出
+// （生产恒为 cfg.HostOpsAvailable()，本地演示装配借此走到真实终端路由做端到端验证）。
+// 先例是 docker 域的 assemblyTransportOverride。
+var terminalAvailableOverride func(cfg *config.Config) bool
+
 // newAssembly 实际装配：authDeps 由调用方给全（生产给 Enabled/DevAccount/
 // CookieSecure，测试可注 Enabled=false 或内存 store）。共享实例在装配期创建一次：
 // 会话撤销表穿 auth 片（触发端）与 terminals 片（登记端），会话 store 穿
@@ -124,6 +130,23 @@ func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, fact
 		authDeps.Sessions = auth.NewFileSessionStore(paths.Default.PanelSessions, authDeps.Now)
 	}
 
+	// 终端登记簿：会话归属面板唯一管理员身份，登出／顶替／过期只断接管连接；改密、
+	// 改用户名、CLI resetpwd 与凭据不可读由登记簿的每秒代次轮询发现并结束全部会话。
+	// kit 三方共享（terminals 路由、docker 域、装配层的 Runtime.Close）。
+	terminalRegistry, terminalKit := terminals.NewRegistry(terminals.RegistryDeps{
+		Epoch:        auth.CurrentPwdEpoch(authDeps),
+		HostMax:      terminals.TERMINAL_MAX_SESSIONS,
+		ContainerMax: docker.ExecMaxSessions,
+		Logs:         appLogs,
+	})
+
+	// 终端片可用性：生产恒取 cfg.HostOpsAvailable()；装配测试注入点可放行本地演示
+	// 装配走到真实终端路由（规格 10.2 的端到端用例）。其余容器门禁域不受影响。
+	terminalAvailable := cfg.HostOpsAvailable()
+	if terminalAvailableOverride != nil {
+		terminalAvailable = terminalAvailableOverride(cfg)
+	}
+
 	agentAuthorize := func(ctx context.Context) error { return tools.ConsumeBackend(ctx, tools.DispatchID(ctx)) }
 
 	// 防火墙片：可用性统一取 cfg.HostOpsAvailable()；端口自动开放接缝与防火墙片
@@ -156,7 +179,7 @@ func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, fact
 		SocketPath:           cfg.DockerSocket,
 		MountRoot:            cfg.MountRoot,
 		Logs:                 appLogs,
-		Kit:                  terminals.NewKit(),
+		Kit:                  terminalKit,
 		SessionConns:         sessionConns,
 		PortOpener:           portOpener,
 		ContainerFirewall:    containerFirewall,
@@ -312,7 +335,16 @@ func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, fact
 		appLogs.Runtime("error", "server.agent", "Agent 任务运行服务不可用："+agentErr.Error())
 		agentRouter = harness.UnavailableRouter("Agent 任务存储或工具装配不可用，请查看面板运行日志")
 	}
-	runtime := &Runtime{closeDone: make(chan struct{})}
+	runtime := &Runtime{closeDone: make(chan struct{}), closeFuncs: make([]func(context.Context) error, 0, 8)}
+	// 终端会话的清理排在运行服务停止（closeAgent）之前：面板优雅退出结束全部会话，
+	// 接管连接以 4004「面板正在关闭，终端会话已结束」关闭，进程并行回收，最多等 3 秒；
+	// 超时的清理如实落运行日志，不阻塞其余关闭函数。
+	runtime.closeFuncs = append(runtime.closeFuncs, func(context.Context) error {
+		if err := terminalRegistry.Close("面板正在关闭，终端会话已结束", 3*time.Second); err != nil {
+			appLogs.Runtime("error", "server.terminals", "面板关闭时终端会话清理未确认："+err.Error())
+		}
+		return nil
+	})
 	if cfg.BareMetal {
 		runtime.closeFuncs = append(runtime.closeFuncs, panelManager.StartCLIRegistration())
 	}
@@ -391,9 +423,10 @@ func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, fact
 		api.Mount(shared.UsersMount, security.NewUsersRouter(securityDeps))
 		api.Mount(shared.FilesMount, files.NewRouter(filesDeps))
 		api.Mount(shared.TerminalMount, terminals.NewRouter(terminals.Deps{
-			Available:    cfg.HostOpsAvailable(),
-			Logs:         appLogs,
+			Available:    terminalAvailable,
 			SessionConns: sessionConns,
+			Registry:     terminalRegistry,
+			Kit:          terminalKit,
 		}))
 		api.Mount(shared.LogsMount, logs.NewRouter(logs.Deps{Service: appLogs}))
 		api.Mount(shared.DockerMount, stack.Router)
