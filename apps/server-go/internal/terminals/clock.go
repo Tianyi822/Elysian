@@ -2,9 +2,8 @@ package terminals
 
 import "time"
 
-// clock makes the 30-minute session idle timeout deterministic in tests.
+// clock 提供可停止的定时器（确认停滞计时，11.3 起另有首帧握手计时），测试注入假钟。
 type clock interface {
-	Now() time.Time
 	NewTimer(d time.Duration) termTimer
 }
 
@@ -16,8 +15,6 @@ type termTimer interface {
 
 // realClock 生产时钟。
 type realClock struct{}
-
-func (realClock) Now() time.Time { return time.Now() }
 
 func (realClock) NewTimer(d time.Duration) termTimer {
 	return realTimer{t: time.NewTimer(d)}

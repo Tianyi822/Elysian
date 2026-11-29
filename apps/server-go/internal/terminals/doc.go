@@ -1,4 +1,4 @@
 // Package terminals connects authenticated WebSockets to native interactive
-// PTYs. Terminal emulation belongs to xterm.js; this package provides byte
-// transport, sizing, bounded flow control and process/session lifecycle only.
+// PTYs. It owns the session registry, in-memory output replay, sizing and
+// bounded flow control. Terminal emulation belongs to xterm.js.
 package terminals

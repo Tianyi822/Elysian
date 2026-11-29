@@ -1,6 +1,7 @@
 package terminals
 
 import (
+	"errors"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -21,7 +22,8 @@ func newFakeClock() *fakeClock {
 	return &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 }
 
-func (c *fakeClock) Now() time.Time {
+// NowF 确定性时间读数（登记簿会话的 createdAt／lastActivityAt 用）。
+func (c *fakeClock) NowF() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.now
@@ -88,7 +90,91 @@ func (t *fakeTimer) Stop() bool {
 	return true
 }
 
+// clockNow 从 clock 取确定性 Now（假钟回自身，生产钟回 time.Now）。
+func clockNow(clk clock) func() time.Time {
+	if fake, ok := clk.(*fakeClock); ok {
+		return fake.NowF
+	}
+	return time.Now
+}
+
+// ---------- fake 凭据代次节拍：fire 手动触发一拍，stop 记录停止次数 ----------
+
+type fakeTicks struct {
+	mu       sync.Mutex
+	ch       chan time.Time
+	stops    int
+	reads    int
+	epochMu  sync.Mutex
+	epoch    string
+	epochErr error
+}
+
+func newFakeTicks(epoch string) *fakeTicks {
+	return &fakeTicks{epoch: epoch}
+}
+
+func (t *fakeTicks) ticks() (<-chan time.Time, func()) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	ch := make(chan time.Time, 64)
+	t.ch = ch
+	return ch, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.stops++
+		t.ch = nil
+		close(ch)
+	}
+}
+
+func (t *fakeTicks) fire() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.ch != nil {
+		t.ch <- time.Now()
+	}
+}
+
+func (t *fakeTicks) stopCount() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.stops
+}
+
+func (t *fakeTicks) setEpoch(epoch string) {
+	t.epochMu.Lock()
+	t.epoch = epoch
+	t.epochMu.Unlock()
+}
+
+func (t *fakeTicks) failEpoch() {
+	t.epochMu.Lock()
+	t.epochErr = errors.New("credentials unavailable")
+	t.epochMu.Unlock()
+}
+
+func (t *fakeTicks) current() (string, error) {
+	t.epochMu.Lock()
+	defer t.epochMu.Unlock()
+	t.reads++
+	return t.epoch, t.epochErr
+}
+
+func (t *fakeTicks) readCount() int {
+	t.epochMu.Lock()
+	defer t.epochMu.Unlock()
+	return t.reads
+}
+
 // ---------- fake PTY：pushText 喂输出字节，emulateExit 结束 stdout 并给退出码 ----------
+//
+// 可控行为（测试在会话用到之前设置）：
+//   - writeGate：Write 记账后阻塞到它关闭，用来让输入队列积压；
+//   - writeErr：Write 立即返回该错误；
+//   - resizeQueue：按调用次序逐个取用的 Resize 结果，用尽后成功；
+//   - resizeGate／resizeEntered：首个 Resize 进入后关闭 resizeEntered 并阻塞到 resizeGate 关闭；
+//   - killGate：Kill 计数后阻塞到它关闭。
 
 type fakePty struct {
 	mu        sync.Mutex
@@ -100,6 +186,14 @@ type fakePty struct {
 	sizes     [][2]int
 	exited    chan int
 	exitOnce  sync.Once
+
+	writeGate     chan struct{}
+	writeErr      error
+	resizeQueue   []error // 按调用次序逐个取用的 Resize 结果，用尽后成功
+	resizeGate    chan struct{}
+	resizeEntered chan struct{}
+	resizeGated   bool
+	killGate      chan struct{}
 }
 
 func newFakePty() *fakePty {
@@ -110,17 +204,39 @@ func newFakePty() *fakePty {
 
 func (p *fakePty) Write(b []byte) (int, error) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.writes = append(p.writes, string(b))
+	gate, err := p.writeGate, p.writeErr
+	if err == nil {
+		p.writes = append(p.writes, string(b))
+	}
+	p.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	if err != nil {
+		return 0, err
+	}
 	return len(b), nil
 }
 
 func (p *fakePty) Stdout() io.Reader { return p }
+
 func (p *fakePty) Resize(cols, rows int) error {
 	p.mu.Lock()
 	p.sizes = append(p.sizes, [2]int{cols, rows})
+	var result error
+	if len(p.resizeQueue) > 0 {
+		result, p.resizeQueue = p.resizeQueue[0], p.resizeQueue[1:]
+	}
+	gated := p.resizeGate != nil && !p.resizeGated
+	if gated {
+		p.resizeGated = true
+		close(p.resizeEntered)
+	}
 	p.mu.Unlock()
-	return nil
+	if gated {
+		<-p.resizeGate
+	}
+	return result
 }
 
 func (p *fakePty) Read(buf []byte) (int, error) {
@@ -148,7 +264,11 @@ func (p *fakePty) Read(buf []byte) (int, error) {
 func (p *fakePty) Kill() error {
 	p.mu.Lock()
 	p.killCount++
+	gate := p.killGate
 	p.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
 	p.emulateExit(137)
 	return nil
 }
@@ -162,6 +282,15 @@ func (p *fakePty) pushText(text string) {
 	p.cond.Broadcast()
 }
 
+// pushStream 按 32 KiB 分块推送输出（对齐输出泵的读块上限）。
+func (p *fakePty) pushStream(data []byte) {
+	for len(data) > 0 {
+		n := min(TERMINAL_DATA_MAX_BYTES, len(data))
+		p.pushText(string(data[:n]))
+		data = data[n:]
+	}
+}
+
 func (p *fakePty) emulateExit(code int) {
 	p.mu.Lock()
 	p.ended = true
@@ -171,6 +300,27 @@ func (p *fakePty) emulateExit(code int) {
 		p.exited <- code
 		close(p.exited)
 	})
+}
+
+// setWriteGate 让此后的 Write 阻塞到 gate 关闭（在会话尚无在途输入时调用）。
+func (p *fakePty) setWriteGate(gate chan struct{}) {
+	p.mu.Lock()
+	p.writeGate = gate
+	p.mu.Unlock()
+}
+
+// setWriteErr 让此后的 Write 立即返回 err。
+func (p *fakePty) setWriteErr(err error) {
+	p.mu.Lock()
+	p.writeErr = err
+	p.mu.Unlock()
+}
+
+// queueResize 让此后各次 Resize 依次返回 results，用尽后恢复成功。
+func (p *fakePty) queueResize(results ...error) {
+	p.mu.Lock()
+	p.resizeQueue = append(p.resizeQueue, results...)
+	p.mu.Unlock()
 }
 
 func (p *fakePty) writesSnapshot() []string {
@@ -187,7 +337,15 @@ func (p *fakePty) killCountValue() int {
 	return p.killCount
 }
 
-// ---------- fake 连接（seam.WsConn） ----------
+func (p *fakePty) sizesSnapshot() [][2]int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([][2]int, len(p.sizes))
+	copy(out, p.sizes)
+	return out
+}
+
+// ---------- fake 连接（seam.WsConn，连接胶水测试用） ----------
 
 type fakeWsConn struct {
 	mu       sync.Mutex
@@ -240,6 +398,14 @@ func (c *fakeWsConn) sentSnapshot() []string {
 	defer c.mu.Unlock()
 	out := make([]string, len(c.sent))
 	copy(out, c.sent)
+	return out
+}
+
+func (c *fakeWsConn) binarySnapshot() [][]byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([][]byte, len(c.binary))
+	copy(out, c.binary)
 	return out
 }
 
@@ -353,17 +519,3 @@ func (l *fakeLogs) snapshot() []seam.OperationRecord {
 	copy(out, l.records)
 	return out
 }
-
-// upgradableService 路由测试用：tryOpen 恒成功（最小会话形状，OnOpen 走登记分支）。
-type upgradableService struct{}
-
-func (upgradableService) tryOpen(sessionEvents) sessionHandle { return nopSession{} }
-
-func (upgradableService) activeCount() int { return 1 }
-
-type nopSession struct{}
-
-func (nopSession) ID() string                    { return "t1" }
-func (nopSession) handleClientFrame(clientFrame) {}
-func (nopSession) handleInput([]byte)            {}
-func (nopSession) dispose(disposeCause)          {}
