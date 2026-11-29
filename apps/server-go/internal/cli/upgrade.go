@@ -17,7 +17,7 @@ import (
 
 	"elysian/server/internal/cli/client"
 	"elysian/server/internal/cli/termui"
-	"elysian/server/internal/cli/tui"
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mattn/go-isatty"
 )
 
@@ -102,32 +102,35 @@ func runUpgrade(opts upgradeOptions, stdin *os.File, stdout, stderr io.Writer, d
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	var baseURL, cookie string
+	discover := func(ctx context.Context) panelStatus {
+		return probePanelAt(ctx, home, defaultBackendPort)
+	}
+	var api *client.Client
 	if interactive {
-		baseURL, cookie, err = tui.Authenticate(stdin, stdout, d.agentDeps())
+		api, err = authenticateUpgrade(ctx, stdin, stdout, store, discover)
 	} else {
-		baseURL, err = discoverBackend(ctx, d)
+		var baseURL string
+		baseURL, err = upgradeBackend(discover(ctx))
 		if err == nil {
 			var saved StoredSession
 			saved, err = store.ReadSession()
 			if err == nil {
-				cookie = saved.Cookie
+				api = client.New(baseURL)
+				api.SetSessionCookie(saved.Cookie)
 			}
 		}
 	}
 	if err != nil {
-		if ctx.Err() != nil || errors.Is(err, tui.ErrExitCLI) {
+		if ctx.Err() != nil || errors.Is(err, tea.ErrInterrupted) || errors.Is(err, tea.ErrProgramKilled) {
 			return 130
-		}
-		if errors.Is(err, context.Canceled) {
-			return 0
 		}
 		fmt.Fprintln(stderr, termui.Safe(err.Error()))
 		return 1
 	}
-	api := client.New(baseURL)
-	api.SetSessionCookie(cookie)
-	if cookie == "" {
+	if api == nil {
+		return 0
+	}
+	if api.SessionCookie() == "" {
 		fmt.Fprintln(stderr, "尚未登录，请在交互终端运行 ely upgrade 完成登录后重试。")
 		return 1
 	}
@@ -144,6 +147,7 @@ func runUpgrade(opts upgradeOptions, stdin *os.File, stdout, stderr io.Writer, d
 		return 1
 	}
 	persistence := upgradeStore{path: filepath.Join(store.dir, "upgrade.json")}
+	baseURL := api.BaseURL()
 	saved, err := persistence.read(baseURL, home)
 	if err != nil {
 		fmt.Fprintln(stderr, err)

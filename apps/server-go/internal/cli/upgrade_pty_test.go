@@ -5,9 +5,14 @@ package cli
 import (
 	"bytes"
 	"context"
-	"io"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,18 +69,142 @@ func TestUpgradeMonitorPTYExitAndResume(t *testing.T) {
 	}
 }
 
-func TestAgentDirectCommandDoesNotOpenMenu(t *testing.T) {
-	master, tty, err := pty.Open()
-	if err != nil {
-		t.Skip(err)
-	}
-	defer master.Close()
-	defer tty.Close()
-	d := fakeDeps()
-	called := 0
-	d.runAgent = func(in *os.File, out io.Writer) error { called++; return nil }
-	var out bytes.Buffer
-	if code := runWithDeps(testInfo, []string{"agent"}, tty, &out, &out, d); code != 0 || called != 1 || out.Len() != 0 {
-		t.Fatalf("直接入口 code=%d calls=%d output=%s", code, called, &out)
+func TestUpgradeLoginViaPTY(t *testing.T) {
+	const password = "maintenance-test-password"
+	for _, tc := range []struct {
+		name, saved, cancel  string
+		nonInteractive       bool
+		logins, probes, info int32
+		code                 int
+	}{
+		{name: "first login", logins: 1, info: 1},
+		{name: "saved session", saved: "current", probes: 1, info: 1},
+		{name: "expired session", saved: "expired", probes: 1, logins: 1, info: 1},
+		{name: "escape", cancel: "\x1b"},
+		{name: "interrupt", cancel: "\x03", code: 130},
+		{name: "non-interactive saved session", saved: "current", nonInteractive: true, info: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			panelHome := filepath.Join(home, "panel")
+			var logins, probes, info atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/health":
+					fmt.Fprint(w, `{"ok":true}`)
+				case "/api/auth/session":
+					probes.Add(1)
+					if r.URL.Query().Get("passive") != "1" {
+						t.Error("已保存的会话须被动判活")
+					}
+					fmt.Fprintf(w, `{"authenticated":%t}`, r.Header.Get("Cookie") == "elysian_session=current")
+				case "/api/auth/login":
+					logins.Add(1)
+					var body map[string]string
+					if json.NewDecoder(r.Body).Decode(&body) != nil || body["username"] != "admin" || body["password"] != password || body["client"] != "cli" {
+						t.Error("维护登录请求不符合契约")
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					http.SetCookie(w, &http.Cookie{Name: "elysian_session", Value: "current"})
+					fmt.Fprint(w, `{"ok":true}`)
+				case "/api/panel/":
+					info.Add(1)
+					if r.Header.Get("Cookie") != "elysian_session=current" {
+						t.Error("更新请求没有使用有效 CLI 会话")
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					fmt.Fprint(w, `{"available":true}`)
+				case "/api/panel/update":
+					fmt.Fprint(w, `{"available":false,"source":"github","channel":"release","message":"已是最新版本"}`)
+				default:
+					t.Errorf("更新发出了意外请求：%s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			writeNetworkConfig(t, panelHome, srvPort(t, server))
+			store, err := newCLIStore("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.saved != "" {
+				if err := store.WriteSession(StoredSession{BaseURL: server.URL, Cookie: tc.saved}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			legacyPath := filepath.Join(store.dir, "state.json")
+			const legacyState = `{"version":2,"drafts":{"session":"用户的旧草稿"}}`
+			if err := os.MkdirAll(store.dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(legacyPath, []byte(legacyState), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			d := fakeDeps()
+			d.getenv = func(string) string { return panelHome }
+			opts := upgradeOptions{Source: "github", Channel: "release", Yes: true}
+			out := &signalWriter{first: make(chan struct{})}
+			var stderr bytes.Buffer
+			if tc.nonInteractive {
+				if code := runUpgrade(opts, nil, out, &stderr, d); code != tc.code {
+					t.Fatalf("非交互更新退出码 %d：%s", code, &stderr)
+				}
+			} else {
+				master, tty, err := pty.Open()
+				if err != nil {
+					t.Skip(err)
+				}
+				defer master.Close()
+				defer tty.Close()
+				if err := pty.Setsize(tty, &pty.Winsize{Rows: 24, Cols: 80}); err != nil {
+					t.Fatal(err)
+				}
+				done := make(chan int, 1)
+				go func() { done <- runUpgrade(opts, tty, out, &stderr, d) }()
+				if tc.saved != "current" {
+					waitFor(t, out, "管理员登录", func(s string) bool { return strings.Contains(s, "管理员登录") })
+					if tc.cancel != "" {
+						if _, err := master.Write([]byte(tc.cancel)); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						if _, err := master.Write([]byte("\t" + password)); err != nil {
+							t.Fatal(err)
+						}
+						waitFor(t, out, "密码遮蔽", func(s string) bool { return strings.Contains(s, "••") })
+						if _, err := master.Write([]byte("\r")); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				select {
+				case code := <-done:
+					if code != tc.code {
+						t.Fatalf("更新退出码 %d，期望 %d：%s", code, tc.code, &stderr)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatal("更新登录未退出")
+				}
+			}
+			if strings.Contains(out.String(), password) || strings.Contains(stderr.String(), password) {
+				t.Fatal("终端输出包含密码明文")
+			}
+			if tc.saved == "current" && strings.Contains(out.String(), "管理员登录") {
+				t.Fatal("有效的本地会话应直接复用")
+			}
+			if logins.Load() != tc.logins || probes.Load() != tc.probes || info.Load() != tc.info {
+				t.Fatalf("请求数错误：登录 %d、判活 %d、维护 %d", logins.Load(), probes.Load(), info.Load())
+			}
+			saved, err := store.ReadSession()
+			if err != nil || tc.info != 0 && saved.Cookie != "current" || tc.info == 0 && saved.Cookie != "" {
+				t.Fatal("本地登录保存结果错误")
+			}
+			if data, err := os.ReadFile(legacyPath); err != nil || string(data) != legacyState {
+				t.Fatal("面板更新改变了旧草稿文件")
+			}
+		})
 	}
 }
