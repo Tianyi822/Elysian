@@ -476,7 +476,8 @@ if (
     printf '%s' "$out" | grep -Fq 'http://<服务器公网 IP 或域名>:48100' &&
     printf '%s' "$out" | grep -Fq 'sudo /usr/local/bin/ely resetpwd' &&
     printf '%s' "$out" | grep -Fq 'HOME=/var/lib/elysian /usr/local/bin/elysian resetpwd' &&
-    printf '%s' "$out" | grep -Fq 'ely agent／ely resetpwd／ely upgrade／ely uninstall；ely help 查看参数' &&
+    printf '%s' "$out" | grep -Fq 'ely resetpwd／ely upgrade／ely uninstall；ely help 查看参数' &&
+    ! printf '%s' "$out" | grep -Fq 'ely agent' &&
     printf '%s' "$out" | grep -Fq '用户名' &&
     printf '%s' "$out" | grep -Fq '初始密码' &&
     ! printf '%s' "$out" | grep -Eq '(^|[^0-9])(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)'

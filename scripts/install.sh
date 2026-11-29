@@ -1520,7 +1520,7 @@ print_summary() {
   tui_kv "重置密码" "sudo ${CLI_BIN} resetpwd；脚本通道：HOME=${STATE_DIR} ${PANEL_BIN} resetpwd"
   tui_section "运行与维护"
   tui_kv "服务管理" "systemctl status/restart/stop ${SERVICE_NAME}"
-  tui_kv "CLI 命令" "ely agent／ely resetpwd／ely upgrade／ely uninstall；ely help 查看参数"
+  tui_kv "CLI 命令" "ely resetpwd／ely upgrade／ely uninstall；ely help 查看参数"
   tui_kv "面板更新" "ely upgrade（或登录面板 → 系统设置）"
   tui_kv "数据目录" "${STATE_DIR}/.Elysian（data/logs/state/backups/tmp/config）"
   tui_kv "进程日志" "${STATE_DIR}/.Elysian/logs/panel.log"

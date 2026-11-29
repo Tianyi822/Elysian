@@ -84,7 +84,7 @@ systemctl restart elysian
 
 安装收尾摘要的「管理员账户」区直接显示本次安装窗口内生成的初始密码（只显示这一次）；沿用既有凭据的重复安装不生成新密码，摘要如实标注并给出回查命令。systemd 日志会保留多次安装的初始密码记录，上述查询仅显示本次系统启动以来最近的一条生成记录；密码已修改或重置后，该记录不再代表当前密码。重新安装保留有效凭据时沿用原密码，不生成新初始密码；已有凭据文件不可用时拒绝自动覆盖，并提示检查权限或执行重置命令。
 
-`sudo ely resetpwd` 直接进入重置密码，`ely agent` 打开 Agent；国内用 `ely upgrade --source gitee` 更新面板，国外用 `ely upgrade --source github`。`sudo ely uninstall` 卸载面板，`ely help upgrade` 查看来源、版本策略和确认参数。
+`sudo ely resetpwd` 直接进入重置密码。国内用 `ely upgrade --source gitee` 更新面板，国外用 `ely upgrade --source github`。`sudo ely uninstall` 卸载面板，`ely help upgrade` 查看来源、版本策略和确认参数。Agent 在 Web 面板中使用。
 
 `resetpwd` 在交互终端中分行显示账号、密码要求与会话失效提醒，两次输入均不回显；过短或不一致时就地重试，Ctrl+C 取消，成功与失败分开显示结果。输入结束或取消后恢复终端属性与行首位置。管道或文件输入按顺序消费两行，校验失败直接以非零状态退出，不自动重试，也不输出密码。
 
