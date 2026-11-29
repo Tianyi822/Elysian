@@ -556,7 +556,7 @@ func (m Manager) Router() chi.Router {
 // WriteGuard 在维护期间阻止配置、规则或新部署与备份/切换并发。登录退出仍可用。
 func (m Manager) WriteGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !m.Enabled || r.Method == "GET" || r.Method == "HEAD" || !strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/api/panel/") || r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/logout" {
+		if !m.Enabled || r.Method == "GET" || r.Method == "HEAD" || !strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/api/panel/") || r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/logout" || r.URL.Path == "/api/terminals/sessions/kill" {
 			next.ServeHTTP(w, r)
 			return
 		}

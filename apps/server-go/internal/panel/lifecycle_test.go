@@ -116,6 +116,37 @@ func TestSubmitPersistsTaskBeforeWorkerPreflight(t *testing.T) {
 	}
 }
 
+func TestWriteGuardExemptsProcessControlEndpoints(t *testing.T) {
+	m, _, h := submitManager(t)
+	// 制造一个活动维护任务（派发结果未知：任务停在 queued、worker 文件仍在）。
+	h.dispatch = func(context.Context, string, string) error { return context.DeadlineExceeded }
+	h.probe = func(context.Context, string) WorkerStatus { return WorkerUnknown }
+	input := submitInput{RequestID: "request-guard-exempt", FrontendPort: 49000, BackendPort: 49001}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := m.Submit(ctx, "ports", input, ""); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := m.Info(); err != nil || info.ActiveTask == nil {
+		t.Fatalf("活动维护任务未就位：%+v %v", info, err)
+	}
+	// 进程控制端点与登录登出放行；其余非 GET 一律 409。
+	for _, path := range []string{"/api/terminals/sessions/kill", "/api/auth/login", "/api/auth/logout"} {
+		reached := false
+		rr := httptest.NewRecorder()
+		m.WriteGuard(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })).ServeHTTP(rr, httptest.NewRequest(http.MethodPost, path, nil))
+		if !reached || rr.Code != http.StatusOK {
+			t.Fatalf("%s 应在维护期间放行：%d reached=%v", path, rr.Code, reached)
+		}
+	}
+	reached := false
+	rr := httptest.NewRecorder()
+	m.WriteGuard(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })).ServeHTTP(rr, httptest.NewRequest(http.MethodPut, "/api/example", nil))
+	if reached || rr.Code != http.StatusConflict {
+		t.Fatalf("维护保护仍在：%d reached=%v", rr.Code, reached)
+	}
+}
+
 func TestDispatchUncertaintyPreservesTaskAndIdempotency(t *testing.T) {
 	for _, status := range []WorkerStatus{WorkerAlive, WorkerUnknown, WorkerDead} {
 		t.Run(string(status), func(t *testing.T) {
