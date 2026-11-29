@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -74,7 +75,7 @@ func TestCleanupScriptPid(t *testing.T) {
 	if cmd[0] != "/bin/sh" || cmd[1] != "-c" || cmd[2] != dockerExecCleanupScript || cmd[3] != "--" || cmd[4] != "12345" {
 		t.Fatalf("pid 仅位置参数：%v", cmd)
 	}
-	for _, bad := range []string{"", "0x1", "-1", strings.Repeat("1", 11), "12a"} {
+	for _, bad := range []string{"", "0", "00", "1", "0x1", "-1", strings.Repeat("1", 11), "12a"} {
 		if _, err := cleanupScriptPid(bad); err == nil || err.Error() != "清理脚本的 pid 必须是 1 到 10 位数字" {
 			t.Fatalf("非法 pid %q：%v", bad, err)
 		}
@@ -137,11 +138,14 @@ func TestExecPtyRejectsWrongNonce(t *testing.T) {
 	}
 }
 func TestExecPtyKillCleansTrackedPIDOnce(t *testing.T) {
+	var stopped atomic.Bool
 	runner := &fakeExecRunner{run: func(cmd []string, tty bool, _ []string) *execSession {
 		if !tty {
+			stopped.Store(true)
 			return newFakeSession("")
 		}
-		s := &execSession{queue: newBoundedChunkQueue(execStdoutMaxBytes)}
+		s := &execSession{queue: newBoundedChunkQueue(execStdoutMaxBytes), startAttempted: true,
+			inspectFixture: func() (bool, int, bool) { return !stopped.Load(), 0, true }}
 		_ = s.queue.push([]byte("\x01ELYSIAN:" + cmd[4] + ":123\x02waiting"))
 		return s
 	}}
@@ -263,11 +267,14 @@ func TestExecLauncherPrintsActualControlBytes(t *testing.T) {
 }
 
 func TestExecPtyStreamFailureStillCleansPID(t *testing.T) {
+	var running atomic.Bool
+	running.Store(true)
 	runner := &fakeExecRunner{run: func(cmd []string, tty bool, _ []string) *execSession {
 		if !tty {
 			return newFakeSession("")
 		}
-		s := &execSession{queue: newBoundedChunkQueue(execStdoutMaxBytes)}
+		s := &execSession{queue: newBoundedChunkQueue(execStdoutMaxBytes), startAttempted: true,
+			inspectFixture: func() (bool, int, bool) { return running.Load(), 0, true }}
 		_ = s.queue.push([]byte("\x01ELYSIAN:" + cmd[4] + ":456\x02"))
 		s.queue.fail(errors.New("hijack failed"))
 		return s
@@ -279,7 +286,16 @@ func TestExecPtyStreamFailureStillCleansPID(t *testing.T) {
 	if _, err := io.ReadAll(p.Stdout()); err == nil {
 		t.Fatal("流错误未传播")
 	}
-	_ = p.Kill()
+	if err := p.Kill(); !errors.Is(err, errExecExitUnconfirmed) {
+		t.Fatalf("exec is still running: %v", err)
+	}
+	if err := p.Kill(); !errors.Is(err, errExecExitUnconfirmed) {
+		t.Fatalf("unconfirmed result on retry: %v", err)
+	}
+	running.Store(false)
+	if err := p.Kill(); err != nil {
+		t.Fatalf("original exec now reports exit: %v", err)
+	}
 	calls := runner.recorded()
 	if len(calls) != 2 || calls[1][4] != "456" {
 		t.Fatalf("流断开被误认为进程已退出: %v", calls)

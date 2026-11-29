@@ -127,26 +127,28 @@ type execSession struct {
 	socketPath  string
 	containerID string
 
-	mu            sync.Mutex
-	writeMu       sync.Mutex
-	readMu        sync.Mutex
-	resizeMu      sync.Mutex
-	queue         *boundedChunkQueue
-	setupError    error
-	pendingWrites []string
-	pendingBytes  int
-	readRemainder []byte
-	writeTarget   io.Writer
-	execID        string
-	closed        bool
-	attached      bool
-	cols, rows    int
-	conns         []net.Conn
-	closeOnce     sync.Once
+	mu             sync.Mutex
+	writeMu        sync.Mutex
+	readMu         sync.Mutex
+	resizeMu       sync.Mutex
+	queue          *boundedChunkQueue
+	setupError     error
+	pendingWrites  []string
+	pendingBytes   int
+	readRemainder  []byte
+	writeTarget    io.Writer
+	execID         string
+	startAttempted bool
+	closed         bool
+	attached       bool
+	cols, rows     int
+	conns          []net.Conn
+	closeOnce      sync.Once
 
 	// fakeStdout/fake 测试注入：fake 时跳过真实建链，Read 直出该文本（探测/补全替身）。
-	fake       bool
-	fakeStdout string
+	fake           bool
+	fakeStdout     string
+	inspectFixture func() (running bool, code int, known bool)
 }
 
 // newFakeSession 测试构造：直出文本的假会话。
@@ -283,44 +285,58 @@ func (s *execSession) Close() {
 func (s *execSession) ExitCode() int { code, _ := s.exitStatus(); return code }
 
 func (s *execSession) exitStatus() (int, bool) {
+	running, code, known := s.inspectStatus()
+	return code, known && !running
+}
+
+func (s *execSession) inspectStatus() (running bool, code int, known bool) {
+	if s.inspectFixture != nil {
+		return s.inspectFixture()
+	}
 	if s.fake {
-		return 0, true
+		return false, 0, true
 	}
 	s.mu.Lock()
 	execID := s.execID
 	s.mu.Unlock()
 	if execID == "" {
-		return 1, false
+		return false, 1, false
 	}
 	conn, br, err := dialEngineConn(s.socketPath)
 	if err != nil {
-		return 1, false
+		return false, 1, false
 	}
 	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 	path := seam.EngineAPIPrefix + "/exec/" + encodeEngineID(execID) + "/json"
 	if err := writeEngineRequest(conn, http.MethodGet, path, nil, nil); err != nil {
-		return 1, false
+		return false, 1, false
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	response, err := readEngineResponseHead(br, http.MethodGet)
 	if err != nil {
-		return 1, false
+		return false, 1, false
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, 64*1024))
 	if err != nil {
-		return 1, false
+		return false, 1, false
 	}
 	var inspect struct {
 		ExitCode *int  `json:"ExitCode"`
 		Running  *bool `json:"Running"`
 	}
 	if json.Unmarshal(body, &inspect) != nil {
-		return 1, false
+		return false, 1, false
 	}
-	if response.StatusCode != http.StatusOK || inspect.ExitCode == nil || inspect.Running == nil || *inspect.Running {
-		return 1, false
+	if response.StatusCode != http.StatusOK || inspect.Running == nil {
+		return false, 1, false
 	}
-	return *inspect.ExitCode, true
+	if *inspect.Running {
+		return true, 1, true
+	}
+	if inspect.ExitCode == nil {
+		return false, 1, false
+	}
+	return false, *inspect.ExitCode, true
 }
 
 // setup create → start → attach 的完整建链流程。
@@ -398,6 +414,13 @@ func (s *execSession) startAndAttach(execID string, payload []byte, tty bool) er
 		return err
 	}
 	s.trackConn(conn)
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return io.ErrClosedPipe
+	}
+	s.startAttempted = true
+	s.mu.Unlock()
 	path := seam.EngineAPIPrefix + "/exec/" + encodeEngineID(execID) + "/start"
 	headers := map[string]string{
 		"Content-Type":   "application/json",

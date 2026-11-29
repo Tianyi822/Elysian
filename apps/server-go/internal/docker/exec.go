@@ -93,7 +93,7 @@ func shellCommandFor(spec shellSpec, nonce string) []string {
 }
 
 func cleanupScriptPid(pid string) ([]string, error) {
-	if !pidPattern.MatchString(pid) {
+	if !pidPattern.MatchString(pid) || pid[0] == '0' || pid == "1" {
 		return nil, errors.New("清理脚本的 pid 必须是 1 到 10 位数字")
 	}
 	return []string{"/bin/sh", "-c", dockerExecCleanupScript, "--", pid}, nil
@@ -108,9 +108,9 @@ type execPty struct {
 	mu          sync.Mutex
 	pid         string
 	startupErr  error
-	finished    bool
 	killed      bool
-	killOnce    sync.Once
+	killMu      sync.Mutex
+	cleanupSent bool
 	exitOnce    sync.Once
 	exited      chan int
 }
@@ -140,8 +140,9 @@ func (p *execPty) pump(nonce string) {
 		if strings.HasPrefix(text, prefix) && strings.HasSuffix(text, "\x02") {
 			pid = strings.TrimSuffix(strings.TrimPrefix(text, prefix), "\x02")
 		}
-		if !pidPattern.MatchString(pid) || pid == "0" {
+		if !pidPattern.MatchString(pid) || pid[0] == '0' || pid == "1" {
 			err = errors.New("容器终端启动握手无效")
+			pid = ""
 		}
 	}
 	p.mu.Lock()
@@ -151,13 +152,10 @@ func (p *execPty) pump(nonce string) {
 	if err == nil {
 		_, err = io.Copy(p.writer, source)
 	}
-	code, finished := 1, false
+	code := 1
 	if err == nil {
-		code, finished = p.session.exitStatus()
+		code, _ = p.session.exitStatus()
 	}
-	p.mu.Lock()
-	p.finished = finished
-	p.mu.Unlock()
 	p.setExit(code)
 	_ = p.writer.CloseWithError(err)
 	p.session.Close()
@@ -194,31 +192,53 @@ func (p *execPty) Write(data []byte) (int, error) {
 func (p *execPty) Resize(cols, rows int) error { return p.session.Resize(cols, rows) }
 func (p *execPty) Stdout() io.Reader           { return p.stdout }
 
-// 关闭 hijack 不等于杀 exec。先消费内部 PID 握手，再完成有界清理，避免遗留 shell。
+var errExecExitUnconfirmed = errors.New("容器终端原 exec 的退出未确认")
+
+// Closing the stream does not stop an exec. Check the original exec before
+// signaling the recorded shell and again afterwards. Retries only check once
+// a cleanup has been dispatched.
 func (p *execPty) Kill() error {
-	p.killOnce.Do(func() {
-		p.mu.Lock()
-		p.killed = true
-		p.mu.Unlock()
-		<-p.startupDone
-		p.mu.Lock()
-		pid, finished := p.pid, p.finished
-		p.mu.Unlock()
-		p.session.Close()
-		_ = p.writer.CloseWithError(io.ErrClosedPipe)
-		if pid != "" && !finished {
-			command, err := cleanupScriptPid(pid)
-			if err == nil {
-				cleanup := p.runner.Run(command, false, nil)
-				timer := time.AfterFunc(dockerExecCleanupTimeout, cleanup.Close)
-				_, _ = io.Copy(io.Discard, cleanup)
-				timer.Stop()
-				cleanup.Close()
-			}
+	p.killMu.Lock()
+	defer p.killMu.Unlock()
+	p.mu.Lock()
+	p.killed = true
+	p.mu.Unlock()
+	<-p.startupDone
+	p.session.Close()
+	_ = p.writer.CloseWithError(io.ErrClosedPipe)
+	p.session.mu.Lock()
+	attempted := p.session.startAttempted
+	p.session.mu.Unlock()
+	if !attempted {
+		return nil
+	}
+	running, _, known := p.session.inspectStatus()
+	if known && !running {
+		return nil
+	}
+	if !known || p.cleanupSent {
+		return errExecExitUnconfirmed
+	}
+	p.mu.Lock()
+	pid := p.pid
+	p.mu.Unlock()
+	command, err := cleanupScriptPid(pid)
+	if err != nil {
+		return errExecExitUnconfirmed
+	}
+	p.cleanupSent = true
+	cleanup := p.runner.Run(command, false, nil)
+	timer := time.AfterFunc(dockerExecCleanupTimeout, cleanup.Close)
+	_, _ = io.Copy(io.Discard, cleanup)
+	timer.Stop()
+	cleanup.Close()
+	for range 5 {
+		if _, exited := p.session.exitStatus(); exited {
+			return nil
 		}
-		p.setExit(0)
-	})
-	return nil
+		time.Sleep(50 * time.Millisecond)
+	}
+	return errExecExitUnconfirmed
 }
 func (p *execPty) Exited() <-chan int { return p.exited }
 func (p *execPty) setExit(code int)   { p.exitOnce.Do(func() { p.exited <- code }) }
@@ -263,16 +283,11 @@ func (l *lazyExecPty) ensure() {
 			if err == nil && l.cols > 0 && l.rows > 0 {
 				err = inner.Resize(l.cols, l.rows)
 			}
-			if err == nil {
-				l.inner = inner
-			}
+			l.inner = inner
 			l.openErr = err
 			l.mu.Unlock()
 			close(l.done)
 			if err != nil {
-				if inner != nil {
-					_ = inner.Kill()
-				}
 				code := 1
 				if l.ctx.Err() != nil {
 					code = 0
@@ -352,6 +367,8 @@ func (r lazyExecReader) Read(b []byte) (int, error) {
 func (l *lazyExecPty) Stdout() io.Reader { l.ensure(); return lazyExecReader{l} }
 func (l *lazyExecPty) Kill() error {
 	l.cancel()
+	l.ensure()
+	<-l.done
 	l.mu.Lock()
 	inner := l.inner
 	l.mu.Unlock()
