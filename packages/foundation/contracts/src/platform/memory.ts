@@ -1,16 +1,17 @@
 /** 常驻内存来源；statm 是近似读数，unavailable 表示无法读取实际常驻内存。 */
 export type PlatformMemorySource = 'smaps-rollup' | 'smaps' | 'statm' | 'unavailable'
 
-/**
- * Go 后端单进程内存。所有 Mb 字段的单位均为 MiB（1,048,576 字节），保留既有字段名。
- * RSS 与 Go 内存是不同口径，不能相加；堆预留含已归还系统的地址空间。
- */
-export type PlatformMemorySample = {
+/** 单进程常驻内存，Mb 字段沿用 MiB（1,048,576 字节）。 */
+type ResidentMemorySample = {
   rssMb: number | null
   rssSource: PlatformMemorySource
   /** 后端运行环境的系统总内存；Linux 容器内取宿主内核 MemTotal，不表示容器限额。 */
   systemTotalMb: number | null
   sampledAt: string
+}
+
+export type GoPlatformMemorySample = ResidentMemorySample & {
+  runtime?: never
   /** 已分配堆对象，含尚未回收的垃圾。 */
   heapUsedMb: number
   /** 堆预留地址空间，包含未触及和已归还系统的页面。 */
@@ -26,3 +27,9 @@ export type PlatformMemorySample = {
   heapLiveMb: number
   gcCount: number
 }
+
+export type RustPlatformMemorySample = ResidentMemorySample & {
+  runtime: 'rust'
+}
+
+export type PlatformMemorySample = GoPlatformMemorySample | RustPlatformMemorySample
