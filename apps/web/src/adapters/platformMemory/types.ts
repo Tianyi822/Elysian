@@ -31,6 +31,14 @@ export function parsePlatformMemoryResponse(body: unknown): PlatformMemorySample
   if (typeof row.sampledAt !== 'string' || !Number.isFinite(Date.parse(row.sampledAt))) {
     throw new Error('平台内存响应格式无效')
   }
+  const resident = {
+    rssMb: rssMb as number | null,
+    rssSource: source,
+    systemTotalMb: systemTotalMb as number | null,
+    sampledAt: row.sampledAt,
+  } as const
+  if (row.runtime === 'rust') return { ...resident, runtime: 'rust' }
+  if (row.runtime !== undefined) throw new Error('平台内存响应格式无效')
   const numberField = (key: string): number => {
     const value = row[key]
     if (!isNonNegativeFinite(value)) throw new Error('平台内存响应格式无效')
@@ -39,10 +47,7 @@ export function parsePlatformMemoryResponse(body: unknown): PlatformMemorySample
   const gcCount = numberField('gcCount')
   if (!Number.isSafeInteger(gcCount)) throw new Error('平台内存响应格式无效')
   return {
-    rssMb: rssMb as number | null,
-    rssSource: source,
-    systemTotalMb: systemTotalMb as number | null,
-    sampledAt: row.sampledAt,
+    ...resident,
     heapUsedMb: numberField('heapUsedMb'),
     heapTotalMb: numberField('heapTotalMb'),
     heapUnusedMb: numberField('heapUnusedMb'),
