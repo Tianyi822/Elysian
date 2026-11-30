@@ -41,6 +41,17 @@ describe('系统负载徽标', () => {
     expect(trigger).not.toHaveTextContent('0.18')
   })
 
+  it('Rust 回执显示常驻内存和占比，省去 Go 专属分项', async () => {
+    const trigger = renderReady({
+      runtime: 'rust', rssMb: 80, rssSource: 'smaps-rollup',
+      systemTotalMb: 1024, sampledAt: '2026-10-02T06:00:00.000Z',
+    })
+    await userEvent.setup().click(trigger)
+    const dialog = await screen.findByRole('dialog', { name: '系统负载明细' })
+    expect(within(dialog).getByText('7.8%')).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Go 运行时' })).not.toBeInTheDocument()
+  })
+
   it('侧栏负载明细使用 Peek Card，保留失败说明，Escape 关闭并归还焦点', async () => {
     const trigger = renderBadge({ status: 'error' }, { navigation: true })
     const user = userEvent.setup()
