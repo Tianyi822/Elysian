@@ -1,0 +1,12 @@
+[workspace]
+members = ["kardia", "panel", "platform-helper", "execution", "go-compat", "agent-worker"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+tokio = { version = "=1.54.1", features = ["macros", "rt", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
