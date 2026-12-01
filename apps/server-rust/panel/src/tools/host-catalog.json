@@ -1,0 +1,1 @@
+{"name":"platform_sample","version":"pilot-host/1","parameters":{"type":"object","properties":{"scope":{"type":"string","enum":["host"]}},"required":["scope"],"additionalProperties":false},"metadata":{"domain":"platform","action":"sample","effect":"read","backend":"domain","readOnly":true}}

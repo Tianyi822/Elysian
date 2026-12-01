@@ -1,0 +1,1 @@
+{"name":"platform_memory","description":"读取 Elysian 面板进程内存占用：RSS、Go 堆与 GC 采样；查询平台占用或平台性能时优先使用，并可结合 platform_metrics 补充系统概览。不提供面板进程 CPU 使用率","parameters":{"additionalProperties":false,"properties":{},"type":"object"},"metadata":{"domain":"platform","action":"memory","effect":"read","exposure":"agent","backend":"domain","version":"1","readOnly":true,"default":true}}

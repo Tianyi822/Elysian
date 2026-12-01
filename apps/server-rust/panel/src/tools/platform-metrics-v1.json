@@ -1,0 +1,1 @@
+{"name":"platform_metrics","description":"读取运行环境内存、CPU 使用率与负载、磁盘挂载占用的只读采样；查询平台占用时配合 platform_memory。读数为 Linux 内核视角，容器内不代表物理宿主；这里的 CPU 不是面板进程 CPU，也不能近似代替","parameters":{"additionalProperties":false,"properties":{},"type":"object"},"metadata":{"domain":"platform","action":"metrics","effect":"read","exposure":"agent","backend":"domain","version":"1","readOnly":true,"default":true}}
