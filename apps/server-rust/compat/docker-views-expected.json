@@ -1,0 +1,374 @@
+{
+  "container-ordered": {
+    "status": 200,
+    "body": {
+      "containers": [
+        {
+          "id": "alpha",
+          "name": "web-1",
+          "status": "running",
+          "imageId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "imageRef": "nginx:1.27",
+          "ports": [
+            {
+              "containerPort": 443,
+              "hostPort": 8443,
+              "protocol": "tcp",
+              "hostIp": "0.0.0.0"
+            },
+            {
+              "containerPort": 53,
+              "hostPort": 5353,
+              "protocol": "udp",
+              "hostIp": "127.0.0.1"
+            },
+            {
+              "containerPort": 53,
+              "hostPort": 5354,
+              "protocol": "udp"
+            }
+          ],
+          "createdAt": "2024-05-01T08:00:00.000000000Z",
+          "startedAt": "2024-05-02T08:00:00.000000000Z",
+          "command": "nginx -g 'daemon off;' 'O'\\''Reilly'",
+          "env": [
+            {
+              "key": "PATH",
+              "value": "/usr/bin"
+            },
+            {
+              "key": "API_TOKEN",
+              "value": null
+            },
+            {
+              "key": "TEST",
+              "value": "one=two"
+            }
+          ],
+          "volumes": [
+            {
+              "hostPath": "/srv/data",
+              "containerPath": "/data",
+              "kind": "bind"
+            },
+            {
+              "hostPath": "app-volume",
+              "containerPath": "/vol",
+              "kind": "volume"
+            },
+            {
+              "hostPath": "",
+              "containerPath": "/tmp",
+              "kind": "tmpfs"
+            }
+          ],
+          "restartPolicy": "unless-stopped"
+        },
+        {
+          "id": "beta",
+          "name": "database",
+          "status": "stopped",
+          "imageId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "ports": [],
+          "createdAt": "2024-05-01T08:00:00.000000000Z",
+          "command": "nginx -g 'daemon off;' 'O'\\''Reilly'",
+          "env": [],
+          "volumes": [],
+          "restartPolicy": "no",
+          "removeBlockedReason": "数据库容器须在数据库页使用“删除容器及数据”操作"
+        }
+      ]
+    }
+  },
+  "container-port-protocol": {
+    "status": 500,
+    "body": {
+      "error": "容器详情格式无效：端口协议无效"
+    }
+  },
+  "container-bad-port": {
+    "status": 500,
+    "body": {
+      "error": "容器详情格式无效：宿主端口无效"
+    }
+  },
+  "container-missing-mounts": {
+    "status": 500,
+    "body": {
+      "error": "容器详情格式无效：Mounts 必须是数组"
+    }
+  },
+  "container-invalid-environment": {
+    "status": 500,
+    "body": {
+      "error": "容器详情格式无效：环境变量行必须是字符串"
+    }
+  },
+  "container-web-ownership": {
+    "status": 200,
+    "body": {
+      "containers": [
+        {
+          "id": "alpha",
+          "name": "web-1",
+          "status": "running",
+          "imageId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "ports": [
+            {
+              "containerPort": 443,
+              "hostPort": 8443,
+              "protocol": "tcp",
+              "hostIp": "0.0.0.0"
+            },
+            {
+              "containerPort": 53,
+              "hostPort": 5353,
+              "protocol": "udp",
+              "hostIp": "127.0.0.1"
+            },
+            {
+              "containerPort": 53,
+              "hostPort": 5354,
+              "protocol": "udp"
+            }
+          ],
+          "createdAt": "2024-05-01T08:00:00.000000000Z",
+          "startedAt": "2024-05-02T08:00:00.000000000Z",
+          "command": "nginx -g 'daemon off;' 'O'\\''Reilly'",
+          "env": [],
+          "volumes": [
+            {
+              "hostPath": "/srv/data",
+              "containerPath": "/data",
+              "kind": "bind"
+            },
+            {
+              "hostPath": "app-volume",
+              "containerPath": "/vol",
+              "kind": "volume"
+            },
+            {
+              "hostPath": "",
+              "containerPath": "/tmp",
+              "kind": "tmpfs"
+            }
+          ],
+          "restartPolicy": "unless-stopped",
+          "removeBlockedReason": "网站容器须在网站页处理"
+        }
+      ]
+    }
+  },
+  "container-missing-detail": {
+    "status": 500,
+    "body": {
+      "error": "获取容器详情失败（HTTP 404）"
+    }
+  },
+  "container-unicode-repair": {
+    "status": 200,
+    "body": {
+      "containers": [
+        {
+          "id": "alpha",
+          "name": "quo�te",
+          "status": "running",
+          "imageId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "imageRef": "nginx:1.27",
+          "ports": [
+            {
+              "containerPort": 443,
+              "hostPort": 8443,
+              "protocol": "tcp",
+              "hostIp": "0.0.0.0"
+            },
+            {
+              "containerPort": 53,
+              "hostPort": 5353,
+              "protocol": "udp",
+              "hostIp": "127.0.0.1"
+            },
+            {
+              "containerPort": 53,
+              "hostPort": 5354,
+              "protocol": "udp"
+            }
+          ],
+          "createdAt": "2024-05-01T08:00:00.000000000Z",
+          "startedAt": "2024-05-02T08:00:00.000000000Z",
+          "command": "nginx -g 'daemon off;' 'O'\\''Reilly'",
+          "env": [
+            {
+              "key": "PATH",
+              "value": "/usr/bin"
+            },
+            {
+              "key": "API_TOKEN",
+              "value": null
+            },
+            {
+              "key": "TEST",
+              "value": "one=two"
+            }
+          ],
+          "volumes": [
+            {
+              "hostPath": "/srv/data",
+              "containerPath": "/data",
+              "kind": "bind"
+            },
+            {
+              "hostPath": "app-volume",
+              "containerPath": "/vol",
+              "kind": "volume"
+            },
+            {
+              "hostPath": "",
+              "containerPath": "/tmp",
+              "kind": "tmpfs"
+            }
+          ],
+          "restartPolicy": "unless-stopped"
+        }
+      ]
+    }
+  },
+  "container-list-malformed": {
+    "status": 500,
+    "body": {
+      "error": "容器列表格式无效"
+    }
+  },
+  "container-missing-id": {
+    "status": 500,
+    "body": {
+      "error": "容器摘要缺少 Id"
+    }
+  },
+  "container-list-too-long": {
+    "status": 500,
+    "body": {
+      "error": "容器数量超过上限 500"
+    }
+  },
+  "container-empty-list": {
+    "status": 200,
+    "body": {
+      "containers": []
+    }
+  },
+  "image-tag-and-digest": {
+    "status": 200,
+    "body": {
+      "images": [
+        {
+          "id": "0123456789abcdef",
+          "name": "app",
+          "tag": "v1",
+          "digest": "repo@sha256:1234567",
+          "sizeMb": 20,
+          "pulledAt": "2024-05-01T08:00:00.000000000Z",
+          "otherTags": [
+            "local:5000/site:rev1",
+            "LOCAL:5000/site:rev2",
+            "z/x:d"
+          ]
+        },
+        {
+          "id": "fallback",
+          "name": "<none>",
+          "tag": "<none>",
+          "digest": "sha256:fallback",
+          "sizeMb": 0,
+          "pulledAt": null
+        }
+      ]
+    }
+  },
+  "image-empty-tags": {
+    "status": 200,
+    "body": {
+      "images": [
+        {
+          "id": "x",
+          "name": "<none>",
+          "tag": "<none>",
+          "digest": "sha256:x",
+          "sizeMb": 1,
+          "pulledAt": null
+        }
+      ]
+    }
+  },
+  "image-invalid-size": {
+    "status": 500,
+    "body": {
+      "error": "镜像详情格式无效：Size 无效"
+    }
+  },
+  "image-invalid-tag": {
+    "status": 500,
+    "body": {
+      "error": "镜像详情格式无效：RepoTags 项必须是字符串"
+    }
+  },
+  "image-invalid-inspect": {
+    "status": 500,
+    "body": {
+      "error": "镜像详情格式无效：详情必须是对象"
+    }
+  },
+  "image-list-unavailable": {
+    "status": 500,
+    "body": {
+      "error": "获取镜像列表失败（HTTP 503）"
+    }
+  },
+  "image-empty-list": {
+    "status": 200,
+    "body": {
+      "images": []
+    }
+  },
+  "engine-too-old": {
+    "status": 503,
+    "body": {
+      "error": "Docker 服务未就绪：Docker Engine API 版本过低，需要 1.41 及以上"
+    }
+  },
+  "engine-malformed-version": {
+    "status": 503,
+    "body": {
+      "error": "Docker 服务未就绪：Docker Engine API 版本过低，需要 1.41 及以上"
+    }
+  },
+  "engine-supported-major": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "engine-status": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "engine-policy": {
+    "status": 200,
+    "body": {
+      "mountRoot": "/srv/fixture",
+      "reservedPorts": [
+        22,
+        48100,
+        48101
+      ]
+    }
+  },
+  "unknown-endpoint": {
+    "status": 404,
+    "body": {
+      "error": "未知容器管理端点：GET /unimplemented"
+    }
+  }
+}
