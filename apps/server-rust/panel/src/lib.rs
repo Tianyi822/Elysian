@@ -1,0 +1,20 @@
+//! Rust backend under migration. Assembly owns the registry and injects shared domains.
+mod accounts;
+mod atomic_file;
+mod auth;
+mod caddy;
+pub mod docker;
+pub mod files;
+mod fixed_window;
+mod gateway;
+pub mod harness;
+pub mod http;
+pub mod logs;
+pub mod maintenance;
+pub mod metrics;
+pub mod platform;
+pub mod sqlite_worker;
+pub mod startup;
+pub mod tools;
+mod unix_http;
+pub mod websites;
