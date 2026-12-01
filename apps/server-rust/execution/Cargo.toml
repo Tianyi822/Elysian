@@ -1,0 +1,20 @@
+[package]
+name = "elysian-execution"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+elysian-go-compat = { path = "../go-compat" }
+tokio = { workspace = true, features = ["net", "process", "io-util", "io-std"] }
+tokio-util.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+getrandom = "0.3"
+nix = { version = "0.30", features = ["fs", "signal", "process"] }
+tar = { version = "=0.4.46", default-features = false }
+hyper = { version = "1", features = ["client", "server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
