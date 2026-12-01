@@ -1,0 +1,210 @@
+[
+  {
+    "name": "normal",
+    "input": {
+      "memory": "MemFree: 100 kB\nMemTotal: 1048576 kB\nMemAvailable: 524288 kB\n",
+      "first": "cpu 100 0 100 800 0\ncpu0 1 0 0 0\ncpu1 1 0 0 0\n",
+      "second": "cpu 120 0 120 850 10\n",
+      "load": "0.52 0.58 0.59 1/234 5678",
+      "root": [
+        104857600,
+        41943040,
+        52428800,
+        "a"
+      ],
+      "data": [
+        209715200,
+        52428800,
+        146800640,
+        "b"
+      ]
+    },
+    "expected": {
+      "sampledAt": "2026-10-17T02:00:00Z",
+      "disks": [
+        {
+          "mount": "/",
+          "role": "根文件系统",
+          "totalMb": 100,
+          "usedMb": 40,
+          "freeMb": 50,
+          "usedPercent": 44.4
+        },
+        {
+          "mount": "/fixture/.Elysian",
+          "role": "面板数据目录",
+          "totalMb": 200,
+          "usedMb": 50,
+          "freeMb": 140,
+          "usedPercent": 26.3
+        }
+      ],
+      "memory": {
+        "totalMb": 1024,
+        "availableMb": 512,
+        "usedMb": 512,
+        "usedPercent": 50
+      },
+      "cpu": {
+        "cores": 2,
+        "usagePercent": 40,
+        "load1": 0.52,
+        "load5": 0.58,
+        "load15": 0.59
+      }
+    }
+  },
+  {
+    "name": "all-unavailable",
+    "input": {},
+    "expected": {
+      "sampledAt": "2026-10-17T02:00:00Z",
+      "disks": []
+    }
+  },
+  {
+    "name": "invalid-available-stalled-counter",
+    "input": {
+      "memory": "MemTotal: 32768 kB\nMemAvailable: 32769 kB",
+      "first": "cpu 1 0 1 8",
+      "second": "cpu 1 0 1 8",
+      "load": "NaN 0 0"
+    },
+    "expected": {
+      "sampledAt": "2026-10-17T02:00:00Z",
+      "disks": [],
+      "memory": {
+        "totalMb": 32
+      },
+      "cpu": {
+        "cores": 0
+      }
+    }
+  },
+  {
+    "name": "second-counter-unavailable",
+    "input": {
+      "memory": "MemAvailable: 32 kB\nMemTotal: unknown kB",
+      "first": "cpu 1 0 1 8",
+      "load": "1 2 3"
+    },
+    "expected": {
+      "sampledAt": "2026-10-17T02:00:00Z",
+      "disks": []
+    }
+  },
+  {
+    "name": "counter-reset-and-shared-device",
+    "input": {
+      "first": "cpu 1 0 1 100\ncpu23 1",
+      "second": "cpu 200 0 1 1",
+      "load": "1 0.2 0",
+      "root": [
+        1048576,
+        0,
+        0,
+        "a"
+      ],
+      "data": [
+        2097152,
+        0,
+        2097152,
+        "a"
+      ]
+    },
+    "expected": {
+      "sampledAt": "2026-10-17T02:00:00Z",
+      "disks": [
+        {
+          "mount": "/",
+          "role": "根文件系统",
+          "totalMb": 1,
+          "usedMb": 0,
+          "freeMb": 0,
+          "usedPercent": 0
+        }
+      ],
+      "cpu": {
+        "cores": 1,
+        "load1": 1,
+        "load5": 0.2,
+        "load15": 0
+      }
+    }
+  },
+  {
+    "name": "same-capacity-different-device",
+    "input": {
+      "root": [
+        1048576,
+        524288,
+        524288,
+        "a"
+      ],
+      "data": [
+        1048576,
+        524288,
+        524288,
+        "b"
+      ]
+    },
+    "expected": {
+      "sampledAt": "2026-10-17T02:00:00Z",
+      "disks": [
+        {
+          "mount": "/",
+          "role": "根文件系统",
+          "totalMb": 1,
+          "usedMb": 0.5,
+          "freeMb": 0.5,
+          "usedPercent": 50
+        }
+      ]
+    }
+  },
+  {
+    "name": "data-only-and-idle",
+    "input": {
+      "first": "cpu 1 0 1 8\ncpuX 1",
+      "second": "cpu 1 0 1 10",
+      "load": "1 2 -1",
+      "data": [
+        1048576,
+        1048576,
+        0,
+        "a"
+      ]
+    },
+    "expected": {
+      "sampledAt": "2026-10-17T02:00:00Z",
+      "disks": [
+        {
+          "mount": "/fixture/.Elysian",
+          "role": "面板数据目录",
+          "totalMb": 1,
+          "usedMb": 1,
+          "freeMb": 0,
+          "usedPercent": 100
+        }
+      ],
+      "cpu": {
+        "cores": 0,
+        "usagePercent": 0
+      }
+    }
+  },
+  {
+    "name": "invalid-aggregate-and-missing-available",
+    "input": {
+      "first": "cpu 1 0 x 8",
+      "memory": "MemTotal: 512 kB\nMemFree: 256 kB"
+    },
+    "expected": {
+      "sampledAt": "2026-10-17T02:00:00Z",
+      "disks": [],
+      "memory": {
+        "totalMb": 0.5
+      }
+    }
+  }
+]
