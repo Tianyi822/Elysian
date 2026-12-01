@@ -1,0 +1,137 @@
+{
+  "stdio": {
+    "files": {},
+    "status": 0,
+    "stderr": "657272",
+    "stdout": "62696e61727900ff0a",
+    "targets": [],
+    "terminal": {
+      "kind": "exit"
+    }
+  },
+  "workspace": {
+    "files": {
+      "input.txt": "696e707574",
+      "output.txt": "726573756c74"
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "736372697074",
+    "targets": [],
+    "terminal": {
+      "exitCode": 7,
+      "kind": "exit"
+    }
+  },
+  "symlink": {
+    "files": {},
+    "status": 1,
+    "stderr": "",
+    "stdout": "",
+    "targets": [],
+    "terminal": {
+      "kind": "error"
+    }
+  },
+  "hardlink": {
+    "files": {},
+    "status": 1,
+    "stderr": "",
+    "stdout": "",
+    "targets": [],
+    "terminal": {
+      "kind": "error"
+    }
+  },
+  "fifo": {
+    "files": {},
+    "status": 1,
+    "stderr": "",
+    "stdout": "",
+    "targets": [],
+    "terminal": {
+      "kind": "error"
+    }
+  },
+  "http-proxy": {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "617574686f72697a65640a343033",
+    "targets": [
+      [
+        "http",
+        "allowed.example",
+        80
+      ],
+      [
+        "http",
+        "denied.example",
+        80
+      ]
+    ],
+    "terminal": {
+      "kind": "exit"
+    }
+  },
+  "connect-proxy": {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "706f6e67",
+    "targets": [
+      [
+        "https",
+        "allowed.example",
+        443
+      ]
+    ],
+    "terminal": {
+      "kind": "exit"
+    }
+  },
+  "missing-command": {
+    "files": {},
+    "status": 1,
+    "stderr": "",
+    "stdout": "",
+    "targets": [],
+    "terminal": {
+      "kind": "error"
+    }
+  },
+  "disconnect": {
+    "files": {},
+    "status": 1,
+    "stderr": "",
+    "stdout": "7265616479",
+    "targets": [],
+    "terminal": null
+  },
+  "invalid-frame": {
+    "files": {},
+    "status": 1,
+    "stderr": "",
+    "stdout": "7265616479",
+    "targets": [],
+    "terminal": null
+  },
+  "go-json-fields": {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "6162",
+    "targets": [],
+    "terminal": {
+      "kind": "exit"
+    }
+  },
+  "unknown-start-field": {
+    "files": {},
+    "status": 1,
+    "stderr": "",
+    "stdout": "",
+    "targets": [],
+    "terminal": null
+  }
+}
