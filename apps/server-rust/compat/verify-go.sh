@@ -3,8 +3,10 @@ set -euo pipefail
 cd "$(dirname "$0")"
 fixtures=$(pwd)
 root=$(git rev-parse --show-toplevel)
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/elysian-go-baseline.XXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 interop_mount=()
 if [ "${1:-}" = "--files-interop" ]; then
   if [ "$#" -ne 2 ] || [[ "$2" != /* ]] || [ ! -f "$2" ]; then
@@ -19,6 +21,13 @@ if [ "${1:-}" = "--log-storage-interop" ]; then
     exit 2
   fi
   interop_mount=(-v "$2:/rust-log-test:ro")
+fi
+if [ "${1:-}" = "--sqlite-interop" ]; then
+  if [ "$#" -ne 3 ] || [[ "$2" != /* ]] || [ ! -f "$2" ] || [[ "$3" != /* ]] || [ ! -f "$3" ]; then
+    printf 'Pass the absolute paths to the Linux Rust HTTP test executable and elysian-candidate.\n' >&2
+    exit 2
+  fi
+  interop_mount=(-v "$2:/rust-sqlite-http:ro" -v "$3:/rust-sqlite-candidate:ro")
 fi
 if [ "${1:-}" = "--auth-interop" ]; then
   if [ "$#" -ne 2 ] || [[ "$2" != /* ]] || [ ! -f "$2" ]; then
@@ -75,12 +84,16 @@ source_workdir=/src
 test_home=/fixture
 gate_options=()
 tmp_storage=(--tmpfs /tmp:exec,mode=1777)
+if [ "${1:-}" = "--terminal-gate" ]; then
+  gate_options=(--tmpfs /nonexistent:exec,mode=1777)
+  test_home=/tmp
+fi
 if [ "${1:-}" = "--files-interop" ]; then
   # The Docker VM's tmpfs may not implement POSIX ACLs. Use a disposable volume here.
   tmp_storage=(--mount type=volume,destination=/tmp)
   gate_options=(--tmpfs /elysian-other:mode=1777)
 fi
-if [ "${1:-}" = "--agent-gate" ] || [ "${1:-}" = "--http-inventory" ]; then
+if [ "${1:-}" = "--agent-gate" ] || [ "${1:-}" = "--http-inventory" ] || [ "${1:-}" = "--website-catalog" ]; then
   git -C "$root" archive "$(cat go-revision)" packages/foundation/contracts/fixtures | tar -x -C "$scratch"
   source_mount="$scratch:/repo:ro"
   source_workdir=/repo/apps/server-go
@@ -96,11 +109,17 @@ cp helper_baseline_test.go "$scratch/apps/server-go/internal/platformhelper/rust
 cp worker_baseline_test.go "$scratch/apps/server-go/internal/agent/harness/worker/rust_baseline_test.go"
 cp auth_interop_test.go "$scratch/apps/server-go/internal/auth/rust_interop_test.go"
 cp jscompat_baseline_test.go "$scratch/apps/server-go/internal/jscompat/rust_baseline_test.go"
+if [ "${1:-}" = "--sqlite-interop" ]; then
+  cp sqlite_interop_test.go "$scratch/apps/server-go/internal/database/rust_sqlite_interop_test.go"
+fi
 if [ "${1:-}" = "--files-interop" ]; then
   cp files_test.go "$scratch/apps/server-go/internal/files/rust_files_test.go"
 fi
 if [ "${1:-}" = "--docker-view-receipts" ]; then
   cp docker_views_test.go "$scratch/apps/server-go/internal/docker/rust_views_test.go"
+fi
+if [ "${1:-}" = "--docker-observation-catalog" ]; then
+  cp docker_observation_catalog_test.go "$scratch/apps/server-go/internal/agent/harness/rust_observation_catalog_test.go"
 fi
 if [ "${1:-}" = "--model-config-interop" ]; then
   cp model_config_test.go "$scratch/apps/server-go/internal/agent/harness/model/rust_config_test.go"
@@ -118,7 +137,7 @@ if [ "${1:-}" = "--harness-store-interop" ]; then
   cp harness_legacy_test.go "$scratch/apps/server-go/internal/agent/harness/sessionstore/sqlite/rust_legacy_test.go"
   cp harness_store_test.go "$scratch/apps/server-go/internal/agent/harness/sessionstore/sqlite/rust_store_test.go"
 fi
-if [ "${1:-}" = "--http-inventory" ]; then
+if [ "${1:-}" = "--http-inventory" ] || [ "${1:-}" = "--website-catalog" ]; then
   if [ "$#" -gt 2 ] || { [ "$#" -eq 2 ] && [ "$2" != "--write" ]; }; then
     printf 'Use --http-inventory [--write].\n' >&2
     exit 2
@@ -227,9 +246,18 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
       test -z "$(gofmt -l internal/docker/rust_views_test.go)"
       exec go test -count=1 -v -run "^TestRustDockerViews$" ./internal/docker
     fi
+    if [ "$1" = "--docker-observation-catalog" ]; then
+      test -z "$(gofmt -l internal/agent/harness/rust_observation_catalog_test.go)"
+      exec go test -count=1 -v -run "^TestRustDockerObservationCatalog$" ./internal/agent/harness
+    fi
     if [ "$1" = "--files-interop" ]; then
       test -z "$(gofmt -l internal/files/rust_files_test.go)"
       exec go test -count=1 -v -run "^TestRust(AgentFiles|Files|Downloads|Uploads)Interop$" ./internal/files
+    fi
+    if [ "$1" = "--sqlite-interop" ]; then
+      test -z "$(gofmt -l internal/database/rust_sqlite_interop_test.go)"
+      exec env ELYSIAN_RUST_HTTP_TEST=/rust-sqlite-http ELYSIAN_TEST_CANDIDATE=/rust-sqlite-candidate \
+        go test -count=1 -v ./internal/database
     fi
     if [ "$1" = "--worker-receipts" ] || [ "$1" = "--worker-interop" ]; then
       exec go test -count=1 -v ./internal/agent/harness/worker
@@ -240,6 +268,13 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
     fi
     if [ "$1" = "--agent-gate" ]; then
       exec go test -count=1 ./internal/agent/... ./internal/app ./cmd/elysian
+    fi
+    if [ "$1" = "--security-gate" ]; then
+      exec go test -count=1 ./internal/security
+    fi
+    if [ "$1" = "--terminal-gate" ]; then
+      go test -count=1 ./internal/terminals ./internal/docker
+      exec go test -count=1 -run "^(TestAssembly.*Terminal|Test终端)" ./internal/app
     fi
     if [ "$1" = "--auth-interop" ]; then
       exec env ELYSIAN_RUST_AUTH_BIN=/rust-panel go test -count=1 -v -run "^TestRustPasswordResetInterop$" ./internal/auth
@@ -268,6 +303,11 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
       export HOME="$(mktemp -d /tmp/elysian-inventory.XXXXXX)"
       exec go test -count=1 -v -run "^TestRustHTTPInventory$" ./internal/app
     fi
+    if [ "$1" = "--website-catalog" ]; then
+      export HOME="$(mktemp -d /tmp/elysian-website-catalog.XXXXXX)"
+      export ELYSIAN_EXPORT_WEBSITE_CATALOG=1
+      exec go test -count=1 -v -run "^TestRustHTTPInventory/docker-with-engine$" ./internal/app
+    fi
     if [ "$1" = "--supervisor-binary" ]; then
       exec env CGO_ENABLED=0 go build -o /output/supervisor ./cmd/rust-supervisor
     fi
@@ -284,12 +324,12 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
       ./internal/auth ./internal/app ./internal/terminals ./internal/cli ./internal/agent/harness/sessionstore/sqlite ./internal/panel
   ' gate "${1:-}"
 }
-if [ "${1:-}" = "--http-inventory" ]; then
+if [ "${1:-}" = "--http-inventory" ] || [ "${1:-}" = "--website-catalog" ]; then
   if ! run_baseline "$@" > "$scratch/inventory.out" 2>&1; then
-    sed -E '/^(http|tool|schema)-inventory /d' "$scratch/inventory.out" >&2
+    sed -E '/^(http|tool|schema)-inventory |^website-catalog /d' "$scratch/inventory.out" >&2
     exit 1
   fi
-  python3 go-inventory.py "$scratch/inventory.out" "${2:-}"
+  python3 go-inventory.py "$scratch/inventory.out" "${2:-}" "$1"
 else
   run_baseline "$@"
 fi

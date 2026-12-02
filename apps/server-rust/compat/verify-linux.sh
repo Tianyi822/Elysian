@@ -3,20 +3,36 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 host=$(rustc -vV | sed -n 's/^host: //p')
 linker="$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-lld"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/elysian-rust-linux.XXXXXXXX")"
+trap 'rm -rf -- "$scratch"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+embedded_web="${ELYSIAN_WEB_DIST:+1}"
+if [ -z "$embedded_web" ]; then
+  mkdir -m 0700 "$scratch/web"
+  printf '%s\n' '<!doctype html><title>Elysian</title>' > "$scratch/web/index.html"
+  export ELYSIAN_WEB_DIST="$scratch/web"
+fi
 if [ -n "${ELYSIAN_LINUX_ARTIFACT_DIR:-}" ]; then
   mkdir -p -- "$ELYSIAN_LINUX_ARTIFACT_DIR"
   target_dir="$(cd "$ELYSIAN_LINUX_ARTIFACT_DIR" && pwd -P)"
+  keep_artifacts=1
 else
-  scratch="$(mktemp -d "${TMPDIR:-/tmp}/elysian-rust-linux.XXXXXXXX")"
-  trap 'rm -rf -- "$scratch"' EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
   target_dir="$scratch/artifacts"
   mkdir -m 0755 "$target_dir"
+  keep_artifacts=0
 fi
 export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
 export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-0}"
+build_artifacts() {
+  local receipt=$1
+  shift
+  if ! cargo "$@" > "$receipt"; then
+    jq -r 'select(.reason == "compiler-message") | .message.rendered // empty' "$receipt" >&2
+    return 1
+  fi
+}
 for arch in aarch64 x86_64; do
   target="$arch-unknown-linux-musl"
   options=(
@@ -25,9 +41,9 @@ for arch in aarch64 x86_64; do
     --config "target.$target.rustflags=['-C','linker-flavor=ld.lld']"
     --message-format=json
   )
-  cargo test "${options[@]}" --workspace --tests --no-run > "$target_dir/$arch-tests.json"
-  cargo build "${options[@]}" -p elysian-panel --example sample-host --bin elysian-candidate --bin elysian > "$target_dir/$arch-example.json"
-  cargo build "${options[@]}" -p elysian-platform-helper --bin platform-helper > "$target_dir/$arch-helper.json"
+  build_artifacts "$target_dir/$arch-tests.json" test "${options[@]}" --workspace --tests --no-run
+  build_artifacts "$target_dir/$arch-example.json" build "${options[@]}" -p elysian-panel --example sample-host --bin elysian-candidate --bin elysian
+  build_artifacts "$target_dir/$arch-helper.json" build "${options[@]}" -p elysian-platform-helper --bin platform-helper
   tests=()
   while IFS= read -r binary; do
     tests+=("/artifacts/${binary#"$target_dir/"}")
@@ -50,11 +66,11 @@ for arch in aarch64 x86_64; do
   panel_lib_tests=$(jq -er 'select(.profile.test and .target.name == "elysian_panel" and .executable) | .executable' "$target_dir/$arch-tests.json")
   echo "$target"
   receipt=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-    --user 65534:65534 --tmpfs /tmp:exec,mode=1777 -e HOME=/tmp \
+    --user 65534:65534 --tmpfs /tmp:exec,mode=1777 --tmpfs /nonexistent:mode=1777 -e HOME=/tmp \
     -e "ELYSIAN_TEST_CANDIDATE=/artifacts/${candidate#"$target_dir/"}" \
     -e "ELYSIAN_TEST_PANEL=/artifacts/${panel#"$target_dir/"}" \
     -e "ELYSIAN_TEST_PLATFORM_HELPER=/artifacts/${helper#"$target_dir/"}" \
-    -e "ELYSIAN_TEST_EMBEDDED_WEB=${ELYSIAN_WEB_DIST:+1}" \
+    -e "ELYSIAN_TEST_EMBEDDED_WEB=$embedded_web" \
     -v "$target_dir:/artifacts:ro" \
     golang:1.27.4-bookworm sh -ec '
       sample=$1
@@ -103,6 +119,15 @@ for arch in aarch64 x86_64; do
     ' check "/artifacts/${example#"$target_dir/"}" "${tests[@]}")
   jq -e '.memory.totalMb > 0 and .cpu.cores > 0 and
     (.disks | any(.mount == "/" and .totalMb > 0))' <<< "$receipt"
+  # Account commands need writable passwd, shadow, and home files in this disposable container.
+  docker run --rm --network none --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
+    --cap-add FOWNER --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges \
+    -v "$candidate:/elysian-candidate:ro" -v "$PWD/compat/verify-users-linux.sh:/verify-users-linux.sh:ro" \
+    --entrypoint sh golang:1.27.4-bookworm /verify-users-linux.sh
+  docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --user 0:0 --tmpfs /tmp:exec,mode=1777 -v "$target_dir:/artifacts:ro" golang:1.27.4-bookworm \
+    "/artifacts/${panel_lib_tests#"$target_dir/"}" --ignored --exact \
+    firewall::lifecycle::tests::helper_upgrade_and_recovery_keep_a_verified_watcher
   # Only temporary container-owned sockets are exposed to this root ownership test.
   docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
     --user 0:0 --tmpfs /tmp:exec,mode=1777 -e HOME=/tmp \
@@ -113,13 +138,25 @@ for arch in aarch64 x86_64; do
     --security-opt no-new-privileges --user 0:0 --tmpfs /tmp:exec,mode=1777 \
     -v "$target_dir:/artifacts:ro" golang:1.27.4-bookworm \
     "/artifacts/${sqlite_tests#"$target_dir/"}" --exact sqlite_parent_applies_configured_identity
+  docker run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
+    --cap-add FOWNER --cap-add SYS_CHROOT --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges \
+    --user 0:0 --tmpfs /tmp:exec,mode=1777 -e HOME=/tmp \
+    -e "ELYSIAN_TEST_CANDIDATE=/artifacts/${candidate#"$target_dir/"}" \
+    -v "$target_dir:/artifacts:ro" golang:1.27.4-bookworm \
+    "/artifacts/${http_tests#"$target_dir/"}" --ignored --exact \
+    databases::sqlite_http_confined_worker_uses_private_panel_root
   bash compat/verify-go.sh --worker-interop "$candidate"
   bash compat/verify-go.sh --worker-parent-interop "$agent_worker_tests"
   bash compat/verify-go.sh --auth-interop "$panel"
   bash compat/verify-go.sh --model-config-interop "$http_tests"
   bash compat/verify-go.sh --model-runtime-interop "$model_runtime_tests"
   bash compat/verify-go.sh --files-interop "$panel_lib_tests"
+  bash compat/verify-go.sh --sqlite-interop "$http_tests" "$candidate"
   bash compat/verify-go.sh --harness-inspector-interop "$inspector_tests"
   bash compat/verify-go.sh --harness-store-interop "$harness_store_tests" "$candidate"
   python3 compat/verify-supervisor.py "$candidate"
+  if [ "$keep_artifacts" -eq 0 ]; then
+    rm -rf -- "$target_dir/$target"
+    rm -f -- "$target_dir/$arch-tests.json" "$target_dir/$arch-example.json" "$target_dir/$arch-helper.json"
+  fi
 done

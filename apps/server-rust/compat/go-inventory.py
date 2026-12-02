@@ -49,6 +49,21 @@ def combine(receipts):
 
 
 def main():
+    if sys.argv[3:] == ["--website-catalog"]:
+        prefix = b"website-catalog "
+        rows = [
+            line[len(prefix):]
+            for line in Path(sys.argv[1]).read_bytes().splitlines()
+            if line.startswith(prefix)
+        ]
+        catalog = b"[\n" + b",\n".join(b"  " + row for row in rows) + b"\n]\n"
+        target = Path("../panel/src/tools/website-catalog.json")
+        if sys.argv[2] == "--write" and rows:
+            target.write_bytes(catalog)
+        elif target.read_bytes() != catalog:
+            raise SystemExit("Frozen Go website descriptors differ from the Rust catalog")
+        print(f"Go website catalog: {len(rows)} descriptors")
+        return
     inventory = combine(load_receipts(sys.argv[1]))
     target = Path("go-inventory.json")
     serialized = json.dumps(inventory, ensure_ascii=False, indent=2) + "\n"

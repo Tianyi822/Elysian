@@ -39,6 +39,14 @@ func inventoryCaptureTools(registered, visible []tools.PublicSchema) {
 	digests := make(map[string]string)
 	for _, schema := range visible {
 		digests[schema.Name] = state.DigestJSON(schema)
+		if os.Getenv("ELYSIAN_EXPORT_WEBSITE_CATALOG") == "1" &&
+			(strings.HasPrefix(schema.Name, "website_") || schema.Name == "caddy_config_current") {
+			raw, err := json.Marshal(schema)
+			if err != nil {
+				panic(err)
+			}
+			fmt.Printf("website-catalog %s\n", raw)
+		}
 	}
 	for _, schema := range registered {
 		inventoryTools = append(inventoryTools, inventoryTool{

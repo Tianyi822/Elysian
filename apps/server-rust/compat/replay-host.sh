@@ -15,8 +15,10 @@ if [ "$("$tool" --version)" != "rust-anything 5.0.2" ]; then
   exit 2
 fi
 fixtures=$(cd "$(dirname "$0")" && pwd)
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/elysian-rust-replay.XXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 extract_receipts() {
   sed -nE "s/^.*$suite-receipt ([a-z0-9-]+) (\\{.*\\})$/\\1 \\2/p" "$1"
 }
