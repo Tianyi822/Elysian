@@ -2,7 +2,10 @@ use axum::{
     Router,
     body::Body,
     extract::{ConnectInfo, Request, State},
-    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri, Version, header, uri::Authority},
+    http::{
+        HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, Version, header,
+        uri::Authority,
+    },
     response::{IntoResponse, Response},
 };
 use http_body_util::BodyExt;
@@ -11,10 +14,15 @@ use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
     rt::{TokioExecutor, TokioIo, TokioTimer},
 };
+use socket2::{Domain, Protocol, Socket, Type};
 use std::{
     convert::Infallible,
     io,
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use subtle::ConstantTimeEq;
@@ -24,10 +32,14 @@ use tower::ServiceExt;
 
 #[cfg(test)]
 mod tests;
+mod write_timeout;
+
+use write_timeout::WriteTimeout;
 
 const TOKEN: &str = "x-elysian-gateway-token";
 const PEER: &str = "x-elysian-gateway-peer";
 const HEADER_TIMEOUT: Duration = Duration::from_secs(255);
+const DOCKER_STREAM_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const SECURITY_TIMEOUT: Duration = Duration::from_secs(65);
 const SECURITY_TIMEOUT_BODY: &str = r#"{"error":"安全请求超时，操作结果尚未确认，请重新读取状态"}"#;
 
@@ -238,20 +250,30 @@ pub(crate) async fn serve(
                 let router = router.clone();
                 let stop = stop.clone();
                 connections.spawn(async move {
+                    let limit_write = Arc::new(AtomicBool::new(false));
+                    let stream = WriteTimeout::new(stream, limit_write.clone(), DOCKER_STREAM_WRITE_TIMEOUT);
                     let connection = http1::Builder::new()
                         .timer(TokioTimer::new())
                         .header_read_timeout(HEADER_TIMEOUT)
                         .serve_connection(TokioIo::new(stream), service_fn(move |request| {
                             let router = router.clone();
+                            let limit_write = limit_write.clone();
                             async move {
                                 let mut request = request.map(Body::new);
+                                let docker_stream = matches!(
+                                    (request.method(), request.uri().path().trim_end_matches('/')),
+                                    (&Method::GET, "/api/docker/events")
+                                        | (&Method::POST, "/api/docker/images/pull/stream")
+                                );
                                 if let Some(authority) = request.uri().authority() {
                                     // HTTP/1 absolute-form uses the target authority as Host.
                                     let host = HeaderValue::from_str(authority.as_str()).unwrap();
                                     request.headers_mut().insert(header::HOST, host);
                                 }
                                 request.extensions_mut().insert(ConnectInfo(peer));
-                                Ok::<_, Infallible>(router.oneshot(request).await.unwrap())
+                                let response = router.oneshot(request).await.unwrap();
+                                limit_write.store(docker_stream && response.status().is_success(), Ordering::Relaxed);
+                                Ok::<_, Infallible>(response)
                             }
                         }))
                         .with_upgrades();
@@ -339,4 +361,28 @@ fn strip_hop_headers(headers: &mut HeaderMap) {
     ] {
         headers.remove(name);
     }
+}
+
+pub(crate) async fn bind_public(port: u16) -> io::Result<TcpListener> {
+    match bind_dual_stack(port) {
+        Err(error)
+            if matches!(
+                error.raw_os_error().map(nix::errno::Errno::from_raw),
+                Some(nix::errno::Errno::EAFNOSUPPORT | nix::errno::Errno::EADDRNOTAVAIL)
+            ) =>
+        {
+            TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).await
+        }
+        result => result,
+    }
+}
+
+fn bind_dual_stack(port: u16) -> io::Result<TcpListener> {
+    let socket = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP))?;
+    socket.set_only_v6(false)?;
+    socket.set_reuse_address(true)?;
+    socket.bind(&SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)).into())?;
+    socket.listen(1024)?;
+    socket.set_nonblocking(true)?;
+    TcpListener::from_std(socket.into())
 }
