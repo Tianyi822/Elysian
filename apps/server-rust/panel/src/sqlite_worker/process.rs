@@ -38,6 +38,7 @@ impl From<&str> for WorkerError {
 
 type Reply = Result<Value, WorkerError>;
 
+#[derive(Clone)]
 pub struct Options {
     pub path: PathBuf,
     pub args: Vec<String>,
@@ -87,12 +88,32 @@ struct Submission {
 pub struct Worker {
     submissions: mpsc::Sender<Submission>,
     stop: CancellationToken,
+    jail: Option<PathBuf>,
     closed: std::sync::atomic::AtomicBool,
     task: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Worker {
     pub async fn spawn(file: &Path, create: bool, options: Options) -> Result<Self, WorkerError> {
+        Self::launch(file, create, options, None).await
+    }
+
+    pub(crate) async fn spawn_managed(
+        file: &Path,
+        create: bool,
+        options: Options,
+    ) -> Result<Self, WorkerError> {
+        let jail = (cfg!(target_os = "linux") && options.identity.is_some())
+            .then(|| file.parent().expect("managed SQLite file has a parent"));
+        Self::launch(file, create, options, jail).await
+    }
+
+    async fn launch(
+        file: &Path,
+        create: bool,
+        options: Options,
+        jail: Option<&Path>,
+    ) -> Result<Self, WorkerError> {
         let mut command = Command::new(&options.path);
         command
             .args(&options.args)
@@ -106,7 +127,15 @@ impl Worker {
             .stderr(Stdio::inherit())
             .kill_on_drop(true);
         if let Some((uid, gid)) = options.identity {
-            command.uid(uid).gid(gid);
+            if let Some(directory) = jail {
+                command
+                    .env("ELYSIAN_SQLITE_JAIL", directory)
+                    .env("ELYSIAN_SQLITE_UID", uid.to_string())
+                    .env("ELYSIAN_SQLITE_GID", gid.to_string())
+                    .env("ELYSIAN_SQLITE_FILE", in_jail(directory, file)?);
+            } else {
+                command.uid(uid).gid(gid);
+            }
         }
         let mut child = command.spawn().map_err(|error| WorkerError {
             message: error.to_string(),
@@ -144,6 +173,7 @@ impl Worker {
         Ok(Self {
             submissions,
             stop,
+            jail: jail.map(Path::to_path_buf),
             closed: std::sync::atomic::AtomicBool::new(false),
             task: Mutex::new(Some(task)),
         })
@@ -155,9 +185,14 @@ impl Worker {
         }
         let (response, receiver) = oneshot::channel();
         let deadline = Instant::now() + budget;
+        let target = match (target, self.jail.as_deref()) {
+            (Some(path), Some(jail)) => Some(in_jail(jail, path)?),
+            (path, None) => path.map(Path::to_path_buf),
+            (None, Some(_)) => None,
+        };
         let submission = Submission {
             kind: kind.into(),
-            target: target.map(Path::to_path_buf),
+            target,
             pending: Pending { deadline, response },
         };
         // 等待队列期间同样计入请求时限。超时意味着整条数据库连接失效。
@@ -187,6 +222,14 @@ impl Worker {
         }
         owner.take();
     }
+}
+
+fn in_jail(directory: &Path, path: &Path) -> Result<PathBuf, WorkerError> {
+    let name = path
+        .file_name()
+        .filter(|_| path.parent() == Some(directory))
+        .ok_or_else(|| WorkerError::from("SQLite 文件位置无效"))?;
+    Ok(Path::new("/").join(name))
 }
 impl Drop for Worker {
     fn drop(&mut self) {
@@ -317,6 +360,7 @@ mod tests {
             let _ = finished.await;
         });
         let worker = Arc::new(Worker {
+            jail: None,
             submissions,
             stop: CancellationToken::new(),
             closed: AtomicBool::new(false),

@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{self, BufRead, Write},
-    path::Path,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
 };
 
 #[derive(Default, Deserialize)]
@@ -92,7 +93,7 @@ impl WorkerError {
     }
 }
 
-fn errno(raw: i32) -> String {
+pub(crate) fn errno(raw: i32) -> String {
     use nix::errno::Errno::*;
     match nix::errno::Errno::from_raw(raw) {
         ENOENT | EACCES | EPERM | ENOTDIR | EISDIR | ENOSPC | EDQUOT | EROFS | ELOOP
@@ -102,17 +103,31 @@ fn errno(raw: i32) -> String {
 }
 
 fn open(file: &Path, create: bool) -> Result<Connection, WorkerError> {
-    let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let file = canonical_parent(file)?;
+    let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     if create {
         flags |= OpenFlags::SQLITE_OPEN_CREATE;
     } else {
-        fs::metadata(file)?;
+        fs::metadata(&file)?;
     }
     let db = Connection::open_with_flags(file, flags)?;
     db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA hard_heap_limit=134217728; PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON;")?;
     let page_size: i64 = db.pragma_query_value(None, "page_size", |row| row.get(0))?;
     db.pragma_update(None, "max_page_count", 1_073_741_824 / page_size)?;
     Ok(db)
+}
+
+fn canonical_parent(path: &Path) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("SQLite 文件位置无效"))?;
+    let parent = path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    Ok(parent.canonicalize()?.join(name))
 }
 
 fn probe(db: &Connection, file: &Path, full: bool) -> Result<WorkerValue, WorkerError> {
@@ -137,14 +152,7 @@ fn dispatch(db: &Connection, file: &Path, request: Request) -> Frame {
             .and_then(|()| probe(db, file, true)),
         ("probe", _) => probe(db, file, false),
         ("validate", _) => probe(db, file, true),
-        ("export", Some(target)) => db
-            .execute("VACUUM INTO ?", params![&target])
-            .map_err(WorkerError::from)
-            .and_then(|_| {
-                Ok(WorkerValue::Export {
-                    bytes: fs::metadata(target)?.len(),
-                })
-            }),
+        ("export", Some(target)) => export(db, Path::new(&target)),
         _ => Err(WorkerError::Invalid("SQLite 操作无效")),
     };
     match outcome {
@@ -154,6 +162,61 @@ fn dispatch(db: &Connection, file: &Path, request: Request) -> Frame {
             value,
         },
         Err(error) => error.frame(request.id),
+    }
+}
+
+fn export(db: &Connection, target: &Path) -> Result<WorkerValue, WorkerError> {
+    let target = canonical_parent(target)?;
+    let target_name = target
+        .to_str()
+        .ok_or(WorkerError::Invalid("SQLite 文件位置无效"))?;
+    db.execute("VACUUM INTO ?", params![target_name])?;
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600))?;
+    Ok(WorkerValue::Export {
+        bytes: fs::metadata(target)?.len(),
+    })
+}
+
+pub(crate) fn enter_configured_jail() -> io::Result<()> {
+    let Some(directory) = std::env::var_os("ELYSIAN_SQLITE_JAIL") else {
+        return Ok(());
+    };
+    #[cfg(target_os = "linux")]
+    {
+        use nix::unistd::{Gid, Uid, chdir, chroot, fchdir, setgid, setgroups, setuid};
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+        let uid = std::env::var("ELYSIAN_SQLITE_UID")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok());
+        let gid = std::env::var("ELYSIAN_SQLITE_GID")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok());
+        let (Some(uid @ 1..), Some(gid @ 1..)) = (uid, gid) else {
+            return Err(io::Error::other("SQLite Worker 身份无效"));
+        };
+        let directory = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW)
+            .open(directory)?;
+        let info = directory.metadata()?;
+        if info.uid() != uid || info.gid() != gid || info.mode() & 0o7777 != 0o700 {
+            return Err(io::Error::other("SQLite Worker 管理目录权限无效"));
+        }
+        fchdir(&directory)?;
+        chroot(".")?;
+        chdir("/")?;
+        drop(directory);
+        setgroups(&[])?;
+        setgid(Gid::from_raw(gid))?;
+        setuid(Uid::from_raw(uid))?;
+        nix::sys::stat::umask(nix::sys::stat::Mode::from_bits_truncate(0o077));
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = directory;
+        Err(io::Error::other("SQLite Worker 目录隔离仅支持 Linux"))
     }
 }
 
