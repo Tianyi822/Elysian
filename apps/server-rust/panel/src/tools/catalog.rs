@@ -1,8 +1,10 @@
 use super::{
-    DockerRead, DockerReadPlugin, FilePlugin, FileTools, Handler, PlatformPlugin, ReadTools,
-    Registry, RegistryPlugin, file_catalog_digest, sampling::Sampling,
+    DatabasePlugin, DatabaseTools, DockerRead, DockerReadPlugin, FilePlugin, FileTools, Handler,
+    PlatformPlugin, ReadTools, Registry, RegistryPlugin, SecurityPlugin, SecurityRead,
+    SecurityTools, WebsitePlugin, database, file_catalog_digest, sampling::Sampling,
+    websites::Tool as WebsiteTool,
 };
-use crate::platform::Platform;
+use crate::{platform::Platform, websites::Websites};
 use kardia::{Installation, Result};
 use std::{
     collections::HashMap,
@@ -24,6 +26,9 @@ enum Plan {
     Sampling(Sampling),
     Files(FileTools),
     Docker(ReadTools, DockerRead),
+    Security(SecurityTools, SecurityRead),
+    Database(database::Tool),
+    Website(Arc<Websites>, WebsiteTool),
 }
 
 type Slot = Arc<watch::Sender<Phase>>;
@@ -42,6 +47,9 @@ struct Inner {
     platform: Platform,
     files: Option<FileTools>,
     docker: Option<ReadTools>,
+    security: Option<SecurityTools>,
+    database: Option<DatabaseTools>,
+    websites: Option<Arc<Websites>>,
     book: Mutex<Book>,
     runtime: Handle,
 }
@@ -57,19 +65,31 @@ pub struct Lease {
 
 impl Catalogs {
     pub fn new(registry: Registry, platform: Platform) -> Self {
-        Self::assemble(registry, platform, None, None)
+        Self::assemble(registry, platform, None, None, None, None, None)
     }
 
     pub fn new_with_files(registry: Registry, platform: Platform, files: FileTools) -> Self {
-        Self::assemble(registry, platform, Some(files), None)
+        Self::assemble(registry, platform, Some(files), None, None, None, None)
     }
 
-    pub(crate) fn new_with_docker(
+    pub(crate) fn new_with_host_services(
         registry: Registry,
         platform: Platform,
+        files: Option<FileTools>,
         docker: ReadTools,
+        security: Option<SecurityTools>,
+        database: Option<DatabaseTools>,
+        websites: Option<Arc<Websites>>,
     ) -> Self {
-        Self::assemble(registry, platform, None, Some(docker))
+        Self::assemble(
+            registry,
+            platform,
+            files,
+            Some(docker),
+            security,
+            database,
+            websites,
+        )
     }
 
     fn assemble(
@@ -77,12 +97,18 @@ impl Catalogs {
         platform: Platform,
         files: Option<FileTools>,
         docker: Option<ReadTools>,
+        security: Option<SecurityTools>,
+        database: Option<DatabaseTools>,
+        websites: Option<Arc<Websites>>,
     ) -> Self {
         Self(Arc::new(Inner {
             registry,
             platform,
             files,
             docker,
+            security,
+            database,
+            websites,
             book: Mutex::default(),
             runtime: Handle::current(),
         }))
@@ -93,6 +119,20 @@ impl Catalogs {
             Plan::Files(self.0.files.clone().ok_or("业务文件能力未配置")?)
         } else if let Some((tool, _)) = DockerRead::for_digest(id) {
             Plan::Docker(self.0.docker.clone().ok_or("Docker 能力未配置")?, tool)
+        } else if let Some((tool, _)) = SecurityRead::for_digest(id) {
+            Plan::Security(self.0.security.clone().ok_or("安全管理能力未就绪")?, tool)
+        } else if database::descriptor(id).is_some() {
+            Plan::Database(database::Tool::Instances(
+                self.0.database.clone().ok_or("数据库能力未就绪")?,
+            ))
+        } else if database::provision_descriptor(id).is_some() {
+            Plan::Database(database::Tool::Provision(
+                self.0.database.clone().ok_or("数据库能力未就绪")?,
+            ))
+        } else if let Some(tool) = database::retired_for_digest(id) {
+            Plan::Database(database::Tool::Retired(tool))
+        } else if let Some(tool) = WebsiteTool::for_digest(id) {
+            Plan::Website(self.0.websites.clone().ok_or("网站能力未就绪")?, tool)
         } else {
             Plan::Sampling(Sampling::for_digest(id).ok_or("无法还原该目录摘要")?)
         };
@@ -172,6 +212,18 @@ impl Catalogs {
                 }
                 Plan::Docker(service, tool) => scope
                     .install::<DockerReadPlugin>((registry, service, id.clone(), tool))
+                    .await
+                    .map(|handler| vec![handler]),
+                Plan::Security(service, tool) => scope
+                    .install::<SecurityPlugin>((registry, service, id.clone(), tool))
+                    .await
+                    .map(|handler| vec![handler]),
+                Plan::Database(service) => scope
+                    .install::<DatabasePlugin>((registry, service, id.clone()))
+                    .await
+                    .map(|handler| vec![handler]),
+                Plan::Website(service, tool) => scope
+                    .install::<WebsitePlugin>((registry, service, id.clone(), tool))
                     .await
                     .map(|handler| vec![handler]),
             }

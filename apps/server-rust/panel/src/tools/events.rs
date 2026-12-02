@@ -12,21 +12,29 @@ pub struct Call {
 #[derive(Clone, Debug)]
 pub enum ToolError {
     Internal(String),
-    Business { code: &'static str, message: String },
+    Business {
+        code: &'static str,
+        message: String,
+        not_dispatched: bool,
+    },
 }
 
 impl From<String> for ToolError {
-    fn from(message: String) -> Self { Self::Internal(message) }
+    fn from(message: String) -> Self {
+        Self::Internal(message)
+    }
 }
 
 impl From<&str> for ToolError {
-    fn from(message: &str) -> Self { Self::Internal(message.into()) }
+    fn from(message: &str) -> Self {
+        Self::Internal(message.into())
+    }
 }
 
 impl std::fmt::Display for ToolError {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Internal(message) | Self::Business {message, ..} => out.write_str(message),
+            Self::Internal(message) | Self::Business { message, .. } => out.write_str(message),
         }
     }
 }
