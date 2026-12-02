@@ -1,7 +1,13 @@
 mod agent;
 mod assets;
+mod databases;
 mod docker;
 mod files;
+mod firewall;
+mod panel_operations;
+mod ssh;
+mod terminals;
+mod users;
 mod websites;
 
 use crate::{
@@ -24,7 +30,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{io, net::SocketAddr, path::Path};
+use std::{io, net::SocketAddr, path::Path, sync::Arc};
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,9 +62,16 @@ pub struct Panel {
     logs: Option<Logs>,
     dependencies: Option<Dependencies>,
     docker: Option<crate::docker::Docker>,
+    firewall: Option<crate::firewall::Service>,
+    ssh: Option<crate::security::ssh::Ssh>,
+    users: Option<crate::security::users::Users>,
     files: Option<crate::files::Files>,
-    websites: Option<Websites>,
-    maintenance: Option<Maintenance>,
+    sqlite: Option<std::sync::Arc<crate::database::sqlite::Sqlite>>,
+    container_databases: Option<std::sync::Arc<crate::database::containers::Service>>,
+    websites: Option<Arc<Websites>>,
+    maintenance: Maintenance,
+    maintenance_guard: bool,
+    terminals: Option<crate::terminals::Registry>,
     agent: agent::Agent,
 }
 
@@ -80,9 +93,16 @@ impl Panel {
             logs: None,
             dependencies: None,
             docker: None,
+            firewall: None,
+            ssh: None,
+            users: None,
             files: None,
+            sqlite: None,
+            container_databases: None,
             websites: None,
-            maintenance: None,
+            maintenance: Maintenance::new(state_dir),
+            maintenance_guard: false,
+            terminals: None,
             agent: agent::Agent::default(),
         })
     }
@@ -102,13 +122,62 @@ impl Panel {
         self
     }
 
+    pub(crate) fn with_firewall(mut self, firewall: Option<crate::firewall::Service>) -> Self {
+        self.firewall = firewall;
+        self
+    }
+
+    pub(crate) fn with_users(mut self, users: Option<crate::security::users::Users>) -> Self {
+        self.users = users;
+        self
+    }
+
+    pub(crate) fn with_ssh(mut self, ssh: Option<crate::security::ssh::Ssh>) -> Self {
+        self.ssh = ssh;
+        self
+    }
+
     pub(crate) fn with_files(mut self, files: crate::files::Files) -> Self {
         self.files = Some(files);
         self
     }
 
-    pub(crate) fn with_websites(mut self, websites: Websites) -> Self {
+    pub(crate) fn with_websites(mut self, websites: Arc<Websites>) -> Self {
         self.websites = Some(websites);
+        self
+    }
+
+    pub fn with_sqlite(
+        mut self,
+        root: &Path,
+        options: crate::sqlite_worker::process::Options,
+    ) -> Self {
+        self.sqlite = Some(std::sync::Arc::new(crate::database::sqlite::Sqlite::new(
+            root, options,
+        )));
+        self
+    }
+
+    pub fn with_container_databases(self, root: &Path, docker: crate::docker::Docker) -> Self {
+        let service =
+            crate::database::containers::Service::new(root, docker, self.firewall.clone())
+                .map(std::sync::Arc::new);
+        self.with_database_service(service)
+    }
+
+    pub(crate) fn with_database_service(
+        mut self,
+        service: Option<std::sync::Arc<crate::database::containers::Service>>,
+    ) -> Self {
+        self.container_databases = service;
+        self
+    }
+
+    pub(crate) fn with_agent_task_recovery(
+        mut self,
+        recovery: Option<std::sync::Arc<dyn crate::harness::reconciliation::DomainTasks>>,
+    ) -> Self {
+        self.agent.recovery = recovery;
         self
     }
 
@@ -118,8 +187,21 @@ impl Panel {
     }
 
     pub fn with_maintenance(mut self, maintenance: Maintenance) -> Self {
-        self.maintenance = Some(maintenance);
+        self.maintenance = maintenance;
+        self.maintenance_guard = true;
         self
+    }
+
+    pub(crate) fn with_terminals(mut self) -> Self {
+        self.terminals = Some(crate::terminals::Registry::new(self.auth.clone()));
+        self
+    }
+
+    pub(crate) async fn close_terminals(&self) -> io::Result<()> {
+        if let Some(terminals) = &self.terminals {
+            terminals.shutdown().await?;
+        }
+        Ok(())
     }
 
     pub fn with_agent(mut self, service: crate::harness::batch::pool::BatchService) -> Self {
@@ -235,6 +317,11 @@ async fn route(State((panel, mut ingress)): State<(Panel, Ingress)>, mut req: Re
     let mut response = dispatch(panel, ingress, req, path).await;
     let status = response.status().as_u16();
     if audit.captures(status) {
+        let audit = audit.with_target(
+            response
+                .extensions_mut()
+                .remove::<crate::logs::AuditTarget>(),
+        );
         let summary = response
             .extensions_mut()
             .remove::<crate::logs::AuditSummary>();
@@ -256,7 +343,10 @@ async fn dispatch(panel: Panel, ingress: Ingress, req: Request, path: &str) -> R
         };
         let id = id.clone();
         let auth = panel.auth.clone();
-        let passive = method == Method::GET && agent::is_output(path);
+        let passive = method == Method::GET
+            && (agent::is_output(path)
+                || path == "/api/terminals/ws"
+                || terminals::container_id(path).is_some());
         let session = match blocking(move || auth.session(&id, !passive)).await {
             Ok(Some(session)) => session,
             Ok(None) => return unauthorized(),
@@ -269,10 +359,8 @@ async fn dispatch(panel: Panel, ingress: Ingress, req: Request, path: &str) -> R
     } else {
         None
     };
-    let permit = if let Some(maintenance) = &panel.maintenance
-        && Maintenance::protects(&method, path)
-    {
-        match maintenance.admit().await {
+    let permit = if panel.maintenance_guard && Maintenance::protects(&method, path) {
+        match panel.maintenance.admit().await {
             Ok(permit) => Some(permit),
             Err(MaintenanceError::Active) => {
                 return error(
@@ -310,27 +398,89 @@ async fn dispatch(panel: Panel, ingress: Ingress, req: Request, path: &str) -> R
     if log_path && let Some(logs) = panel.logs {
         return log_route(logs, method, path, req, permit).await;
     }
+    if let Some(relative) = path.strip_prefix("/api/panel")
+        && (relative.is_empty() || relative.starts_with('/'))
+    {
+        return panel_operations::route(panel, req, relative, ingress).await;
+    }
+    if let Some(relative) = path.strip_prefix("/api/terminals")
+        && (relative.is_empty() || relative.starts_with('/'))
+    {
+        let Some(session) = session else {
+            return unauthorized();
+        };
+        return terminals::route(panel.terminals, req, relative, ingress, session, panel.logs)
+            .await;
+    }
     if let Some(relative) = path.strip_prefix("/api/agent")
         && (relative.is_empty() || relative.starts_with('/'))
     {
         let stream_session = session.map(|session| (panel.auth, session.id));
         return agent::route(panel.agent, req, relative, ingress, stream_session).await;
     }
+    if let Some(relative) = path.strip_prefix("/api/databases")
+        && (relative.is_empty() || relative.starts_with('/'))
+    {
+        return databases::route(
+            panel.sqlite,
+            panel.container_databases,
+            req,
+            relative,
+            ingress,
+            permit,
+        )
+        .await;
+    }
+    if method == Method::GET
+        && let Some(id) = terminals::container_id(path)
+        && let (Some(registry), Some(docker), Some(login)) = (
+            panel.terminals.clone(),
+            panel.docker.as_ref(),
+            session.as_ref(),
+        )
+    {
+        return terminals::container(
+            registry,
+            docker,
+            id,
+            req,
+            ingress,
+            login.clone(),
+            panel.logs,
+        )
+        .await;
+    }
     if let Some(docker) = panel.docker.as_ref()
         && let Some(relative) = path.strip_prefix("/api/docker")
         && (relative.is_empty() || relative.starts_with('/'))
     {
-        return docker::route(docker, method, relative, req.headers(), ingress).await;
+        return docker::route(docker.clone(), req, relative, ingress, permit, panel.logs).await;
     }
-    if let Some(endpoint) = websites::Endpoint::from_path(path) {
-        return websites::route(
-            panel.websites.as_ref(),
-            method,
-            endpoint,
-            req.headers(),
+    if let Some(relative) = path.strip_prefix("/api/security/firewall")
+        && (relative.is_empty() || relative.starts_with('/'))
+    {
+        return firewall::route(
+            panel.docker.as_ref(),
+            panel.firewall.as_ref(),
+            req,
+            relative,
             ingress,
+            permit,
         )
         .await;
+    }
+    if let Some(relative) = path.strip_prefix("/api/security/users")
+        && (relative.is_empty() || relative.starts_with('/'))
+    {
+        return users::route(panel.users.as_ref(), req, relative, ingress, permit).await;
+    }
+    if let Some(relative) = path.strip_prefix("/api/security/ssh")
+        && (relative.is_empty() || relative.starts_with('/'))
+    {
+        return ssh::route(panel.ssh.as_ref(), req, relative, ingress, permit).await;
+    }
+    if let Some(endpoint) = websites::Endpoint::from_path(path) {
+        return websites::route(panel.websites.as_deref(), endpoint, req, ingress, permit).await;
     }
     if let Some(relative) = path.strip_prefix("/api/files")
         && (relative.is_empty() || relative.starts_with('/'))
@@ -475,7 +625,8 @@ async fn dispatch(panel: Panel, ingress: Ingress, req: Request, path: &str) -> R
 async fn health(panel: Panel, req: Request) -> Response {
     let mut ready = false;
     let mut allow_origin = None;
-    if let Some(maintenance) = panel.maintenance {
+    if panel.maintenance_guard {
+        let maintenance = panel.maintenance;
         let task = form_urlencoded::parse(req.uri().query().unwrap_or("").as_bytes())
             .find(|(key, _)| key == "maintenanceTask")
             .map(|(_, id)| id.into_owned());
@@ -629,7 +780,13 @@ async fn read_json(request: Request) -> Result<Value, Box<Response>> {
 }
 
 async fn read_json_value(request: Request) -> Result<Value, (StatusCode, &'static str)> {
-    const LIMIT: usize = 64 * 1024;
+    read_json_limit(request, 64 * 1024).await
+}
+
+async fn read_json_limit(
+    request: Request,
+    limit: usize,
+) -> Result<Value, (StatusCode, &'static str)> {
     let headers = request.headers();
     if !headers
         .get(header::CONTENT_TYPE)
@@ -645,11 +802,11 @@ async fn read_json_value(request: Request) -> Result<Value, (StatusCode, &'stati
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok())
-        .is_some_and(|size| size > LIMIT as u64)
+        .is_some_and(|size| size > limit as u64)
     {
         return Err((StatusCode::PAYLOAD_TOO_LARGE, "请求体过大"));
     }
-    let bytes = to_bytes(request.into_body(), LIMIT).await.map_err(|err| {
+    let bytes = to_bytes(request.into_body(), limit).await.map_err(|err| {
         if std::error::Error::source(&err)
             .is_some_and(|source| source.is::<http_body_util::LengthLimitError>())
         {
