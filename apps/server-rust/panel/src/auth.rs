@@ -153,6 +153,18 @@ impl Auth {
         read_credentials(&self.0.credentials)
     }
 
+    pub(crate) fn terminal_epoch(&self) -> io::Result<String> {
+        let credentials = self.credentials()?;
+        if credentials.is_none() {
+            match fs::symlink_metadata(&self.0.credentials) {
+                Err(error) if self.0.dev && error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+                Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "面板凭据不可用")),
+            }
+        }
+        Ok(epoch(&credentials).to_owned())
+    }
+
     pub(crate) fn login(
         &self,
         username: String,
