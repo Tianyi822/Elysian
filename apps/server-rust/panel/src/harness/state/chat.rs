@@ -43,15 +43,15 @@ pub struct Input {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub continue_from_run_id: String,
     #[serde(skip_serializing_if = "String::is_empty")]
-    authorization_mode: String,
+    pub(crate) authorization_mode: String,
     #[serde(skip_serializing_if = "String::is_empty")]
-    extension_mode: String,
+    pub(crate) extension_mode: String,
     #[serde(skip_serializing_if = "String::is_empty")]
-    permission_mode: String,
+    pub(crate) permission_mode: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub replace_message_id: String,
     #[serde(skip_serializing_if = "String::is_empty")]
-    reasoning_level: String,
+    pub(crate) reasoning_level: String,
     #[serde(skip_serializing_if = "empty")]
     skills: Option<Vec<RevisionRef>>,
     #[serde(skip_serializing_if = "empty")]
@@ -103,6 +103,10 @@ pub struct AttachmentRef {
 }
 
 impl Input {
+    pub(crate) fn has_extension_selection(&self) -> bool {
+        !empty(&self.skills) || !empty(&self.resources) || !empty(&self.prompts)
+    }
+
     pub(crate) fn canonical(&mut self, target: Target<'_>) -> Result<String, Problem> {
         if !self.continue_from_run_id.is_empty()
             && (matches!(target, Target::Session(_))

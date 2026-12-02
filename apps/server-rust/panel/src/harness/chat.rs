@@ -13,6 +13,9 @@ use serde_json::value::RawValue;
 use std::{io, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
+mod snapshot;
+pub(crate) use snapshot::current_resolver;
+
 pub type SnapshotResolver = Arc<
     dyn Fn(
             &Session,

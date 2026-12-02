@@ -21,7 +21,7 @@ mod answer;
 mod cancellation;
 mod completion;
 pub(super) mod continuation;
-mod recovery;
+pub(super) mod recovery;
 mod worker;
 pub(super) use answer::answer;
 pub(super) use cancellation::cancel;
@@ -110,13 +110,7 @@ fn pending(db: &Connection, due: Option<&str>) -> io::Result<Vec<PendingChat>> {
 }
 
 pub(super) fn has_resource_waiters(db: &Connection) -> io::Result<bool> {
-    db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM resource_leases l JOIN operations o ON o.id=l.operation_id
-         JOIN runs r ON r.id=l.run_id WHERE l.state='waiting' AND o.state='waiting-resource'
-         AND r.state='waiting-resource' AND r.workflow_id=''
-         AND o.document->>'$.capability.name' IN ('platform_sample','platform_memory','platform_metrics'))",
-        [], |row| row.get(0),
-    ).map_err(io::Error::other)
+    Ok(!super::tool_execution::eligible_waiters(db)?.is_empty())
 }
 
 pub(super) fn claim(db: &Connection, id: &str, snapshot: &str, at: &str) -> io::Result<bool> {

@@ -198,7 +198,7 @@ fn interrupt(db: &Connection, run: &ModelRun, at: &str) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn event(
+pub(in crate::harness::sessionstore::sqlite) fn event(
     db: &Connection,
     id: &str,
     seq: i64,

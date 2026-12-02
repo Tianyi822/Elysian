@@ -342,7 +342,7 @@ fn skill_index(snapshot: &Snapshot, input: &str) -> Result<String, Problem> {
     Ok(output)
 }
 
-fn output_limit(profile: &Profile, level: &str, limit: i64) -> i64 {
+pub(super) fn output_limit(profile: &Profile, level: &str, limit: i64) -> i64 {
     let thinking = matches!(profile.provider.as_str(), "deepseek" | "zhipu")
         || !profile.capabilities.reasoning_levels.is_empty();
     let default = match level {

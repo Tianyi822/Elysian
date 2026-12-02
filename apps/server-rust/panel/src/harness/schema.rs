@@ -30,7 +30,7 @@ struct Cache {
     insertion_order: VecDeque<String>,
 }
 
-pub(super) fn check(schema: &RawValue, input: &RawValue) -> Result<(), String> {
+pub(crate) fn check(schema: &RawValue, input: &RawValue) -> Result<(), String> {
     let compiled = compile(schema).ok_or_else(|| FALLBACK.to_owned())?;
     let input = json::parse(input.get().as_bytes()).map_err(|_| FALLBACK.to_owned())?;
     let instance: Value = serde_json::from_str(&input.encode()).map_err(|_| FALLBACK.to_owned())?;
