@@ -1,4 +1,4 @@
-import registryPresets from '../../../../server-go/internal/docker/registry-presets.json'
+import registryPresets from '@elysian/contracts/registry-presets.json'
 import { abortableDelay, throwIfAborted } from '../../utils/abortable'
 import {
   effectivePortHostIp,

@@ -7,7 +7,8 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
-    }
+    },
+    "./registry-presets.json": "./src/container/registry-presets.json"
   },
   "scripts": {
     "test": "vitest run --config vitest.config.ts",

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import presets from '../../../server-go/internal/docker/registry-presets.json'
+import presets from '@elysian/contracts/registry-presets.json'
 import { createMockGateway } from './mock/gateway'
 import { createHttpContainersAdapter } from './http/containersHttpAdapter'
 import { runRegistryPresetsContract } from './registryPresetsContract'
