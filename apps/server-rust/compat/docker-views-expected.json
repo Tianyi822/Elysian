@@ -365,10 +365,421 @@
       ]
     }
   },
+  "registry-presets": {
+    "status": 200,
+    "body": [
+      {
+        "id": "official",
+        "label": "官方 Docker Hub",
+        "url": "https://registry-1.docker.io",
+        "note": "部分网络不可达，测速会当场给出结果"
+      },
+      {
+        "id": "dockerproxy",
+        "label": "dockerproxy.net",
+        "url": "https://dockerproxy.net"
+      },
+      {
+        "id": "1panel",
+        "label": "docker.1panel.live",
+        "url": "https://docker.1panel.live",
+        "note": "仅大陆网络可达"
+      },
+      {
+        "id": "1ms",
+        "label": "docker.1ms.run",
+        "url": "https://docker.1ms.run"
+      }
+    ]
+  },
   "unknown-endpoint": {
     "status": 404,
     "body": {
       "error": "未知容器管理端点：GET /unimplemented"
+    }
+  },
+  "image-delete-id-invalid": {
+    "status": 400,
+    "body": {
+      "error": "镜像 ID 格式无效"
+    }
+  },
+  "image-delete-reference-guard": {
+    "status": 409,
+    "body": {
+      "error": "镜像仍被容器引用，删除失败"
+    }
+  },
+  "image-delete-not-found": {
+    "status": 404,
+    "body": {
+      "error": "镜像不存在，删除失败"
+    }
+  },
+  "image-delete-no-tags": {
+    "status": 204,
+    "body": null
+  },
+  "image-delete-sort-and-partial": {
+    "status": 400,
+    "body": {
+      "error": "已移除 repo/A:test，删除 repo/ignored:late 失败：still referenced"
+    }
+  },
+  "image-pull-auth-key": {
+    "status": 400,
+    "body": {
+      "error": "不支持私有仓库认证"
+    }
+  },
+  "image-pull-registry-conflict": {
+    "status": 400,
+    "body": {
+      "error": "镜像源与引用中的仓库地址请只填一处"
+    }
+  },
+  "image-pull-registry-http": {
+    "status": 400,
+    "body": {
+      "error": "镜像源须使用 https 协议或省略协议"
+    }
+  },
+  "image-pull-registry-loopback": {
+    "status": 400,
+    "body": {
+      "error": "镜像源主机名不合法"
+    }
+  },
+  "image-pull-already-exists": {
+    "status": 400,
+    "body": {
+      "error": "镜像已存在：redis:latest"
+    }
+  },
+  "image-pull-engine-http-status": {
+    "status": 500,
+    "body": {
+      "error": "拉取镜像失败（HTTP 502）：registry unreachable"
+    }
+  },
+  "image-pull-engine-report": {
+    "status": 400,
+    "body": {
+      "error": "manifest unknown"
+    }
+  },
+  "image-pull-missing-after-completion": {
+    "status": 500,
+    "body": {
+      "error": "拉取完成但未找到本地镜像"
+    }
+  },
+  "image-search-docker-hub-alias": {
+    "status": 200,
+    "body": {
+      "names": [
+        "redis",
+        "redislabs/redis",
+        "r1",
+        "r2",
+        "r3",
+        "r4",
+        "r5",
+        "r6",
+        "r7",
+        "r8"
+      ],
+      "searchable": true
+    }
+  },
+  "image-search-engine-format": {
+    "status": 500,
+    "body": {
+      "error": "搜索官方镜像失败（HTTP 200）"
+    }
+  },
+  "image-search-invalid-term": {
+    "status": 400,
+    "body": {
+      "error": "镜像搜索词格式无效"
+    }
+  },
+  "image-search-invalid-custom-host": {
+    "status": 400,
+    "body": {
+      "error": "镜像源主机名不合法"
+    }
+  },
+  "image-tags-invalid-repo": {
+    "status": 400,
+    "body": {
+      "error": "镜像仓库名格式无效"
+    }
+  },
+  "image-tags-invalid-custom-host": {
+    "status": 400,
+    "body": {
+      "error": "镜像源须使用 https 协议或省略协议"
+    }
+  },
+  "registry-probe-missing-source": {
+    "status": 400,
+    "body": {
+      "error": "镜像源主机名不合法"
+    }
+  },
+  "registry-probe-http-source": {
+    "status": 400,
+    "body": {
+      "error": "镜像源须使用 https 协议或省略协议"
+    }
+  },
+  "registry-probe-internal-source": {
+    "status": 400,
+    "body": {
+      "error": "镜像源主机名不合法"
+    }
+  },
+  "container-start-alias-readback": {
+    "status": 200,
+    "body": {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "app",
+      "status": "running",
+      "imageId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "imageRef": "nginx:latest",
+      "ports": [],
+      "createdAt": "2024-05-01T08:00:00Z",
+      "startedAt": "2024-05-02T08:00:00Z",
+      "command": "",
+      "env": [],
+      "volumes": [],
+      "restartPolicy": "no"
+    }
+  },
+  "container-stop-idempotent-readback": {
+    "status": 200,
+    "body": {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "app",
+      "status": "stopped",
+      "imageId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "imageRef": "nginx:latest",
+      "ports": [],
+      "createdAt": "2024-05-01T08:00:00Z",
+      "command": "",
+      "env": [],
+      "volumes": [],
+      "restartPolicy": "no"
+    }
+  },
+  "container-restart-readback-missing": {
+    "status": 404,
+    "body": {
+      "error": "容器不存在"
+    }
+  },
+  "container-action-paused": {
+    "status": 409,
+    "body": {
+      "error": "容器已暂停，面板暂不支持恢复"
+    }
+  },
+  "container-action-engine-not-found": {
+    "status": 404,
+    "body": {
+      "error": "容器不存在"
+    }
+  },
+  "container-action-engine-error": {
+    "status": 500,
+    "body": {
+      "error": "容器start失败（HTTP 409）"
+    }
+  },
+  "container-action-wrong-full-id": {
+    "status": 400,
+    "body": {
+      "error": "容器详情与请求 ID 不匹配"
+    }
+  },
+  "container-action-invalid-id": {
+    "status": 400,
+    "body": {
+      "error": "容器 ID 格式无效"
+    }
+  },
+  "container-action-encoded-id": {
+    "status": 400,
+    "body": {
+      "error": "容器 ID 格式无效"
+    }
+  },
+  "container-action-missing": {
+    "status": 404,
+    "body": {
+      "error": "容器不存在"
+    }
+  },
+  "container-delete-stopped": {
+    "status": 204,
+    "body": null
+  },
+  "container-delete-engine-race": {
+    "status": 409,
+    "body": {
+      "error": "容器正在运行，请先停止再删除"
+    }
+  },
+  "container-delete-website": {
+    "status": 409,
+    "body": {
+      "error": "网站容器须在网站页处理"
+    }
+  },
+  "container-delete-database": {
+    "status": 409,
+    "body": {
+      "error": "数据库容器须在数据库页使用“删除容器及数据”操作"
+    }
+  },
+  "container-delete-inconsistent-state": {
+    "status": 409,
+    "body": {
+      "error": "容器正在运行，请先停止再删除"
+    }
+  },
+  "container-delete-unrecognized-state": {
+    "status": 409,
+    "body": {
+      "error": "容器未处于可删除的停止状态"
+    }
+  },
+  "container-create-engine-body-and-readback": {
+    "status": 201,
+    "body": {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "app",
+      "status": "running",
+      "imageId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "imageRef": "team/sample:latest",
+      "ports": [
+        {
+          "containerPort": 53,
+          "hostPort": 5353,
+          "protocol": "udp",
+          "hostIp": "0.0.0.0"
+        },
+        {
+          "containerPort": 80,
+          "hostPort": 8080,
+          "protocol": "tcp",
+          "hostIp": "127.0.0.1"
+        }
+      ],
+      "createdAt": "2024-05-01T08:00:00Z",
+      "startedAt": "2024-05-02T08:00:00Z",
+      "command": "",
+      "env": [],
+      "volumes": [],
+      "restartPolicy": "on-failure",
+      "firewallResults": [
+        {
+          "port": 5353,
+          "protocol": "udp",
+          "state": "skipped",
+          "detail": "当前运行模式不支持宿主防火墙联动"
+        }
+      ]
+    }
+  },
+  "container-create-automatic-name": {
+    "status": 201,
+    "body": {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "team-sample",
+      "status": "running",
+      "imageId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "imageRef": "team/sample:latest",
+      "ports": [],
+      "createdAt": "2024-05-01T08:00:00Z",
+      "startedAt": "2024-05-02T08:00:00Z",
+      "command": "",
+      "env": [],
+      "volumes": [],
+      "restartPolicy": "no"
+    }
+  },
+  "container-create-existing-name": {
+    "status": 409,
+    "body": {
+      "error": "容器名称已存在：app"
+    }
+  },
+  "container-create-reserved-port": {
+    "status": 400,
+    "body": {
+      "error": "宿主端口为面板保留：48100"
+    }
+  },
+  "container-create-port-conflict": {
+    "status": 400,
+    "body": {
+      "error": "宿主端口已被占用：8080/tcp"
+    }
+  },
+  "container-create-firewall-loopback": {
+    "status": 400,
+    "body": {
+      "error": "创建后放行仅适用于对外绑定的 TCP 或 UDP 端口"
+    }
+  },
+  "container-create-malformed-env": {
+    "status": 400,
+    "body": {
+      "error": "env[0].value 无效"
+    }
+  },
+  "container-create-unclosed-argv": {
+    "status": 400,
+    "body": {
+      "error": "启动命令含有未闭合的引号"
+    }
+  },
+  "container-create-non-local-image": {
+    "status": 400,
+    "body": {
+      "error": "镜像不存在，无法创建容器"
+    }
+  },
+  "container-create-invalid-mount": {
+    "status": 400,
+    "body": {
+      "error": "无效的宿主机挂载路径：/srv/fixture/../outside"
+    }
+  },
+  "container-create-fail-create": {
+    "status": 500,
+    "body": {
+      "error": "创建容器失败（HTTP 409）：conflict"
+    }
+  },
+  "container-create-failed-start-clean": {
+    "status": 400,
+    "body": {
+      "error": "容器启动失败，已撤销创建：bind failed"
+    }
+  },
+  "container-create-failed-start-retained": {
+    "status": 400,
+    "body": {
+      "error": "容器启动失败，已撤销创建：failed且撤销失败，容器 ID 为 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "container-create-readback-not-found": {
+    "status": 404,
+    "body": {
+      "error": "容器不存在"
     }
   }
 }
