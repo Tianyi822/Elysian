@@ -3,6 +3,7 @@ use rusqlite::{Connection, OpenFlags, params};
 use std::{fs, io, path::Path, time::Duration};
 use tokio_util::sync::CancellationToken;
 
+mod approvals;
 mod attachments;
 mod batch;
 mod chat;
@@ -12,14 +13,18 @@ mod history;
 mod local_tool;
 mod migrations;
 mod model_requests;
+mod reconciliation;
 mod replica;
 mod retirement;
 mod retirement_report;
 mod retirement_workflow;
+
 mod store;
 mod tasks;
 mod timeline;
 mod tool_execution;
+#[cfg(test)]
+pub(crate) use reconciliation::tests::{seed as seed_database_recovery, seed_waiting_receipt};
 pub use store::SqliteStore;
 
 pub struct SqliteInspector;
