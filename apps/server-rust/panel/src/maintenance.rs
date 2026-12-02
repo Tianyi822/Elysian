@@ -1,4 +1,11 @@
 //! The shared operation permit uses the same lock and task records as the Go worker.
+pub(crate) mod install;
+pub(crate) mod operations;
+pub(crate) mod recovery;
+pub(crate) mod releases;
+mod snapshot;
+pub(crate) mod worker;
+
 use crate::http::Ports;
 use axum::http::Method;
 use nix::{
@@ -19,6 +26,7 @@ use tokio::time::{Instant, sleep_until};
 #[derive(Clone)]
 pub struct Maintenance {
     dir: PathBuf,
+    system: Option<operations::System>,
 }
 
 pub(crate) type Permit = Flock<File>;
@@ -39,7 +47,32 @@ impl Maintenance {
     pub fn new(root: &Path) -> Self {
         Self {
             dir: root.join("state/panel-maintenance"),
+            system: None,
         }
+    }
+
+    pub(crate) fn installed(mut self, socket: &Path) -> Self {
+        self.system = Some(operations::System::new(socket));
+        self
+    }
+
+    fn ensure_dir(&self) -> io::Result<()> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.dir)
+    }
+
+    pub(crate) fn check_quiescent(&self) -> io::Result<()> {
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if has_active_record(entries)? {
+            return Err(io::Error::other("维护任务尚未结束，请先完成或恢复任务"));
+        }
+        Ok(())
     }
 
     pub(crate) fn protects(method: &Method, path: &str) -> bool {
@@ -80,13 +113,10 @@ impl Maintenance {
     }
 
     async fn admit_for(&self, wait: Duration) -> Result<Permit, Error> {
-        let dir = self.dir.clone();
+        let maintenance = self.clone();
         let mut file = tokio::task::spawn_blocking(move || {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(&dir)?;
-            open_lock(&dir.join("operations.lock"))
+            maintenance.ensure_dir()?;
+            open_lock(&maintenance.dir.join("operations.lock"))
         })
         .await
         .map_err(io::Error::other)??;
@@ -104,7 +134,7 @@ impl Maintenance {
         };
         let dir = self.dir.clone();
         tokio::task::spawn_blocking(move || {
-            if has_active_record(&dir)? {
+            if has_active_record(fs::read_dir(&dir)?)? {
                 Err(Error::Active)
             } else {
                 Ok(permit)
@@ -139,8 +169,7 @@ fn open_lock(path: &Path) -> io::Result<File> {
 #[serde(rename_all = "camelCase")]
 struct Record {
     id: String,
-    #[serde(rename = "kind")]
-    _kind: TaskKind,
+    kind: TaskKind,
     state: TaskState,
     #[serde(default)]
     created_at: Option<String>,
@@ -154,7 +183,7 @@ struct Record {
     new_ports: Ports,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum TaskKind {
     Ports,
@@ -162,7 +191,7 @@ enum TaskKind {
     Update,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 enum TaskState {
     Queued,
@@ -173,7 +202,17 @@ enum TaskState {
     RecoveryFailed,
 }
 
-fn valid_ports(ports: Ports) -> bool {
+impl TaskState {
+    fn is_running(self) -> bool {
+        matches!(self, Self::Queued | Self::Running)
+    }
+
+    fn needs_recovery(self) -> bool {
+        self.is_running() || self == Self::RecoveryFailed
+    }
+}
+
+pub(crate) fn valid_ports(ports: Ports) -> bool {
     ports.frontend_port != 0 && ports.backend_port != 0 && ports.frontend_port != ports.backend_port
 }
 
@@ -185,6 +224,11 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn read_record(path: &Path, id: &str) -> io::Result<Record> {
+    let (_, record) = read_document(path, id)?;
+    Ok(record)
+}
+
+fn read_document(path: &Path, id: &str) -> io::Result<(serde_json::Value, Record)> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits())
@@ -192,7 +236,8 @@ fn read_record(path: &Path, id: &str) -> io::Result<Record> {
     if !file.metadata()?.is_file() {
         return Err(invalid_record());
     }
-    let record: Record = serde_json::from_reader(BufReader::new(file)).map_err(io::Error::other)?;
+    let document: serde_json::Value = serde_json::from_reader(BufReader::new(file))?;
+    let record = Record::deserialize(&document).map_err(io::Error::other)?;
     let timestamp = |value: Option<&str>| {
         value.is_none_or(|text| OffsetDateTime::parse(text, &Rfc3339).is_ok())
     };
@@ -204,12 +249,12 @@ fn read_record(path: &Path, id: &str) -> io::Result<Record> {
     {
         return Err(invalid_record());
     }
-    Ok(record)
+    Ok((document, record))
 }
 
-fn has_active_record(dir: &Path) -> io::Result<bool> {
+fn has_active_record(entries: fs::ReadDir) -> io::Result<bool> {
     let mut active = false;
-    for entry in fs::read_dir(dir)? {
+    for entry in entries {
         let path = entry?.path();
         if path.extension().is_none_or(|ext| ext != "json") {
             continue;
@@ -218,7 +263,7 @@ fn has_active_record(dir: &Path) -> io::Result<bool> {
             .file_stem()
             .and_then(|name| name.to_str())
             .unwrap_or_default();
-        if id == "agent-workflow-recovery" {
+        if id == snapshot::FENCE_ID {
             // The new Harness consumes this marker after frozen recovery. Keep writes
             // protected while that fact is unresolved in the candidate.
             active = true;
@@ -228,10 +273,7 @@ fn has_active_record(dir: &Path) -> io::Result<bool> {
             return Err(invalid_record());
         }
         let record = read_record(&path, id)?;
-        active |= matches!(
-            record.state,
-            TaskState::Queued | TaskState::Running | TaskState::RecoveryFailed
-        );
+        active |= record.state.needs_recovery();
     }
     Ok(active)
 }
