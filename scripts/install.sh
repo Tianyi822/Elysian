@@ -851,7 +851,7 @@ connect_caddy_safely() {
   fi
   if [ ! -e "$CADDYFILE_PATH" ]; then
     rm -rf "$work"
-    warn "Caddyfile 缺失：$CADDYFILE_PATH；请先从可信备份恢复，不能据此推断原网站配置为空"
+    warn "Caddyfile 缺失：${CADDYFILE_PATH}；请先从可信备份恢复，不能据此推断原网站配置为空"
     return 1
   fi
   if [ ! -f "$CADDYFILE_PATH" ]; then
