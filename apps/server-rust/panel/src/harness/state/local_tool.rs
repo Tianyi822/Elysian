@@ -29,7 +29,7 @@ impl LocalTool {
         }
     }
 
-    pub fn matches_descriptor(self, raw: &RawValue) -> bool {
+    pub(crate) fn frozen_descriptor(self) -> &'static str {
         static PLAN: LazyLock<String> = LazyLock::new(|| {
             descriptor(
                 "update_plan",
@@ -80,12 +80,16 @@ impl LocalTool {
                 }}},"required":["questions"],"additionalProperties":false}),
             )
         });
-        let expected = match self {
-            Self::Plan => &*PLAN,
-            Self::History => &*HISTORY,
-            Self::Input => &*INPUT,
-        };
-        go_json::parse(raw.get().as_bytes()).is_ok_and(|value| value.encode() == *expected)
+        match self {
+            Self::Plan => &PLAN,
+            Self::History => &HISTORY,
+            Self::Input => &INPUT,
+        }
+    }
+
+    pub fn matches_descriptor(self, raw: &RawValue) -> bool {
+        go_json::parse(raw.get().as_bytes())
+            .is_ok_and(|value| value.encode() == self.frozen_descriptor())
     }
 }
 

@@ -9,7 +9,7 @@ use std::{cmp::Reverse, collections::HashSet, io, sync::LazyLock};
 pub(crate) const NAME: &str = "tool_search";
 const DESCRIPTION: &str = "按任务关键词、领域或精确工具名搜索并加载已授权工具。支持中文和英文，如容器列表、数据库、文件、日志、网站、技能、MCP、Bash。每次最多 5 项，匹配工具从下一次模型请求起可调用；搜索不执行实际操作。同一子目标最多连续搜索两次；无匹配或结果不适用时按目录摘要的 notes 能力边界判断，不要反复换词，用 nextOffset 继续分页。";
 
-pub(crate) fn matches_descriptor(raw: &RawValue) -> bool {
+pub(crate) fn frozen_descriptor() -> &'static str {
     static EXPECTED: LazyLock<String> = LazyLock::new(|| {
         let value = json!({
             "name": NAME, "description": DESCRIPTION,
@@ -24,7 +24,11 @@ pub(crate) fn matches_descriptor(raw: &RawValue) -> bool {
         });
         json::parse(value.to_string().as_bytes()).unwrap().encode()
     });
-    json::parse(raw.get().as_bytes()).is_ok_and(|value| value.encode() == *EXPECTED)
+    &EXPECTED
+}
+
+pub(crate) fn matches_descriptor(raw: &RawValue) -> bool {
+    json::parse(raw.get().as_bytes()).is_ok_and(|value| value.encode() == frozen_descriptor())
 }
 
 #[derive(Deserialize)]

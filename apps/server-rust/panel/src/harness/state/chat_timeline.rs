@@ -42,6 +42,7 @@ struct Model {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Operation {
+    id: String,
     pub(crate) model_request_id: String,
     pub(crate) model_call_id: String,
     pub(crate) approval_id: String,
@@ -52,6 +53,9 @@ pub(crate) struct Operation {
     created_at: String,
     ended_at: String,
     error: Option<Value>,
+    task: Option<crate::task_records::Reference>,
+    #[serde(skip)]
+    progress: Option<crate::harness::reconciliation::TaskProgress>,
     pub(crate) resource_wait: Option<Value>,
 }
 
@@ -234,6 +238,20 @@ pub(crate) struct Draft {
 }
 
 impl Snapshot {
+    pub(crate) fn apply_task_progress(
+        &mut self,
+        observations: &crate::harness::reconciliation::ObservedProgress,
+    ) {
+        for op in &mut self.operations {
+            if op.status == "waiting-task"
+                && let Some((reference, progress)) = observations.get(&op.id)
+                && op.task.as_ref() == Some(reference)
+            {
+                op.progress = Some(progress.clone());
+            }
+        }
+    }
+
     pub(crate) fn project(mut self, draft: Option<(String, Draft)>, now: OffsetDateTime) -> Output {
         if let Some((id, draft)) = draft
             && let Some(record) = self
@@ -375,6 +393,8 @@ impl Snapshot {
                         .and_then(|e| e["message"].as_str())
                         .unwrap_or("任务结果未确认，须核实实际状态");
                     entry["progress"] = json!({"state":"unknown", "message":message});
+                } else if let Some(progress) = operation.and_then(|op| op.progress.as_ref()) {
+                    entry["progress"] = json!(progress);
                 } else if let Some(question) = questions.get(&key) {
                     entry["kind"] = json!("user-input");
                     entry["userInput"] = json!(question);

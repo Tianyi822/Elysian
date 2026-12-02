@@ -20,7 +20,8 @@ pub(super) async fn snapshot(
 ) -> Result<Output, Problem> {
     read(move || {
         let draft = drafts.snapshot(&id);
-        let snapshot = service.store().chat_snapshot(&id)?;
+        let mut snapshot = service.store().chat_snapshot(&id)?;
+        service.project_task_progress(&mut snapshot);
         Ok(snapshot.project(draft, OffsetDateTime::now_utc()))
     })
     .await

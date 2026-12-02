@@ -33,6 +33,10 @@ pub(super) struct Pending {
 }
 
 impl ChatWorker {
+    pub(super) fn owns(&self, id: &str) -> bool {
+        self.active.lock().expect("聊天 Worker 锁").contains_key(id)
+    }
+
     pub(super) fn new(runtime: ModelRuntime, catalogs: Catalogs) -> Self {
         Self {
             runtime,
@@ -79,6 +83,10 @@ impl ChatWorker {
             return Ok(count + self.runtime.promote_tool_waiters(stop).await?);
         }
         Ok(count)
+    }
+
+    pub(super) async fn expire_approvals(&self, stop: &CancellationToken) -> Result<usize, Error> {
+        self.runtime.expire_approvals(stop).await
     }
 
     pub(super) async fn close(&self) -> kardia::Result<()> {
@@ -166,6 +174,11 @@ impl ChatWorker {
         let Exit { response, failure } =
             std::mem::take(&mut *exit.lock().expect("聊天 Worker 回执锁"));
         if matches!(result, Err(WorkerError::WaitingApproval)) && failure.is_none() {
+            if token.is_cancelled() {
+                self.runtime
+                    .settle_chat_worker(id.into(), WorkerExit::Checkpoint)
+                    .await?;
+            }
             return Ok(true);
         }
         if let (Ok(()), Some(response)) = (&result, response) {
@@ -259,12 +272,10 @@ async fn callback(
             };
             match runtime.execute_tool(catalogs, request, cancel).await? {
                 ExecutedTool::Completed(_) => Ok(Some(AgentReply::Confirmed)),
-                ExecutedTool::WaitingInput => Ok(None),
-                ExecutedTool::Waiting => Err(Error::Model(super::model::Problem::new(
-                    409,
-                    "waiting-resource",
-                    "工具正在等待资源",
-                ))),
+                ExecutedTool::WaitingInput
+                | ExecutedTool::WaitingApproval
+                | ExecutedTool::WaitingTask
+                | ExecutedTool::Waiting => Ok(None),
             }
         }
         AgentOperation::Finalize { .. } => {

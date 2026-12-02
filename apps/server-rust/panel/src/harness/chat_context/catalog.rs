@@ -4,7 +4,7 @@ use serde_json::value::RawValue;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod search;
-pub(crate) use search::{NAME as SEARCH_NAME, SearchArgs, matches_descriptor};
+pub(crate) use search::{NAME as SEARCH_NAME, SearchArgs, frozen_descriptor, matches_descriptor};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +71,23 @@ struct SearchMatch {
 }
 
 impl Snapshot {
+    pub(crate) fn eager_candidates(&self, limit: i64) -> Option<Vec<String>> {
+        let names: Vec<_> = self
+            .definitions()
+            .iter()
+            .filter(|tool| tool.source == "builtin")
+            .map(|tool| tool.name.clone())
+            .collect();
+        (names.len() <= 16
+            && self
+                .definitions()
+                .iter()
+                .map(Definition::tokens)
+                .sum::<i64>()
+                <= limit)
+            .then_some(names)
+    }
+
     pub(super) fn definitions(&self) -> &[Definition] {
         self.tools.as_deref().unwrap_or_default()
     }
