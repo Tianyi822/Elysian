@@ -1,5 +1,8 @@
-use crate::unix_http::{RequestError, get};
-use axum::http::StatusCode;
+use crate::unix_http::{RequestError, request_body};
+use axum::{
+    body::Bytes,
+    http::{Method, StatusCode},
+};
 use nix::errno::Errno;
 use serde_json::Value;
 use std::{io, path::Path, time::Duration};
@@ -21,16 +24,43 @@ impl ConfigError {
 }
 
 pub(crate) async fn current_config(socket: &Path) -> Result<Value, ConfigError> {
-    let (status, bytes) = tokio::time::timeout(Duration::from_secs(5), async {
+    let (status, bytes) = request(socket, Method::GET, "/config/", None).await?;
+    decode_config(status, &bytes)
+}
+
+pub(crate) async fn load(socket: &Path, config: &Value) -> Result<(), ConfigError> {
+    let (status, _) = request(
+        socket,
+        Method::POST,
+        "/load",
+        Some(config.to_string().into()),
+    )
+    .await?;
+    if status.is_success() {
+        Ok(())
+    } else {
+        Err(ConfigError::Failed(format!(
+            "Caddy 拒绝路由或证书配置（HTTP {}）",
+            status.as_u16()
+        )))
+    }
+}
+
+async fn request(
+    socket: &Path,
+    method: Method,
+    path: &str,
+    body: Option<Bytes>,
+) -> Result<(StatusCode, Bytes), ConfigError> {
+    tokio::time::timeout(Duration::from_secs(5), async {
         let stream = UnixStream::connect(socket)
             .await
             .map_err(RequestError::Io)?;
-        get(stream, "/config/", 4 * 1024 * 1024).await
+        request_body(stream, method, path, 4 * 1024 * 1024, body).await
     })
     .await
     .unwrap_or(Err(RequestError::Timeout))
-    .map_err(request_error)?;
-    decode_config(status, &bytes)
+    .map_err(request_error)
 }
 
 pub(crate) fn decode_config(status: StatusCode, body: &[u8]) -> Result<Value, ConfigError> {
