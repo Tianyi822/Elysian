@@ -7,6 +7,7 @@ mod chat_worker;
 pub mod dispatch;
 pub mod model;
 pub mod model_runtime;
-mod schema;
+pub mod reconciliation;
+pub(crate) mod schema;
 pub mod sessionstore;
 pub mod state;

@@ -13,22 +13,42 @@ pub struct ToolRequest {
 }
 
 pub enum ToolStart {
-    Dispatch(Box<RawValue>),
+    Dispatch {
+        operation: Box<RawValue>,
+        kind: DispatchKind,
+    },
     Completed(Box<RawValue>),
     Waiting,
     WaitingInput,
+    WaitingApproval,
     Interrupted,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DispatchKind {
+    Read,
+    Write,
+    Task,
+}
+
+impl DispatchKind {
+    pub(crate) fn writes(self) -> bool {
+        self != Self::Read
+    }
 }
 
 pub enum ToolOutcome {
     Result(Box<RawValue>),
     Failed(Failure),
+    Accepted(Box<RawValue>),
 }
 
 pub enum ExecutedTool {
     Completed(Box<RawValue>),
     Waiting,
     WaitingInput,
+    WaitingApproval,
+    WaitingTask,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -58,6 +78,10 @@ pub(crate) struct Operation {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub permission_mode: String,
     pub status: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub approval_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<crate::task_records::Reference>,
     pub call_id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub dispatch_id: String,
@@ -70,6 +94,49 @@ pub(crate) struct Operation {
     pub ended_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<Failure>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Approval {
+    pub kind: String,
+    pub id: String,
+    pub run_id: String,
+    pub operation_id: String,
+    pub status: String,
+    pub created_at: String,
+    pub expires_at: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub decision: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub decided_at: String,
+    pub operation: Box<RawValue>,
+}
+
+impl Approval {
+    pub(crate) fn binds(&self, current: &RawValue) -> bool {
+        let encode = |raw: &RawValue| -> Option<String> {
+            let mut value = elysian_go_compat::json::parse(raw.get().as_bytes()).ok()?;
+            let elysian_go_compat::json::Json::Object(fields) = &mut value else {
+                return None;
+            };
+            fields.retain(|(key, _)| {
+                !matches!(
+                    key.as_str(),
+                    "status" | "dispatchId" | "dispatchedAt" | "resourceWait" | "task"
+                )
+            });
+            Some(value.encode())
+        };
+        let Ok(operation) = serde_json::from_str::<Operation>(current.get()) else {
+            return false;
+        };
+        self.kind == "operation"
+            && self.id == operation.approval_id
+            && self.run_id == operation.run_id
+            && self.operation_id == operation.id
+            && encode(&self.operation).is_some_and(|original| Some(original) == encode(current))
+    }
 }
 
 #[derive(Deserialize, Serialize)]
