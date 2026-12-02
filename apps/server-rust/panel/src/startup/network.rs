@@ -12,7 +12,7 @@ pub(super) const fn default_ports() -> Ports {
     }
 }
 
-pub(super) fn read_ports(root: &Path) -> io::Result<Ports> {
+pub(crate) fn read_ports(root: &Path) -> io::Result<Ports> {
     match fs::read(root.join("config/panel-network.json")) {
         Ok(bytes) => decode(&bytes),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(default_ports()),

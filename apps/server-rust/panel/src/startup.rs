@@ -1,6 +1,8 @@
 mod agent;
+mod cli;
+mod cli_help;
 mod docker_tools;
-mod network;
+pub(crate) mod network;
 pub use docker_tools::DockerBatchTools;
 
 use crate::{
@@ -17,14 +19,14 @@ use crate::{
 };
 use network::{default_ports, init_ports, read_ports};
 use serde_json::json;
-use socket2::{Domain, Protocol, Socket, Type};
 use std::{
     env,
     error::Error,
     ffi::{OsStr, OsString},
     io::{self, Write},
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::Ipv4Addr,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 use tokio::{
@@ -38,9 +40,13 @@ const COMMIT: &str = match option_env!("ELYSIAN_BUILD_COMMIT") {
     Some(commit) => commit,
     None => "dev",
 };
-const BUILD_TIME: &str = match option_env!("ELYSIAN_BUILD_TIME") {
+pub(crate) const BUILD_TIME: &str = match option_env!("ELYSIAN_BUILD_TIME") {
     Some(value) => value,
     None => "dev",
+};
+pub(crate) const RELEASE_TAG: &str = match option_env!("ELYSIAN_RELEASE_TAG") {
+    Some(value) => value,
+    None => "",
 };
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -49,27 +55,60 @@ pub fn run(candidate: bool) -> Result<i32> {
     let executable = argv.next().unwrap_or_default();
     let args: Vec<_> = argv.collect();
     let command = args.first().and_then(|arg| arg.to_str());
+    if let Some(
+        command @ ("docker-firewall-check"
+        | "docker-firewall-sync"
+        | "docker-firewall-watch"
+        | "docker-firewall-remove"),
+    ) = command
+    {
+        if !cfg!(target_os = "linux") || !nix::unistd::geteuid().is_root() {
+            return Err("Docker 防火墙命令需要 Linux root".into());
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            if command == "docker-firewall-check" {
+                if args.len() > 2 {
+                    return Err(io::Error::other(
+                        "Docker 防火墙预检仅接受本机 Docker socket 路径",
+                    ));
+                }
+                let path = if let Some(path) = args.get(1).filter(|path| !path.is_empty()) {
+                    path.clone()
+                } else {
+                    env_or("ELYSIAN_DOCKER_SOCKET", "/var/run/docker.sock")
+                };
+                crate::firewall::check(Path::new(&path)).await
+            } else {
+                if args.len() != 1 {
+                    return Err(io::Error::other("Docker 防火墙维护命令不接受额外参数"));
+                }
+                let mut terminate = signal(SignalKind::terminate())?;
+                let mut interrupt = signal(SignalKind::interrupt())?;
+                let stop = CancellationToken::new();
+                let notified = stop.clone();
+                let signals = tokio::spawn(async move {
+                    tokio::select! { _ = terminate.recv() => (), _ = interrupt.recv() => () };
+                    notified.cancel();
+                });
+                let result = if command == "docker-firewall-remove" {
+                    crate::firewall::remove().await
+                } else {
+                    crate::firewall::run(command == "docker-firewall-watch", stop).await
+                };
+                signals.abort();
+                result
+            }
+        })?;
+        return Ok(0);
+    }
     if !candidate
         && command != Some("release-info")
         && Path::new(&executable).file_name() == Some(OsStr::new("ely"))
     {
-        if args.len() == 1 && args[0] == "--version" {
-            println!("Elysian CLI（ely）\n版本：{COMMIT}\n构建时间：{BUILD_TIME}");
-            return Ok(0);
-        }
-        if command == Some("resetpwd") {
-            no_parameters(&args, "ely resetpwd")?;
-            let root = cli_home()?;
-            if root == Path::new(INSTALLED_HOME) && !nix::unistd::geteuid().is_root() {
-                return Err("需要管理员权限：sudo ely resetpwd".into());
-            }
-            println!(
-                "面板凭据文件：{}\n",
-                root.join("config/panel-credentials.json").display()
-            );
-            return Ok(crate::auth::reset::run(&root, enabled("ELYSIAN_AUTH_DEV")));
-        }
-        return Err("此 Rust 构建尚未提供完整 ely 命令".into());
+        return Ok(cli::run(&args));
     }
     match command {
         Some("__agent-worker") => {
@@ -96,13 +135,14 @@ pub fn run(candidate: bool) -> Result<i32> {
                 other => other,
             };
             let mut stdout = io::stdout().lock();
-            serde_json::to_writer(
-                &mut stdout,
-                &json!({
-                    "commit": COMMIT, "buildTime": BUILD_TIME,
-                    "os": env::consts::OS, "arch": arch, "runtime": "rust"
-                }),
-            )?;
+            let mut info = json!({
+                "commit": COMMIT, "buildTime": BUILD_TIME,
+                "os": env::consts::OS, "arch": arch, "runtime": "rust"
+            });
+            if cfg!(target_os = "linux") {
+                info["dockerFirewall"] = json!("v1");
+            }
+            serde_json::to_writer(&mut stdout, &info)?;
             writeln!(stdout)?;
             return Ok(0);
         }
@@ -114,12 +154,94 @@ pub fn run(candidate: bool) -> Result<i32> {
             mode()?;
         }
         let file = env::var_os("ELYSIAN_SQLITE_FILE").unwrap_or_default();
+        crate::sqlite_worker::enter_configured_jail()?;
         return Ok(crate::sqlite_worker::run(
             io::stdin().lock(),
             io::stdout().lock(),
             Path::new(&file),
             enabled("ELYSIAN_SQLITE_CREATE"),
         ));
+    }
+    if !candidate && command == Some("maintenance-resource-version") {
+        no_parameters(&args, "维护资源版本")?;
+        println!("1");
+        return Ok(0);
+    }
+    if !candidate
+        && let Some(
+            command @ ("maintenance-worker" | "maintenance-recover" | "maintenance-finalize"),
+        ) = command
+    {
+        mode()?;
+        let id = match (command, &args[1..]) {
+            ("maintenance-recover", []) => None,
+            ("maintenance-worker" | "maintenance-finalize", [id]) => {
+                Some(id.to_str().ok_or("任务编号无效")?)
+            }
+            _ => return Err("维护命令参数无效".into()),
+        };
+        let root = panel_home()?;
+        let socket = env_or("ELYSIAN_DOCKER_SOCKET", "/var/run/docker.sock");
+        let socket = Path::new(&socket);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(async {
+                if command == "maintenance-worker" {
+                    crate::maintenance::worker::run(&root, socket, id.expect("validated worker ID"))
+                        .await
+                } else {
+                    crate::maintenance::recovery::run(&root, socket, id).await
+                }
+            })?;
+        return Ok(0);
+    }
+    if !candidate
+        && let Some(
+            command @ ("maintenance-install-check"
+            | "maintenance-bootstrap"
+            | "maintenance-bootstrap-save"
+            | "maintenance-bootstrap-restore"),
+        ) = command
+    {
+        mode()?;
+        let root = panel_home()?;
+        let ports = read_ports(&root)?;
+        let operands = &args[1..];
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            use crate::firewall::panel_ports;
+            match (command, operands) {
+                ("maintenance-bootstrap", []) => panel_ports::bootstrap(ports).await,
+                ("maintenance-bootstrap-save", [path]) => {
+                    panel_ports::save(ports, Path::new(path)).await
+                }
+                ("maintenance-bootstrap-restore", [path]) => {
+                    panel_ports::restore(Path::new(path)).await
+                }
+                ("maintenance-install-check", [] | [_]) => {
+                    let early = operands
+                        .first()
+                        .is_some_and(|arg| arg == "--before-platform-dependencies");
+                    if !operands.is_empty() && !early {
+                        return Err(io::Error::other(
+                            "安装预检仅接受 --before-platform-dependencies 阶段参数",
+                        ));
+                    }
+                    let socket = env_or("ELYSIAN_DOCKER_SOCKET", "/var/run/docker.sock");
+                    crate::maintenance::install::check(&root, Path::new(&socket), ports, early)
+                        .await
+                }
+                ("maintenance-install-check", _) => Err(io::Error::other(
+                    "安装预检仅接受 --before-platform-dependencies 阶段参数",
+                )),
+                ("maintenance-bootstrap", _) => Err(io::Error::other("维护引导命令不接受额外参数")),
+                _ => Err(io::Error::other("防火墙引导备份命令需要文件路径")),
+            }
+        })?;
+        return Ok(0);
     }
     if !candidate && matches!(command, Some("panel-ports" | "panel-init")) {
         let command = command.unwrap();
@@ -307,7 +429,9 @@ async fn serve(config: Config) -> Result<()> {
         TcpListener::bind((config.listen_host.as_str(), config.ports.backend_port)).await?;
     let private_addr = private.local_addr()?;
     let public = match config.public_host {
-        Some(Ipv4Addr::UNSPECIFIED) => Some(bind_public(config.ports.frontend_port).await?),
+        Some(Ipv4Addr::UNSPECIFIED) => {
+            Some(gateway::bind_public(config.ports.frontend_port).await?)
+        }
         Some(host) => Some(TcpListener::bind((host, config.ports.frontend_port)).await?),
         None => None,
     };
@@ -316,6 +440,11 @@ async fn serve(config: Config) -> Result<()> {
         frontend_port: public_addr.map_or(config.ports.frontend_port, |addr| addr.port()),
         backend_port: private_addr.port(),
     };
+    if cfg!(target_os = "linux") && !config.candidate && config.docker_mode == DockerMode::Host {
+        crate::firewall::start(&config.docker_socket)
+            .await
+            .map_err(|error| io::Error::other(format!("Docker 发布端口接管失败：{error}")))?;
+    }
 
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -333,7 +462,17 @@ async fn serve(config: Config) -> Result<()> {
         COMMIT.into(),
     )?;
     if public.is_some() {
-        panel = panel.with_maintenance(Maintenance::new(&config.root));
+        let mut maintenance = Maintenance::new(&config.root);
+        if !config.candidate && config.docker_mode == DockerMode::Host {
+            maintenance = maintenance.installed(&config.docker_socket);
+        }
+        panel = panel.with_maintenance(maintenance);
+    }
+    if config.docker_mode != DockerMode::Demo {
+        panel = panel.with_terminals();
+        let mut worker = crate::sqlite_worker::process::Options::current()?;
+        worker.identity = Some((2001, 2001));
+        panel = panel.with_sqlite(&config.root, worker);
     }
     let files = if config.docker_mode != DockerMode::Demo {
         let home = env_or("HOME", "/root");
@@ -348,15 +487,78 @@ async fn serve(config: Config) -> Result<()> {
         .map(|addr| Gateway::new(addr.port(), private_addr, stop.clone()))
         .transpose()?;
     let (metrics, sampler) = Metrics::start(&config.root, stop.clone())?;
-    let docker = Docker::discover(
+    let users = (cfg!(target_os = "linux") && config.docker_mode != DockerMode::Demo)
+        .then(crate::security::users::Users::default);
+    let firewall = if cfg!(target_os = "linux") && config.docker_mode != DockerMode::Demo {
+        let host = config.docker_mode == DockerMode::Host;
+        let entry = if host {
+            ports.frontend_port
+        } else {
+            ports.backend_port
+        };
+        let service = crate::firewall::Service::open(
+            &config.root,
+            ports.frontend_port,
+            ports.backend_port,
+            entry,
+            host,
+        );
+        if !config.candidate {
+            service
+                .restore()
+                .await
+                .map_err(|error| io::Error::other(error.message))?;
+        }
+        Some(service)
+    } else {
+        None
+    };
+    let ssh = users.as_ref().map(|users| {
+        use crate::security::ssh::{Mode, Ssh};
+        let mode = match config.docker_mode {
+            DockerMode::Host => Mode::BareMetal,
+            _ => Mode::Docker,
+        };
+        Ssh::new(&config.root, mode, users.clone(), firewall.clone())
+    });
+    let provision = provision_barrier(&config.root);
+    if config.docker_mode != DockerMode::Demo
+        && let Err(error) = provision.initialize()
+    {
+        logs.runtime(
+            "error",
+            "database.provision",
+            &format!("数据库部署账本不可用：{error}"),
+        );
+    }
+    let docker = Docker::discover_with_state(
         config.docker_mode,
         config.docker_socket.clone(),
         DockerPolicy {
             mount_root: config.docker_mount_root,
             reserved_ports: [22, ports.frontend_port, ports.backend_port],
         },
+        &config.root,
+        provision.clone(),
     )
     .await;
+    let databases =
+        crate::database::containers::Service::new(&config.root, docker.clone(), firewall.clone())
+            .map(|service| std::sync::Arc::new(service.with_provision(provision)));
+    let firewall_watch = tokio::spawn({
+        let (docker, stop, logs) = (docker.clone(), stop.clone(), logs.clone());
+        async move { docker.watch_firewall(stop, logs).await }
+    });
+    let websites = Arc::new(Websites::new(
+        &config.root,
+        config.caddy_socket.clone(),
+        docker.clone(),
+        firewall.clone(),
+    ));
+    let website_tools = websites.available();
+    if website_tools && let Err(error) = websites.recover_sources().await {
+        logs.runtime("error", "websites.sources", &error.to_string());
+    }
     let agent_pool = if let Some(limits) = agent_limits {
         let guard =
             (config.docker_mode == DockerMode::Host).then(|| Maintenance::new(&config.root));
@@ -372,19 +574,59 @@ async fn serve(config: Config) -> Result<()> {
                     None
                 }
             };
-        let (pool, runtime) =
-            agent::assemble(&config.root, docker.clone(), guard, limits, profiles).await?;
-        panel = panel.with_agent(pool.service());
+        let agent_files = files.clone().map(crate::tools::FileTools::from_dispatch);
+        let agent_security = ssh
+            .clone()
+            .zip(users.clone())
+            .map(|(ssh, users)| crate::tools::SecurityTools::new(ssh, users));
+        let security_tools = agent_security.is_some();
+        let (mut pool, runtime) = agent::assemble(
+            &config.root,
+            docker.clone(),
+            guard,
+            limits,
+            profiles,
+            agent::DomainServices {
+                files: agent_files,
+                security: agent_security,
+                databases: databases.clone(),
+                websites: website_tools.then(|| websites.clone()),
+            },
+        )
+        .await?;
+        let recovery = (databases.is_some() || website_tools).then(|| {
+            Arc::new(agent::TaskDomains {
+                databases: databases.clone(),
+                websites: website_tools.then(|| websites.clone()),
+            }) as Arc<dyn crate::harness::reconciliation::DomainTasks>
+        });
+        if let Some(domain) = &recovery {
+            pool.watch_task_reconciliations(domain.clone());
+        }
+        panel = panel
+            .with_agent(pool.service())
+            .with_agent_task_recovery(recovery);
         if let Some(runtime) = runtime {
-            panel = panel.with_model_runtime(&runtime);
+            let resolver = crate::harness::chat::current_resolver(
+                true,
+                security_tools,
+                databases.is_some(),
+                website_tools,
+            )?;
+            panel = panel
+                .with_model_runtime(&runtime)
+                .with_chat_snapshot(resolver);
         }
         Some(pool)
     } else {
         None
     };
-    let websites = Websites::new(&config.root, config.caddy_socket.clone(), docker.clone());
     let panel = panel
-        .with_docker(docker)
+        .with_docker(docker.clone())
+        .with_firewall(firewall.clone())
+        .with_database_service(databases)
+        .with_users(users.clone())
+        .with_ssh(ssh)
         .with_websites(websites.clone())
         .with_metrics(metrics)
         .with_logs(logs.clone())
@@ -432,6 +674,13 @@ async fn serve(config: Config) -> Result<()> {
         _ = interrupt.recv() => None,
         _ = terminate.recv() => None,
     };
+    if let Err(error) = panel.close_terminals().await {
+        logs.runtime(
+            "warning",
+            "server.lifecycle",
+            &format!("关闭终端会话：{error}"),
+        );
+    }
     stop.cancel();
     if let Some(pool) = &agent_pool {
         pool.stop();
@@ -444,6 +693,9 @@ async fn serve(config: Config) -> Result<()> {
             }
         };
         let (served, sampling) = tokio::join!(server, sampler);
+        if let Some(service) = &firewall {
+            service.close().await;
+        }
         served?;
         sampling?;
         Ok::<_, io::Error>(())
@@ -461,34 +713,35 @@ async fn serve(config: Config) -> Result<()> {
         }
         Ok::<(), tokio::time::error::Elapsed>(())
     };
-    let (frontends, agent, (), file_result) =
-        tokio::join!(frontends, agent, websites.runtimes.close(), file_shutdown);
+    let (frontends, agent, (), file_result, (), firewall) = tokio::join!(
+        frontends,
+        agent,
+        websites.close(),
+        file_shutdown,
+        docker.close(),
+        firewall_watch
+    );
+    if let Some(users) = &users {
+        users.close().await;
+    }
     frontends??;
+    firewall?;
     agent?;
     file_result?;
     Ok(())
 }
 
-async fn bind_public(port: u16) -> io::Result<TcpListener> {
-    match bind_dual_stack(port) {
-        Err(error)
-            if matches!(
-                error.raw_os_error().map(nix::errno::Errno::from_raw),
-                Some(nix::errno::Errno::EAFNOSUPPORT | nix::errno::Errno::EADDRNOTAVAIL)
-            ) =>
-        {
-            TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).await
-        }
-        result => result,
-    }
+pub async fn discover_docker(
+    mode: DockerMode,
+    socket: PathBuf,
+    policy: DockerPolicy,
+    root: &Path,
+) -> Docker {
+    Docker::discover_with_state(mode, socket, policy, root, provision_barrier(root)).await
 }
 
-fn bind_dual_stack(port: u16) -> io::Result<TcpListener> {
-    let socket = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP))?;
-    socket.set_only_v6(false)?;
-    socket.set_reuse_address(true)?;
-    socket.bind(&SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)).into())?;
-    socket.listen(1024)?;
-    socket.set_nonblocking(true)?;
-    TcpListener::from_std(socket.into())
+fn provision_barrier(root: &Path) -> std::sync::Arc<crate::database::ProvisionBarrier> {
+    std::sync::Arc::new(crate::database::ProvisionBarrier::new(
+        root.join("state/agent-database-provisions"),
+    ))
 }
