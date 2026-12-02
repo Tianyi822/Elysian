@@ -1,4 +1,4 @@
-use super::{Error, Kind, MAX_JSON, Result, Service};
+use super::{Error, Kind, MAX_JSON, Result, Service, targets::classify_labels};
 use axum::http::StatusCode;
 use serde::Serialize;
 use serde_json::Value;
@@ -104,7 +104,11 @@ impl Service {
         membership(&raw, self.self_id(), kind).map(Some)
     }
 
-    async fn inventory_request(&self, path: &str, message: &'static str) -> Result<Value> {
+    pub(super) async fn inventory_request(
+        &self,
+        path: &str,
+        message: &'static str,
+    ) -> Result<Value> {
         let response = self
             .engine
             .json(path, MAX_JSON)
@@ -117,7 +121,7 @@ impl Service {
     }
 }
 
-async fn within_deadline<T>(read: impl Future<Output = Result<T>>) -> Result<T> {
+pub(super) async fn within_deadline<T>(read: impl Future<Output = Result<T>>) -> Result<T> {
     tokio::time::timeout(TIMEOUT, read)
         .await
         .map_err(|_| Error::message("Docker 请求超时"))?
@@ -185,7 +189,7 @@ fn membership(raw: &Value, self_id: &str, kind: MembershipKind) -> Result<Member
         if !valid_container_id(id) {
             return Err(shape("容器"));
         }
-        if id == self_id || !visible(&row["Labels"]) {
+        if id == self_id || !classify_labels(&row["Labels"]).readable() {
             continue;
         }
         let name = text(&row["Names"][0]);
@@ -249,41 +253,14 @@ fn join<T>(
     }
 }
 
-fn valid_container_id(id: &str) -> bool {
+pub(super) fn valid_container_id(id: &str) -> bool {
     id.len() == 64
         && id
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn visible(raw: &Value) -> bool {
-    if raw.is_null() {
-        return true;
-    }
-    let Some(labels) = raw.as_object() else {
-        return false;
-    };
-    let (mut database, mut website, mut template) = (false, false, false);
-    for (key, value) in labels.iter().filter(|(key, _)| key.starts_with("elysian.")) {
-        match key.as_str() {
-            "elysian.managed" if value == "true" => (),
-            "elysian.database"
-            | "elysian.database.engine"
-            | "elysian.database.version"
-            | "elysian.database.volume"
-            | "elysian.database.tier" => database = true,
-            "elysian.website"
-            | "elysian.website.project"
-            | "elysian.website.kind"
-            | "elysian.website.version" => website = true,
-            "elysian.agent.template" | "elysian.agent.create-digest" => template = true,
-            _ => return false,
-        }
-    }
-    u8::from(database) + u8::from(website) + u8::from(template) <= 1
-}
-
-fn compose(labels: &Value) -> BTreeMap<&'static str, String> {
+pub(super) fn compose(labels: &Value) -> BTreeMap<&'static str, String> {
     [
         "project",
         "service",
@@ -299,11 +276,11 @@ fn compose(labels: &Value) -> BTreeMap<&'static str, String> {
     .collect()
 }
 
-fn array(raw: &Value) -> &[Value] {
+pub(super) fn array(raw: &Value) -> &[Value] {
     raw.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
-fn text(raw: &Value) -> &str {
+pub(super) fn text(raw: &Value) -> &str {
     raw.as_str().unwrap_or_default()
 }
 

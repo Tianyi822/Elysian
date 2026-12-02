@@ -1,21 +1,46 @@
 //! Shared Docker views for Web and Agent.
+mod container_create;
+mod container_mutations;
+pub(crate) mod database_access;
+mod events;
 mod identity;
+mod image_mutations;
 mod inventory;
+mod logs;
+mod published_ports;
+mod pull_progress;
+pub(crate) mod recreate;
+mod registry;
+mod registry_catalog;
+mod registry_probe;
+mod stats;
+mod targets;
+pub(crate) mod terminal;
 mod views;
+mod website_build;
+mod website_containers;
+mod website_fetch;
 
-use crate::unix_http::{RequestError, get};
-use axum::http::StatusCode;
-use futures_util::{StreamExt, stream};
+use crate::firewall::ContainerFirewall;
+use crate::unix_http::{self, RequestError, StreamResponse};
+use axum::http::{Method, StatusCode};
+pub(crate) use container_mutations::{ContainerMutation, MutationReply, valid_web_id};
+use futures_util::{Stream, StreamExt, stream};
 use hyper::body::Bytes;
 use nix::errno::Errno;
-use serde_json::Value;
+pub(crate) use published_ports::PublishedPort;
+pub(crate) use published_ports::check_install_ports;
+pub(crate) use pull_progress::Progress as PullProgress;
+use serde_json::{Value, value::RawValue};
 use std::{
-    fmt,
+    convert::Infallible,
+    fmt, io,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
-use tokio::net::UnixStream;
+use tokio::{net::UnixStream, sync::Mutex};
+use tokio_util::sync::CancellationToken;
 pub use views::{Container, Image, Policy};
 
 const API_PREFIX: &str = "/v1.41";
@@ -35,18 +60,71 @@ pub enum Mode {
 #[derive(Debug)]
 pub struct Error {
     message: String,
-    observation: bool,
+    agent_kind: Option<AgentErrorKind>,
+    status: StatusCode,
 }
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum AgentErrorKind {
+    Observation,
+    Rejected,
+    InvalidRequest,
+    Logs,
+    RegistryQuery,
+}
+
 type Result<T> = std::result::Result<T, Error>;
 impl Error {
     fn message(message: impl Into<String>) -> Self {
-        Self { message: message.into(), observation: false }
+        Self::http(StatusCode::INTERNAL_SERVER_ERROR, message)
+    }
+    fn http(status: StatusCode, message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            agent_kind: None,
+            status,
+        }
     }
     fn observation(message: impl Into<String>) -> Self {
-        Self { message: message.into(), observation: true }
+        Self {
+            message: message.into(),
+            agent_kind: Some(AgentErrorKind::Observation),
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+        }
     }
-    pub(crate) fn observation_message(&self) -> Option<&str> {
-        self.observation.then_some(self.message.as_str())
+    fn rejected(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            agent_kind: Some(AgentErrorKind::Rejected),
+            status: StatusCode::BAD_REQUEST,
+        }
+    }
+    fn invalid_request(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            agent_kind: Some(AgentErrorKind::InvalidRequest),
+            status: StatusCode::BAD_REQUEST,
+        }
+    }
+    fn logs() -> Self {
+        Self {
+            message: "读取容器日志失败".into(),
+            agent_kind: Some(AgentErrorKind::Logs),
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+    pub(crate) fn registry_query(_: Self) -> Self {
+        Self {
+            message: "镜像源查询不可用；可用 docker_registry_list 选择其他源，已知镜像名可直接查询版本；搜索不可用不表示镜像不存在".into(),
+            agent_kind: Some(AgentErrorKind::RegistryQuery),
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+    pub(crate) fn business(&self) -> Option<(AgentErrorKind, &str)> {
+        self.agent_kind.map(|kind| (kind, self.message.as_str()))
+    }
+    pub(crate) fn status(&self) -> StatusCode {
+        self.status
     }
 }
 impl fmt::Display for Error {
@@ -57,16 +135,22 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 #[derive(Clone)]
-pub struct Docker(Arc<State>);
+pub struct Docker(Arc<State>, Mode);
 
 enum State {
     Demo,
-    Disconnected(Error),
-    Ready(Service),
+    Disconnected(Error, Engine),
+    Ready(Box<Service>),
 }
 
 pub struct Service {
     engine: Engine,
+    events: events::Events,
+    image_pull: Mutex<()>,
+    mutations: Option<Arc<container_mutations::Mutations>>,
+    recreate_plans: recreate::Plans,
+    firewall: Option<ContainerFirewall>,
+    stop: CancellationToken,
     policy: Policy,
     self_id: String,
     runtime: &'static str,
@@ -74,23 +158,60 @@ pub struct Service {
 
 impl Docker {
     pub async fn discover(mode: Mode, socket: PathBuf, policy: Policy) -> Self {
-        Self(Arc::new(if mode == Mode::Demo {
+        Self::discover_inner(mode, socket, policy, None).await
+    }
+
+    pub(crate) async fn discover_with_state(
+        mode: Mode,
+        socket: PathBuf,
+        policy: Policy,
+        root: &Path,
+        provision: Arc<dyn crate::task_records::ContainerProvisionGuard>,
+    ) -> Self {
+        let mutations = container_mutations::Mutations::new(root, provision);
+        Self::discover_inner(mode, socket, policy, Some((Arc::new(mutations), root))).await
+    }
+
+    async fn discover_inner(
+        mode: Mode,
+        socket: PathBuf,
+        policy: Policy,
+        state: Option<(Arc<container_mutations::Mutations>, &Path)>,
+    ) -> Self {
+        let state = if mode == Mode::Demo {
             State::Demo
         } else {
             let engine = Engine(socket);
             match engine.version().await {
-                Err(error) => State::Disconnected(error),
+                Err(error) => State::Disconnected(error, engine),
                 Ok(()) => {
+                    let (mutations, firewall) = state.map_or((None, None), |(mutations, root)| {
+                        let firewall = (mode == Mode::Host && cfg!(target_os = "linux"))
+                            .then(|| ContainerFirewall::new(engine.clone(), root));
+                        (Some(mutations), firewall)
+                    });
                     let (self_id, runtime) = identity::inspect(&engine, mode).await;
-                    State::Ready(Service {
-                        engine,
-                        policy,
-                        self_id,
-                        runtime,
-                    })
+                    match events::Events::new(engine.clone(), self_id.clone()) {
+                        Ok(events) => State::Ready(Box::new(Service {
+                            engine,
+                            events,
+                            image_pull: Mutex::default(),
+                            mutations,
+                            recreate_plans: recreate::Plans::default(),
+                            firewall,
+                            stop: CancellationToken::new(),
+                            policy,
+                            self_id,
+                            runtime,
+                        })),
+                        Err(error) => {
+                            State::Disconnected(Error::message(error.to_string()), engine)
+                        }
+                    }
                 }
             }
-        }))
+        };
+        Self(Arc::new(state), mode)
     }
 
     pub fn service(&self) -> Option<&Service> {
@@ -103,13 +224,98 @@ impl Docker {
     pub(crate) fn unavailable(&self) -> Option<String> {
         match &*self.0 {
             State::Demo => Some("真实容器管理仅在 Docker 容器内可用".into()),
-            State::Disconnected(error) => Some(format!("Docker 服务未就绪：{error}")),
+            State::Disconnected(error, _) => Some(format!("Docker 服务未就绪：{error}")),
             State::Ready(_) => None,
+        }
+    }
+
+    pub(crate) fn mode(&self) -> Mode {
+        self.1
+    }
+
+    pub(crate) async fn published_ports(&self) -> io::Result<Vec<PublishedPort>> {
+        match &*self.0 {
+            State::Demo => Err(io::Error::other("Docker Engine 未装配")),
+            State::Disconnected(_, engine) => engine.running_ports().await,
+            State::Ready(service) => service.engine.running_ports().await,
+        }
+    }
+
+    pub(crate) async fn watch_firewall(&self, stop: CancellationToken, logs: crate::logs::Logs) {
+        let Some(firewall) = self.service().and_then(|service| service.firewall.as_ref()) else {
+            return;
+        };
+        let mut tick = tokio::time::interval(Duration::from_secs(30));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut last_error = None;
+        loop {
+            tokio::select! {
+                biased;
+                _ = stop.cancelled() => return,
+                _ = tick.tick() => (),
+            }
+            let failure = firewall
+                .reconcile(Duration::from_secs(25))
+                .await
+                .err()
+                .map(|failure| failure.to_string());
+            if !stop.is_cancelled()
+                && failure != last_error
+                && let Some(message) = &failure
+            {
+                logs.runtime(
+                    "warn",
+                    "docker.firewall",
+                    &format!("Docker 放行规则清理未确认：{message}"),
+                );
+            }
+            last_error = failure;
+        }
+    }
+
+    pub(crate) async fn close(&self) {
+        if let Some(service) = self.service() {
+            service.stop.cancel();
+            if let Some(mutations) = &service.mutations {
+                tokio::join!(service.events.close(), mutations.close());
+            } else {
+                service.events.close().await;
+            }
         }
     }
 }
 
 impl Service {
+    pub(crate) fn event_stream(
+        &self,
+        last: &str,
+    ) -> Option<impl Stream<Item = std::result::Result<Bytes, Infallible>> + use<>> {
+        self.events.subscribe(last)
+    }
+
+    pub(crate) async fn agent_image_inspect(&self, id: &str) -> Result<Image> {
+        inventory::within_deadline(async {
+            let id = id.strip_prefix("sha256:").unwrap_or(id);
+            validate_object_id(id).map_err(Error::invalid_request)?;
+            let response = self
+                .engine
+                .json(&format!("/images/{id}/json"), MAX_JSON)
+                .await?;
+            if response.status == StatusCode::NOT_FOUND {
+                return Err(Error::invalid_request("镜像不存在，删除失败"));
+            }
+            if !response.status.is_success() {
+                return Err(Error::message("读取镜像详情失败"));
+            }
+            let image = views::image(Value::Null, response.value)?;
+            if image.id != id {
+                return Err(Error::message("镜像详情与请求 ID 不匹配"));
+            }
+            Ok(image)
+        })
+        .await
+    }
+
     pub(crate) async fn container_log_tail(&self, id: &str) -> Result<Bytes> {
         let route = format!(
             "/containers/{}/logs?stderr=1&stdout=1&tail=200",
@@ -140,14 +346,45 @@ impl Service {
             StatusCode::OK if response.value["Id"].as_str() == Some(id) => Ok(Some(response.value)),
             StatusCode::OK => Err(Error::message("容器身份核对失败")),
             StatusCode::NOT_FOUND => Ok(None),
-            _ => Err(Error::message("读取站点容器失败")),
+            _ => Err(Error::message("读取容器详情失败")),
+        }
+    }
+
+    pub(crate) async fn set_website_container_running(
+        &self,
+        id: &str,
+        running: bool,
+    ) -> Result<()> {
+        let (route, action) = if running {
+            ("start", "启动")
+        } else {
+            ("stop?t=10", "停止")
+        };
+        let route = format!("/containers/{}/{route}", encode_id(id));
+        let response = tokio::time::timeout(
+            Duration::from_secs(15),
+            self.engine.json_request(Method::POST, &route, 1024 * 1024),
+        )
+        .await
+        .map_err(|_| Error::message("Docker 请求超时"))??;
+        match response.status {
+            StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED | StatusCode::OK => Ok(()),
+            StatusCode::NOT_FOUND => Err(Error::http(
+                StatusCode::NOT_FOUND,
+                "站点容器已不存在，请删除站点后重建",
+            )),
+            status => {
+                let fallback = format!("HTTP {}", status.as_u16());
+                let detail = image_mutations::engine_message(&response.value, &fallback);
+                Err(Error::message(format!("{action}站点容器失败：{detail}")))
+            }
         }
     }
 
     pub async fn containers(&self) -> Result<Vec<Container>> {
         self.engine
             .list(Kind::Container, |_, response| {
-                views::container(response.value, &response.body, &self.self_id)
+                views::container(&response.value, &response.body, &self.self_id)
             })
             .await
     }
@@ -171,7 +408,15 @@ impl Service {
     }
 }
 
-struct Engine(PathBuf);
+pub(crate) fn registry_presets() -> &'static RawValue {
+    serde_json::from_str(include_str!(
+        "../../../../packages/foundation/contracts/src/container/registry-presets.json"
+    ))
+    .expect("valid bundled Docker registry presets")
+}
+
+#[derive(Clone)]
+pub(crate) struct Engine(PathBuf);
 struct Response {
     status: StatusCode,
     value: Value,
@@ -206,19 +451,62 @@ impl Kind {
 
 impl Engine {
     async fn bytes(&self, route: &str, max: usize) -> Result<(StatusCode, Bytes)> {
+        self.request(Method::GET, route, max).await
+    }
+
+    async fn request(
+        &self,
+        method: Method,
+        route: &str,
+        max: usize,
+    ) -> Result<(StatusCode, Bytes)> {
+        self.request_body(method, route, max, None).await
+    }
+
+    async fn request_body(
+        &self,
+        method: Method,
+        route: &str,
+        max: usize,
+        body: Option<Bytes>,
+    ) -> Result<(StatusCode, Bytes)> {
         let uri = format!("{API_PREFIX}{route}");
-        let socket = UnixStream::connect(&self.0)
+        let socket = self.connect(&uri).await?;
+        unix_http::request_body(socket, method, &uri, max, body)
             .await
-            .map_err(|error| connection_error(&self.0, &uri, error))?;
-        get(socket, &uri, max).await.map_err(|error| match error {
-            RequestError::TooLarge => Error::message("Docker 响应过大"),
-            RequestError::Timeout => Error::message("Docker 请求超时"),
-            RequestError::Io(_) | RequestError::Protocol => Error::message("Docker 连接异常"),
-        })
+            .map_err(transport_error)
+    }
+
+    async fn open_stream(&self, method: Method, route: &str) -> Result<StreamResponse> {
+        let uri = format!("{API_PREFIX}{route}");
+        let socket = self.connect(&uri).await?;
+        unix_http::open_stream(socket, method, &uri)
+            .await
+            .map_err(transport_error)
+    }
+
+    async fn connect(&self, uri: &str) -> Result<UnixStream> {
+        UnixStream::connect(&self.0)
+            .await
+            .map_err(|error| connection_error(&self.0, uri, error))
     }
 
     async fn json(&self, route: &str, max: usize) -> Result<Response> {
-        let (status, body) = self.bytes(route, max).await?;
+        self.json_request(Method::GET, route, max).await
+    }
+
+    async fn json_request(&self, method: Method, route: &str, max: usize) -> Result<Response> {
+        self.json_request_body(method, route, max, None).await
+    }
+
+    async fn json_request_body(
+        &self,
+        method: Method,
+        route: &str,
+        max: usize,
+        body: Option<Bytes>,
+    ) -> Result<Response> {
+        let (status, body) = self.request_body(method, route, max, body).await?;
         let value = if body.is_empty() {
             Value::Null
         } else {
@@ -308,6 +596,30 @@ impl Engine {
         .await
         .map_err(|_| Error::message("Docker 列表请求超时"))?
     }
+}
+
+fn transport_error(error: RequestError) -> Error {
+    match error {
+        RequestError::TooLarge => Error::message("Docker 响应过大"),
+        RequestError::Timeout => Error::message("Docker 请求超时"),
+        RequestError::Io(_) | RequestError::Protocol => Error::message("Docker 连接异常"),
+    }
+}
+
+fn query(params: &[(&str, &str)]) -> String {
+    form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(params)
+        .finish()
+}
+
+fn validate_object_id(id: &str) -> std::result::Result<(), &'static str> {
+    if id.len() != 64 {
+        return Err("Docker 详情查询必须使用列表返回的完整对象 ID");
+    }
+    if !inventory::valid_container_id(id) {
+        return Err("Docker 对象 ID 无效");
+    }
+    Ok(())
 }
 
 fn encode_id(id: &str) -> String {

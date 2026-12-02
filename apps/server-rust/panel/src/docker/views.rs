@@ -10,11 +10,11 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Port {
-    container_port: u16,
-    host_port: i64,
-    protocol: String,
+    pub(super) container_port: u16,
+    pub(super) host_port: i64,
+    pub(super) protocol: String,
     #[serde(skip_serializing_if = "String::is_empty")]
-    host_ip: String,
+    pub(super) host_ip: String,
 }
 
 #[derive(Serialize)]
@@ -34,22 +34,22 @@ struct Mount {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Container {
-    id: String,
-    name: String,
-    status: &'static str,
-    image_id: String,
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) status: &'static str,
+    pub(super) image_id: String,
     #[serde(skip_serializing_if = "String::is_empty")]
-    image_ref: String,
-    ports: Vec<Port>,
+    pub(super) image_ref: String,
+    pub(super) ports: Vec<Port>,
     created_at: String,
     #[serde(skip_serializing_if = "String::is_empty")]
-    started_at: String,
+    pub(super) started_at: String,
     command: String,
     env: Vec<Variable>,
     volumes: Vec<Mount>,
     restart_policy: &'static str,
     #[serde(skip_serializing_if = "str::is_empty")]
-    remove_blocked_reason: &'static str,
+    pub(super) remove_blocked_reason: &'static str,
 }
 
 /// This explicit projection may be recorded in Agent history.
@@ -88,14 +88,20 @@ impl Container {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Image {
-    id: String,
-    name: String,
-    tag: String,
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) tag: String,
     digest: String,
     size_mb: i64,
     pulled_at: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    other_tags: Vec<String>,
+    pub(super) other_tags: Vec<String>,
+}
+
+impl Image {
+    pub(super) fn has_primary_tag(&self, name: &str, tag: &str) -> bool {
+        self.name == name && self.tag == tag
+    }
 }
 
 #[derive(Serialize)]
@@ -111,7 +117,7 @@ fn required<'a>(field: &'a Value, message: &'static str) -> Result<&'a str> {
 fn string(field: &Value) -> &str {
     field.as_str().unwrap_or_default()
 }
-fn id(raw: &str) -> &str {
+pub(super) fn object_id(raw: &str) -> &str {
     raw.strip_prefix("sha256:").unwrap_or(raw)
 }
 fn fields(value: &Value, message: &'static str) -> Result<()> {
@@ -122,8 +128,8 @@ fn fields(value: &Value, message: &'static str) -> Result<()> {
     }
 }
 
-pub(super) fn container(inspect: Value, raw: &[u8], self_id: &str) -> Result<Container> {
-    fields(&inspect, "容器详情格式无效：根对象必须是对象")?;
+pub(super) fn container(inspect: &Value, raw: &[u8], self_id: &str) -> Result<Container> {
+    fields(inspect, "容器详情格式无效：根对象必须是对象")?;
     let raw_id = required(&inspect["Id"], "容器详情格式无效：缺少 Id")?;
     let name = required(&inspect["Name"], "容器详情格式无效：缺少 Name")?;
     let state = &inspect["State"];
@@ -182,10 +188,10 @@ pub(super) fn container(inspect: Value, raw: &[u8], self_id: &str) -> Result<Con
         ""
     };
     Ok(Container {
-        id: id(raw_id).into(),
+        id: object_id(raw_id).into(),
         name: name.strip_prefix('/').unwrap_or(name).into(),
         status,
-        image_id: id(image_id).into(),
+        image_id: object_id(image_id).into(),
         image_ref: string(&config["Image"]).into(),
         ports,
         created_at: created_at.into(),
@@ -319,16 +325,7 @@ fn ordered_ports(raw: &[u8]) -> Result<Vec<Port>> {
     let mut groups: Vec<Vec<Port>> = Vec::new();
     let mut indices = HashMap::<(u16, String), usize>::new();
     for (key, value) in bindings {
-        let (port, protocol) = key
-            .rsplit_once('/')
-            .filter(|(port, _)| !port.is_empty())
-            .ok_or_else(|| Error::message("容器详情格式无效：端口绑定键格式错误"))?;
-        if !matches!(protocol, "tcp" | "udp") {
-            return Err(Error::message("容器详情格式无效：端口协议无效"));
-        }
-        let container_port = decimal::<u16>(port)
-            .filter(|&port| port != 0)
-            .ok_or_else(|| Error::message("容器详情格式无效：容器端口无效"))?;
+        let (container_port, protocol) = port_key(&key)?;
         for entry in value.as_array().into_iter().flatten() {
             let host_port = string(&entry["HostPort"]);
             if host_port.is_empty() {
@@ -363,6 +360,20 @@ fn ordered_ports(raw: &[u8]) -> Result<Vec<Port>> {
     }
     Ok(ports)
 }
+
+pub(super) fn port_key(key: &str) -> Result<(u16, &str)> {
+    let (port, protocol) = key
+        .rsplit_once('/')
+        .filter(|(port, _)| !port.is_empty())
+        .ok_or_else(|| Error::message("容器详情格式无效：端口绑定键格式错误"))?;
+    if !matches!(protocol, "tcp" | "udp") {
+        return Err(Error::message("容器详情格式无效：端口协议无效"));
+    }
+    let port = decimal::<u16>(port)
+        .filter(|&port| port != 0)
+        .ok_or_else(|| Error::message("容器详情格式无效：容器端口无效"))?;
+    Ok((port, protocol))
+}
 fn decimal<N: std::str::FromStr>(text: &str) -> Option<N> {
     text.bytes()
         .all(|byte| byte.is_ascii_digit())
@@ -376,7 +387,7 @@ pub(super) fn image(summary: Value, inspect: Value) -> Result<Image> {
         .as_str()
         .or(summary["Id"].as_str())
         .ok_or_else(|| Error::message("镜像详情格式无效：缺少 Id"))?;
-    let id = id(raw_id);
+    let id = object_id(raw_id);
     let size = inspect["Size"]
         .as_f64()
         .filter(|number| number.is_finite())
@@ -401,7 +412,7 @@ pub(super) fn image(summary: Value, inspect: Value) -> Result<Image> {
             tags.push(required(item, "镜像详情格式无效：RepoTags 项必须是字符串")?.to_owned());
         }
     }
-    tags.sort_by_cached_key(|tag| (tag.to_lowercase(), tag.clone()));
+    sort_repo_tags(&mut tags);
     let primary = if tags.is_empty() {
         "<none>".to_owned()
     } else {
@@ -420,4 +431,8 @@ pub(super) fn image(summary: Value, inspect: Value) -> Result<Image> {
         pulled_at,
         other_tags: tags,
     })
+}
+
+pub(super) fn sort_repo_tags<T: AsRef<str> + Ord + Clone>(tags: &mut [T]) {
+    tags.sort_by_cached_key(|tag| (tag.as_ref().to_lowercase(), tag.clone()));
 }
