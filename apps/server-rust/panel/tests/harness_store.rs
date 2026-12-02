@@ -911,6 +911,7 @@ async fn batch_runtime_never_dispatches_when_replica_diverges() {
                 Err(Failure {
                     code: "fixture".into(),
                     message: "unexpected dispatch".into(),
+                    evidence: None,
                 })
             })
         })),

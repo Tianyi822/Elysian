@@ -70,10 +70,19 @@ impl Fixture {
     }
 
     fn seed(&self, url: &str, run_changes: Value) -> (Arc<SqliteStore>, Store) {
+        self.seed_with_context(url, run_changes, 8192)
+    }
+
+    fn seed_with_context(
+        &self,
+        url: &str,
+        run_changes: Value,
+        context_tokens: i64,
+    ) -> (Arc<SqliteStore>, Store) {
         let profiles = Store::open(&self.0.join("models.json")).unwrap();
-        let pinned = profiles
-            .create_profile(profile_input(url, "frozen-key", true))
-            .unwrap();
+        let mut input = profile_input(url, "frozen-key", true);
+        input.context_tokens = context_tokens;
+        let pinned = profiles.create_profile(input).unwrap();
         profiles
             .update_profile(&pinned.id, 1, profile_input(url, "new-key", false))
             .unwrap();
