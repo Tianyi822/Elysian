@@ -91,24 +91,8 @@ impl Metrics {
                 None
             }
         };
-        let mut id = [0; 16];
-        getrandom::fill(&mut id).map_err(|e| io::Error::other(e.to_string()))?;
-        id[6] = id[6] & 0x0f | 0x40;
-        id[8] = id[8] & 0x3f | 0x80;
-        let hex = id
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
-        let boot_id = format!(
-            "{}-{}-{}-{}-{}",
-            &hex[..8],
-            &hex[8..12],
-            &hex[12..16],
-            &hex[16..20],
-            &hex[20..]
-        );
         let owner = Self(Arc::new(Inner {
-            boot_id,
+            boot_id: crate::random_id::uuid_v4()?,
             store,
             hub: Mutex::default(),
             stop,
