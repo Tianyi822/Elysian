@@ -1,5 +1,15 @@
-use super::{RuntimeCatalog, registry};
-use crate::{caddy, docker::Docker};
+use super::{
+    RuntimeCatalog,
+    deployments::Ledger,
+    proxy, registry,
+    sources::{self, Sources},
+};
+use crate::{
+    caddy,
+    docker::Docker,
+    maintenance::Permit,
+    task_records::{Reservation, Reservations},
+};
 use rustls_pki_types::{CertificateDer, pem::PemObject};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -7,15 +17,44 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     fmt::Write,
+    future::Future,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
+use tokio::sync::{Mutex as AsyncMutex, Semaphore, watch};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+mod agent;
+mod changes;
+mod inputs;
+pub(crate) use agent::{
+    AgentRead, AgentWrite, ReadInput, WriteInput, website_task_binding, website_task_matches,
+};
+pub(crate) use changes::{DeploymentMutation, Mutation};
 
 #[derive(Clone)]
 pub(crate) struct Websites {
     registry: PathBuf,
+    certificates: PathBuf,
     socket: PathBuf,
     docker: Docker,
+    firewall: Option<crate::firewall::Service>,
+    project_writes: Arc<Reservations>,
+    registry_writes: Arc<Mutex<()>>,
+    proxy_writes: Arc<tokio::sync::Mutex<()>>,
+    tasks: Arc<Mutex<TaskTracker>>,
     pub(crate) runtimes: RuntimeCatalog,
+    pub(crate) sources: Sources,
+    deployments: Ledger,
+    deployment_admissions: Arc<AsyncMutex<()>>,
+    deployment_jobs: Arc<Mutex<std::collections::HashMap<String, DeploymentJob>>>,
+    deployment_workers: Arc<Semaphore>,
+}
+
+#[derive(Clone)]
+struct DeploymentJob {
+    cancel: CancellationToken,
+    finished: watch::Receiver<bool>,
 }
 
 #[derive(Serialize)]
@@ -30,25 +69,145 @@ struct Proxy {
     detail: Option<String>,
 }
 
+#[derive(Serialize)]
+pub(crate) struct Reconciled {
+    proxy: Proxy,
+    applied: bool,
+}
+
 pub(crate) enum Error {
     InvalidContainerId,
+    InvalidCertificateReference,
     NotFound(String),
     NoContainer,
+    MissingContainer,
+    SourceNotFound,
+    DeploymentNotFound,
+    TooLarge(String),
+    Invalid(String),
+    Conflict(String),
+    Unavailable(String),
+    Closed,
+    Engine(crate::docker::Error),
     Failed(String),
 }
 
+impl std::fmt::Display for Error {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidContainerId => out.write_str("容器 ID 无效"),
+            Self::InvalidCertificateReference => out.write_str("证书引用无效"),
+            Self::NotFound(id) => write!(out, "未找到项目 {id}"),
+            Self::NoContainer => out.write_str("站点没有容器"),
+            Self::DeploymentNotFound => out.write_str("部署任务不存在"),
+            Self::SourceNotFound => out.write_str("来源不存在或已过期"),
+            Self::MissingContainer => out.write_str("站点容器已不存在"),
+            Self::Closed => out.write_str("网站操作服务已停止"),
+            Self::TooLarge(detail)
+            | Self::Invalid(detail)
+            | Self::Conflict(detail)
+            | Self::Unavailable(detail)
+            | Self::Failed(detail) => out.write_str(detail),
+            Self::Engine(cause) => write!(out, "{cause}"),
+        }
+    }
+}
+
 impl Websites {
-    pub(crate) fn new(root: &Path, socket: PathBuf, docker: Docker) -> Self {
+    pub(crate) fn new(
+        root: &Path,
+        socket: PathBuf,
+        docker: Docker,
+        firewall: Option<crate::firewall::Service>,
+    ) -> Self {
+        let sources = Sources::new(root, docker.clone());
         Self {
             registry: root.join("config/websites.json"),
+            certificates: root.join("config/website-certificates"),
             socket,
             docker,
+            firewall,
+            project_writes: Arc::default(),
+            registry_writes: Arc::default(),
+            proxy_writes: Arc::default(),
+            tasks: Arc::default(),
             runtimes: RuntimeCatalog::new(root),
+            sources,
+            deployments: Ledger::new(root),
+            deployment_admissions: Arc::default(),
+            deployment_jobs: Arc::default(),
+            deployment_workers: Arc::new(Semaphore::new(
+                sources::limit("ELYSIAN_DEPLOY_CONCURRENCY", 1).min(64) as usize,
+            )),
         }
     }
 
     pub(crate) fn available(&self) -> bool {
         self.docker.service().is_some()
+    }
+
+    pub(crate) async fn track_write<T: Send + 'static>(
+        &self,
+        permit: Option<Permit>,
+        operation: impl Future<Output = Result<T, Error>> + Send + 'static,
+    ) -> Result<T, Error> {
+        let task = {
+            let tasks = self.tasks.lock().expect("website tasks lock");
+            if tasks.is_closed() {
+                return Err(Error::Closed);
+            }
+            tasks.spawn(async move {
+                let _permit = permit;
+                operation.await
+            })
+        };
+        task.await
+            .map_err(|_| Error::Failed("网站操作任务执行失败".into()))?
+    }
+
+    pub(crate) async fn submit_git(
+        &self,
+        input: super::GitSourceInput,
+        permit: Option<Permit>,
+    ) -> Result<super::Source, Error> {
+        let (accepted, result) = tokio::sync::oneshot::channel();
+        {
+            let tasks = self.tasks.lock().expect("website tasks lock");
+            if tasks.is_closed() {
+                return Err(Error::Closed);
+            }
+            let sources = self.sources.clone();
+            let runtimes = self.runtimes.clone();
+            tasks.spawn(async move {
+                let _permit = permit;
+                sources.git(input, runtimes, accepted).await;
+            });
+        }
+        result
+            .await
+            .map_err(|_| Error::Failed("Git 来源准备任务未启动".into()))?
+    }
+
+    pub(crate) async fn recover_sources(&self) -> Result<(), Error> {
+        let sources = self.sources.clone();
+        let deployments = self.deployments.clone();
+        self.tasks
+            .lock()
+            .expect("website tasks lock")
+            .spawn(async move { sources.cleanup_loop(deployments).await });
+        let tasks = self.recover_deployments().await;
+        let sources = self.sources.recover().await;
+        tasks.and(sources)
+    }
+
+    pub(crate) async fn close(&self) {
+        self.sources.shutdown();
+        let tasks = {
+            let tasks = self.tasks.lock().expect("website tasks lock");
+            tasks.close();
+            tasks.clone()
+        };
+        tokio::join!(tasks.wait(), self.runtimes.close());
     }
 
     async fn read_registry(&self) -> Result<Vec<registry::Record>, Error> {
@@ -59,13 +218,16 @@ impl Websites {
             .map_err(|error| Error::Failed(error.to_string()))
     }
 
-    pub(crate) async fn logs(&self, id: &str) -> Result<Vec<String>, Error> {
-        let row = self
-            .read_registry()
+    async fn record(&self, id: &str) -> Result<registry::Record, Error> {
+        self.read_registry()
             .await?
             .into_iter()
             .find(|row| row.id == id)
-            .ok_or_else(|| Error::NotFound(id.into()))?;
+            .ok_or_else(|| Error::NotFound(id.into()))
+    }
+
+    pub(crate) async fn logs(&self, id: &str) -> Result<Vec<String>, Error> {
+        let row = self.record(id).await?;
         let container = row.container_id.as_deref().ok_or(Error::NoContainer)?;
         if !container_id(container) {
             return Err(Error::InvalidContainerId);
@@ -78,6 +240,105 @@ impl Websites {
         Ok(log_lines(&body))
     }
 
+    pub(crate) async fn set_running(&self, id: &str, running: bool) -> Result<Value, Error> {
+        let _write = self.reserve_project(id).await?;
+        let row = self.record(id).await?;
+        let container = row.container_id.as_deref().ok_or(Error::NoContainer)?;
+        if !container_id(container) {
+            return Err(Error::InvalidContainerId);
+        }
+        let docker = self.docker.service().expect("website service is available");
+        let before = docker
+            .inspect_container(container)
+            .await
+            .map_err(Error::Engine)?
+            .ok_or(Error::MissingContainer)?;
+        verify_container(&row, &before, docker.self_id())?;
+        docker
+            .set_website_container_running(container, running)
+            .await
+            .map_err(Error::Engine)?;
+
+        let config = caddy::current_config(&self.socket)
+            .await
+            .unwrap_or(Value::Null);
+        let after = docker
+            .inspect_container(container)
+            .await
+            .map_err(Error::Engine)?
+            .ok_or(Error::MissingContainer)?;
+        verify_container(&row, &after, docker.self_id())?;
+        if after["State"]["Running"].as_bool() != Some(running) {
+            return Err(Error::Failed(
+                "站点容器启停结果未确认，请回读实际状态".into(),
+            ));
+        }
+        Ok(project(
+            &row,
+            running,
+            container_pid(&after),
+            route_applied(&row, managed_routes(&config).unwrap_or_default()),
+            &fingerprints(&config),
+        ))
+    }
+
+    async fn reserve_project(&self, id: &str) -> Result<Reservation<'_>, Error> {
+        let reservation = self
+            .project_writes
+            .try_acquire(vec![id.into()])
+            .ok_or_else(|| Error::Conflict("项目正在执行其他操作".into()))?;
+        self.check_deployment(id).await?;
+        Ok(reservation)
+    }
+
+    pub(crate) async fn reconcile_proxy(&self) -> Result<Reconciled, Error> {
+        let _write = self.proxy_writes.lock().await;
+        let rows = self.read_registry().await?;
+        let directory = self.certificates.clone();
+        let admin_listen = format!("unix/{}", self.socket.display());
+        let listen = admin_listen.clone();
+        let (rows, config) = tokio::task::spawn_blocking(move || {
+            let config = proxy::build(&rows, &directory, &listen)?;
+            Ok((rows, config))
+        })
+        .await
+        .map_err(|_| Error::Failed("无法读取网站证书".into()))??;
+        let current = match caddy::current_config(&self.socket).await {
+            Ok(config) => config,
+            Err(cause) => {
+                return Ok(Reconciled {
+                    proxy: Proxy {
+                        state: "unavailable",
+                        detail: Some(cause.detail()),
+                    },
+                    applied: false,
+                });
+            }
+        };
+        let expected = rows.iter().filter_map(proxy::domain).collect();
+        if proxy::is_foreign(&current, &expected, &admin_listen) {
+            return Err(Error::Conflict(
+                "宿主 Caddy 存在面板外的配置，拒绝覆盖".into(),
+            ));
+        }
+        caddy::load(&self.socket, &config).await.map_err(|cause| {
+            Error::Failed(format!("反向代理配置下发被拒绝：{}", cause.detail()))
+        })?;
+        let detail = caddy::current_config(&self.socket)
+            .await
+            .ok()
+            .and_then(|current| {
+                missing_route_detail(&rows, managed_routes(&current).unwrap_or_default())
+            });
+        Ok(Reconciled {
+            applied: detail.is_none(),
+            proxy: Proxy {
+                state: "active",
+                detail,
+            },
+        })
+    }
+
     pub(crate) async fn list(&self) -> Result<List, Error> {
         let docker = self.docker.service().expect("website service is available");
         let rows = self.read_registry().await?;
@@ -88,8 +349,6 @@ impl Websites {
             .ok()
             .and_then(managed_routes)
             .unwrap_or_default();
-        let mut expected = HashSet::new();
-        let mut applied = HashSet::new();
         let mut projects = Vec::with_capacity(rows.len());
         for row in &rows {
             let mut running = false;
@@ -104,34 +363,22 @@ impl Websites {
                     .map_err(|error| Error::Failed(error.to_string()))?;
                 if let Some(info) = info {
                     running = info["State"]["Running"].as_bool().unwrap_or(false);
-                    pid = info["State"]["Pid"]
-                        .as_f64()
-                        .filter(|pid| *pid > 0.0)
-                        .map(|pid| pid as i64);
+                    pid = container_pid(&info);
                 }
             }
-            let route_applied = if let Some(domain) = &row.domain
-                && row.access_mode == "domain"
-            {
-                expected.insert(domain.as_str());
-                let matched = site_applied(routes, domain, row.port);
-                if matched {
-                    applied.insert(domain.as_str());
-                }
-                matched
-            } else {
-                false
-            };
-            projects.push(project(row, running, pid, route_applied, &fingerprints));
+            projects.push(project(
+                row,
+                running,
+                pid,
+                route_applied(row, routes),
+                &fingerprints,
+            ));
         }
         let proxy = match config {
-            Ok(_) => {
-                let missing = expected.difference(&applied).count();
-                Proxy {
-                    state: "active",
-                    detail: (missing > 0).then(|| format!("{missing} 个站点的路由未下发")),
-                }
-            }
+            Ok(_) => Proxy {
+                state: "active",
+                detail: missing_route_detail(&rows, routes),
+            },
             Err(error) => Proxy {
                 state: "unavailable",
                 detail: Some(error.detail()),
@@ -139,6 +386,85 @@ impl Websites {
         };
         Ok(List { projects, proxy })
     }
+}
+
+async fn blocking<T: Send + 'static>(
+    operation: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
+    tokio::task::spawn_blocking(operation)
+        .await
+        .map_err(|_| Error::Failed("网站文件操作未完成".into()))?
+}
+
+fn container_pid(info: &Value) -> Option<i64> {
+    info["State"]["Pid"]
+        .as_f64()
+        .filter(|pid| *pid > 0.0)
+        .map(|pid| pid as i64)
+}
+
+fn verify_container(row: &registry::Record, info: &Value, self_id: &str) -> Result<(), Error> {
+    let id = row.container_id.as_deref().expect("configured container");
+    let name = row.container_name.as_deref().unwrap_or_default();
+    let image = row.image_ref.as_deref().unwrap_or_default();
+    let kind = if row.deployment_target == "static" {
+        "html"
+    } else {
+        &row.kind
+    };
+    let (version, destination) = if kind == "html" {
+        ("html", "/usr/share/nginx/html")
+    } else {
+        (row.runtime_version.as_deref().unwrap_or("html"), "/app")
+    };
+    let config = &info["Config"];
+    let labels = &config["Labels"];
+    if self_id.starts_with(id)
+        || info["Name"]
+            .as_str()
+            .and_then(|name| name.strip_prefix('/'))
+            != Some(name)
+        || config["Image"] != image
+        || labels["elysian.managed"] != "true"
+        || labels["elysian.website"] != "true"
+        || labels["elysian.website.project"] != row.id
+        || labels["elysian.website.kind"] != kind
+        || labels["elysian.website.version"] != version
+    {
+        return Err(Error::Failed("站点容器身份核对失败".into()));
+    }
+    let source = row
+        .current_release
+        .as_ref()
+        .map_or(row.root_dir.as_str(), |release| &release.directory);
+    if !info["Mounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|mount| {
+            mount["Type"] == "bind"
+                && mount["Source"] == source
+                && mount["Destination"] == destination
+        })
+    {
+        return Err(Error::Failed("站点容器挂载身份核对失败".into()));
+    }
+    Ok(())
+}
+
+fn route_applied(row: &registry::Record, routes: &[Value]) -> bool {
+    proxy::domain(row).is_some_and(|domain| site_applied(routes, domain, row.port))
+}
+
+fn missing_route_detail(rows: &[registry::Record], routes: &[Value]) -> Option<String> {
+    let expected: HashSet<_> = rows.iter().filter_map(proxy::domain).collect();
+    let applied: HashSet<_> = rows
+        .iter()
+        .filter(|row| route_applied(row, routes))
+        .filter_map(proxy::domain)
+        .collect();
+    let count = expected.difference(&applied).count();
+    (count > 0).then(|| format!("{count} 个站点的路由未下发"))
 }
 
 fn log_lines(mut body: &[u8]) -> Vec<String> {
@@ -257,7 +583,7 @@ fn fingerprints(config: &Value) -> HashSet<String> {
         .collect()
 }
 
-fn fingerprint(pem: &str) -> Option<String> {
+pub(super) fn fingerprint(pem: &str) -> Option<String> {
     const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
     const END: &str = "-----END CERTIFICATE-----";
     let start = pem.find(BEGIN)?;
