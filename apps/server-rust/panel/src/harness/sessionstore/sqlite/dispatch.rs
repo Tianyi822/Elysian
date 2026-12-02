@@ -15,7 +15,8 @@ pub(super) fn active(db: &Connection, id: &str) -> io::Result<bool> {
 pub(super) fn read(db: &Connection, id: &str) -> io::Result<Option<DispatchRecords>> {
     let documents = db.query_row(
         "SELECT s.id,CAST(o.document AS TEXT),r.document->'$.snapshot',request.value->'$.arguments',
-            CAST(a.document AS TEXT),intent.seq,(SELECT COALESCE(MAX(seq),0) FROM agent_record_outbox)
+            CAST(a.document AS TEXT),intent.seq,(SELECT COALESCE(MAX(seq),0) FROM agent_record_outbox),
+            CAST(approval.document AS TEXT)
          FROM operations o
          JOIN runs r ON r.id=o.run_id
          JOIN sessions s ON s.id=r.session_id AND s.active_run_id=r.id
@@ -28,6 +29,8 @@ pub(super) fn read(db: &Connection, id: &str) -> io::Result<Option<DispatchRecor
          LEFT JOIN session_authorizations a ON a.id=o.document->>'$.authorization.sessionAuthorizationId'
              AND a.session_id=s.id AND a.state='active'
              AND a.scope_key=o.document->>'$.access.scopeKey'
+         LEFT JOIN approvals approval ON approval.id=o.document->>'$.approvalId'
+             AND approval.operation_id=o.id AND approval.run_id=r.id AND approval.state='consumed'
          WHERE o.id=?1 AND o.state='dispatched' AND o.document->>'$.status'='dispatched'
            AND o.document->>'$.id'=o.id AND o.document->>'$.runId'=r.id
            AND o.document->>'$.modelRequestId'=m.id AND o.document->>'$.callIndex'=o.call_index
@@ -53,13 +56,19 @@ pub(super) fn read(db: &Connection, id: &str) -> io::Result<Option<DispatchRecor
            AND ((COALESCE(o.document->>'$.capability.metadata.resourceType','')<>'filesystem'
                AND COALESCE(json_array_length(o.document,'$.resourceClaims'),0)=0) OR EXISTS(
                SELECT 1 FROM resource_leases WHERE operation_id=o.id AND run_id=r.id AND state='held'))
+           AND (COALESCE(o.document->>'$.approvalId','')='' OR approval.id IS NOT NULL)
+           AND (o.document->>'$.capability.readOnly'=1
+              OR (json_array_length(o.document,'$.resourceClaims')=1
+                  AND o.document->>'$.resourceClaims[0].kind'='task-control') OR (
+               NOT EXISTS(SELECT 1 FROM execution_barriers WHERE state='unknown')
+               AND NOT EXISTS(SELECT 1 FROM resource_leases WHERE state='unknown')))
            AND (o.document->>'$.capability.readOnly'=1 OR EXISTS(
                SELECT 1 FROM execution_barriers WHERE operation_id=o.id AND run_id=r.id AND state='dispatched'))",
         [id],
         |row| Ok((
             row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
             row.get::<_, String>(3)?, row.get::<_, Option<String>>(4)?, row.get::<_, i64>(5)?,
-            row.get::<_, i64>(6)?,
+            row.get::<_, i64>(6)?, row.get::<_, Option<String>>(7)?,
         )),
     ).optional().map_err(io::Error::other)?;
     documents
@@ -72,6 +81,7 @@ pub(super) fn read(db: &Connection, id: &str) -> io::Result<Option<DispatchRecor
                 authorization,
                 intent_watermark,
                 watermark,
+                approval,
             )| {
                 Ok(DispatchRecords {
                     session,
@@ -79,6 +89,7 @@ pub(super) fn read(db: &Connection, id: &str) -> io::Result<Option<DispatchRecor
                     snapshot: RawValue::from_string(snapshot)?,
                     model_arguments: RawValue::from_string(model_arguments)?,
                     authorization: authorization.map(RawValue::from_string).transpose()?,
+                    approval: approval.map(RawValue::from_string).transpose()?,
                     intent_watermark,
                     watermark,
                 })

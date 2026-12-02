@@ -1,10 +1,13 @@
 use super::{
-    chat_context, history, invalid, local_tool, model_requests, retirement, retirement_report,
-    store,
+    approvals, chat_context, history, invalid, local_tool, model_requests, retirement,
+    retirement_report, store,
 };
 use crate::harness::{
     chat_context::catalog::{SEARCH_NAME, SearchArgs, Snapshot as SearchSnapshot},
-    dispatch::{frozen_builtin, frozen_local_tool, frozen_tool_search, runnable_chat_digest},
+    dispatch::{
+        FrozenBuiltin, frozen_builtin, frozen_local_tool, frozen_tool_search, runnable_chat_digest,
+    },
+    reconciliation::database_reference,
     schema,
     state::{
         batch::reject,
@@ -14,14 +17,17 @@ use crate::harness::{
         local_tool::LocalTool,
         model_request::ModelRun,
         random_id,
-        tool_execution::{Attempt, Claim, Operation, ToolOutcome, ToolRequest, ToolStart, Wait},
+        tool_execution::{
+            Attempt, Claim, DispatchKind, ExecutedTool, Operation, ToolOutcome, ToolRequest,
+            ToolStart, Wait,
+        },
     },
 };
 use elysian_go_compat::json::{Json, parse};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
-use std::io;
+use std::{collections::HashSet, io};
 
 const TRUSTED_READ: &str = "trusted-read-only";
 
@@ -52,6 +58,23 @@ pub(super) fn start(db: &Connection, request: &ToolRequest, at: &str) -> io::Res
     if arguments != object(&request.arguments)? {
         return Err(changed());
     }
+    if request.index == 0 {
+        let mut seen = HashSet::new();
+        for (index, proposal) in proposals.iter().enumerate() {
+            if let Some(identity) = website_request(&proposal.name, &proposal.arguments)? {
+                if !seen.insert(identity.to_owned()) {
+                    return Err(reject(
+                        409,
+                        "request-id-conflict",
+                        "同批操作重复使用了网站 requestId，本批未执行",
+                    ));
+                }
+                check_website_request(db, request, index, proposal, &identity)?;
+            }
+        }
+    } else if let Some(identity) = website_request(&call.name, &call.arguments)? {
+        check_website_request(db, request, request.index, call, &identity)?;
+    }
     let index = i64::try_from(request.index).map_err(|_| changed())?;
     let snapshot = snapshot(db, &run.id)?;
     let mixed_input = proposals.len() > 1 && proposals.iter().any(|c| c.name == chat_input::TOOL);
@@ -69,43 +92,47 @@ pub(super) fn start(db: &Connection, request: &ToolRequest, at: &str) -> io::Res
         }
         return local_tool::execute(db, &run, request, arguments, tool, at, mixed_input);
     }
-    let (capability, digest, claims, discovery) = if request.tool == SEARCH_NAME {
-        if run.driver_version != "v2" {
-            return Err(changed());
-        }
-        let document = frozen_tool_search(&snapshot, &run.session_id).map_err(|_| changed())?;
-        let catalog: SearchSnapshot = serde_json::from_str(snapshot.get())?;
-        let args = SearchArgs::parse(&call.arguments)
-            .map_err(|_| reject(400, "invalid-tool-search", "工具搜索参数无效"))?;
-        (
-            document,
-            catalog.digest.clone(),
-            Vec::new(),
-            Some((catalog, args)),
-        )
-    } else {
-        let frozen =
-            frozen_builtin(&snapshot, &run.session_id, &request.tool).map_err(|_| changed())?;
-        if !frozen.direct_read() {
-            return Err(reject(409, "tool-unavailable", "工具尚未接入此派发路径"));
-        }
-        schema::check(frozen.parameters(), &call.arguments)
-            .map_err(|_| reject(400, "invalid-arguments", "模型参数不符合固定工具描述符"))?;
-        // Go's fallback identity for builtin descriptors without a resource key.
-        let claims = vec![Claim {
-            kind: "docker".into(),
-            authority: "local".into(),
-            key: "/".into(),
-            access: "read".into(),
-            subtree: true,
-        }];
-        (
-            frozen.document.clone(),
-            frozen.digest().into(),
-            claims,
-            None,
-        )
-    };
+    let (capability, digest, claims, discovery, write_decision, kind, task) =
+        if request.tool == SEARCH_NAME {
+            if run.driver_version != "v2" {
+                return Err(changed());
+            }
+            let document = frozen_tool_search(&snapshot, &run.session_id).map_err(|_| changed())?;
+            let catalog: SearchSnapshot = serde_json::from_str(snapshot.get())?;
+            let args = SearchArgs::parse(&call.arguments)
+                .map_err(|_| reject(400, "invalid-tool-search", "工具搜索参数无效"))?;
+            (
+                document,
+                catalog.digest.clone(),
+                Vec::new(),
+                Some((catalog, args)),
+                None,
+                DispatchKind::Read,
+                None,
+            )
+        } else {
+            let frozen =
+                frozen_builtin(&snapshot, &run.session_id, &request.tool).map_err(|_| changed())?;
+            let decision = frozen.write_decision();
+            if !frozen.direct_read() && decision.is_none() {
+                return Err(reject(409, "tool-unavailable", "工具尚未接入此派发路径"));
+            }
+            schema::check(frozen.parameters(), &call.arguments)
+                .map_err(|_| reject(400, "invalid-arguments", "模型参数不符合固定工具描述符"))?;
+            let claims = frozen.claims(&serde_json::from_str(&arguments)?);
+            let task = frozen
+                .task_intent(&arguments)
+                .map_err(|message| reject(400, "invalid-arguments", message))?;
+            (
+                frozen.document.clone(),
+                frozen.digest().into(),
+                claims,
+                None,
+                decision,
+                frozen.dispatch_kind(),
+                task,
+            )
+        };
     let policy: SnapshotPolicy = serde_json::from_str(snapshot.get())?;
     let claims_digest = crate::tools::digest(encode(&claims)?.as_bytes());
     let prior: Option<(String, String)> = db.query_row(
@@ -125,7 +152,9 @@ pub(super) fn start(db: &Connection, request: &ToolRequest, at: &str) -> io::Res
         if status == "completed" {
             return completed_call(db, &prior).map(ToolStart::Completed);
         }
-        if status != "waiting-resource" || !prior.dispatch_id.is_empty() {
+        if !matches!(status.as_str(), "waiting-approval" | "waiting-resource")
+            || !prior.dispatch_id.is_empty()
+        {
             return Err(reject(
                 409,
                 "outcome-unknown",
@@ -135,6 +164,10 @@ pub(super) fn start(db: &Connection, request: &ToolRequest, at: &str) -> io::Res
         if prior.claims_digest != claims_digest
             || prior.resource_claims != claims
             || !prior.ended_at.is_empty()
+            || prior.permission_mode != policy.permission_mode
+            || prior.policy_version != policy.policy_version
+            || prior.decision_source != write_decision.unwrap_or(TRUSTED_READ)
+            || prior.task.is_some()
         {
             return Err(changed());
         }
@@ -153,12 +186,14 @@ pub(super) fn start(db: &Connection, request: &ToolRequest, at: &str) -> io::Res
             workspace_revision: run.workspace_revision,
             claims_digest,
             resource_claims: claims,
-            policy: TRUSTED_READ.into(),
-            decision_source: TRUSTED_READ.into(),
+            policy: write_decision.unwrap_or(TRUSTED_READ).into(),
+            decision_source: write_decision.unwrap_or(TRUSTED_READ).into(),
             source: "model".into(),
             policy_version: policy.policy_version,
             permission_mode: policy.permission_mode,
             status: "waiting-resource".into(),
+            approval_id: String::new(),
+            task: None,
             call_id: random_id()?,
             dispatch_id: String::new(),
             created_at: at.into(),
@@ -179,6 +214,24 @@ pub(super) fn start(db: &Connection, request: &ToolRequest, at: &str) -> io::Res
             "outcome-unknown",
             "原调用尚未结清或模型游标已变化",
         ));
+    }
+    if write_decision.is_some()
+        && !task_control(&operation)
+        && let Some(conflict) = unknown_external(db)?
+    {
+        operation.status = "waiting-resource".into();
+        operation.resource_wait = Some(wait_reason(conflict, at));
+        interrupt_waiter(db, &run, &mut operation, at)?;
+        return Ok(ToolStart::Interrupted);
+    }
+    if write_decision == Some("human-approval") {
+        if operation.approval_id.is_empty() {
+            approvals::request(db, &run, &mut operation, at)?;
+            return Ok(ToolStart::WaitingApproval);
+        }
+        approvals::check(db, &operation, at)?;
+    } else if !operation.approval_id.is_empty() {
+        return Err(changed());
     }
     let existing: Option<(String, String)> = db
         .query_row(
@@ -208,21 +261,10 @@ pub(super) fn start(db: &Connection, request: &ToolRequest, at: &str) -> io::Res
     if !operation.resource_claims.is_empty()
         && let Some(conflict) = first_conflict(db, &operation)?
     {
-        operation.resource_wait = Some(Wait {
-            resource: format!("{}:{}", conflict.claim.kind, conflict.claim.authority),
-            run_id: conflict.run_id,
-            operation_id: conflict.operation_id,
-            since: at.into(),
-            elapsed_seconds: 0,
-            message: if conflict.unknown {
-                "此前操作结果待核实，禁止自动重投"
-            } else {
-                "等待其他操作释放资源"
-            }
-            .into(),
-            unknown: conflict.unknown,
-        });
-        if conflict.unknown {
+        let unknown = conflict.unknown;
+        operation.status = "waiting-resource".into();
+        operation.resource_wait = Some(wait_reason(conflict, at));
+        if unknown {
             interrupt_waiter(db, &run, &mut operation, at)?;
             return Ok(ToolStart::Interrupted);
         }
@@ -248,8 +290,29 @@ pub(super) fn start(db: &Connection, request: &ToolRequest, at: &str) -> io::Res
     operation.resource_wait = None;
     operation.dispatch_id = random_id()?;
     operation.dispatched_at = at.into();
+    if write_decision.is_some() {
+        operation.task = task;
+        if !operation.approval_id.is_empty() {
+            approvals::consume(db, &operation.approval_id)?;
+        }
+    }
     let raw = encode(&operation)?;
     save_operation(db, &operation, &raw)?;
+    if write_decision.is_some() {
+        let id = random_id()?;
+        db.execute(
+            "INSERT INTO execution_barriers(id,operation_id,run_id,state,document)
+            VALUES(?1,?2,?3,'dispatched',?4)",
+            params![
+                id,
+                operation.id,
+                run.id,
+                encode(&json!({"id":id,"operationId":operation.id,"runId":run.id,
+                "status":"dispatched","createdAt":at}))?
+            ],
+        )
+        .map_err(io::Error::other)?;
+    }
     let record = Attempt {
         id: operation.call_id.clone(),
         run_id: run.id.clone(),
@@ -293,10 +356,64 @@ pub(super) fn start(db: &Connection, request: &ToolRequest, at: &str) -> io::Res
         return settle(db, &run, &operation, &ToolOutcome::Result(result), at)
             .map(ToolStart::Completed);
     }
-    Ok(ToolStart::Dispatch(RawValue::from_string(raw)?))
+    Ok(ToolStart::Dispatch {
+        operation: RawValue::from_string(raw)?,
+        kind,
+    })
 }
 
-pub(super) fn promote(db: &Connection, at: &str) -> io::Result<usize> {
+fn website_request(tool: &str, arguments: &RawValue) -> io::Result<Option<String>> {
+    let path = match tool {
+        "website_deployment_submit" => "/deployment/requestId",
+        "website_rollback" => "/requestId",
+        _ => return Ok(None),
+    };
+    let arguments: Value = serde_json::from_str(arguments.get())?;
+    Ok(arguments
+        .pointer(path)
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned))
+}
+
+fn check_website_request(
+    db: &Connection,
+    request: &ToolRequest,
+    index: usize,
+    proposal: &crate::harness::model::ToolCall,
+    identity: &str,
+) -> io::Result<()> {
+    let previous = db.query_row(
+        "SELECT document->>'$.capability.name',document->>'$.argumentsJson' FROM operations
+         WHERE NOT (run_id=?1 AND model_request_id=?2 AND call_index=?3)
+           AND document->>'$.capability.metadata.taskDomain'='website'
+           AND CASE document->>'$.capability.name'
+               WHEN 'website_deployment_submit' THEN json_extract(document->>'$.argumentsJson','$.deployment.requestId')
+               WHEN 'website_rollback' THEN json_extract(document->>'$.argumentsJson','$.requestId')
+           END=?4 LIMIT 1",
+        params![request.run_id, request.response_id, i64::try_from(index).map_err(|_| changed())?, identity],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    ).optional().map_err(io::Error::other)?;
+    if let Some((tool, arguments)) = previous {
+        let original = RawValue::from_string(arguments)?;
+        return if tool == proposal.name && object(&original)? == object(&proposal.arguments)? {
+            Err(reject(
+                409,
+                "request-id-reused",
+                "该网站 requestId 已有关联的持久操作，请沿用原操作核实",
+            ))
+        } else {
+            Err(reject(
+                409,
+                "request-id-conflict",
+                "该网站 requestId 已绑定其他操作参数或目标",
+            ))
+        };
+    }
+    Ok(())
+}
+
+pub(super) fn eligible_waiters(db: &Connection) -> io::Result<Vec<Operation>> {
     let mut query = db.prepare(
         "SELECT CAST(o.document AS TEXT),r.session_id,r.document->'$.snapshot' FROM resource_leases l
          JOIN operations o ON o.id=l.operation_id AND o.run_id=l.run_id
@@ -306,8 +423,8 @@ pub(super) fn promote(db: &Connection, at: &str) -> io::Result<usize> {
            AND COALESCE(r.document->>'$.cancelRequestedAt','')=''
            AND COALESCE(r.document->>'$.supersededByRunId','')=''
            AND COALESCE(r.document->>'$.policyFrozen',0)=0
-           AND o.document->>'$.capability.name' IN ('platform_sample','platform_memory','platform_metrics')
-           AND o.document->>'$.decisionSource'='trusted-read-only' ORDER BY l.sequence",
+           AND o.document->>'$.capability.source'='builtin'
+           AND o.document->>'$.decisionSource' IN ('trusted-read-only','human-approval','full-authorized') ORDER BY l.sequence",
     ).map_err(io::Error::other)?;
     let documents = query
         .query_map([], |row| {
@@ -319,15 +436,34 @@ pub(super) fn promote(db: &Connection, at: &str) -> io::Result<usize> {
         })
         .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
         .map_err(io::Error::other)?;
-    let mut promoted = 0;
-    let mut queued = i64::try_from(history::queued_count(db)?).map_err(|_| changed())?;
+    let mut waiters = Vec::new();
     for (raw, session, snapshot) in documents {
         let Some(snapshot) = snapshot else { continue };
         let snapshot = RawValue::from_string(snapshot)?;
         if runnable_chat_digest(&snapshot, &session).is_none() {
             continue;
         }
-        let mut operation: Operation = serde_json::from_str(&raw)?;
+        let operation: Operation = serde_json::from_str(&raw)?;
+        let capability: Value = serde_json::from_str(operation.capability.get())?;
+        let Some(name) = capability["name"].as_str() else {
+            continue;
+        };
+        let Ok(frozen) = frozen_builtin(&snapshot, &session, name) else {
+            continue;
+        };
+        if (frozen.direct_read() || frozen.write_decision().is_some())
+            && operation_matches_claim(&frozen, &operation)?
+        {
+            waiters.push(operation);
+        }
+    }
+    Ok(waiters)
+}
+
+pub(super) fn promote(db: &Connection, at: &str) -> io::Result<usize> {
+    let mut promoted = 0;
+    let mut queued = i64::try_from(history::queued_count(db)?).map_err(|_| changed())?;
+    for mut operation in eligible_waiters(db)? {
         let raw = history::run(db, &operation.run_id)?.ok_or_else(changed)?;
         let run: ModelRun = serde_json::from_str(raw.get())?;
         if run.status != "waiting-resource"
@@ -339,17 +475,14 @@ pub(super) fn promote(db: &Connection, at: &str) -> io::Result<usize> {
         {
             return Err(changed());
         }
-        if let Some(conflict) = first_conflict(db, &operation)? {
+        let global = if operation.decision_source == TRUSTED_READ || task_control(&operation) {
+            None
+        } else {
+            unknown_external(db)?
+        };
+        if let Some(conflict) = global.or(first_conflict(db, &operation)?) {
             if conflict.unknown {
-                operation.resource_wait = Some(Wait {
-                    resource: format!("{}:{}", conflict.claim.kind, conflict.claim.authority),
-                    run_id: conflict.run_id,
-                    operation_id: conflict.operation_id,
-                    since: at.into(),
-                    elapsed_seconds: 0,
-                    message: "此前操作结果待核实，禁止自动重投".into(),
-                    unknown: true,
-                });
+                operation.resource_wait = Some(wait_reason(conflict, at));
                 interrupt_waiter(db, &run, &mut operation, at)?;
             }
             continue;
@@ -393,6 +526,14 @@ fn interrupt_waiter(
     operation.error = Some(failure.clone());
     save_operation(db, operation, &encode(operation)?)?;
     retirement::release_waiters(db, &run.id, at)?;
+    if !operation.approval_id.is_empty() {
+        db.execute(
+            "UPDATE approvals SET state='revoked',document=json_set(document,'$.status','revoked')
+            WHERE id=?1 AND state IN ('pending','approved')",
+            [&operation.approval_id],
+        )
+        .map_err(io::Error::other)?;
+    }
     let seq = run.next_sequence()?;
     let event = encode(
         &json!({"runId":run.id,"seq":seq.to_string(),"type":"run/interrupted","at":at,"data":failure}),
@@ -423,16 +564,16 @@ pub(super) fn finish(
     expected: &RawValue,
     outcome: &ToolOutcome,
     at: &str,
-) -> io::Result<Box<RawValue>> {
+) -> io::Result<ExecutedTool> {
     let operation: Operation = serde_json::from_str(expected.get())?;
     let run = running(db, &operation.run_id, true)?;
     let capability: Value = serde_json::from_str(operation.capability.get())?;
     let name = capability["name"].as_str().ok_or_else(changed)?;
     let catalog = snapshot(db, &run.id)?;
     let frozen = frozen_builtin(&catalog, &run.session_id, name).map_err(|_| changed())?;
-    if !frozen.direct_read()
-        || operation.snapshot_digest != frozen.digest()
-        || object(&operation.capability)? != object(&frozen.document)?
+    let kind = frozen.dispatch_kind();
+    if (!frozen.direct_read() && frozen.write_decision().is_none())
+        || !operation_matches_claim(&frozen, &operation)?
     {
         return Err(changed());
     }
@@ -442,6 +583,27 @@ pub(super) fn finish(
     ).optional().map_err(io::Error::other)?.ok_or_else(changed)?;
     if current != expected.get() {
         return Err(changed());
+    }
+    if kind.writes() {
+        if let ToolOutcome::Accepted(receipt) = outcome
+            && kind == DispatchKind::Task
+        {
+            return accept(db, &run, &operation, receipt, at);
+        }
+        let confirmed = match outcome {
+            ToolOutcome::Result(_) => kind == DispatchKind::Write,
+            ToolOutcome::Failed(failure) => failure
+                .evidence
+                .as_ref()
+                .is_some_and(|proof| proof.execution == "not-started" && proof.changes == "none"),
+            ToolOutcome::Accepted(_) => false,
+        };
+        if !confirmed || db.execute("UPDATE execution_barriers SET state='confirmed',
+            document=json_set(document,'$.status','confirmed') WHERE operation_id=?1 AND state='dispatched'",
+            [&operation.id]).map_err(io::Error::other)? != 1
+        {
+            return Err(changed());
+        }
     }
     let projected = match (name, outcome) {
         ("docker_containers_list" | "docker_images_list", ToolOutcome::Result(value)) => Some(
@@ -456,6 +618,91 @@ pub(super) fn finish(
         projected.as_ref().unwrap_or(outcome),
         at,
     )
+    .map(ExecutedTool::Completed)
+}
+
+fn accept(
+    db: &Connection,
+    run: &ModelRun,
+    operation: &Operation,
+    receipt: &RawValue,
+    at: &str,
+) -> io::Result<ExecutedTool> {
+    #[derive(Deserialize)]
+    struct Accepted {
+        value: Box<RawValue>,
+        task: crate::task_records::Reference,
+    }
+    let accepted: Accepted = serde_json::from_str(receipt.get()).map_err(|_| changed())?;
+    let original = operation.task.as_ref().ok_or_else(changed)?;
+    let identity: Value = serde_json::from_str(accepted.value.get())?;
+    let expected = accepted.task;
+    let matches = if original.domain == "website" {
+        crate::websites::website_task_matches(original, &expected)
+    } else {
+        let mut unbound = expected.clone();
+        unbound.id.clear();
+        original == &unbound
+            && database_reference(&operation.arguments_json).as_ref() == Some(&expected)
+    };
+    if !matches
+        || identity["id"].as_str() != Some(expected.id.as_str())
+        || identity["requestId"].as_str() != Some(expected.request_id.as_str())
+    {
+        return Err(changed());
+    }
+    db.execute(
+        "UPDATE operations SET state='waiting-task',document=json_set(document,
+        '$.status','waiting-task','$.task',json(?2),'$.pendingResult',json(?3)) WHERE id=?1",
+        params![operation.id, encode(&expected)?, accepted.value.get()],
+    )
+    .map_err(io::Error::other)?;
+    let step: i64 = db
+        .query_row(
+            "SELECT step_index FROM calls WHERE id=?1 AND run_id=?2 AND state='running'",
+            params![operation.call_id, run.id],
+            |row| row.get(0),
+        )
+        .map_err(io::Error::other)?;
+    let sequence = append_event(
+        db,
+        run,
+        "operation/task-accepted",
+        at,
+        &operation.call_id,
+        step,
+        json!({"operationId":operation.id,"task":expected}),
+    )?;
+    if run.cancel_requested_at.is_empty() {
+        db.execute(
+            "UPDATE runs SET state='waiting-task',document=json_set(document,
+            '$.status','waiting-task','$.phase','waiting-task','$.lastSeq',?2,
+            '$.resume',json_object('responseId',?3,'callIndex',?4)) WHERE id=?1",
+            params![
+                run.id,
+                sequence,
+                operation.model_request_id,
+                i64::try_from(operation.call_index).map_err(io::Error::other)?
+            ],
+        )
+        .map_err(io::Error::other)?;
+    } else {
+        db.execute(
+            "UPDATE runs SET document=json_set(document,'$.lastSeq',?2) WHERE id=?1",
+            params![run.id, sequence],
+        )
+        .map_err(io::Error::other)?;
+    }
+    Ok(ExecutedTool::WaitingTask)
+}
+
+fn operation_matches_claim(frozen: &FrozenBuiltin, operation: &Operation) -> io::Result<bool> {
+    Ok(operation.snapshot_digest == frozen.digest()
+        && object(&operation.capability)? == object(&frozen.document)?
+        && operation.resource_claims
+            == frozen.claims(&serde_json::from_str(&operation.arguments_json)?)
+        && operation.claims_digest
+            == crate::tools::digest(encode(&operation.resource_claims)?.as_bytes()))
 }
 
 // Go projects list results on complete item boundaries before publishing the receipt.
@@ -495,6 +742,7 @@ fn settle(
         ),
         ToolOutcome::Result(value) => (Some(value), None),
         ToolOutcome::Failed(failure) => (None, Some(failure.clone())),
+        ToolOutcome::Accepted(_) => return Err(changed()),
     };
     let result_bytes =
         i64::try_from(result.map_or(0, |value| value.get().len())).map_err(|_| changed())?;
@@ -518,13 +766,26 @@ fn settle(
         "succeeded"
     };
     let error = failure.as_ref().map(encode).transpose()?;
+    let evidence = failure
+        .as_ref()
+        .and_then(|failure| failure.evidence.as_ref())
+        .map(encode)
+        .transpose()?;
     let raw: String = db
         .query_row(
             "SELECT json_set(json_remove(
          CASE WHEN ?4 IS NOT NULL THEN json_set(?1,'$.result',json(?4))
+              WHEN ?6 IS NOT NULL THEN json_set(?1,'$.error',json(?5),'$.evidence',json(?6))
               WHEN ?5 IS NOT NULL THEN json_set(?1,'$.error',json(?5)) ELSE ?1 END,
          '$.reservedResultBytes'),'$.status',?2,'$.endedAt',?3)",
-            params![call, status, at, result.map(|value| value.get()), error],
+            params![
+                call,
+                status,
+                at,
+                result.map(|value| value.get()),
+                error,
+                evidence
+            ],
             |row| row.get(0),
         )
         .map_err(io::Error::other)?;
@@ -663,7 +924,7 @@ pub(super) fn has_unsettled(db: &Connection, id: &str) -> io::Result<bool> {
 struct Conflict {
     run_id: String,
     operation_id: String,
-    claim: Claim,
+    resource: String,
     unknown: bool,
 }
 
@@ -707,7 +968,7 @@ fn first_conflict(db: &Connection, operation: &Operation) -> io::Result<Option<C
                 return Ok(Some(Conflict {
                     run_id,
                     operation_id,
-                    claim,
+                    resource: format!("{}:{}", claim.kind, claim.authority),
                     unknown: state == "unknown",
                 }));
             }
@@ -716,7 +977,37 @@ fn first_conflict(db: &Connection, operation: &Operation) -> io::Result<Option<C
     Ok(None)
 }
 
-fn save_operation(db: &Connection, operation: &Operation, raw: &str) -> io::Result<()> {
+fn unknown_external(db: &Connection) -> io::Result<Option<Conflict>> {
+    db.query_row("SELECT run_id,operation_id FROM (
+        SELECT run_id,operation_id,0 AS group_order,rowid AS sequence FROM execution_barriers WHERE state='unknown'
+        UNION ALL SELECT run_id,operation_id,1,sequence FROM resource_leases WHERE state='unknown')
+        ORDER BY group_order,sequence LIMIT 1", [], |row| Ok(Conflict {
+            run_id: row.get(0)?, operation_id: row.get(1)?, resource: "external:*".into(), unknown: true,
+        })).optional().map_err(io::Error::other)
+}
+
+fn task_control(operation: &Operation) -> bool {
+    matches!(operation.resource_claims.as_slice(), [claim] if claim.kind == "task-control")
+}
+
+fn wait_reason(conflict: Conflict, at: &str) -> Wait {
+    Wait {
+        resource: conflict.resource,
+        run_id: conflict.run_id,
+        operation_id: conflict.operation_id,
+        since: at.into(),
+        elapsed_seconds: 0,
+        unknown: conflict.unknown,
+        message: if conflict.unknown {
+            "此前操作结果待核实，禁止自动重投"
+        } else {
+            "等待其他操作释放资源"
+        }
+        .into(),
+    }
+}
+
+pub(super) fn save_operation(db: &Connection, operation: &Operation, raw: &str) -> io::Result<()> {
     let index = i64::try_from(operation.call_index).map_err(|_| changed())?;
     db.execute("INSERT INTO operations(id,run_id,model_request_id,call_index,state,document) VALUES(?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET state=excluded.state,document=excluded.document",
@@ -740,7 +1031,7 @@ fn completed_call(db: &Connection, operation: &Operation) -> io::Result<Box<RawV
     Ok(RawValue::from_string(raw)?)
 }
 
-fn append_event(
+pub(super) fn append_event(
     db: &Connection,
     run: &ModelRun,
     kind: &str,
