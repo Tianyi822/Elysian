@@ -17,11 +17,14 @@ pub(crate) async fn owner(name: &str) -> io::Result<Option<(u32, u32)>> {
 }
 
 async fn passwd(name: Option<&str>) -> io::Result<String> {
+    let mut args = vec!["passwd"];
+    args.extend(name);
+    getent(&args).await
+}
+
+pub(crate) async fn getent(args: &[&str]) -> io::Result<String> {
     let mut command = Command::new("getent");
-    command.arg("passwd").kill_on_drop(true);
-    if let Some(name) = name {
-        command.arg(name);
-    }
+    command.arg("--").args(args).kill_on_drop(true);
     let output = tokio::time::timeout(Duration::from_secs(30), command.output())
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "系统命令执行超时"))??;
@@ -40,17 +43,20 @@ async fn passwd(name: Option<&str>) -> io::Result<String> {
     Ok(repair_utf8(&output.stdout))
 }
 
-struct Passwd<'a> {
-    name: &'a str,
-    uid: u32,
-    gid: u32,
+pub(crate) struct Passwd<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) uid: u32,
+    pub(crate) gid: u32,
+    pub(crate) gecos: &'a str,
+    pub(crate) home: &'a str,
+    pub(crate) shell: &'a str,
 }
 
-fn records(text: &str) -> impl Iterator<Item = Passwd<'_>> {
+pub(crate) fn records(text: &str) -> impl Iterator<Item = Passwd<'_>> {
     text.lines().filter_map(|line| {
         let mut fields = line.trim().split(':');
         let field = std::array::from_fn(|_| fields.next().unwrap_or(""));
-        let [name, _, uid, gid, _, home, shell] = field;
+        let [name, _, uid, gid, gecos, home, shell] = field;
         if name.is_empty()
             || home.is_empty()
             || shell.is_empty()
@@ -63,6 +69,9 @@ fn records(text: &str) -> impl Iterator<Item = Passwd<'_>> {
             name,
             uid: uid.parse().ok()?,
             gid: gid.parse().ok()?,
+            gecos,
+            home,
+            shell,
         })
     })
 }
