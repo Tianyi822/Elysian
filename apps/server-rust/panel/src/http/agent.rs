@@ -18,8 +18,10 @@ use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 use std::{collections::BTreeMap, io};
 
+mod approvals;
 mod attachments;
 mod models;
+mod recovery;
 mod sessions;
 mod stream;
 
@@ -32,6 +34,7 @@ pub(super) struct Agent {
     pub(super) models: Option<models::Models>,
     pub(super) chat_snapshot: Option<crate::harness::chat::SnapshotResolver>,
     pub(super) drafts: crate::harness::model_runtime::Drafts,
+    pub(super) recovery: Option<std::sync::Arc<dyn crate::harness::reconciliation::DomainTasks>>,
 }
 
 pub(super) use models::Models;
@@ -73,6 +76,9 @@ async fn dispatch(
     if let Some(endpoint) = sessions::Endpoint::parse(path) {
         return Ok(sessions::route(agent, req, endpoint).await);
     }
+    if let Some(endpoint) = approvals::Endpoint::parse(path) {
+        return approvals::route(agent.batch, req, endpoint).await;
+    }
     if path == "/attachments" {
         return attachments::upload(agent.batch, req).await;
     }
@@ -109,6 +115,20 @@ async fn dispatch(
         let result = read(move || service.store().execution_barriers(&workflow_id)).await?;
         return Ok(json_reply(StatusCode::OK, result));
     }
+    if let Some(id) = path
+        .strip_prefix("/execution-barriers/")
+        .and_then(|suffix| suffix.strip_suffix("/reconcile"))
+        .filter(|id| !id.is_empty() && !id.contains('/'))
+    {
+        if method != Method::POST {
+            return Err(Problem::new(
+                405,
+                "method-not-allowed",
+                "任务运行端点不支持此请求方法",
+            ));
+        }
+        return recovery::reconcile(agent, req, id).await;
+    }
     if let Some((run, question)) = path
         .strip_prefix("/runs/")
         .and_then(|path| path.split_once("/user-inputs/"))
@@ -141,6 +161,7 @@ async fn dispatch(
                     "" | "calls"
                         | "events"
                         | "cancel"
+                        | "verify"
                         | "model-requests"
                         | "timeline"
                         | "output"
@@ -154,7 +175,7 @@ async fn dispatch(
     let (id, endpoint) = route;
     let supported = match (id, endpoint) {
         (None, _) => matches!(method, Method::GET | Method::POST),
-        (Some(_), "cancel") => method == Method::POST,
+        (Some(_), "cancel" | "verify") => method == Method::POST,
         _ => method == Method::GET,
     };
     if !supported {
@@ -268,10 +289,9 @@ async fn dispatch(
             Ok(page(result))
         }
         "cancel" => {
-            let result =
-                tokio::task::spawn_blocking(move || service.cancel(&id).map_err(Problem::update))
-                    .await
-                    .map_err(|_| Problem::internal())??;
+            let result = crate::harness::reconciliation::cancel(service, agent.recovery, id)
+                .await
+                .map_err(Problem::update)?;
             let status = serde_json::from_str::<RunStatus>(result.get())
                 .map_err(|_| Problem::internal())?
                 .status;
@@ -282,6 +302,7 @@ async fn dispatch(
             };
             Ok(json_reply(status, result))
         }
+        "verify" => recovery::verify(service, agent.recovery, id).await,
         "" => {
             let result = tokio::task::spawn_blocking(move || get_run(&service, &id))
                 .await
