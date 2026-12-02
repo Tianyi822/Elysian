@@ -325,5 +325,6 @@ impl Platform {
         }
     }
 }
+pub(crate) mod capacity;
 pub mod dependencies;
 pub mod memory;
