@@ -18,7 +18,7 @@ use super::{
             ContextBreakdown, EvidenceRef, ModelFailure, ModelRequest, ModelRun, response_bytes,
         },
         random_id, stamp,
-        tool_execution::{ExecutedTool, ToolOutcome, ToolRequest, ToolStart},
+        tool_execution::{DispatchKind, ExecutedTool, ToolOutcome, ToolRequest, ToolStart},
     },
 };
 use crate::tools::{Catalogs, events::ToolError};
@@ -305,8 +305,8 @@ impl ModelRuntime {
             result
         })
         .await?;
-        let operation = match start {
-            ToolStart::Dispatch(operation) => operation,
+        let (operation, kind) = match start {
+            ToolStart::Dispatch { operation, kind } => (operation, kind),
             ToolStart::Completed(saved) => {
                 self.store
                     .await_replicated(receipt.watermark, cancel)
@@ -320,6 +320,13 @@ impl ModelRuntime {
                     .await
                     .map_err(Error::Replica)?;
                 return Ok(ExecutedTool::Waiting);
+            }
+            ToolStart::WaitingApproval => {
+                self.store
+                    .await_replicated(receipt.watermark, cancel)
+                    .await
+                    .map_err(Error::Replica)?;
+                return Ok(ExecutedTool::WaitingApproval);
             }
             ToolStart::WaitingInput => {
                 self.store
@@ -341,15 +348,43 @@ impl ModelRuntime {
             }
         };
         let result = self
-            .call_tool(catalogs, operation.clone(), receipt, cancel)
+            .call_tool(catalogs, operation.clone(), receipt, cancel, kind.writes())
             .await;
         let outcome = match result {
+            Ok(value) if kind == DispatchKind::Task => ToolOutcome::Accepted(value),
             Ok(value) => ToolOutcome::Result(value),
-            Err(_) if cancel.is_cancelled() => {
+            Err(error)
+                if kind.writes()
+                    && !matches!(
+                        error,
+                        ToolError::Business {
+                            not_dispatched: true,
+                            ..
+                        }
+                    ) =>
+            {
+                let run = serde_json::from_str::<super::state::tool_execution::Operation>(
+                    operation.get(),
+                )
+                .map_err(|error| classify_not_committed(error.into()))?;
+                self.settle_chat_worker(run.run_id, WorkerExit::Checkpoint)
+                    .await?;
+                return Ok(ExecutedTool::WaitingTask);
+            }
+            Err(_) if cancel.is_cancelled() && !kind.writes() => {
                 ToolOutcome::Failed(Failure::new("cancelled", "工具调用已取消"))
             }
-            Err(ToolError::Business { code, message }) => {
-                ToolOutcome::Failed(Failure::new(code, &message))
+            Err(ToolError::Business {
+                code,
+                message,
+                not_dispatched,
+            }) => {
+                let failure = Failure::new(code, &message);
+                ToolOutcome::Failed(if not_dispatched {
+                    failure.not_dispatched()
+                } else {
+                    failure
+                })
             }
             Err(ToolError::Internal(_)) => ToolOutcome::Failed(Failure::new(
                 "tool-failed",
@@ -370,7 +405,7 @@ impl ModelRuntime {
             .await_replicated(receipt.watermark, cancel)
             .await
             .map_err(Error::Replica)?;
-        Ok(ExecutedTool::Completed(saved))
+        Ok(saved)
     }
 
     async fn call_tool(
@@ -379,12 +414,33 @@ impl ModelRuntime {
         operation: Box<RawValue>,
         receipt: CommitReceipt,
         cancel: &CancellationToken,
+        writes: bool,
     ) -> Result<Box<RawValue>, ToolError> {
-        let issued = self.dispatch.issue(operation, receipt, cancel).await?;
-        let lease = catalogs.acquire(&issued.catalog, cancel.clone()).await?;
-        let handler = lease.lookup(&issued.tool).ok_or("能力目录缺少固定工具")?;
+        let before_dispatch = |error: String| {
+            if writes {
+                ToolError::Business {
+                    code: "tool-not-dispatched",
+                    message: "派发前无法确认授权或加载能力，未提交操作".into(),
+                    not_dispatched: true,
+                }
+            } else {
+                error.into()
+            }
+        };
+        let issued = self
+            .dispatch
+            .issue(operation, receipt, cancel)
+            .await
+            .map_err(before_dispatch)?;
+        let lease = catalogs
+            .acquire(&issued.catalog, cancel.clone())
+            .await
+            .map_err(before_dispatch)?;
+        let handler = lease
+            .lookup(&issued.tool)
+            .ok_or_else(|| before_dispatch("能力目录缺少固定工具".into()))?;
         let report = handler
-            .dispatch(issued.ticket, issued.arguments, cancel.clone())
+            .dispatch_raw(issued.ticket, issued.arguments_json, cancel.clone())
             .await;
         lease.release().await?;
         let value = report?.into_result()?;
@@ -494,6 +550,21 @@ impl ModelRuntime {
             Ok(())
         })
         .await
+    }
+
+    pub(super) async fn expire_approvals(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<usize, Error> {
+        let permit = (self.admit)().await.map_err(Error::Admission)?;
+        let token = cancel.clone();
+        let store = self.store.clone();
+        let (count, _) = blocking(move || {
+            let _permit = permit;
+            transaction(&*store, &token, |tx| tx.expire_approvals(&stamp()?))
+        })
+        .await?;
+        Ok(count)
     }
 
     pub(super) async fn promote_model_waiters(
