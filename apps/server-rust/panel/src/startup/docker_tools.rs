@@ -35,15 +35,13 @@ impl BatchTools for DockerBatchTools {
             let read = async {
                 let _permit = if let Some(maintenance) = maintenance {
                     Some(maintenance.admit().await.map_err(|error| match error {
-                        MaintenanceError::Active | MaintenanceError::Busy => Failure {
-                            code: "panel-update".into(),
-                            message:
-                                "面板更新中断了任务，进度已保存，请在更新结束后手动继续".into(),
-                        },
-                        MaintenanceError::State(_) => Failure {
-                            code: "maintenance-unavailable".into(),
-                            message: "面板维护状态暂不可用".into(),
-                        },
+                        MaintenanceError::Active | MaintenanceError::Busy => Failure::new(
+                            "panel-update",
+                            "面板更新中断了任务，进度已保存，请在更新结束后手动继续",
+                        ),
+                        MaintenanceError::State(_) => {
+                            Failure::new("maintenance-unavailable", "面板维护状态暂不可用")
+                        }
                     })?)
                 } else {
                     None
@@ -55,19 +53,16 @@ impl BatchTools for DockerBatchTools {
                         | "docker_policy_view"
                         | "docker_self_container"
                 ) {
-                    return Err(Failure {
-                        code: "tool-denied".into(),
-                        message: "工具调用被策略拒绝".into(),
-                    });
+                    return Err(Failure::new("tool-denied", "工具调用被策略拒绝"));
                 }
-                views.read(&intent.tool).await.map_err(|_| Failure {
-                    code: "tool-failed".into(),
-                    message: "工具执行失败，请检查对应域的可用性".into(),
-                })
+                views
+                    .read(&intent.tool)
+                    .await
+                    .map_err(|_| Failure::new("tool-failed", "工具执行失败，请检查对应域的可用性"))
             };
             tokio::select! {
                 biased;
-                _=cancel.cancelled()=>Err(Failure {code:"cancelled".into(),message:"工具调用已取消".into()}),
+                _=cancel.cancelled()=>Err(Failure::new("cancelled", "工具调用已取消")),
                 result=read=>result,
             }
         })
