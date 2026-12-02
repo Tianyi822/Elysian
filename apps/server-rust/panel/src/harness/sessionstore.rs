@@ -1,12 +1,15 @@
-use super::state::{
-    Session, SessionOrder,
-    batch::QueuedBatch,
-    batch_execution::{BatchCall, BatchEvent, BatchSnapshot},
-    chat::{QueuedChat, WorkerExit},
-    chat_context::InferenceFacts,
-    chat_input::{AnswerInput, AnswerReceipt},
-    model_request::{ModelEvent, ModelRequest},
-    tool_execution::{ToolOutcome, ToolRequest, ToolStart},
+use super::{
+    reconciliation::{Intent, Reference, Review, TaskObservation},
+    state::{
+        Session, SessionOrder,
+        batch::QueuedBatch,
+        batch_execution::{BatchCall, BatchEvent, BatchSnapshot},
+        chat::{QueuedChat, WorkerExit},
+        chat_context::InferenceFacts,
+        chat_input::{AnswerInput, AnswerReceipt},
+        model_request::{ModelEvent, ModelRequest},
+        tool_execution::{ToolOutcome, ToolRequest, ToolStart},
+    },
 };
 use serde_json::value::RawValue;
 use std::{fmt, future::Future, io, path::Path, pin::Pin};
@@ -88,6 +91,7 @@ pub struct DispatchRecords {
     pub snapshot: Box<RawValue>,
     pub model_arguments: Box<RawValue>,
     pub authorization: Option<Box<RawValue>>,
+    pub approval: Option<Box<RawValue>>,
     pub intent_watermark: i64,
     pub watermark: i64,
 }
@@ -125,6 +129,7 @@ pub trait ReadView {
     fn run_operations(&self, id: &str) -> io::Result<Vec<Box<RawValue>>>;
     fn dispatch_records(&self, operation: &str) -> io::Result<Option<DispatchRecords>>;
     fn dispatch_is_active(&self, operation: &str) -> io::Result<bool>;
+    fn approvals(&self, workflow: &str, run: &str) -> io::Result<Vec<Box<RawValue>>>;
     fn run_context_items(&self, id: &str) -> io::Result<Vec<Box<RawValue>>>;
     fn execution_barriers(&self, workflow_id: &str) -> io::Result<Vec<Box<RawValue>>>;
     fn attachment(&self, id: &str) -> io::Result<Option<Attachment>>;
@@ -149,6 +154,27 @@ pub struct Attachment {
 }
 
 pub trait Transaction: ReadView {
+    fn begin_reconciliation(
+        &mut self,
+        id: &str,
+        decision: &str,
+        evidence: &str,
+    ) -> io::Result<Review>;
+    fn finish_reconciliation(&mut self, intent: &Intent, at: &str) -> io::Result<Box<RawValue>>;
+    fn begin_task_verification(
+        &mut self,
+        run: &str,
+        id: &str,
+        at: &str,
+        deadline: &str,
+    ) -> io::Result<Box<RawValue>>;
+    fn bind_verified_task(&mut self, expected: &RawValue, reference: &Reference) -> io::Result<()>;
+    fn record_task_observation(
+        &mut self,
+        expected: &RawValue,
+        observation: Option<&TaskObservation>,
+        at: &str,
+    ) -> io::Result<bool>;
     fn prune_batches(&mut self, cutoff: &str) -> io::Result<()>;
     fn prune_unbound_attachments(&mut self, cutoff: &str) -> io::Result<()>;
     fn next_batch(&self) -> io::Result<Option<BatchSnapshot>>;
@@ -186,6 +212,8 @@ pub trait Transaction: ReadView {
         content: &[u8],
     ) -> io::Result<()>;
     fn write_model_event(&mut self, event: &ModelEvent, record: &ModelRequest) -> io::Result<()>;
+    fn decide_approval(&mut self, id: &str, decision: &str, at: &str) -> io::Result<Box<RawValue>>;
+    fn expire_approvals(&mut self, at: &str) -> io::Result<usize>;
     fn start_tool(&mut self, request: &ToolRequest, at: &str) -> io::Result<ToolStart>;
     fn promote_tool_waiters(&mut self, at: &str) -> io::Result<usize>;
     fn finish_tool(
@@ -193,11 +221,14 @@ pub trait Transaction: ReadView {
         operation: &RawValue,
         outcome: &ToolOutcome,
         at: &str,
-    ) -> io::Result<Box<RawValue>>;
+    ) -> io::Result<super::state::tool_execution::ExecutedTool>;
 }
 
 /// Blocking persistence port. The callback only reads or saves facts and runs at most once.
 pub trait SessionStore: ReadView + Send + Sync {
+    fn unverified_operations(&self, run: &str) -> io::Result<Vec<Box<RawValue>>>;
+    fn monitored_tasks(&self, at: &str) -> io::Result<Vec<Box<RawValue>>>;
+    fn pending_reconciliations(&self) -> io::Result<Vec<Intent>>;
     fn update(
         &self,
         cancel: &CancellationToken,

@@ -3,8 +3,8 @@ use super::{
         AcceptedRequest, Attachment, CommitReceipt, DispatchRecords, EnvironmentRevision, FactPage,
         PendingChat, ReadView, ReplicaError, RunQuery, SessionStore, Transaction, UpdateError,
     },
-    attachments, batch, chat, chat_context, dispatch, history, invalid, migrations, model_requests,
-    open_readonly, path_with_suffix,
+    approvals, attachments, batch, chat, chat_context, dispatch, history, invalid, migrations,
+    model_requests, open_readonly, path_with_suffix, reconciliation,
     replica::{Replica, recover_rebuilds},
     tasks, timeline, tool_execution,
 };
@@ -17,7 +17,7 @@ use crate::harness::state::{
     chat_input::{AnswerInput, AnswerReceipt},
     chat_timeline::Snapshot,
     model_request::{ModelEvent, ModelRequest},
-    tool_execution::{ToolOutcome, ToolRequest, ToolStart},
+    tool_execution::{ExecutedTool, ToolOutcome, ToolRequest, ToolStart},
 };
 use elysian_go_compat::escape_json_for_go;
 use nix::fcntl::{Flock, FlockArg, OFlag};
@@ -306,6 +306,10 @@ impl ReadView for SqliteStore {
         dispatch::read(&*self.db.connection()?, operation)
     }
 
+    fn approvals(&self, workflow: &str, run: &str) -> io::Result<Vec<Box<RawValue>>> {
+        approvals::list(&*self.db.connection()?, workflow, run)
+    }
+
     fn dispatch_is_active(&self, operation: &str) -> io::Result<bool> {
         dispatch::active(&*self.db.connection()?, operation)
     }
@@ -340,6 +344,29 @@ impl ReadView for SqliteStore {
 }
 
 impl SessionStore for SqliteStore {
+    fn unverified_operations(&self, run: &str) -> io::Result<Vec<Box<RawValue>>> {
+        history::documents(
+            &*self.db.connection()?,
+            "SELECT o.document FROM operations o WHERE o.run_id=? AND o.state='unknown'
+             AND NOT EXISTS(SELECT 1 FROM execution_barriers b
+                 WHERE b.operation_id=o.id AND b.state='reconciled') ORDER BY o.rowid",
+            run,
+        )
+    }
+
+    fn pending_reconciliations(&self) -> io::Result<Vec<crate::harness::reconciliation::Intent>> {
+        history::documents(
+            &*self.db.connection()?,
+            "SELECT document->'$.reconciliation' FROM execution_barriers
+             WHERE state='unknown' AND document->>'$.reconciliation.tool'=? ORDER BY rowid",
+            crate::harness::reconciliation::TOOL,
+        )
+    }
+
+    fn monitored_tasks(&self, at: &str) -> io::Result<Vec<Box<RawValue>>> {
+        reconciliation::monitored_tasks(&*self.db.connection()?, at)
+    }
+
     fn update(
         &self,
         cancel: &CancellationToken,
@@ -448,6 +475,10 @@ impl ReadView for SqliteTransaction<'_> {
         dispatch::read(self.0, operation)
     }
 
+    fn approvals(&self, workflow: &str, run: &str) -> io::Result<Vec<Box<RawValue>>> {
+        approvals::list(self.0, workflow, run)
+    }
+
     fn dispatch_is_active(&self, operation: &str) -> io::Result<bool> {
         dispatch::active(self.0, operation)
     }
@@ -482,6 +513,50 @@ impl ReadView for SqliteTransaction<'_> {
 }
 
 impl Transaction for SqliteTransaction<'_> {
+    fn begin_reconciliation(
+        &mut self,
+        id: &str,
+        decision: &str,
+        evidence: &str,
+    ) -> io::Result<crate::harness::reconciliation::Review> {
+        reconciliation::begin(self.0, id, decision, evidence)
+    }
+
+    fn finish_reconciliation(
+        &mut self,
+        intent: &crate::harness::reconciliation::Intent,
+        at: &str,
+    ) -> io::Result<Box<RawValue>> {
+        reconciliation::finish(self.0, intent, at)
+    }
+
+    fn begin_task_verification(
+        &mut self,
+        run: &str,
+        id: &str,
+        at: &str,
+        deadline: &str,
+    ) -> io::Result<Box<RawValue>> {
+        reconciliation::begin_verification(self.0, run, id, at, deadline)
+    }
+
+    fn bind_verified_task(
+        &mut self,
+        expected: &RawValue,
+        reference: &crate::harness::reconciliation::Reference,
+    ) -> io::Result<()> {
+        reconciliation::bind_verified_task(self.0, expected, reference)
+    }
+
+    fn record_task_observation(
+        &mut self,
+        expected: &RawValue,
+        observation: Option<&crate::harness::reconciliation::TaskObservation>,
+        at: &str,
+    ) -> io::Result<bool> {
+        reconciliation::record_task_observation(self.0, expected, observation, at)
+    }
+
     fn prune_unbound_attachments(&mut self, cutoff: &str) -> io::Result<()> {
         attachments::prune_unbound(self.0, cutoff)
     }
@@ -525,6 +600,12 @@ impl Transaction for SqliteTransaction<'_> {
     fn write_model_event(&mut self, event: &ModelEvent, record: &ModelRequest) -> io::Result<()> {
         model_requests::write(self.0, event, record)
     }
+    fn decide_approval(&mut self, id: &str, decision: &str, at: &str) -> io::Result<Box<RawValue>> {
+        approvals::decide(self.0, id, decision, at)
+    }
+    fn expire_approvals(&mut self, at: &str) -> io::Result<usize> {
+        approvals::expire(self.0, at)
+    }
     fn start_tool(&mut self, request: &ToolRequest, at: &str) -> io::Result<ToolStart> {
         tool_execution::start(self.0, request, at)
     }
@@ -536,7 +617,7 @@ impl Transaction for SqliteTransaction<'_> {
         operation: &RawValue,
         outcome: &ToolOutcome,
         at: &str,
-    ) -> io::Result<Box<RawValue>> {
+    ) -> io::Result<ExecutedTool> {
         tool_execution::finish(self.0, operation, outcome, at)
     }
     fn prune_batches(&mut self, cutoff: &str) -> io::Result<()> {
