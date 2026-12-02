@@ -19,6 +19,12 @@ use tower::ServiceExt;
 
 #[path = "http/chat_admission.rs"]
 mod chat_admission;
+#[path = "http/container_databases.rs"]
+mod container_databases;
+#[path = "http/databases.rs"]
+mod databases;
+#[path = "http/image_pull.rs"]
+mod image_pull;
 
 const HOST: &str = "192.0.2.10:48100";
 const HASH: &str =
@@ -427,6 +433,107 @@ async fn request_id_is_returned_on_api_errors_and_static_responses() {
                 .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
         );
     }
+}
+
+#[tokio::test]
+async fn maintenance_http_projects_old_records_and_pages_logs_without_splitting_unicode() {
+    const ID: &str = "0123456789abcdef0123456789abcdef";
+    const SESSION: &str = "elysian_session=web-id";
+    let fixture = Fixture::new();
+    let router = fixture
+        .signed_panel()
+        .with_maintenance(Maintenance::new(&fixture.0))
+        .router(Entry::Public);
+    let ports = json!({"frontendPort": 48100, "backendPort": 48101});
+    fixture.file(&format!("state/panel-maintenance/{ID}.json"), json!({
+        "id": ID, "kind": "restart", "state": "running", "phase": "verifying",
+        "oldPorts": ports, "newPorts": ports, "requestId": "request-12",
+        "createdAt": "2026-12-01T09:19:21Z", "updatedAt": "2026-12-01T09:20:00Z",
+        "worker": "/private/worker", "snapshot": "/private/backup", "origin": "http://sensitive.test",
+        "targetCommit": "", "error": ""
+    }));
+    fs::write(
+        fixture.0.join(format!("state/panel-maintenance/{ID}.log")),
+        format!("{}端口\n", "a".repeat(32767)),
+    )
+    .unwrap();
+    assert_eq!(
+        call(&router, get("/api/panel", "")).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, _, body) = call(&router, get("/api/panel/", SESSION)).await;
+    assert_eq!(status, StatusCode::OK);
+    let info: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(info["available"], false);
+    assert_eq!(info["activeTask"], info["lastTask"]);
+    assert_eq!(info["activeTask"]["id"], ID);
+    assert!(info["activeTask"].get("worker").is_none());
+    assert!(info["activeTask"].get("snapshot").is_none());
+    assert!(info["activeTask"].get("origin").is_none());
+
+    let (status, _, body) = call(
+        &router,
+        get("/api/panel/tasks/by-request/request-12", SESSION),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        info["activeTask"]
+    );
+    assert_eq!(
+        call(&router, get("/api/panel/tasks/by-request/short", SESSION))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        call(
+            &router,
+            get("/api/panel/tasks/by-request/request-98", SESSION)
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let task = |query: &str| get(&format!("/api/panel/tasks/{ID}{query}"), SESSION);
+    let (status, _, body) = call(&router, task("")).await;
+    assert_eq!(status, StatusCode::OK);
+    let page: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(page["logs"].as_str().unwrap().len(), 32767);
+    assert_eq!(page["nextOffset"], 32767);
+    assert_eq!(page["hasMore"], true);
+    let (status, _, body) = call(&router, task("?offset=32767")).await;
+    assert_eq!(status, StatusCode::OK);
+    let page: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(page["logs"], "端口\n");
+    assert_eq!(page["nextOffset"], 32774);
+    assert_eq!(page["hasMore"], false);
+    assert_eq!(
+        call(&router, task("?offset=-1")).await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let mut foreign = post(
+        "/api/panel/restart",
+        json!({"requestId": "request-12"}),
+        SESSION,
+    );
+    foreign
+        .headers_mut()
+        .insert(header::ORIGIN, "http://foreign.test".parse().unwrap());
+    assert_eq!(call(&router, foreign).await.0, StatusCode::FORBIDDEN);
+    let restart = |body| post("/api/panel/restart", body, SESSION);
+    assert_eq!(
+        call(&router, restart(json!({"unexpected": true}))).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        call(&router, restart(json!({"requestId": "request-12"})))
+            .await
+            .0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
 }
 
 #[tokio::test]
@@ -1036,15 +1143,28 @@ async fn log_storage_interop() {
 struct DockerCase {
     name: String,
     endpoint: String,
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    body: Value,
     responses: std::collections::HashMap<String, EngineReply>,
 }
 
 #[derive(serde::Deserialize)]
 struct EngineReply {
     status: u16,
+    #[serde(default = "empty_engine_reply")]
     body: Box<serde_json::value::RawValue>,
     #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
     repeat: usize,
+    #[serde(default)]
+    request_body: Option<Value>,
+}
+
+fn empty_engine_reply() -> Box<serde_json::value::RawValue> {
+    serde_json::value::RawValue::from_string("null".into()).unwrap()
 }
 
 fn docker_cases() -> Vec<DockerCase> {
@@ -1090,24 +1210,44 @@ impl EngineFixture {
                             }
                             let text=std::str::from_utf8(&header).unwrap();
                             let mut parts=text.split_ascii_whitespace();
-                            assert_eq!(parts.next(),Some("GET"));
+                            let method=parts.next().unwrap();
                             let uri=parts.next().unwrap();
-                            let (status,body)=if let Some(reply)=responses.get(uri){
-                                let raw=reply.body.get();
+                            let key=if method=="GET"{uri.to_owned()}else{format!("{method} {uri}")};
+                            let (status,body)=if let Some(reply)=responses.get(&key){
+                                if let Some(expected) = &reply.request_body {
+                                    let length = text.lines().find_map(|line| {
+                                        let (name, value) = line.split_once(':')?;
+                                        name.eq_ignore_ascii_case("content-length")
+                                            .then(|| value.trim().parse::<usize>().unwrap())
+                                    }).unwrap_or_default();
+                                    assert!(length <= 64 * 1024);
+                                    let mut request_body = vec![0; length];
+                                    socket.read_exact(&mut request_body).await.unwrap();
+                                    let content_type = text.lines().find_map(|line| {
+                                        let (name, value) = line.split_once(':')?;
+                                        name.eq_ignore_ascii_case("content-type").then(|| value.trim())
+                                    });
+                                    if serde_json::from_slice::<Value>(&request_body).ok().as_ref() != Some(expected)
+                                        || content_type != Some("application/json") {
+                                        unexpected.lock().unwrap().push(format!("Engine request JSON differs for {key}"));
+                                    }
+                                }
+                                let raw=reply.text.as_deref().unwrap_or_else(||reply.body.get());
                                 let body=if reply.repeat==0 {raw.to_owned()}
                                 else {format!("[{}]",vec![raw;reply.repeat].join(","))};
                                 (reply.status,body)
                             } else {
-                                match uri {
+                                match key.as_str() {
                                     "/v1.41/version"=>(200,r#"{"ApiVersion":"1.52"}"#.into()),
                                     "/v1.41/containers/json?all=1"|"/v1.41/images/json"=>(200,"[]".into()),
                                     _=>{
-                                        unexpected.lock().unwrap().push(uri.into());
+                                        unexpected.lock().unwrap().push(key);
                                         (404,"{}".into())
                                     }
                                 }
                             };
-                            let response=format!("HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+                            let (length, body) = if matches!(status, 204 | 304) { (String::new(), "") } else { (format!("Content-Length: {}\r\n", body.len()), body.as_str()) };
+                            let response=format!("HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\n{length}Connection: close\r\n\r\n{body}");
                             let _=socket.write_all(response.as_bytes()).await;
                         });
                     }
@@ -1157,19 +1297,206 @@ async fn docker_view_receipts_match_frozen_go() {
         serde_json::from_str(include_str!("../../compat/docker-views-expected.json")).unwrap();
     for case in docker_cases() {
         let name = case.name.clone();
+        let mode = if name.starts_with("container-create-") {
+            elysian_panel::docker::Mode::Container
+        } else {
+            elysian_panel::docker::Mode::Host
+        };
         let endpoint = format!("/api/docker{}", case.endpoint);
+        let request = match case.method.as_deref() {
+            Some("POST") => post(&endpoint, case.body.clone(), "elysian_session=web-id"),
+            Some("DELETE") => {
+                let mut request = get(&endpoint, "elysian_session=web-id");
+                *request.method_mut() = Method::DELETE;
+                request
+                    .headers_mut()
+                    .insert(header::ORIGIN, format!("http://{HOST}").parse().unwrap());
+                request
+            }
+            None => get(&endpoint, "elysian_session=web-id"),
+            Some(method) => panic!("unknown fixture method {method}"),
+        };
         let engine = EngineFixture::start(case);
+        let docker = elysian_panel::startup::discover_docker(
+            mode,
+            engine.path.clone(),
+            elysian_panel::docker::Policy {
+                mount_root: "/srv/fixture".into(),
+                reserved_ports: [22, 48100, 48101],
+            },
+            &panel.0,
+        )
+        .await;
         let router = panel
             .signed_panel()
-            .with_docker(engine.discover().await)
-            .router(Entry::Single);
-        let (status, _, body) = call(&router, get(&endpoint, "elysian_session=web-id")).await;
-        let body: Value = serde_json::from_slice(&body).unwrap();
+            .with_docker(docker)
+            .router(Entry::Public);
+        let (status, _, body) = call(&router, request).await;
+        let body: Value = if body.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&body).unwrap()
+        };
         let receipt = json!({"status":status.as_u16(),"body":body});
         assert_eq!(receipt, baseline[&name], "Docker case {name}");
         println!("docker-views-receipt {name} {receipt}");
         engine.assert_expected();
     }
+}
+
+#[tokio::test]
+async fn docker_mutations_respect_auth_maintenance_provision_records_and_audit() {
+    use elysian_panel::docker::{Mode, Policy};
+    use std::os::unix::fs::PermissionsExt;
+
+    const COOKIE: &str = "elysian_session=web-id";
+    const ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const REQUEST_ID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let fixture = Fixture::new();
+    let mut case = docker_cases()
+        .into_iter()
+        .find(|case| case.name == "container-start-alias-readback")
+        .unwrap();
+    case.responses
+        .retain(|route, _| route.ends_with("/app/json"));
+    let engine = EngineFixture::start(case);
+    let docker = elysian_panel::startup::discover_docker(
+        Mode::Host,
+        engine.path.clone(),
+        Policy {
+            mount_root: "/srv".into(),
+            reserved_ports: [22, 48100, 48101],
+        },
+        &fixture.0,
+    )
+    .await;
+    let router = fixture
+        .signed_panel()
+        .with_docker(docker)
+        .with_maintenance(Maintenance::new(&fixture.0))
+        .with_logs(Logs::open(&fixture.0))
+        .router(Entry::Public);
+    let endpoint = "/api/docker/containers/app/start";
+    assert_eq!(
+        call(&router, post(endpoint, json!({}), "")).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let mut cross_origin = post(endpoint, json!({}), COOKIE);
+    cross_origin
+        .headers_mut()
+        .insert(header::ORIGIN, "http://outside.test".parse().unwrap());
+    assert_eq!(call(&router, cross_origin).await.0, StatusCode::FORBIDDEN);
+
+    const MAINTENANCE: &str = "state/panel-maintenance/0123456789abcdef0123456789abcdef.json";
+    fixture.file(
+        MAINTENANCE,
+        json!({
+            "id":"0123456789abcdef0123456789abcdef", "kind":"update", "state":"running",
+            "oldPorts":{"frontendPort":48100,"backendPort":48101},
+            "newPorts":{"frontendPort":48100,"backendPort":48101}
+        }),
+    );
+    let (_, _, response) = call(&router, post(endpoint, json!({}), COOKIE)).await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&response).unwrap()["error"],
+        "面板正在维护，暂不能修改配置或执行部署"
+    );
+    fs::remove_file(fixture.0.join(MAINTENANCE)).unwrap();
+
+    let id = elysian_panel::tools::digest(format!("database-provision:{REQUEST_ID}").as_bytes());
+    let directory = fixture.0.join("state/agent-database-provisions");
+    let path = format!("state/agent-database-provisions/{id}.json");
+    let task = json!({
+        "id":id,"requestId":REQUEST_ID,"target":"mysql/8/app","instanceName":"app",
+        "digest":ID,"state":"running","stage":"dispatched",
+        "result":{"instanceName":"app","database":"tenant"}
+    });
+    fixture.file(&path, task.clone());
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    let (status, _, response) = call(&router, post(endpoint, json!({}), COOKIE)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&response).unwrap()["error"],
+        "该实例已有进行中或结果未确认的部署，请先核实部署结果"
+    );
+    let recovered: Value =
+        serde_json::from_slice(&fs::read(fixture.0.join(&path)).unwrap()).unwrap();
+    assert_eq!(recovered["state"], "unknown");
+    assert_eq!(recovered["errorCode"], "database-provision-interrupted");
+    assert_eq!(recovered["result"], task["result"]);
+    assert_eq!(recovered["stage"], task["stage"]);
+
+    fs::set_permissions(fixture.0.join(path), fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        call(&router, post(endpoint, json!({}), COOKIE)).await.0,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    let (_, _, bytes) = call(
+        &router,
+        get("/api/logs/operation?category=containers", COOKIE),
+    )
+    .await;
+    let audit: Value = serde_json::from_slice(&bytes).unwrap();
+    let rows = audit["entries"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    assert!(rows.iter().all(|row| row["action"] == "启动容器"
+        && row["target"] == "容器 app"
+        && row["result"] == "failure"));
+    engine.assert_expected();
+}
+
+#[tokio::test]
+async fn docker_create_audit_preserves_name_and_image_without_arguments_or_environment() {
+    use elysian_panel::docker::{Mode, Policy};
+
+    const COOKIE: &str = "elysian_session=web-id";
+    let fixture = Fixture::new();
+    let case = docker_cases()
+        .into_iter()
+        .find(|case| case.name == "container-create-engine-body-and-readback")
+        .unwrap();
+    let payload = case.body.clone();
+    let image_id = payload["imageId"].as_str().unwrap();
+    let engine = EngineFixture::start(case);
+    let docker = elysian_panel::startup::discover_docker(
+        Mode::Container,
+        engine.path.clone(),
+        Policy {
+            mount_root: "/srv".into(),
+            reserved_ports: [22, 48100, 48101],
+        },
+        &fixture.0,
+    )
+    .await;
+    let router = fixture
+        .signed_panel()
+        .with_docker(docker)
+        .with_maintenance(Maintenance::new(&fixture.0))
+        .with_logs(Logs::open(&fixture.0))
+        .router(Entry::Public);
+    let status = call(
+        &router,
+        post("/api/docker/containers", payload.clone(), COOKIE),
+    )
+    .await
+    .0;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, _, bytes) = call(
+        &router,
+        get("/api/logs/operation?category=containers", COOKIE),
+    )
+    .await;
+    let audit: Value = serde_json::from_slice(&bytes).unwrap();
+    let rows = audit["entries"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["action"], "创建容器");
+    assert_eq!(rows[0]["target"], "app");
+    assert_eq!(rows[0]["summary"], format!("镜像 {image_id}"));
+    assert_eq!(rows[0]["result"], "success");
+    assert!(!String::from_utf8_lossy(&bytes).contains("DEMO"));
+    assert!(!String::from_utf8_lossy(&bytes).contains("$literal"));
+    engine.assert_expected();
 }
 
 #[tokio::test]
@@ -1188,6 +1515,18 @@ async fn docker_views_use_existing_auth_origin_and_mode_guards() {
         .router(Entry::Public);
     let (unauthorized, _, _) = call(&ready, get("/api/docker/status", "")).await;
     assert_eq!(unauthorized, StatusCode::UNAUTHORIZED);
+    let (status, _, body) = call(
+        &ready,
+        get("/api/docker/registry-presets", "elysian_session=web-id"),
+    )
+    .await;
+    let presets: Value = serde_json::from_slice(&body).unwrap();
+    let frozen: Value = serde_json::from_str(include_str!(
+        "../../../../packages/foundation/contracts/src/container/registry-presets.json"
+    ))
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(presets, frozen);
     let req = Request::builder()
         .method(Method::POST)
         .uri("/api/docker/status")
@@ -1222,6 +1561,76 @@ async fn docker_views_use_existing_auth_origin_and_mode_guards() {
         "真实容器管理仅在 Docker 容器内可用"
     );
     engine.assert_expected();
+}
+
+#[tokio::test]
+async fn firewall_published_ports_read_the_live_engine_after_failed_discovery() {
+    use elysian_panel::docker::{Docker, Mode, Policy};
+
+    const ENDPOINT: &str = "/api/security/firewall/docker-ports";
+    const COOKIE: &str = "elysian_session=web-id";
+    let id = "a".repeat(64);
+    let engine = EngineFixture::start(serde_json::from_value(json!({
+        "name": "firewall-published-ports", "endpoint": ENDPOINT,
+        "responses": {
+            "/v1.41/version": {"status": 503},
+            "/v1.41/containers/json": {"status": 200, "body": [{
+                "Id": id, "Names": ["/fixture"],
+                "Ports": [
+                    {"IP": "0.0.0.0", "PublicPort": 8080, "PrivatePort": 80, "Type": "tcp"},
+                    {"IP": "0.0.0.0", "PublicPort": 8080, "PrivatePort": 80, "Type": "tcp"},
+                    {"IP": "0:0:0:0:0:0:0:1", "PublicPort": 5353, "PrivatePort": 53, "Type": "udp"},
+                    {"PrivatePort": 443, "Type": "tcp"}
+                ]
+            }]}
+        }
+    })).unwrap());
+    let docker = Docker::discover(
+        Mode::Container,
+        engine.path.clone(),
+        Policy {
+            mount_root: "/srv".into(),
+            reserved_ports: [22, 48100, 48101],
+        },
+    )
+    .await;
+    assert!(docker.service().is_none());
+    let panel = Fixture::new();
+    let router = panel
+        .signed_panel()
+        .with_docker(docker)
+        .router(Entry::Single);
+    assert_eq!(
+        call(&router, get(ENDPOINT, "")).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, _, bytes) = call(&router, get(ENDPOINT, COOKIE)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body(&bytes),
+        json!({
+            "inventory": "ready", "guard": {"state": "unsupported", "kernelVerified": false},
+            "ports": [
+                {"containerId": id, "containerName": "fixture", "hostIp": "::1", "hostPort": 5353, "containerPort": 53, "protocol": "udp"},
+                {"containerId": id, "containerName": "fixture", "hostIp": "0.0.0.0", "hostPort": 8080, "containerPort": 80, "protocol": "tcp"}
+            ]
+        })
+    );
+    engine.assert_expected();
+    drop(engine);
+    let (status, _, bytes) = call(&router, get(ENDPOINT, COOKIE)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body(&bytes),
+        json!({
+            "inventory": "unavailable", "ports": [], "guard": {"state": "unsupported", "kernelVerified": false}
+        })
+    );
+    let demo = panel.signed_panel().router(Entry::Single);
+    assert_eq!(
+        call(&demo, get(ENDPOINT, COOKIE)).await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
 }
 
 #[tokio::test]
