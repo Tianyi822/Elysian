@@ -2,11 +2,16 @@ use super::{
     batch::pool::DispatchGate,
     chat_context::catalog::{SEARCH_NAME, Snapshot as SearchSnapshot, matches_descriptor},
     sessionstore::{CommitReceipt, DispatchRecords, SessionStore},
-    state::local_tool::LocalTool,
+    state::{
+        chat::encode,
+        local_tool::LocalTool,
+        tool_execution::{Approval, Claim, DispatchKind, Operation as StoredOperation},
+    },
 };
 use crate::{
     files::RootGrant,
     tools::{Authority, Binding, Ticket, builtin_descriptor, digest},
+    websites::{AgentWrite, WriteInput},
 };
 use elysian_go_compat::{
     compact_json_for_go,
@@ -33,6 +38,7 @@ pub struct AuthorizedCall {
     pub catalog: String,
     pub tool: String,
     pub arguments: Value,
+    pub(crate) arguments_json: Box<RawValue>,
     pub ticket: Ticket,
 }
 
@@ -91,9 +97,11 @@ impl DispatchAuthorizer {
         blocking(move || {
             let Checked {
                 binding,
-                arguments,
+                arguments_json,
                 root,
             } = checked;
+            let arguments =
+                serde_json::from_str(arguments_json.get()).map_err(|error| error.to_string())?;
             let mut issued = issued.lock().map_err(|_| "派发授权登记已停止")?;
             issued.retain(|id| !matches!(store.dispatch_is_active(id), Ok(false)));
             if issued.contains(&binding.operation) {
@@ -113,6 +121,8 @@ impl DispatchAuthorizer {
                     || current.model_arguments.get() != records.model_arguments.get()
                     || current.authorization.as_deref().map(RawValue::get)
                         != records.authorization.as_deref().map(RawValue::get)
+                    || current.approval.as_deref().map(RawValue::get)
+                        != records.approval.as_deref().map(RawValue::get)
                     || current.session != records.session
                     || current.intent_watermark != records.intent_watermark
                 {
@@ -126,6 +136,7 @@ impl DispatchAuthorizer {
                 catalog: binding.catalog,
                 tool: binding.tool,
                 arguments,
+                arguments_json,
                 ticket,
             })
         })
@@ -148,7 +159,7 @@ fn read(store: &dyn SessionStore, operation: &str) -> Result<DispatchRecords> {
 
 struct Checked {
     binding: Binding,
-    arguments: Value,
+    arguments_json: Box<RawValue>,
     root: Option<RootGrant>,
 }
 
@@ -163,6 +174,21 @@ fn check(records: &DispatchRecords, operation: Operation) -> Result<Checked> {
     {
         return Err(changed());
     }
+    let write_decision = frozen.write_decision();
+    let parameters = parse(operation.arguments_json.as_bytes())?;
+    let encoded = parameters.encode();
+    if !matches!(parameters, Json::Object(_)) || encoded != canonical(&records.model_arguments)? {
+        return Err(changed());
+    }
+    let arguments: Value = serde_json::from_str(&encoded).map_err(|_| changed())?;
+    let claims = write_decision.map(|_| frozen.claims(&arguments));
+    let task = if write_decision.is_some() {
+        frozen
+            .task_intent(&encoded)
+            .map_err(|error| error.to_string())?
+    } else {
+        None
+    };
     let FrozenBuiltin {
         capability,
         snapshot,
@@ -171,12 +197,6 @@ fn check(records: &DispatchRecords, operation: Operation) -> Result<Checked> {
         ..
     } = frozen;
 
-    let parameters = parse(operation.arguments_json.as_bytes())?;
-    let encoded = parameters.encode();
-    if !matches!(parameters, Json::Object(_)) || encoded != canonical(&records.model_arguments)? {
-        return Err(changed());
-    }
-    let arguments: Value = serde_json::from_str(&encoded).map_err(|error| error.to_string())?;
     let root = if policy.domain == "files" {
         Some(file_root(
             records,
@@ -185,6 +205,38 @@ fn check(records: &DispatchRecords, operation: Operation) -> Result<Checked> {
             &capability,
             &arguments,
         )?)
+    } else if let (Some(decision), Some(claims)) = (write_decision, claims) {
+        let stored: StoredOperation = decode(&records.operation)?;
+        if operation.access.is_some()
+            || operation.authorization.is_some()
+            || operation.file_root.is_some()
+            || stored.policy_version != snapshot.policy_version
+            || stored.permission_mode != snapshot.permission_mode
+            || stored.decision_source != decision
+            || stored.resource_claims != claims
+            || stored.claims_digest
+                != digest(
+                    encode(&stored.resource_claims)
+                        .map_err(|_| changed())?
+                        .as_bytes(),
+                )
+            || stored.task != task
+        {
+            return Err(changed());
+        }
+        if decision == "human-approval" {
+            let approval: Approval = decode(records.approval.as_deref().ok_or_else(changed)?)?;
+            if stored.policy != "approval-required"
+                || approval.status != "consumed"
+                || approval.decision != "approved"
+                || !approval.binds(&records.operation)
+            {
+                return Err(changed());
+            }
+        } else if stored.policy != decision || !stored.approval_id.is_empty() {
+            return Err(changed());
+        }
+        None
     } else {
         if !policy.direct_read(&capability)
             || snapshot
@@ -199,17 +251,18 @@ fn check(records: &DispatchRecords, operation: Operation) -> Result<Checked> {
         }
         None
     };
+    let binding = Binding {
+        run: operation.run_id,
+        operation: operation.id,
+        dispatch: operation.dispatch_id,
+        tool: capability.name,
+        arguments_digest: digest(encoded.as_bytes()),
+        snapshot_digest: snapshot.digest,
+        catalog,
+    };
     Ok(Checked {
-        binding: Binding {
-            run: operation.run_id,
-            operation: operation.id,
-            dispatch: operation.dispatch_id,
-            tool: capability.name,
-            arguments_digest: digest(encoded.as_bytes()),
-            snapshot_digest: snapshot.digest,
-            catalog,
-        },
-        arguments,
+        binding,
+        arguments_json: RawValue::from_string(encoded).map_err(|error| error.to_string())?,
         root,
     })
 }
@@ -239,6 +292,116 @@ impl FrozenBuiltin {
 
     pub(crate) fn parameters(&self) -> &RawValue {
         &self.capability.parameters
+    }
+
+    pub(crate) fn write_decision(&self) -> Option<&'static str> {
+        if (self.capability.name != super::reconciliation::TOOL
+            && (self.policy.domain != "website"
+                || self.snapshot.authorization_mode != "on-demand"
+                || AgentWrite::named(&self.capability.name).is_none()))
+            || self.capability.read_only
+            || self
+                .snapshot
+                .resource_rules
+                .as_ref()
+                .is_some_and(|rules| !rules.is_empty())
+        {
+            return None;
+        }
+        match self.snapshot.permission_mode.as_str() {
+            "full" => Some("full-authorized"),
+            "" | "ask" | "assist" => Some("human-approval"),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn dispatch_kind(&self) -> DispatchKind {
+        if self.capability.name == super::reconciliation::TOOL
+            || AgentWrite::named(&self.capability.name).is_some_and(AgentWrite::asynchronous)
+        {
+            DispatchKind::Task
+        } else if self.capability.read_only {
+            DispatchKind::Read
+        } else {
+            DispatchKind::Write
+        }
+    }
+
+    pub(crate) fn task_intent(
+        &self,
+        arguments: &str,
+    ) -> std::result::Result<Option<crate::task_records::Reference>, &'static str> {
+        if self.capability.name == super::reconciliation::TOOL {
+            let mut reference = super::reconciliation::database_reference(arguments)
+                .ok_or("数据库部署缺少固定任务身份")?;
+            reference.id.clear();
+            return Ok(Some(reference));
+        }
+        AgentWrite::named(&self.capability.name).map_or(Ok(None), |write| {
+            WriteInput::parse(write, arguments).map(|args| args.reference)
+        })
+    }
+
+    pub(crate) fn claims(&self, arguments: &Value) -> Vec<Claim> {
+        let kind = self.policy.resource_type.as_deref().unwrap_or("docker");
+        let access = if self.capability.read_only {
+            "read"
+        } else {
+            "write"
+        };
+        if self.policy.domain == "website" {
+            let key = match self.capability.name.as_str() {
+                "website_deployments_list" => Some("/"),
+                "website_deployment_get"
+                | "website_deployment_logs"
+                | "website_deployment_cancel" => arguments
+                    .get("taskId")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty()),
+                _ => None,
+            };
+            if let Some(key) = key {
+                return vec![Claim {
+                    kind: "task-control".into(),
+                    authority: "website".into(),
+                    key: key.into(),
+                    access: access.into(),
+                    subtree: key == "/",
+                }];
+            }
+        }
+        let target = self
+            .policy
+            .resource_key_argument
+            .as_deref()
+            .and_then(|argument| arguments.get(argument))
+            .and_then(Value::as_str)
+            .filter(|value| {
+                !value.is_empty()
+                    && value.len() <= 4000
+                    && value.trim() == *value
+                    && !value.contains(['\0', '\r', '\n', '\t'])
+            });
+        let mut claims = vec![Claim {
+            kind: kind.into(),
+            authority: "local".into(),
+            key: target.map_or_else(|| "/".into(), |value| format!("/{value}")),
+            access: access.into(),
+            subtree: target.is_none(),
+        }];
+        if self.policy.domain == "website" {
+            claims.insert(
+                usize::from(kind < "filesystem"),
+                Claim {
+                    kind: "filesystem".into(),
+                    authority: "local".into(),
+                    key: "/".into(),
+                    access: access.into(),
+                    subtree: true,
+                },
+            );
+        }
+        claims
     }
 }
 
@@ -321,7 +484,8 @@ pub(crate) fn runnable_chat_digest(raw: &RawValue, session: &str) -> Option<Stri
         } else if let Some(local) = LocalTool::named(&name) {
             local.matches_descriptor(&tool)
         } else {
-            frozen_builtin(raw, session, &name).ok()?.direct_read()
+            let frozen = frozen_builtin(raw, session, &name).ok()?;
+            frozen.direct_read() || frozen.write_decision().is_some()
         };
         if !supported || !names.insert(name) {
             return None;
@@ -494,6 +658,10 @@ struct Snapshot {
     resource_rules: Option<Vec<Box<RawValue>>>,
     #[serde(default)]
     authorization_mode: String,
+    #[serde(default)]
+    permission_mode: String,
+    #[serde(default)]
+    policy_version: String,
 }
 
 #[derive(Deserialize)]
@@ -516,6 +684,8 @@ struct DescriptorPolicy {
     domain: String,
     exposure: String,
     read_only: bool,
+    resource_type: Option<String>,
+    resource_key_argument: Option<String>,
 }
 
 impl DescriptorPolicy {
@@ -537,6 +707,39 @@ impl DescriptorPolicy {
                         | "docker_self_container"
                         | "docker_networks_list"
                         | "docker_volumes_list"
+                        | "docker_host_capacity"
+                        | "docker_container_stats"
+                        | "docker_container_inspect"
+                        | "docker_container_logs"
+                        | "docker_image_inspect"
+                        | "docker_registry_list"
+                        | "docker_registry_probe"
+                        | "registry_host_check"
+                        | "docker_image_search"
+                        | "docker_image_tags"
+                ) | (
+                    "security",
+                    "security_snapshot" | "security_users" | "security_login_records"
+                ) | (
+                    "website",
+                    "website_list"
+                        | "caddy_config_current"
+                        | "website_runtimes"
+                        | "website_source_get"
+                        | "website_source_analysis"
+                        | "website_deployments_list"
+                        | "website_deployment_get"
+                        | "website_deployment_logs"
+                        | "website_logs"
+                ) | (
+                    "database",
+                    "database_instances"
+                        | "database_list"
+                        | "database_metadata"
+                        | "database_metrics"
+                        | "database_discover"
+                        | "database_task_status"
+                        | "database_task_logs"
                 )
             )
     }
