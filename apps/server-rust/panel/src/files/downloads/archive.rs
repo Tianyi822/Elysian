@@ -176,7 +176,12 @@ fn write_directory(
                 return Err(Error::Invalid("目录包含超长符号链接".into()));
             }
             header.set_entry_type(EntryType::Symlink);
-            header.set_mode(u32::from(before.st_mode & 0o777));
+            #[cfg_attr(
+                target_os = "linux",
+                allow(clippy::useless_conversion, reason = "macOS mode_t is u16")
+            )]
+            let mode = u32::from(before.st_mode & 0o777);
+            header.set_mode(mode);
             header.set_uid(before.st_uid.into());
             header.set_gid(before.st_gid.into());
             header.set_size(0);
