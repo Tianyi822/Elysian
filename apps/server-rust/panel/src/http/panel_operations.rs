@@ -1,0 +1,118 @@
+use super::{
+    Ingress, Panel, error, internal, json_reply, plain_not_found, read_json_limit, same_origin,
+};
+use crate::{
+    logs::AuditSummary,
+    maintenance::operations::{Error, Input},
+    startup::{BUILD_TIME, RELEASE_TAG},
+};
+use axum::{
+    extract::Request,
+    http::{Method, StatusCode, header},
+    response::Response,
+};
+use percent_encoding::percent_decode_str;
+use serde::Deserialize;
+use serde_json::Value;
+
+pub(super) async fn route(
+    panel: Panel,
+    request: Request,
+    path: &str,
+    ingress: Ingress,
+) -> Response {
+    let method = request.method();
+    if !matches!(*method, Method::GET | Method::HEAD) && !same_origin(request.headers(), ingress) {
+        return error(StatusCode::FORBIDDEN, "请求来源不允许");
+    }
+    let result = match (method, path.trim_end_matches('/')) {
+        (&Method::GET, "") => {
+            panel
+                .maintenance
+                .info(panel.ports, &panel.commit, BUILD_TIME, RELEASE_TAG)
+                .await
+        }
+        (&Method::PUT, "/ports") | (&Method::POST, "/restart") => {
+            let kind = if method == Method::PUT {
+                "ports"
+            } else {
+                "restart"
+            };
+            let origin = request
+                .headers()
+                .get(header::ORIGIN)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            let body = match read_json_limit(request, 8192).await {
+                Ok(body) => body,
+                Err((status, message)) => return error(status, message),
+            };
+            let input = match Input::deserialize(body) {
+                Ok(input) => input,
+                Err(_) => {
+                    return error(StatusCode::BAD_REQUEST, "维护请求字段无效，端口必须为整数");
+                }
+            };
+            let summary = if kind == "ports" {
+                let (front, back) = input.port_fields();
+                Some(AuditSummary(format!("前端：{front}；后端回环：{back}")))
+            } else {
+                None
+            };
+            let submit = tokio::spawn(async move {
+                panel
+                    .maintenance
+                    .submit(kind, input, panel.ports, &origin, &panel.commit)
+                    .await
+            })
+            .await;
+            let mut response = match submit {
+                Ok(result) => reply(StatusCode::ACCEPTED, result),
+                Err(_) => internal(),
+            };
+            if let Some(summary) = summary {
+                response.extensions_mut().insert(summary);
+            }
+            return response;
+        }
+        (&Method::GET, path) if path.starts_with("/tasks/by-request/") => {
+            let id = &path["/tasks/by-request/".len()..];
+            if id.contains('/') {
+                return plain_not_found();
+            }
+            let id = percent_decode_str(id).decode_utf8_lossy();
+            panel.maintenance.by_request(&id, &panel.commit).await
+        }
+        (&Method::GET, path) if path.starts_with("/tasks/") => {
+            let id = &path["/tasks/".len()..];
+            if id.contains('/') {
+                return plain_not_found();
+            }
+            let id = percent_decode_str(id).decode_utf8_lossy();
+            let offset = form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
+                .find_map(|(key, value)| (key == "offset").then_some(value))
+                .unwrap_or_default();
+            panel.maintenance.report(&id, &offset, &panel.commit).await
+        }
+        _ => return plain_not_found(),
+    };
+    reply(StatusCode::OK, result)
+}
+
+fn reply(status: StatusCode, result: Result<Value, Error>) -> Response {
+    match result {
+        Ok(value) => json_reply(status, value),
+        Err(Error::Invalid(message)) => error(StatusCode::BAD_REQUEST, message),
+        Err(Error::Missing(message)) => error(StatusCode::NOT_FOUND, message),
+        Err(Error::Unavailable(message)) => error(StatusCode::SERVICE_UNAVAILABLE, message),
+        Err(Error::Conflict) => error(
+            StatusCode::CONFLICT,
+            "面板维护任务尚未完成，请等待或处理恢复错误",
+        ),
+        Err(Error::State(failure)) => {
+            eprintln!("面板维护请求失败：{failure}");
+            internal()
+        }
+    }
+}
