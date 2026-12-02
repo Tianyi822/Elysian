@@ -97,13 +97,43 @@ impl BatchSnapshot {
 pub struct Failure {
     pub code: String,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<Box<ExecutionEvidence>>,
 }
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ExecutionEvidence {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub execution: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub changes: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub recovery: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub stage: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub suggestion: String,
+}
+
 impl Failure {
     pub(crate) fn new(code: &str, message: &str) -> Self {
         Self {
             code: code.into(),
             message: message.into(),
+            evidence: None,
         }
+    }
+
+    pub(crate) fn not_dispatched(mut self) -> Self {
+        self.evidence = Some(Box::new(ExecutionEvidence {
+            execution: "not-started".into(),
+            changes: "none".into(),
+            recovery: "correct".into(),
+            stage: "preflight".into(),
+            suggestion: "根据具体原因修正参数，必要时重新读取状态；变更参数后重新审批".into(),
+        }));
+        self
     }
 }
 

@@ -6,6 +6,7 @@ use super::{
 use crate::harness::{
     chat_worker::ChatWorker,
     model_runtime::ModelRuntime,
+    reconciliation::ObservedProgress,
     sessionstore::{SessionStore, UpdateError},
     state::batch::{BatchInput, BatchLimits, BatchRejection, reject},
 };
@@ -16,7 +17,7 @@ use std::{
     io,
     pin::Pin,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -46,6 +47,7 @@ struct Inner {
     stop: CancellationToken,
     wake: watch::Sender<u64>,
     unavailable: AtomicUsize,
+    task_progress: Mutex<ObservedProgress>,
 }
 
 pub struct BatchPool {
@@ -54,6 +56,17 @@ pub struct BatchPool {
 }
 
 impl BatchPool {
+    pub(crate) fn watch_task_reconciliations(
+        &mut self,
+        domain: Arc<dyn crate::harness::reconciliation::DomainTasks>,
+    ) {
+        self.tasks
+            .push(tokio::spawn(crate::harness::reconciliation::watch(
+                self.service(),
+                domain,
+            )));
+    }
+
     pub fn open(
         store: Arc<dyn SessionStore>,
         tools: Arc<dyn BatchTools>,
@@ -108,6 +121,7 @@ impl BatchPool {
             stop: CancellationToken::new(),
             wake,
             unavailable: AtomicUsize::new(0),
+            task_progress: Mutex::default(),
         });
         let mut tasks: Vec<_> = (0..limits.concurrency)
             .map(|_| tokio::spawn(slot(inner.clone(), options.clone())))
@@ -151,6 +165,21 @@ impl Drop for BatchPool {
 }
 
 impl BatchService {
+    pub(crate) fn set_task_progress(&self, progress: ObservedProgress) {
+        *self.0.task_progress.lock().expect("任务进度锁") = progress;
+    }
+
+    pub(crate) fn project_task_progress(
+        &self,
+        snapshot: &mut crate::harness::state::chat_timeline::Snapshot,
+    ) {
+        snapshot.apply_task_progress(&self.0.task_progress.lock().expect("任务进度锁"));
+    }
+
+    pub(crate) fn run_worker_active(&self, id: &str) -> bool {
+        self.0.chat.as_ref().is_some_and(|chat| chat.owns(id))
+    }
+
     pub fn store(&self) -> &dyn SessionStore {
         &*self.0.store
     }
@@ -436,6 +465,7 @@ async fn slot(inner: Arc<Inner>, options: Options) {
 
 async fn promote_chat_waiters(inner: Arc<Inner>) {
     let Some(chat) = &inner.chat else { return };
+    let mut approval_check = Instant::now();
     loop {
         pause(&inner.stop, RETRY).await;
         if inner.stop.is_cancelled() {
@@ -443,6 +473,16 @@ async fn promote_chat_waiters(inner: Arc<Inner>) {
         }
         if inner.dispatch_fault() {
             continue;
+        }
+        if Instant::now() >= approval_check {
+            approval_check = Instant::now() + Duration::from_secs(5);
+            if chat
+                .expire_approvals(&inner.stop)
+                .await
+                .is_ok_and(|count| count > 0)
+            {
+                inner.signal();
+            }
         }
         let store = inner.store.clone();
         let pending = tokio::task::spawn_blocking(move || store.has_chat_resource_waiters()).await;
