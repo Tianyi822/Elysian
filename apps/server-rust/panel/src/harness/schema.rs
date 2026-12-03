@@ -84,6 +84,10 @@ pub(crate) fn check(schema: &RawValue, input: &RawValue) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn supported(raw: &RawValue) -> bool {
+    compile(raw).is_some()
+}
+
 fn compile(raw: &RawValue) -> Option<Arc<Compiled>> {
     static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
     if raw.get().len() > SCHEMA_BYTES {
