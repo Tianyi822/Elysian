@@ -141,22 +141,7 @@ pub(super) fn prune(db: &Connection, cutoff: &str) -> io::Result<()> {
         .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
         .map_err(io::Error::other)?;
     for (id, task) in expired {
-        db.execute(
-            "INSERT OR IGNORE INTO agent_record_cleanup(owner_kind,owner_id) VALUES('batch-run',?)",
-            [&id],
-        )
-        .map_err(io::Error::other)?;
-        for table in [
-            "agent_record_outbox",
-            "agent_record_dirty",
-            "agent_record_watermarks",
-        ] {
-            db.execute(
-                &format!("DELETE FROM {table} WHERE owner_kind='batch-run' AND owner_id=?"),
-                [&id],
-            )
-            .map_err(io::Error::other)?;
-        }
+        super::replica::purge_owner(db, "batch-run", &id)?;
         db.execute("DELETE FROM runs WHERE id=?", [&id])
             .map_err(io::Error::other)?;
         db.execute("DELETE FROM tasks WHERE id=? AND session_id='' AND NOT EXISTS(SELECT 1 FROM runs WHERE task_id=?)",

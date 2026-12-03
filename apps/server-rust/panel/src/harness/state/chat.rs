@@ -53,11 +53,11 @@ pub struct Input {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) reasoning_level: String,
     #[serde(skip_serializing_if = "empty")]
-    skills: Option<Vec<RevisionRef>>,
+    pub(crate) skills: Option<Vec<RevisionRef>>,
     #[serde(skip_serializing_if = "empty")]
-    resources: Option<Vec<ResourceRef>>,
+    pub(crate) resources: Option<Vec<ResourceRef>>,
     #[serde(skip_serializing_if = "empty")]
-    prompts: Option<Vec<PromptRef>>,
+    pub(crate) prompts: Option<Vec<PromptRef>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentRef>,
     pub request_id: String,
@@ -68,31 +68,31 @@ fn empty<T>(selection: &Option<Vec<T>>) -> bool {
     selection.as_ref().is_none_or(Vec::is_empty)
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 #[derive(Default)]
-struct RevisionRef {
-    id: String,
-    revision: i64,
+pub(crate) struct RevisionRef {
+    pub id: String,
+    pub revision: i64,
     #[serde(skip_serializing_if = "String::is_empty")]
-    digest: String,
+    pub digest: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+#[derive(Default, Eq, Hash, PartialEq)]
+pub(crate) struct ResourceRef {
+    pub server_id: String,
+    pub uri: String,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 #[derive(Default)]
-struct ResourceRef {
-    server_id: String,
-    uri: String,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase")]
-#[derive(Default)]
-struct PromptRef {
-    server_id: String,
-    name: String,
-    arguments: Option<Box<RawValue>>,
+pub(crate) struct PromptRef {
+    pub server_id: String,
+    pub name: String,
+    pub arguments: Option<Box<RawValue>>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -103,10 +103,6 @@ pub struct AttachmentRef {
 }
 
 impl Input {
-    pub(crate) fn has_extension_selection(&self) -> bool {
-        !empty(&self.skills) || !empty(&self.resources) || !empty(&self.prompts)
-    }
-
     pub(crate) fn canonical(&mut self, target: Target<'_>) -> Result<String, Problem> {
         if !self.continue_from_run_id.is_empty()
             && (matches!(target, Target::Session(_))
@@ -265,8 +261,12 @@ impl From<BatchLimits> for RunLimits {
 /// Contains only public model data and the already-resolved capability snapshot.
 pub enum WorkerExit {
     Checkpoint,
+    Shutdown,
+    WorkerLost,
     Failed(super::batch_execution::Failure),
     WaitingModel(super::model_request::ModelFailure),
+    WaitingStorage,
+    WaitingRead,
 }
 
 pub struct QueuedChat<'a> {
@@ -332,11 +332,82 @@ impl WorkingMemory {
         self.memory_status.clear();
         self
     }
+
+    pub(in crate::harness) fn consolidate(
+        self,
+        record: &super::model_request::ModelRequest,
+        coverage: MemoryCursor,
+        max_bytes: usize,
+        at: &str,
+    ) -> Option<String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Proposal {
+            expected_revision: i64,
+            constraints: Vec<String>,
+            facts: Vec<MemoryFact>,
+            todos: Vec<String>,
+            open_questions: Vec<String>,
+            summary: String,
+        }
+        let response = record.response.as_ref()?;
+        let [call] = response.tool_calls.as_slice() else {
+            return None;
+        };
+        if record.status != "succeeded"
+            || response.finish_reason != "tool_calls"
+            || call.name != crate::harness::chat_context::MEMORY_TOOL
+            || call.arguments.get().len() > max_bytes
+            || record.memory_revision != self.revision
+        {
+            return None;
+        }
+        let proposal: Proposal = serde_json::from_str(call.arguments.get()).ok()?;
+        let known: HashSet<_> = record
+            .context_refs
+            .iter()
+            .flatten()
+            .chain(
+                self.facts
+                    .iter()
+                    .flatten()
+                    .flat_map(|fact| fact.sources.iter().flatten()),
+            )
+            .map(|reference| (&reference.run_id, &reference.event_seq))
+            .collect();
+        if proposal.expected_revision != self.revision
+            || proposal.facts.iter().any(|fact| {
+                fact.text.is_empty()
+                    || fact.sources.as_ref().is_none_or(|sources| {
+                        sources.is_empty()
+                            || sources.iter().any(|reference| {
+                                !known.contains(&(&reference.run_id, &reference.event_seq))
+                            })
+                    })
+            })
+        {
+            return None;
+        }
+        let memory = Self {
+            task_id: self.task_id,
+            revision: self.revision.checked_add(1)?,
+            updated_at: at.into(),
+            coverage,
+            constraints: Some(proposal.constraints),
+            facts: Some(proposal.facts),
+            todos: Some(proposal.todos),
+            open_questions: Some(proposal.open_questions),
+            summary: proposal.summary,
+            ..Default::default()
+        };
+        let encoded = encode(&memory).ok()?;
+        (encoded.len() <= max_bytes).then_some(encoded)
+    }
 }
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
-pub(crate) struct MemoryCursor {
+pub struct MemoryCursor {
     pub run_number: i64,
     pub event_seq: String,
 }

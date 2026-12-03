@@ -2,8 +2,9 @@ use super::{
     dispatch::runnable_chat_digest,
     model::Progress,
     model_runtime::{Error, ModelRuntime},
-    sessionstore::SessionStore,
+    sessionstore::{ReplicaError, SessionStore, WorkflowWork},
     state::{
+        batch::BatchLimits,
         batch_execution::Failure,
         chat::WorkerExit,
         model_request::ModelFailure,
@@ -16,20 +17,30 @@ use elysian_agent_worker::process::{
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
+    future::Future,
     io,
     sync::{Arc, Mutex},
+    time::Duration,
 };
+use tokio::time::{Instant, sleep};
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ChatWorker {
     runtime: ModelRuntime,
     catalogs: Catalogs,
-    active: Mutex<HashMap<String, CancellationToken>>,
+    active: Arc<Mutex<HashMap<String, CancellationToken>>>,
 }
 
 pub(super) struct Pending {
     id: String,
     digest: String,
+    driver: Driver,
+}
+
+enum Driver {
+    Chat(i64),
+    WorkflowAgent,
+    WorkflowOperation(ToolRequest),
 }
 
 impl ChatWorker {
@@ -41,22 +52,45 @@ impl ChatWorker {
         Self {
             runtime,
             catalogs,
-            active: Mutex::default(),
+            active: Arc::default(),
         }
     }
 
     pub(super) fn pending(&self, store: &dyn SessionStore) -> io::Result<Option<Pending>> {
         let active = self.active.lock().expect("聊天 Worker 锁");
-        Ok(store.queued_chats()?.into_iter().find_map(|chat| {
-            if active.contains_key(&chat.id) {
-                return None;
+        for workflow in [false, true] {
+            let queued = if workflow {
+                store.queued_workflow_models()?
+            } else {
+                store.queued_chats()?
+            };
+            if let Some(pending) = queued.into_iter().find_map(|chat| {
+                if active.contains_key(&chat.id) {
+                    return None;
+                }
+                let digest = runnable_chat_digest(&chat.snapshot, &chat.session)?;
+                Some(Pending {
+                    id: chat.id,
+                    digest,
+                    driver: if workflow {
+                        Driver::WorkflowAgent
+                    } else {
+                        Driver::Chat(chat.driver_version)
+                    },
+                })
+            }) {
+                return Ok(Some(pending));
             }
-            let digest = runnable_chat_digest(&chat.snapshot, &chat.session)?;
-            Some(Pending {
-                id: chat.id,
+        }
+        Ok(store
+            .queued_workflow_operations()?
+            .into_iter()
+            .find(|(request, _)| !active.contains_key(&request.run_id))
+            .map(|(request, digest)| Pending {
+                id: request.run_id.clone(),
                 digest,
-            })
-        }))
+                driver: Driver::WorkflowOperation(request),
+            }))
     }
 
     pub(super) fn control<T>(
@@ -73,16 +107,45 @@ impl ChatWorker {
         Ok(result)
     }
 
+    pub(super) fn delete_session(
+        &self,
+        store: &dyn SessionStore,
+        id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(), super::sessionstore::UpdateError> {
+        let active = self.active.lock().expect("聊天 Worker 锁");
+        let mut runs = Vec::new();
+        store.update(cancel, &mut |tx| {
+            runs = tx.delete_session(id)?;
+            Ok(())
+        })?;
+        for run in runs {
+            if let Some(token) = active.get(&run) {
+                token.cancel();
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn promote(
         &self,
         resources: bool,
         stop: &CancellationToken,
     ) -> Result<usize, Error> {
-        let count = self.runtime.promote_model_waiters(stop).await?;
+        let count = self.runtime.promote_continuous_waiters(stop).await?;
         if resources {
             return Ok(count + self.runtime.promote_tool_waiters(stop).await?);
         }
         Ok(count)
+    }
+
+    pub(super) async fn advance_workflow(
+        &self,
+        work: WorkflowWork,
+        limits: BatchLimits,
+        stop: &CancellationToken,
+    ) -> Result<bool, Error> {
+        self.runtime.advance_workflow(work, limits, stop).await
     }
 
     pub(super) async fn expire_approvals(&self, stop: &CancellationToken) -> Result<usize, Error> {
@@ -107,10 +170,10 @@ impl ChatWorker {
             };
             slot.insert(token.clone());
         }
-        let _active = Active {
-            worker: self,
-            id: &pending.id,
-        };
+        let active = Arc::new(Active {
+            runs: self.active.clone(),
+            id: pending.id.clone(),
+        });
         let id = &pending.id;
         match self.runtime.claim_chat(id, &pending.digest, &token).await {
             Ok(true) => {}
@@ -118,14 +181,72 @@ impl ChatWorker {
             Err(error) => {
                 // An interrupted replica wait can follow a committed claim.
                 if matches!(error, Error::Replica(_)) {
-                    self.runtime
-                        .settle_chat_worker(id.clone(), WorkerExit::Checkpoint)
-                        .await?;
+                    if !matches!(pending.driver, Driver::Chat(_)) {
+                        self.runtime
+                            .settle_workflow_operation(
+                                id.clone(),
+                                WorkerExit::Checkpoint,
+                                Duration::ZERO,
+                            )
+                            .await?;
+                    } else {
+                        let exit = if token.is_cancelled() {
+                            WorkerExit::Shutdown
+                        } else {
+                            settlement(&error)
+                        };
+                        self.runtime.settle_chat_worker(id.clone(), exit).await?;
+                    }
                 }
                 return Err(error);
             }
         }
-        self.drive(worker, id, &token).await
+        match pending.driver {
+            Driver::Chat(version) => self.drive(worker, id, &token, active, version, false).await,
+            Driver::WorkflowAgent => {
+                let work = self.drive(worker, id, &token, active, 2, true);
+                self.drive_workflow(id, &token, work).await
+            }
+            Driver::WorkflowOperation(operation) => {
+                let work = async {
+                    self.runtime
+                        .execute_tool(&self.catalogs, operation, &token)
+                        .await?;
+                    Ok(true)
+                };
+                self.drive_workflow(id, &token, work).await
+            }
+        }
+    }
+
+    async fn drive_workflow(
+        &self,
+        id: &str,
+        token: &CancellationToken,
+        work: impl Future<Output = Result<bool, Error>>,
+    ) -> Result<bool, Error> {
+        let started = Instant::now();
+        let outcome = match self.runtime.workflow_operation_budget(id.into()).await {
+            Err(error) => Err(error),
+            Ok(budget) => {
+                tokio::pin!(work);
+                tokio::select! {
+                    outcome = &mut work => outcome,
+                    _ = sleep(budget.saturating_sub(started.elapsed())) => {
+                        token.cancel();
+                        work.await
+                    }
+                }
+            }
+        };
+        let exit = outcome
+            .as_ref()
+            .err()
+            .map_or(WorkerExit::Checkpoint, settlement);
+        self.runtime
+            .settle_workflow_operation(id.into(), exit, started.elapsed())
+            .await?;
+        outcome
     }
 
     async fn drive(
@@ -133,6 +254,9 @@ impl ChatWorker {
         worker: &Worker,
         id: &str,
         token: &CancellationToken,
+        active: Arc<Active>,
+        version: i64,
+        workflow: bool,
     ) -> Result<bool, Error> {
         #[derive(Default)]
         struct Exit {
@@ -144,8 +268,11 @@ impl ChatWorker {
         let runtime = self.runtime.clone();
         let catalogs = self.catalogs.clone();
         let run_id = id.to_owned();
+        let callback_active = active.clone();
         let result = worker
-            .run_agent(token, id, 2, move |cancel, operation| {
+            .run_agent(token, id, version, move |cancel, operation| {
+                // A parent callback can outlive the Worker cancellation grace period.
+                let active = callback_active.clone();
                 let (runtime, catalogs, exit, run_id) = (
                     runtime.clone(),
                     catalogs.clone(),
@@ -153,6 +280,7 @@ impl ChatWorker {
                     run_id.clone(),
                 );
                 async move {
+                    let _active = active;
                     if let AgentOperation::Finalize { response_id } = operation {
                         exit.lock().expect("聊天 Worker 回执锁").response = Some(response_id);
                         return Ok(AgentReply::Confirmed);
@@ -176,27 +304,41 @@ impl ChatWorker {
         if matches!(result, Err(WorkerError::WaitingApproval)) && failure.is_none() {
             if token.is_cancelled() {
                 self.runtime
-                    .settle_chat_worker(id.into(), WorkerExit::Checkpoint)
+                    .settle_chat_worker(id.into(), WorkerExit::Shutdown)
                     .await?;
             }
             return Ok(true);
         }
         if let (Ok(()), Some(response)) = (&result, response) {
-            match self.runtime.complete_chat(id, &response).await {
+            let completion = if workflow {
+                self.runtime
+                    .complete_workflow_agent(id, &response, token)
+                    .await
+            } else {
+                self.runtime
+                    .complete_chat_from_worker(id, &response, token)
+                    .await
+            };
+            match completion {
                 Ok(_) => return Ok(true),
                 Err(error) => {
                     let failure = if token.is_cancelled() {
-                        WorkerExit::Checkpoint
+                        WorkerExit::Shutdown
                     } else {
                         settlement(&error)
                     };
+                    if !workflow && let WorkerExit::Failed(failure) = &failure {
+                        self.runtime.summarize_failure(id, failure, token).await;
+                    }
                     self.runtime.settle_chat_worker(id.into(), failure).await?;
                     return Err(error);
                 }
             }
         }
         let terminal = if token.is_cancelled() {
-            WorkerExit::Checkpoint
+            WorkerExit::Shutdown
+        } else if matches!(result, Err(WorkerError::Interrupted(_))) {
+            WorkerExit::WorkerLost
         } else if let Some(error) = &failure {
             settlement(error)
         } else if matches!(result, Err(WorkerError::Invalid(_))) {
@@ -207,6 +349,9 @@ impl ChatWorker {
         } else {
             WorkerExit::Checkpoint
         };
+        if !workflow && let WorkerExit::Failed(failure) = &terminal {
+            self.runtime.summarize_failure(id, failure, token).await;
+        }
         self.runtime.settle_chat_worker(id.into(), terminal).await?;
         if let Some(error) = failure {
             return Err(error);
@@ -215,18 +360,14 @@ impl ChatWorker {
     }
 }
 
-struct Active<'a> {
-    worker: &'a ChatWorker,
-    id: &'a str,
+struct Active {
+    runs: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    id: String,
 }
 
-impl Drop for Active<'_> {
+impl Drop for Active {
     fn drop(&mut self) {
-        self.worker
-            .active
-            .lock()
-            .expect("聊天 Worker 锁")
-            .remove(self.id);
+        self.runs.lock().expect("聊天 Worker 锁").remove(&self.id);
     }
 }
 
@@ -286,7 +427,17 @@ async fn callback(
 
 fn settlement(error: &Error) -> WorkerExit {
     match error {
-        Error::Model(problem) if problem.retryable => WorkerExit::WaitingModel(ModelFailure {
+        Error::RecordedFailure(failure) => WorkerExit::Failed(failure.clone()),
+        Error::Replica(ReplicaError::Unavailable(_) | ReplicaError::Integrity(_)) => {
+            WorkerExit::WaitingStorage
+        }
+        Error::Model(problem) if problem.code == "record-storage-unavailable" => {
+            WorkerExit::WaitingStorage
+        }
+        Error::Model(problem) if problem.code == super::sessionstore::ReadInterrupted::CODE => {
+            WorkerExit::WaitingRead
+        }
+        Error::WaitingModel(problem) => WorkerExit::WaitingModel(ModelFailure {
             code: problem.code.into(),
             message: problem.message.to_string(),
             retryable: true,
