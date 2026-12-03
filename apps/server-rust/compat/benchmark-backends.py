@@ -4,7 +4,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler
 import json
 import math
@@ -245,7 +245,9 @@ def wait_for_health(panel, log, process):
         try:
             if panel.request("/api/health").get("ok") is True:
                 return
-        except OSError:
+        except (OSError, HTTPException):
+            # A failed connect may leave HTTPConnection in its request-sent state.
+            panel.http.close()
             time.sleep(0.05)
     diagnostics = "\n".join(line for line in log.read_text().splitlines()
                             if not line.startswith("初始密码："))

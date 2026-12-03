@@ -734,6 +734,36 @@ fn body(bytes: &[u8]) -> Value {
 }
 
 #[tokio::test]
+async fn retired_session_authorization_routes_preserve_the_go_not_found_response() {
+    let fixture = Fixture::new();
+    let router = fixture.signed_panel().router(Entry::Public);
+    for (method, path) in [
+        (Method::GET, "/api/agent/sessions/old/authorizations"),
+        (
+            Method::DELETE,
+            "/api/agent/sessions/old/authorizations/old-authorization",
+        ),
+    ] {
+        let request = |cookie| {
+            Request::builder()
+                .method(method.clone())
+                .uri(path)
+                .header(header::HOST, HOST)
+                .header(header::ORIGIN, format!("http://{HOST}"))
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(call(&router, request("")).await.0, StatusCode::UNAUTHORIZED);
+        let (status, headers, bytes) = call(&router, request("elysian_session=web-id")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(headers[header::CONTENT_TYPE], "text/plain; charset=utf-8");
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(bytes, b"404 page not found\n");
+    }
+}
+
+#[tokio::test]
 async fn existing_session_probe_is_passive_and_redirects_only_to_allowed_loopback() {
     let fixture = Fixture::new();
     let epoch = "2026-10-02T06:00:00.000Z";
