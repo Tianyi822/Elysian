@@ -173,8 +173,33 @@ func TestRustFileDispatchInterop(t *testing.T) {
 	defer cancel()
 	s, path := openRuntimeTestStore(t)
 	now := stamp(runtimeStoreTestTime)
-	const root = "/fixtures"
-	const args = `{"path":"go-revision","root":"/fixtures"}`
+	root, relative := "/fixtures", "go-revision"
+	rustTest := "/rust-model-runtime"
+	if native := os.Getenv("ELYSIAN_TEST_MODEL_RUNTIME_RUST_BIN"); native != "" {
+		rustTest = native
+		root = "/private/tmp" // Direct ancestor is trusted on macOS.
+		directory, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture := filepath.Join(directory, "go-revision")
+		body, err := os.ReadFile(os.Getenv("ELYSIAN_TEST_MODEL_RUNTIME_REVISION"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(fixture, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		relative, err = filepath.Rel(root, fixture)
+		if err != nil || !filepath.IsLocal(relative) || relative != filepath.Clean(relative) {
+			t.Fatalf("invalid native fixture path %q: %v", relative, err)
+		}
+	}
+	encoded, err := json.Marshal(map[string]string{"path": relative, "root": root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := string(encoded)
 	var identity unix.Stat_t
 	if err := unix.Stat(root, &identity); err != nil {
 		t.Fatal(err)
@@ -194,10 +219,15 @@ func TestRustFileDispatchInterop(t *testing.T) {
 		Metadata: descriptor.Metadata, ReadOnly: true, Parameters: parameters, CatalogDigest: state.DigestJSON(descriptor)}
 	err = s.write(ctx, "go-file-dispatches", func(tx *sql.Tx) error {
 		for _, name := range []string{"go-file", "go-file-revocable"} {
+			mode, version, decision := state.PermissionAsk, state.PermissionPolicyVersion, "trusted-read-only"
+			remembered := name == "go-file-revocable"
+			if remembered {
+				version, decision = "", "session-authorization"
+			}
 			sessionID, runID, taskID := name+"-session", name+"-run", name+"-task"
 			session := Session{ID: sessionID, Title: "fixture", CreatedAt: now, LastActivityAt: now, LastSeq: "0", ActiveRunID: runID}
 			task := Task{ID: taskID, RequestID: name, Kind: "agent", DriverVersion: "v2", SessionID: sessionID, CreatedAt: now}
-			snapshot := CapabilitySnapshot{AuthorizationMode: "on-demand",
+			snapshot := CapabilitySnapshot{AuthorizationMode: "on-demand", PermissionMode: mode, PolicyVersion: version,
 				Environment: Environment{SessionID: sessionID}, Tools: []Capability{capability}}
 			snapshot.Digest = state.DigestJSON(snapshot)
 			run := Run{ID: runID, RequestID: name, SessionID: sessionID, TaskID: taskID, DriverVersion: "v2",
@@ -227,12 +257,15 @@ func TestRustFileDispatchInterop(t *testing.T) {
 			o := Operation{ID: name + "-operation", RunID: runID, TaskID: taskID, ModelRequestID: response.ID,
 				ModelCallID: "read", CallID: name + "-call", Capability: capability, SnapshotDigest: snapshot.Digest,
 				Status: "dispatched", DispatchID: name + "-dispatch", CreatedAt: now, DispatchedAt: now, ArgumentsJSON: args,
-				FileRoot: &state.FileRootIdentity{Path: root, Device: uint64(identity.Dev), Inode: uint64(identity.Ino)},
+				PermissionMode: mode, PolicyVersion: version, Policy: decision, DecisionSource: decision,
+				ResourceClaims: []state.ResourceClaim{{Kind: "filesystem", Authority: "local", Key: root, Access: "read"}},
+				FileRoot:       &state.FileRootIdentity{Path: root, Device: uint64(identity.Dev), Inode: uint64(identity.Ino)},
 				Access: &state.AccessRequest{Revision: 1, ScopeKey: "file:fixture", Kind: "file", Directories: []execconfig.Directory{{Path: root, Access: "ro"}},
-					Network: []execconfig.NetworkEndpoint{}, PrivateCIDRs: []string{}, Resources: []execconfig.Resource{}, SessionAllowed: true}}
+					Network: []execconfig.NetworkEndpoint{}, PrivateCIDRs: []string{}, Resources: []execconfig.Resource{}, SessionAllowed: remembered}}
+			o.ClaimsDigest = state.DigestJSON(o.ResourceClaims)
 			o.Access.Digest = state.AccessDigest(o)
 			o.Authorization = &state.OperationAuthorization{ID: o.ID, Digest: o.Access.Digest, Decision: "once", CreatedAt: now}
-			if name == "go-file-revocable" {
+			if remembered {
 				o.Authorization.Decision, o.Authorization.SessionAuthorizationID = "session", "go-remembered"
 				if err = saveSessionAuthorization(ctx, tx, state.SessionAuthorization{ID: "go-remembered", SessionID: sessionID,
 					Revision: 1, Status: "active", Tool: "file_read", Access: *o.Access, CreatedAt: now}); err != nil {
@@ -245,7 +278,7 @@ func TestRustFileDispatchInterop(t *testing.T) {
 			if err = saveOperation(ctx, tx, o); err != nil {
 				return err
 			}
-			if err = saveResourceLease(ctx, tx, ResourceLease{ID: o.ID, RunID: runID, OperationID: o.ID, State: "held"}); err != nil {
+			if err = saveResourceLease(ctx, tx, ResourceLease{ID: o.ID, RunID: runID, OperationID: o.ID, State: "held", Claims: o.ResourceClaims}); err != nil {
 				return err
 			}
 			if err = saveCall(ctx, tx, Call{ID: o.CallID, RunID: runID, OperationID: o.ID, Tool: "file_read", Status: StateRunning,
@@ -261,8 +294,9 @@ func TestRustFileDispatchInterop(t *testing.T) {
 	if err = s.close(); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, "/rust-model-runtime", "--ignored", "--exact", "dispatch::frozen_go_file_dispatch_interop")
-	cmd.Env = append(os.Environ(), "ELYSIAN_TEST_MODEL_RUNTIME_GO_FILE="+path)
+	cmd := exec.CommandContext(ctx, rustTest, "--ignored", "--exact", "dispatch::frozen_go_file_dispatch_interop")
+	cmd.Env = append(os.Environ(), "ELYSIAN_TEST_MODEL_RUNTIME_GO_FILE="+path,
+		"ELYSIAN_TEST_MODEL_RUNTIME_GO_ROOT="+root, "ELYSIAN_TEST_MODEL_RUNTIME_GO_PATH="+relative)
 	if output, err := cmd.CombinedOutput(); err != nil || !bytes.Contains(output, []byte("1 passed")) {
 		t.Fatalf("Rust file dispatch failed: %v\n%s", err, output)
 	}
