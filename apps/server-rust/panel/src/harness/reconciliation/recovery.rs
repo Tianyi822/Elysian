@@ -19,11 +19,22 @@ pub(crate) async fn reconcile(
     let cancel = service.shutdown().child_token();
     let _cancel_on_disconnect = cancel.clone().drop_guard();
     let permit = admit(&service).await?;
+    let run = tokio::task::spawn_blocking({
+        let (service, id) = (service.clone(), id.clone());
+        move || service.store().barrier_run(&id)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(not_committed)?;
+    let worker_active = run
+        .as_deref()
+        .is_some_and(|run| service.run_worker_active(run));
     let (review, receipt) = commit(&service, &cancel, move |tx| {
-        tx.begin_reconciliation(&id, &decision, &evidence)
+        tx.begin_reconciliation(&id, &decision, &evidence, run.as_deref(), worker_active)
     })
     .await?;
     let Some((intent, arguments)) = review.action else {
+        service.wake();
         return Ok(review.barrier);
     };
     service
@@ -68,11 +79,12 @@ async fn complete(
             )
         })?;
     let at = stamp().map_err(not_committed)?;
-    commit(service, service.shutdown(), move |tx| {
+    let (document, _) = commit(service, service.shutdown(), move |tx| {
         tx.finish_reconciliation(&intent, &at)
     })
-    .await
-    .map(|(document, _)| document)
+    .await?;
+    service.wake();
+    Ok(document)
 }
 
 pub(crate) async fn verify(
@@ -144,12 +156,13 @@ pub(super) async fn verify_unaccepted(
     if service.run_worker_active(&operation.run_id) {
         return Err(verification_running());
     }
-    let reference = operation.database_task().ok_or_else(unavailable)?.clone();
+    let reference = operation.sealable_task().ok_or_else(unavailable)?;
+    let tool = operation.tool().to_owned();
     let arguments = RawValue::from_string(operation.arguments_json)
         .map_err(io::Error::other)
         .map_err(not_committed)?;
     let bound = domain
-        .seal(&reference, &arguments, cancel)
+        .seal(&tool, &reference, &arguments, cancel)
         .await
         .map_err(|_| unavailable())?;
     commit(service, service.shutdown(), move |tx| {
@@ -204,18 +217,28 @@ async fn request_domain_cancellation(
 ) -> io::Result<()> {
     for raw in operations {
         let fact: Value = serde_json::from_str(raw.get())?;
-        if !matches!(fact["task"]["domain"].as_str(), Some(DOMAIN | "website"))
-            || !matches!(
-                fact["status"].as_str(),
-                Some("unknown" | "waiting-task" | "dispatched")
+        if !matches!(
+            fact["task"]["domain"].as_str(),
+            Some(
+                DOMAIN
+                    | "website"
+                    | crate::container_apps::TOOL_DOMAIN
+                    | crate::docker::container_operations::DOMAIN
+                    | crate::docker::image_tasks::DOMAIN
             )
-        {
+        ) || !matches!(
+            fact["status"].as_str(),
+            Some("unknown" | "waiting-task" | "dispatched")
+        ) {
             continue;
         }
         let operation: Operation = serde_json::from_str(raw.get())?;
         // Cancelling a Run that is requesting cancellation of another Run's task
         // does not confer ownership of the latter task.
-        if operation.tool() == "website_deployment_cancel" {
+        if matches!(
+            operation.tool(),
+            "website_deployment_cancel" | "build_cancel" | crate::tools::docker::images::CANCEL
+        ) {
             continue;
         }
         let reference = operation
@@ -239,7 +262,7 @@ async fn request_domain_cancellation(
     Ok(())
 }
 
-pub(super) async fn commit<T: Send + 'static>(
+pub(crate) async fn commit<T: Send + 'static>(
     service: &BatchService,
     cancel: &CancellationToken,
     update: impl FnOnce(&mut dyn Transaction) -> io::Result<T> + Send + 'static,

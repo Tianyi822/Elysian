@@ -1,6 +1,6 @@
 use super::{invalid, retirement::next_sequence};
 use crate::harness::{
-    reconciliation::{Intent, Operation, Reference, Review, TOOL, arguments_digest},
+    reconciliation::{Intent, Operation, Reference, Review, arguments_digest},
     state::batch::reject,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -10,6 +10,30 @@ use std::io;
 
 mod task_receipt;
 pub(super) use task_receipt::{monitored_tasks, record_task_observation};
+
+pub(super) fn pending(db: &Connection) -> io::Result<Vec<Intent>> {
+    let mut query = db
+        .prepare(
+            "SELECT document->'$.reconciliation' FROM execution_barriers
+         WHERE state='unknown' AND document->>'$.reconciliation.task.domain' IN (?1, ?2, ?3, ?4, ?5, 'website')
+         ORDER BY rowid LIMIT 16",
+        )
+        .map_err(io::Error::other)?;
+    let rows = query
+        .query_map(
+            [
+                crate::harness::reconciliation::DOMAIN,
+                crate::container_apps::TOOL_DOMAIN,
+                crate::docker::image_tasks::DOMAIN,
+                crate::docker::container_operations::DOMAIN,
+                crate::database::legacy_tasks::DOMAIN,
+            ],
+            |row| row.get::<_, String>(0),
+        )
+        .map_err(io::Error::other)?;
+    rows.map(|raw| Ok(serde_json::from_str(&raw.map_err(io::Error::other)?)?))
+        .collect()
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,6 +97,8 @@ pub(super) fn begin(
     id: &str,
     decision: &str,
     evidence: &str,
+    observed_run: Option<&str>,
+    worker_active: bool,
 ) -> io::Result<Review> {
     if !matches!(decision, "confirmed-completed" | "confirmed-stopped")
         || evidence.is_empty()
@@ -109,26 +135,31 @@ pub(super) fn begin(
             "只能核实已标记结果未知的操作",
         ));
     }
-    if run_state == "running" {
+    if observed_run != Some(barrier.run_id.as_str()) || worker_active || run_state == "running" {
         return Err(reject(
             409,
             "verification-running",
             "原执行仍在运行，保护保留",
         ));
     }
-    if !workflow_id.is_empty() {
-        return Err(unavailable());
-    }
-    if barrier.reconciliation.is_none() && operation.synchronous_website_write() {
+    if barrier.reconciliation.is_none() && operation.manually_reconcilable() {
         let at = crate::harness::state::stamp()?;
-        let barrier = settle_reconciled(db, &barrier, &operation, decision, evidence, &at)?;
+        let barrier = settle_reconciled(
+            db,
+            &barrier,
+            &operation,
+            &workflow_id,
+            decision,
+            evidence,
+            &at,
+        )?;
         return Ok(Review {
             barrier,
             action: None,
         });
     }
     let task = operation.domain_task().ok_or_else(unavailable)?;
-    if task.id.is_empty() {
+    if task.id.is_empty() || task.request_id.is_empty() {
         return Err(reject(
             409,
             "task-identity-unresolved",
@@ -187,7 +218,6 @@ pub(super) fn finish(db: &Connection, intent: &Intent, at: &str) -> io::Result<B
         || operation.tool() != intent.tool
         || arguments_digest(&operation.arguments_json)? != intent.arguments_digest
         || run_state == "running"
-        || !workflow_id.is_empty()
     {
         return Err(reject(409, "task-identity-changed", "核实任务身份已变化"));
     }
@@ -195,6 +225,7 @@ pub(super) fn finish(db: &Connection, intent: &Intent, at: &str) -> io::Result<B
         db,
         &barrier,
         &operation,
+        &workflow_id,
         &intent.decision,
         &intent.evidence,
         at,
@@ -205,10 +236,14 @@ fn settle_reconciled(
     db: &Connection,
     barrier: &Barrier,
     operation: &Operation,
+    workflow: &str,
     decision: &str,
     evidence: &str,
     at: &str,
 ) -> io::Result<Box<RawValue>> {
+    if !workflow.is_empty() {
+        super::workflow_recovery::release_call_reservation(db, workflow, operation)?;
+    }
     let at_seq: String = db
         .query_row(
             "SELECT document->>'$.lastSeq' FROM runs WHERE id=?",
@@ -284,12 +319,12 @@ pub(super) fn begin_verification(
     deadline: &str,
 ) -> io::Result<Box<RawValue>> {
     let operation = verification_operation(db, run, id)?;
-    let task = operation.database_task().ok_or_else(unavailable)?;
+    let task = operation.sealable_task().ok_or_else(unavailable)?;
     if !task.id.is_empty() {
         return Err(verification_changed());
     }
     let recovery = json!({
-        "operationId":id, "tool":TOOL, "startedAt":at, "deadline":deadline,
+        "operationId":id, "tool":operation.tool(), "startedAt":at, "deadline":deadline,
         "status":"verifying", "message":"正在核实未受理提交并封存原请求"
     });
     let document = db
@@ -310,18 +345,18 @@ pub(super) fn bind_verified_task(
     reference: &Reference,
 ) -> io::Result<()> {
     let expected: Operation = serde_json::from_str(expected.get())?;
-    let original = expected.database_task().ok_or_else(verification_changed)?;
+    let original = expected.sealable_task().ok_or_else(verification_changed)?;
     let current = verification_operation(db, &expected.run_id, &expected.id)?;
-    let task = current.database_task().ok_or_else(verification_changed)?;
+    let task = current.sealable_task().ok_or_else(verification_changed)?;
     if current.dispatch_id != expected.dispatch_id
         || current.arguments_json != expected.arguments_json
         || !original.id.is_empty()
         || !expected.matches_observation(reference)
-        || (task != original && task != reference)
+        || (task != original && &task != reference)
     {
         return Err(verification_changed());
     }
-    if task != reference {
+    if &task != reference {
         db.execute(
             "UPDATE operations SET document=json_set(document,'$.task',json(?2)) WHERE id=?1",
             params![current.id, serde_json::to_string(reference)?],
