@@ -12,6 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "startup/cli_upgrade.rs"]
+mod cli_upgrade;
 #[path = "startup/website_live.rs"]
 mod website_live;
 
@@ -39,7 +41,7 @@ impl Fixture {
         let root =
             std::env::temp_dir().join(format!("elysian-startup-{:032x}", u128::from_ne_bytes(id),));
         fs::create_dir(&root).unwrap();
-        Self(root)
+        Self(root.canonicalize().unwrap())
     }
 
     fn panel(&self) -> Command {
@@ -47,6 +49,23 @@ impl Fixture {
             .unwrap_or_else(|| env!("CARGO_BIN_EXE_elysian").into());
         let mut command = Command::new(panel);
         command.env_clear().env("HOME", &self.0);
+        command
+    }
+
+    fn host_engine_fixture(&self, front: SocketAddr, back: SocketAddr) -> Command {
+        let mut command = if cfg!(target_os = "linux") {
+            let candidate = std::env::var_os("ELYSIAN_TEST_CANDIDATE")
+                .unwrap_or_else(|| env!("CARGO_BIN_EXE_elysian-candidate").into());
+            let mut command = Command::new(candidate);
+            command.env_clear().env("HOME", &self.0);
+            command
+                .arg(self.0.join(".Elysian"))
+                .args([front.port().to_string(), back.port().to_string()]);
+            command
+        } else {
+            self.panel()
+        };
+        command.env("ELYSIAN_BARE_METAL", "1");
         command
     }
 
@@ -114,6 +133,10 @@ fn release_and_ely_version_entry_points_share_build_identity() {
     let value: Value = serde_json::from_slice(&release.stdout).unwrap();
     assert_eq!(value["runtime"], "rust");
     assert_eq!(value["os"], std::env::consts::OS);
+    assert_eq!(
+        value.get("releaseTag").and_then(Value::as_str),
+        option_env!("ELYSIAN_RELEASE_TAG").filter(|tag| !tag.is_empty())
+    );
     let arch = match std::env::consts::ARCH {
         "aarch64" => "arm64",
         "x86_64" => "amd64",
@@ -151,6 +174,21 @@ fn ely_help_resolves_offline_and_rejects_bad_topics() {
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).contains("--keep-data"));
     assert_eq!(help.stdout, invoke(&["uninstall", "--help"]).stdout);
+    let reset_help = invoke(&["help", "resetpwd"]);
+    for args in [
+        &["resetpwd", "--help=true"][..],
+        &["resetpwd", "-h=0", "-help", "--"][..],
+    ] {
+        let output = invoke(args);
+        assert!(output.status.success());
+        assert_eq!(reset_help.stdout, output.stdout);
+    }
+    let invalid = invoke(&["resetpwd", "--help=no", "--help"]);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid boolean value"));
+    let positional = invoke(&["resetpwd", "--help", "--", "extra"]);
+    assert_eq!(positional.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&positional.stderr).contains("命令不接受额外位置参数"));
     let unknown = invoke(&["help", "unknown"]);
     assert_eq!(unknown.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("未知帮助主题"));
@@ -398,6 +436,10 @@ fn bare_metal_startup_serves_both_ports_and_creates_credentials_only_once() {
             fixture
                 .panel()
                 .env("ELYSIAN_BARE_METAL", "1")
+                .env(
+                    "ELYSIAN_DOCKER_SOCKET",
+                    fixture.0.join("absent-engine.sock"),
+                )
                 .env("ELYSIAN_LISTEN_HOST", "not-used-for-bare-metal")
                 .env("ELYSIAN_COOKIE_SECURE", "1")
                 .stdout(Stdio::piped())
@@ -570,8 +612,7 @@ fn installed_websites_confirm_lifecycle_and_protect_proxy_configuration() {
     drop((front, back));
     let mut panel = Serving(
         fixture
-            .panel()
-            .env("ELYSIAN_BARE_METAL", "1")
+            .host_engine_fixture(addr, back_addr)
             .env("ELYSIAN_DOCKER_SOCKET", &engine.path)
             .env("ELYSIAN_CADDY_SOCKET", &engine.path)
             .stdout(Stdio::piped())
@@ -710,6 +751,7 @@ fn installed_websites_preserve_go_records_and_restore_a_failed_container_swap() 
     let front = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let back = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let addr = front.local_addr().unwrap();
+    let back_addr = back.local_addr().unwrap();
     let root = fixture.0.join(".Elysian");
     let mount = fs::canonicalize(&fixture.0).unwrap();
     fs::create_dir_all(root.join("config")).unwrap();
@@ -763,8 +805,7 @@ fn installed_websites_preserve_go_records_and_restore_a_failed_container_swap() 
     drop((front, back));
     let mut panel = Serving(
         fixture
-            .panel()
-            .env("ELYSIAN_BARE_METAL", "1")
+            .host_engine_fixture(addr, back_addr)
             .env("ELYSIAN_DOCKER_MOUNT_ROOT", &mount)
             .env("ELYSIAN_DOCKER_SOCKET", &engine.path)
             .env("ELYSIAN_CADDY_SOCKET", &engine.path)
@@ -1372,6 +1413,8 @@ fn installed_agent_uses_configured_pool_and_retains_batch_across_restart() {
     let addr = front.local_addr().unwrap();
     let back_addr = back.local_addr().unwrap();
     let root = fixture.0.join(".Elysian");
+    let mount_root = fixture.0.join("mount");
+    fs::create_dir(&mount_root).unwrap();
     let config = root.join("config/agent/runtime.json");
     fs::create_dir_all(config.parent().unwrap()).unwrap();
     fs::create_dir_all(root.join("state")).unwrap();
@@ -1385,11 +1428,10 @@ fn installed_agent_uses_configured_pool_and_retains_batch_across_restart() {
     let launch = || {
         Serving(
             fixture
-                .panel()
-                .env("ELYSIAN_BARE_METAL", "1")
+                .host_engine_fixture(addr, back_addr)
                 .env("ELYSIAN_DOCKER_SOCKET", &engine.path)
                 .env("ELYSIAN_CADDY_SOCKET", &engine.path)
-                .env("ELYSIAN_DOCKER_MOUNT_ROOT", "/srv/agent-test")
+                .env("ELYSIAN_DOCKER_MOUNT_ROOT", &mount_root)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
@@ -1525,6 +1567,57 @@ fn installed_agent_uses_configured_pool_and_retains_batch_across_restart() {
     let info = parse(&send("GET", "/api/agent/runtime", ""));
     assert_eq!(info["limits"]["concurrency"], 1);
     assert_eq!(info["batch"]["available"], true, "{info}");
+    for capability in ["approvals", "resourceLocks", "skills", "mcp"] {
+        assert_eq!(info[capability], json!({"available":true}), "{info}");
+    }
+    assert_eq!(info["containerExecution"], json!({"available":true}));
+    assert_eq!(info["containerExecution"], info["executionRuntimes"]);
+    assert_eq!(
+        info["agent"],
+        json!({"available":false,"reason":"请先配置支持文本与函数调用的模型"})
+    );
+    assert_eq!(
+        parse(&send("GET", "/api/agent/execution-runtimes", "")),
+        json!([])
+    );
+    let tools = send("GET", "/api/agent/tools?domain=platform&available=TRUE", "");
+    assert!(tools.starts_with("HTTP/1.1 200 "), "{tools}");
+    assert!(tools.contains("\r\ncache-control: no-store\r\n"));
+    let tools = parse(&tools);
+    assert!(tools.get("snapshotDigest").is_none());
+    let sample = tools["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "platform_sample")
+        .unwrap();
+    assert_eq!(sample["metadata"]["version"], "2");
+    assert_eq!(sample["ref"], json!({"id":"builtin","revision":1}));
+    assert_eq!(sample["available"], true);
+    assert_eq!(sample["selected"], false);
+    let tools = parse(&send("GET", "/api/agent/tools?available=true", ""));
+    for name in [
+        "platform_dependencies",
+        "logs_read",
+        "panel_info",
+        "panel_update_check",
+        "panel_update_history",
+    ] {
+        let entry = tools["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == name)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        assert_eq!(entry["metadata"]["version"], "1");
+        assert_eq!(entry["metadata"]["readOnly"], true);
+        assert_eq!(entry["available"], true);
+    }
+    let tools = send("GET", "/api/agent/tools?available=unexpected", "");
+    assert!(tools.starts_with("HTTP/1.1 400 "), "{tools}");
+    assert_eq!(parse(&tools)["code"], "invalid-filter");
+    let tools = send("GET", "/api/agent/tools?sessionId=missing", "");
+    assert!(tools.starts_with("HTTP/1.1 404 "), "{tools}");
     let body = r#"{"requestId":"restart-fixture","kind":"tool-batch","steps":[{"tool":"docker_images_list"},{"tool":"docker_policy_view"}]}"#;
     let submit = send("POST", "/api/agent/runs", body);
     assert!(
@@ -1550,9 +1643,45 @@ fn installed_agent_uses_configured_pool_and_retains_batch_across_restart() {
     }
     let calls = parse(&send("GET", &format!("{run}/calls"), ""));
     assert_eq!(calls["items"][0]["result"], json!([]));
-    assert_eq!(calls["items"][1]["result"]["mount_root"], "/srv/agent-test");
+    assert_eq!(
+        calls["items"][1]["result"]["mount_root"],
+        mount_root.to_str().unwrap()
+    );
     panel.stop();
 
+    engine.websites.lock().unwrap().refuse_execution_recovery = true;
+    let mut protected = launch();
+    wait_for_health(&mut protected, addr);
+    let info = parse(&send("GET", "/api/agent/runtime", ""));
+    assert_eq!(info["batch"]["available"], false, "{info}");
+    assert!(
+        info["reason"]
+            .as_str()
+            .unwrap()
+            .contains("受管执行容器恢复尚未确认"),
+        "{info}"
+    );
+    for capability in [
+        "agent",
+        "approvals",
+        "resourceLocks",
+        "containerExecution",
+        "executionRuntimes",
+    ] {
+        assert_eq!(info[capability]["available"], false, "{info}");
+        assert_eq!(info[capability]["reason"], info["reason"], "{info}");
+    }
+    let rejected = send(
+        "POST",
+        "/api/agent/runs",
+        &body.replace("restart-fixture", "new-work"),
+    );
+    assert!(rejected.starts_with("HTTP/1.1 503 "), "{rejected}");
+    assert_eq!(parse(&rejected)["code"], "execution-recovery");
+    assert_eq!(parse(&send("POST", "/api/agent/runs", body))["id"], id);
+    protected.stop();
+
+    engine.websites.lock().unwrap().refuse_execution_recovery = false;
     let mut restarted = launch();
     wait_for_health(&mut restarted, addr);
     assert_eq!(parse(&send("GET", "/api/websites/", "")), projects);
@@ -1583,6 +1712,7 @@ struct WebsiteEngine {
     created: BTreeMap<String, MockWebsite>,
     next_id: u64,
     reject_next_start: bool,
+    refuse_execution_recovery: bool,
 }
 
 struct MockWebsite {
@@ -1733,6 +1863,7 @@ impl AgentEngine {
             created: BTreeMap::new(),
             next_id: 100,
             reject_next_start: false,
+            refuse_execution_recovery: false,
             caddy: json!({"apps":{
                 "http":{"servers":{"elysian":{"listen":[":443"],"routes":[
                     route("site.test", "127.0.0.1:18080"),
@@ -1798,6 +1929,16 @@ impl AgentEngine {
                             }
                             "/v1.41/version" => ("200 OK", json!({"ApiVersion":"1.52"})),
                             "/v1.41/containers/json?all=1" => ("200 OK", json!([])),
+                            path if path.starts_with("/v1.41/containers/json?all=1&filters=") => {
+                                if state.refuse_execution_recovery {
+                                    ("503 Service Unavailable", Value::Null)
+                                } else {
+                                    ("200 OK", json!([]))
+                                }
+                            }
+                            path if path.starts_with("/v1.41/volumes?filters=") => {
+                                ("200 OK", json!({"Volumes":[]}))
+                            }
                             "/v1.41/images/json" => (
                                 "200 OK",
                                 if state.image_tags.is_empty() {
