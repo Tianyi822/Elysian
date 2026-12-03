@@ -171,17 +171,17 @@ async fn send(socket: &mut Socket, value: Value) {
         .unwrap();
 }
 
-async fn next(socket: &mut Socket) -> Message {
+async fn next(socket: &mut Socket, expected: &str) -> Message {
     timeout(WAIT, socket.next())
         .await
-        .unwrap()
-        .unwrap()
-        .unwrap()
+        .unwrap_or_else(|_| panic!("timed out waiting for {expected}"))
+        .unwrap_or_else(|| panic!("socket ended while waiting for {expected}"))
+        .unwrap_or_else(|error| panic!("socket failed while waiting for {expected}: {error}"))
 }
 
 async fn control(socket: &mut Socket, kind: &str) -> Value {
     loop {
-        match next(socket).await {
+        match next(socket, kind).await {
             Message::Text(text) => {
                 let frame: Value = serde_json::from_str(&text).unwrap();
                 if frame["type"] == kind {
@@ -199,7 +199,7 @@ async fn control(socket: &mut Socket, kind: &str) -> Value {
 async fn has_output(socket: &mut Socket, needle: &[u8]) {
     let mut tail = Vec::new();
     loop {
-        match next(socket).await {
+        match next(socket, "terminal output").await {
             Message::Binary(bytes) => {
                 send(socket, json!({ "type": "ack", "bytes": bytes.len() })).await;
                 tail.extend_from_slice(&bytes);
@@ -216,10 +216,13 @@ async fn has_output(socket: &mut Socket, needle: &[u8]) {
 }
 
 async fn closed(socket: &mut Socket, code: u16) {
+    let expected = format!("close {code}");
     loop {
-        match next(socket).await {
+        match next(socket, &expected).await {
             Message::Close(Some(frame)) => {
                 assert_eq!(u16::from(frame.code), code, "{}", frame.reason);
+                // Tungstenite queues the close reply when it reads the frame.
+                socket.flush().await.unwrap();
                 return;
             }
             Message::Binary(_) | Message::Text(_) | Message::Ping(_) | Message::Pong(_) => {}
@@ -349,10 +352,12 @@ async fn host_pty_enforces_caps_and_isolates_kill_and_shutdown() {
         closed(&mut socket, 4004).await;
     }
     assert_eq!(fixture.list(&cookie).await.len(), 4);
-    fixture.panel.close_terminals().await.unwrap();
-    for (mut socket, _) in hosts.drain(1..) {
-        closed(&mut socket, 4004).await;
-    }
+    let (shutdown, ()) = tokio::join!(fixture.panel.close_terminals(), async {
+        for (mut socket, _) in hosts.drain(1..) {
+            closed(&mut socket, 4004).await;
+        }
+    });
+    shutdown.unwrap();
     assert!(fixture.list(&cookie).await.is_empty());
 }
 
@@ -579,11 +584,11 @@ async fn docker_pty_reopens_on_shared_endpoint_and_reaps_original_exec() {
         .await
         .unwrap();
     has_output(&mut running, b"long-running-ok").await;
-    assert_eq!(
-        fixture.kill(&second, &ready["session"]["id"]).await,
-        StatusCode::OK
+    let (killed, ()) = tokio::join!(
+        fixture.kill(&second, &ready["session"]["id"]),
+        closed(&mut running, 4004),
     );
-    closed(&mut running, 4004).await;
+    assert_eq!(killed, StatusCode::OK);
     assert!(fixture.list(&second).await.is_empty());
 
     let mut unresolved = fixture.socket(&fixture.public, &path, &second).await;
@@ -591,11 +596,11 @@ async fn docker_pty_reopens_on_shared_endpoint_and_reaps_original_exec() {
     let ready = control(&mut unresolved, "ready").await;
     let pending = &ready["session"]["id"];
     proxy.inspect_fails.store(true, Ordering::Relaxed);
-    assert_eq!(
-        fixture.kill(&second, pending).await,
-        StatusCode::SERVICE_UNAVAILABLE
+    let (killed, ()) = tokio::join!(
+        fixture.kill(&second, pending),
+        closed(&mut unresolved, 4004),
     );
-    closed(&mut unresolved, 4004).await;
+    assert_eq!(killed, StatusCode::SERVICE_UNAVAILABLE);
     let mut attempt = fixture.socket(&fixture.public, WS, &second).await;
     send(
         &mut attempt,

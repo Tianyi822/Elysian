@@ -3,7 +3,7 @@ use crate::{
     auth::Session,
     docker::Docker,
     logs::Logs,
-    terminals::{Close, Registry},
+    terminals::{Close, Registry, close_socket},
 };
 use axum::{
     extract::{FromRequestParts, Request, ws::WebSocketUpgrade},
@@ -11,7 +11,6 @@ use axum::{
     response::Response,
 };
 use serde_json::json;
-use std::time::Duration;
 
 #[cfg(test)]
 mod tests;
@@ -150,18 +149,13 @@ async fn upgrade(
         .max_frame_size(WS_LIMIT)
         .write_buffer_size(0)
         .max_write_buffer_size(2 * WS_LIMIT);
-    if !supported {
-        return upgrade.on_upgrade(async |mut socket| {
-            let _ = tokio::time::timeout(
-                Duration::from_secs(1),
-                socket.send(Close(1008, UPGRADE).message()),
-            )
-            .await;
-        });
-    }
     let tracking = registry.track_socket();
-    upgrade.on_upgrade(async move |socket| {
+    upgrade.on_upgrade(async move |mut socket| {
         let _tracking = tracking;
-        registry.serve(socket, session, logs, terminal).await;
+        if supported {
+            registry.serve(socket, session, logs, terminal).await;
+        } else {
+            close_socket(&mut socket, Close(1008, UPGRADE)).await;
+        }
     })
 }

@@ -8,7 +8,7 @@ use nix::{
     dir::Dir,
     errno::Errno,
     fcntl::{AtFlags, Flock, FlockArg, OFlag, open, openat, renameat},
-    sys::stat::{Mode, fchmod, fstatat, mkdirat},
+    sys::stat::{Mode, fchmod, fstat, fstatat, mkdirat},
     unistd::{UnlinkatFlags, geteuid, unlinkat},
 };
 use std::{
@@ -338,12 +338,11 @@ impl Store {
                 Err((_, error)) => return Err(error.into()),
             }
         };
-        let metadata = lock.metadata()?;
+        let opened = fstat(&*lock)?;
         let current = fstatat(&root, LOCK, AtFlags::AT_SYMLINK_NOFOLLOW).ok();
-        if metadata.nlink() != 1
-            || !current.is_some_and(|stat| {
-                stat.st_ino == metadata.ino() && stat.st_dev as u64 == metadata.dev()
-            })
+        if opened.st_nlink != 1
+            || !current
+                .is_some_and(|stat| stat.st_ino == opened.st_ino && stat.st_dev == opened.st_dev)
         {
             return Err(Error::new(
                 409,

@@ -237,9 +237,12 @@ impl Registry {
         };
         let frame = match framed {
             Ok(Some(frame)) => frame,
-            Ok(None) => return,
+            Ok(None) => {
+                let _ = timeout(CLOSE_TIMEOUT, socket.flush()).await;
+                return;
+            }
             Err(reason) => {
-                let _ = timeout(CLOSE_TIMEOUT, socket.send(reason.message())).await;
+                close_socket(&mut socket, reason).await;
                 return;
             }
         };
@@ -282,7 +285,7 @@ impl Registry {
         let connection = match connection {
             Ok(connection) => connection,
             Err(reason) => {
-                let _ = timeout(CLOSE_TIMEOUT, socket.send(reason.message())).await;
+                close_socket(&mut socket, reason).await;
                 return;
             }
         };
@@ -337,8 +340,11 @@ impl Registry {
             }
         };
         drop(connection);
+        let mut socket = tx.reunite(rx).expect("halves of the same terminal socket");
         if let Some(reason) = reason {
-            let _ = timeout(CLOSE_TIMEOUT, tx.send(reason.message())).await;
+            close_socket(&mut socket, reason).await;
+        } else {
+            let _ = timeout(CLOSE_TIMEOUT, socket.flush()).await;
         }
     }
 
@@ -361,6 +367,21 @@ impl Registry {
             }
         }
     }
+}
+
+pub(crate) async fn close_socket(socket: &mut WebSocket, reason: Close) {
+    let _ = timeout(CLOSE_TIMEOUT, async {
+        if socket.send(reason.message()).await.is_ok() {
+            // An ACK or input can already be in flight. Drain it while waiting
+            // for the peer's Close, after the terminal connection is detached.
+            while let Some(Ok(message)) = socket.next().await {
+                if matches!(message, Message::Close(_)) {
+                    break;
+                }
+            }
+        }
+    })
+    .await;
 }
 
 fn verify_epochs(sessions: &HashMap<String, Arc<Session>>, epoch: &io::Result<String>) {
