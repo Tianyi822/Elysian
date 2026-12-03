@@ -62,19 +62,21 @@ fn check_frozen_descriptor(inventory: &Value, name: &str, catalog: &str, raw: &R
     let mut tool: Value = serde_json::from_str(raw.get()).unwrap();
     tool["catalogDigest"] = json!(catalog);
     tool["source"] = json!("builtin");
-    tool["readOnly"] = json!(true);
+    let read_only = tool["metadata"]["readOnly"].as_bool().unwrap();
+    tool["readOnly"] = json!(read_only);
     tool["ref"] = json!({"id":""});
     let mut snapshot = json!({"digest":"","environment":{"sessionId":"session"},"tools":[tool]});
     snapshot["digest"] = json!(snapshot_digest(&to_raw_value(&snapshot).unwrap()).unwrap());
-    assert!(
-        frozen_builtin(&to_raw_value(&snapshot).unwrap(), "session", name)
-            .unwrap()
-            .direct_read()
+    let frozen = frozen_builtin(&to_raw_value(&snapshot).unwrap(), "session", name).unwrap();
+    assert_eq!(frozen.direct_read(), read_only);
+    assert_eq!(
+        frozen.write_decision(),
+        (!read_only).then_some("human-approval")
     );
 }
 
 #[tokio::test]
-async fn retired_database_reads_return_frozen_error_without_engine_access() {
+async fn retired_database_tools_return_frozen_error_without_engine_access() {
     let authority = Authority::new(|_| Ok(()));
     let catalogs = Catalogs::new(
         Registry::new(authority.clone(), Vec::new()),
@@ -82,7 +84,7 @@ async fn retired_database_reads_return_frozen_error_without_engine_access() {
     );
     let inventory = frozen_inventory();
     let cancel = CancellationToken::new();
-    for (name, args) in [
+    let cases = [
         ("database_list", json!({})),
         ("database_metadata", json!({"id":"fixture"})),
         ("database_metrics", json!({"id":"fixture"})),
@@ -98,7 +100,31 @@ async fn retired_database_reads_return_frozen_error_without_engine_access() {
             "database_task_status",
             json!({"id":"fixture", "taskId":"task"}),
         ),
-    ] {
+        (
+            "database_create",
+            json!({"id":"new:db", "engine":"Redis", "versionTag":"7",
+            "name":"orders", "expected":"missing", "requestId": OLDER}),
+        ),
+        (
+            "database_reconcile",
+            json!({"id":"fixture", "expected":"v1", "requestId": OLDER}),
+        ),
+        ("database_remove", json!({"id":"fixture", "expected":"v1"})),
+        (
+            "database_container_remove",
+            json!({"id":"fixture", "expected":"v1"}),
+        ),
+        ("database_start", json!({"id":"fixture", "expected":"v1"})),
+        ("database_stop", json!({"id":"fixture", "expected":"v1"})),
+        (
+            "database_task_cancel",
+            json!({"id":"fixture", "taskId":"task"}),
+        ),
+    ];
+    assert_eq!(RETIRED_CATALOG.len(), cases.len() + 2);
+    let current =
+        current_descriptors().map(|raw| serde_json::from_str::<Value>(raw.get()).unwrap());
+    for (name, args) in cases {
         let row = inventory["tools"]
             .as_array()
             .unwrap()
@@ -106,40 +132,46 @@ async fn retired_database_reads_return_frozen_error_without_engine_access() {
             .find(|row| row["name"] == name)
             .unwrap();
         let id = row["agentDigest"].as_str().unwrap();
-        let tool = retired_for_digest(id).unwrap();
-        check_frozen_descriptor(&inventory, name, id, tool.descriptor);
-        let lease = catalogs.acquire(id, cancel.clone()).await.unwrap();
-        let handler = lease.lookup(name).unwrap();
-        let issue = |args: &Value| {
-            authority
-                .issue(Binding {
-                    run: "run".into(),
-                    operation: "operation".into(),
-                    dispatch: "dispatch".into(),
-                    tool: name.into(),
-                    arguments_digest: crate::tools::arguments_digest(args).unwrap(),
-                    snapshot_digest: "snapshot".into(),
-                    catalog: id.into(),
-                })
-                .unwrap()
-        };
-        let invalid = json!({"unexpected":true});
-        assert!(
-            handler
-                .dispatch(issue(&invalid), invalid, cancel.clone())
+        let frozen = retired_for_digest(id).unwrap();
+        check_frozen_descriptor(&inventory, name, id, frozen.descriptor);
+        assert!(retired_name(name));
+        assert!(!current.iter().any(|row| row["name"] == name));
+        for (id, _) in RETIRED_CATALOG.iter().filter(|(_, tool)| tool.name == name) {
+            let lease = catalogs.acquire(id, cancel.clone()).await.unwrap();
+            let handler = lease.lookup(name).unwrap();
+            let issue = |args: &Value| {
+                authority
+                    .issue(Binding {
+                        run: "run".into(),
+                        operation: "operation".into(),
+                        dispatch: "dispatch".into(),
+                        tool: name.into(),
+                        arguments_digest: crate::tools::arguments_digest(args).unwrap(),
+                        snapshot_digest: "snapshot".into(),
+                        catalog: id.into(),
+                    })
+                    .unwrap()
+            };
+            let invalid = json!({"unexpected":true});
+            assert!(
+                handler
+                    .dispatch(issue(&invalid), invalid, cancel.clone())
+                    .await
+                    .is_err()
+            );
+            let report = handler
+                .dispatch(issue(&args), args.clone(), cancel.clone())
                 .await
-                .is_err()
-        );
-        let report = handler
-            .dispatch(issue(&args), args, cancel.clone())
-            .await
-            .unwrap();
-        assert!(
-            matches!(report.outcome, Err(ToolError::Business { code:"database-retired", not_dispatched: true, ref message })
+                .unwrap();
+            assert!(
+                matches!(report.outcome, Err(ToolError::Business { code:"database-retired", not_dispatched: true, ref message })
             if message == "数据库独立工具已退役，数据库容器请使用 Docker 工具管理")
-        );
-        lease.release().await.unwrap();
+            );
+            lease.release().await.unwrap();
+        }
     }
+    assert!(!retired_name("database_instances"));
+    assert!(!retired_name("database_provision"));
     catalogs.close().await.unwrap();
 }
 
@@ -260,7 +292,7 @@ async fn database_instances_replays_frozen_identity_and_reads_without_credential
         ReadTools::new(docker),
         None,
         Some(DatabaseTools::new(service, capacity)),
-        None,
+        crate::tools::ContentTools::default(),
     );
     let cancel = CancellationToken::new();
     let lease = catalogs.acquire(CATALOG, cancel.clone()).await.unwrap();

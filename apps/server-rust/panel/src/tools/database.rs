@@ -15,50 +15,69 @@ pub(super) const NAME: &str = "database_instances";
 pub(super) const PROVISION: &str = "database_provision";
 const DESCRIPTOR: &str = include_str!("database-instances-v1.json");
 const PROVISION_DESCRIPTOR: &str = include_str!("database-provision-v1.json");
-const RETIRED: &str = include_str!("database-retired-read.json");
+const RETIRED: &str = include_str!("database-retired-catalog.json");
 
 #[derive(Clone, Copy)]
-pub(super) struct RetiredRead {
+pub(super) struct RetiredTool {
     pub(super) name: &'static str,
     pub(super) descriptor: &'static RawValue,
     parameters: &'static RawValue,
+    read_only: bool,
 }
 
-pub(super) fn retired_for_digest(expected: &str) -> Option<RetiredRead> {
-    static CATALOG: LazyLock<Vec<(String, RetiredRead)>> = LazyLock::new(|| {
-        #[derive(Deserialize)]
-        struct Descriptor<'a> {
-            name: &'a str,
-            parameters: &'a RawValue,
-        }
-        serde_json::from_str::<Vec<&RawValue>>(RETIRED)
-            .expect("valid retired database catalog")
-            .into_iter()
-            .map(|descriptor| {
-                let data: Descriptor<'_> = serde_json::from_str(descriptor.get())
-                    .expect("valid retired database descriptor");
-                (
-                    digest(descriptor.get().as_bytes()),
-                    RetiredRead {
-                        name: data.name,
-                        parameters: data.parameters,
-                        descriptor,
-                    },
-                )
-            })
-            .collect()
-    });
-    CATALOG
+static RETIRED_CATALOG: LazyLock<Vec<(String, RetiredTool)>> = LazyLock::new(|| {
+    #[derive(Deserialize)]
+    struct Descriptor<'a> {
+        name: &'a str,
+        parameters: &'a RawValue,
+        metadata: Metadata,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Metadata {
+        read_only: bool,
+    }
+    serde_json::from_str::<Vec<&RawValue>>(RETIRED)
+        .expect("valid retired database catalog")
+        .into_iter()
+        .map(|descriptor| {
+            let data: Descriptor<'_> =
+                serde_json::from_str(descriptor.get()).expect("valid retired database descriptor");
+            (
+                digest(descriptor.get().as_bytes()),
+                RetiredTool {
+                    name: data.name,
+                    parameters: data.parameters,
+                    descriptor,
+                    read_only: data.metadata.read_only,
+                },
+            )
+        })
+        .collect()
+});
+
+pub(super) fn retired_for_digest(expected: &str) -> Option<RetiredTool> {
+    RETIRED_CATALOG
         .iter()
         .find(|(id, _)| id == expected)
         .map(|(_, tool)| *tool)
+}
+
+pub(crate) fn retired_name(name: &str) -> bool {
+    RETIRED_CATALOG.iter().any(|(_, tool)| tool.name == name)
+}
+
+pub(crate) fn retired_write(name: &str) -> bool {
+    RETIRED_CATALOG
+        .iter()
+        .any(|(_, tool)| tool.name == name && !tool.read_only)
 }
 
 #[derive(Clone)]
 pub(super) enum Tool {
     Instances(DatabaseTools),
     Provision(DatabaseTools),
-    Retired(RetiredRead),
+    Retired(RetiredTool),
 }
 
 impl Tool {

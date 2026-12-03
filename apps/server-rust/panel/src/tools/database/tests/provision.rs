@@ -236,7 +236,7 @@ async fn provision_kardia_persists_before_mutating_and_retry_returns_original_ta
         ReadTools::new(docker.clone()),
         None,
         Some(DatabaseTools::new(service.clone(), HostCapacity::new(host))),
-        None,
+        crate::tools::ContentTools::default(),
     );
     let cancel = CancellationToken::new();
     let lease = catalogs
