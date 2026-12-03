@@ -71,6 +71,31 @@ struct SearchMatch {
 }
 
 impl Snapshot {
+    pub(in crate::harness) fn workflow_eager(&self, limit: i64) -> Result<Option<Vec<&str>>, ()> {
+        let mut resident = 0;
+        let mut builtin = 0;
+        let mut eager = Vec::new();
+        for tool in self.definitions() {
+            if tool.resident() {
+                resident += tool.tokens();
+            }
+            if matches!(
+                tool.source.as_str(),
+                "builtin" | "workspace" | "bash" | "task_bash_command" | "task_bash_script"
+            ) {
+                builtin += tool.tokens();
+                eager.push(tool.name.as_str());
+            }
+        }
+        if resident > limit {
+            return Err(());
+        }
+        Ok(
+            (!eager.is_empty() && eager.len() <= 16 && resident + builtin <= limit)
+                .then_some(eager),
+        )
+    }
+
     pub(crate) fn eager_candidates(&self, limit: i64) -> Option<Vec<String>> {
         let names: Vec<_> = self
             .definitions()
@@ -266,7 +291,7 @@ impl Definition {
     }
 }
 
-pub(super) fn text_tokens(text: &str) -> i64 {
+pub(in crate::harness) fn text_tokens(text: &str) -> i64 {
     let (ascii, other) = text.chars().fold((0i64, 0), |(ascii, other), ch| {
         if ch.is_ascii() {
             (ascii + 1, other)

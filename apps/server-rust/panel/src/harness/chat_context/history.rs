@@ -14,11 +14,11 @@ use std::collections::HashMap;
 
 type Cursor = (i64, i64);
 
-struct Group {
-    cursor: Cursor,
-    refs: Vec<EvidenceRef>,
-    messages: Vec<Message>,
-    item_ids: Vec<String>,
+pub(super) struct Group {
+    pub cursor: Cursor,
+    pub refs: Vec<EvidenceRef>,
+    pub messages: Vec<Message>,
+    pub item_ids: Vec<String>,
 }
 
 pub(super) struct Projection {
@@ -34,20 +34,22 @@ pub(super) fn facts(
     coverage: Cursor,
     continuous: bool,
     image_support: bool,
-) -> Result<Projection, Problem> {
+) -> Result<Vec<Group>, Problem> {
     let mut groups = Vec::new();
     for mut entry in history {
         let current = entry.run.id == run;
         let last = (entry.run.run_number, sequence(&entry.run.last_seq)?);
         if entry.excluded {
-            groups.push(text_group(
-                &entry,
-                last,
-                format!(
-                    "历史运行 {} 的历史上下文已隔离；执行凭据仍留存，不能据此重试外部动作。",
-                    entry.run.id
-                ),
-            ));
+            if last > coverage {
+                groups.push(text_group(
+                    &entry,
+                    last,
+                    format!(
+                        "历史运行 {} 的历史上下文已隔离；执行凭据仍留存，不能据此重试外部动作。",
+                        entry.run.id
+                    ),
+                ));
+            }
             continue;
         }
         let input = (entry.run.run_number, 1);
@@ -249,17 +251,21 @@ pub(super) fn facts(
         }
     }
     groups.sort_by_key(|group| group.cursor);
+    Ok(groups)
+}
+
+pub(super) fn flatten(groups: Vec<Group>) -> Projection {
     let (mut messages, mut refs, mut items) = (Vec::new(), Vec::new(), Vec::new());
     for group in groups {
         messages.extend(group.messages);
         refs.extend(group.refs);
         items.extend(group.item_ids);
     }
-    Ok(Projection {
+    Projection {
         messages,
         refs,
         item_ids: items,
-    })
+    }
 }
 
 fn operation<'a>(run: &'a RunFacts, request: &str, model_call: &str) -> Option<&'a Operation> {
