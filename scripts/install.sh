@@ -13,7 +13,7 @@
 # 平台依赖：正式安装在「准备预编译安装包」之后、安装切换事务之前自动检测并安装 Docker 与 Caddy——
 # 已安装且可用则复用（不重装、不改动既有 daemon.json / Caddyfile），缺失则按经验证的官方命令
 # 序列（Docker 官方签名的 apt 仓库及国内镜像、Caddy 官方 cloudsmith apt 源）安装并真实验证（docker info、
-# Engine API ≥ 1.41、systemctl is-active），失败打印中文原因与排查建议后非零退出；该阶段先于
+# Engine 支持 API v1.41、systemctl is-active），失败打印中文原因与排查建议后非零退出；该阶段先于
 # 切换事务，失败不回滚已部署面板。
 #
 # 终端输出：阶段计数由登记表自动派生；阶段头只显示编号与名称，双 TTY 下在终端底部维护
@@ -360,7 +360,7 @@ enable_docker() {
   ok "Docker 已启动并设为开机自启（systemd active）"
 }
 
-verify_docker() { # 真实验证：守护进程响应 + Engine API ≥ 1.41（面板探测同口径），只认命令存在不算通过
+verify_docker() {
   docker_engine info >/dev/null 2>&1 \
     || die "Docker 守护进程未响应（目标 ${DOCKER_ENGINE_SOCKET:-/var/run/docker.sock} 的 docker info 失败）。排查：journalctl -u docker -n 50 --no-pager；确认目标 socket 存在后重跑。"
   local api
@@ -368,7 +368,12 @@ verify_docker() { # 真实验证：守护进程响应 + Engine API ≥ 1.41（�
   if ! docker_api_version_ok "$api"; then
     die "Docker Engine API 版本过低（${api:-未知}），面板要求 ≥ 1.41；请升级 Docker 后重跑本脚本。"
   fi
-  ok "Docker 验证通过：$(docker --version 2>/dev/null || echo 已安装)，Engine API ${api}（≥ 1.41）"
+  local socket="${DOCKER_ENGINE_SOCKET:-/var/run/docker.sock}"
+  if ! curl --fail --silent --max-time 5 --noproxy '*' --unix-socket "$socket" \
+       http://localhost/v1.41/version >/dev/null; then
+    die "Docker Engine（API ${api}）无法响应面板使用的 v1.41 接口。请检查 ${socket} 并使用支持 v1.41 的 Docker Engine 后重跑本脚本。"
+  fi
+  ok "Docker 验证通过：$(docker --version 2>/dev/null || echo 已安装)，Engine API ${api}，支持 v1.41"
 }
 
 caddy_admin_socket() { # 面板同款覆盖次序：环境变量 → /etc/default/elysian（EnvironmentFile）→ 缺省 /run/caddy/admin.sock
