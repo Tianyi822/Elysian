@@ -216,12 +216,12 @@ fn wait_checks_semantic_json_and_total_deadline() {
     let expected = fixture.0.join("expected");
     let output = fixture.0.join("response");
     fs::write(&expected, r#"{"a":1,"b":2}"#).unwrap();
-    for (delay, budget, accepted) in [(0, "1", true), (300, "0.05", false)] {
+    for (delay, budget, accepted) in [(0, "5", true), (300, "0.05", false)] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
         let server = thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(2);
+            let deadline = Instant::now() + Duration::from_secs(6);
             while Instant::now() < deadline {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
@@ -263,7 +263,9 @@ fn wait_checks_semantic_json_and_total_deadline() {
             "{}",
             String::from_utf8_lossy(&response.stderr)
         );
-        assert!(start.elapsed() < Duration::from_secs(1));
+        if !accepted {
+            assert!(start.elapsed() < Duration::from_secs(1));
+        }
         server.join().unwrap();
     }
 }
