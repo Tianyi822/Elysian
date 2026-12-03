@@ -1,0 +1,28 @@
+FROM rust:1.100.0-bookworm AS build
+WORKDIR /src/apps/server-rust
+COPY apps/server-rust/ ./
+COPY packages/foundation/contracts/src/container/registry-presets.json /src/packages/foundation/contracts/src/container/registry-presets.json
+RUN set -eu; \
+    scratch=$(mktemp -d); \
+    trap 'rm -rf -- "$scratch"' EXIT; \
+    mkdir "$scratch/web"; \
+    printf '%s\n' '<!doctype html><title>Elysian API</title>' > "$scratch/web/index.html"; \
+    CARGO_TARGET_DIR="$scratch/target" CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 \
+      CARGO_HOME="$scratch/cargo" ELYSIAN_WEB_DIST="$scratch/web" \
+      cargo build --locked -p elysian-panel --bin elysian; \
+    install -D -m 0755 "$scratch/target/debug/elysian" /out/elysian
+
+FROM debian:bookworm-slim
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl ufw iproute2 openssh-server sudo \
+ && rm -rf /var/lib/apt/lists/* \
+ && ssh-keygen -A \
+ && useradd -m -s /bin/bash -p '*' elysian \
+ && groupadd -g 2001 elysian-sqlite \
+ && useradd -u 2001 -g 2001 -M -s /usr/sbin/nologin elysian-sqlite
+COPY --from=build /out/elysian /usr/local/bin/elysian
+RUN ln -s elysian /usr/local/bin/ely
+COPY apps/server-rust/dev-entrypoint.sh /usr/local/share/elysian/dev-entrypoint.sh
+EXPOSE 48101 22
+ENTRYPOINT ["/bin/sh", "/usr/local/share/elysian/dev-entrypoint.sh"]

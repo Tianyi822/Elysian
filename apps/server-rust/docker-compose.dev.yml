@@ -1,0 +1,42 @@
+name: elysian-go-dev
+services:
+  # The existing Compose identity lets Compose replace the previous backend in place.
+  go:
+    build:
+      context: ../..
+      dockerfile: apps/server-rust/Dockerfile.dev
+    ports:
+      - "127.0.0.1:48102:48101"
+      - "127.0.0.1:2223:22"
+    environment:
+      ELYSIAN_DOCKER: "1"
+      ELYSIAN_AUTH_DEV: "${ELYSIAN_AUTH_DEV:-0}"
+      ELYSIAN_DOCKER_MOUNT_ROOT: ${ELYSIAN_DOCKER_MOUNT_ROOT:-/srv}
+      ELYSIAN_CADDY_SOCKET: ${ELYSIAN_CADDY_SOCKET:-/run/caddy/admin.sock}
+      ELYSIAN_LISTEN_HOST: "0.0.0.0"
+    cap_add:
+      - NET_ADMIN
+    networks:
+      default: {}
+      elysian-db-local:
+        aliases: [backend]
+      elysian-db-shared:
+        aliases: [backend]
+    volumes:
+      - elysian_go_state:/var/lib/elysian
+      - elysian_go_ssh_host_keys:/var/lib/elysian/ssh/host-keys
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /run/caddy:/run/caddy
+      - ${ELYSIAN_DOCKER_MOUNT_ROOT:-/srv}:${ELYSIAN_DOCKER_MOUNT_ROOT:-/srv}
+volumes:
+  elysian_go_state:
+    name: "${ELYSIAN_GO_STATE_VOLUME:-elysian-go-dev_elysian_go_state}"
+  elysian_go_ssh_host_keys:
+networks:
+  default: {}
+  elysian-db-local:
+    name: elysian-db-local
+    external: true
+  elysian-db-shared:
+    name: elysian-db-shared
+    external: true

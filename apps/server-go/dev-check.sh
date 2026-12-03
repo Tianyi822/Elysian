@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # apps/server-go/dev-check.sh —— Go 侧门禁脚本（go-plan §7 契约）。
-# 一切 Go 侧检查（gofmt/vet/build/test）只在 elysian-go-dev 容器内执行，宿主机不得
+# 冻结 Go 基线检查使用独立容器和数据卷，宿主机不得
 # 直跑 go 命令。用法：bash apps/server-go/dev-check.sh [目标...]（缺省 ./...）。
 # 域实现者口径：bash apps/server-go/dev-check.sh ./internal/<域> ./internal/app
 # （必须连带 ./internal/app，让每轮交付都编译装配层并跑跨域 import 守卫测试）。
@@ -9,7 +9,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 COMPOSE_FILE="$REPO_ROOT/apps/server-go/docker-compose.go-dev.yml"
-PROJECT=elysian-go-dev
+PROJECT=elysian-go-compat
+export ELYSIAN_GO_STATE_VOLUME=elysian-go-compat_elysian_go_state
 
 cd "$REPO_ROOT"
 
