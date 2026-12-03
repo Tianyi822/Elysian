@@ -4,10 +4,10 @@ mod store;
 mod transport;
 
 pub use catalog::{CatalogClient, DiscoveredModel, DiscoveryInput};
-pub(crate) use completion::correction_fingerprint;
 pub use completion::{
     CompletionClient, Image, Message, Progress, Request, Response, Tool, ToolCall, Usage,
 };
+pub(crate) use completion::{correction_fingerprint, recovery_method};
 pub use store::Store;
 
 use serde::{Deserialize, Serialize};
