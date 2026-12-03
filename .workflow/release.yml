@@ -32,3 +32,4 @@ triggers:
 notify: []
 ref_variable:
 - ELYSIAN_GITEE_TOKEN
+- ELYSIAN_RELEASE_RUNTIME
