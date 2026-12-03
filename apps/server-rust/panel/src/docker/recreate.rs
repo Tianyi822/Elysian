@@ -112,6 +112,7 @@ pub(crate) struct Configuration {
 struct Plan {
     preview: Preview,
     scope: [u8; 32],
+    allow_sensitive: bool,
     expires: Instant,
     patch: Patch,
     source: [u8; 32],
@@ -416,7 +417,62 @@ impl Service {
         patch: Patch,
         session: &str,
     ) -> Result<Preview> {
-        let (source, spec) = self.prepare_recreate(id, &patch).await?;
+        self.preview_scoped_recreate(id, patch, Scope::Web(session))
+            .await
+    }
+
+    pub(crate) async fn preview_agent_recreate(
+        &self,
+        id: &str,
+        patch: Patch,
+        run: &str,
+    ) -> Result<Preview> {
+        self.preview_scoped_recreate(id, patch, Scope::Agent(run))
+            .await
+    }
+
+    pub(crate) fn recreate_approval_notes(&self, input: &Submission, run: &str) -> Vec<String> {
+        let Ok(plan) = self
+            .recreate_plans
+            .lookup(input, Scope::Agent(run).digest())
+        else {
+            return vec!["重建预览已失效，请重新预览".into()];
+        };
+        let preview = plan.preview;
+        let mut notes = vec!["沿用原启动命令。原容器保留为停用恢复副本".into()];
+        if preview.running {
+            notes.push("切换期间服务短暂停止".into());
+        }
+        if let Some(seconds) = preview.health_wait_seconds {
+            notes.push(format!("新容器健康核验最多等待 {seconds} 秒"));
+        }
+        notes.extend(
+            preview
+                .retained_mount_targets
+                .into_iter()
+                .map(|target| format!("沿用挂载 · {target}")),
+        );
+        notes.extend(preview.changes.into_iter().map(|change| {
+            let mut note = change.field;
+            if !change.before.is_empty() {
+                note.push_str(&format!(" · 原值 {}", change.before));
+            }
+            if !change.after.is_empty() {
+                note.push_str(&format!(" · 目标 {}", change.after));
+            }
+            note
+        }));
+        notes
+    }
+
+    async fn preview_scoped_recreate(
+        &self,
+        id: &str,
+        patch: Patch,
+        scope: Scope<'_>,
+    ) -> Result<Preview> {
+        let allow_sensitive = matches!(scope, Scope::Web(_));
+        let (source, spec) = self.prepare_recreate(id, &patch, allow_sensitive).await?;
         let writable_changes = self
             .recreate_read(&format!("/containers/{id}/changes"))
             .await
@@ -453,7 +509,8 @@ impl Service {
             preview.plan_id.clone(),
             Plan {
                 preview: preview.clone(),
-                scope: web_scope(session),
+                scope: scope.digest(),
+                allow_sensitive,
                 expires: Instant::now() + PREVIEW_LIFETIME,
                 patch,
                 source: source.fingerprint(),
@@ -463,7 +520,12 @@ impl Service {
         Ok(preview)
     }
 
-    async fn prepare_recreate(&self, id: &str, patch: &Patch) -> Result<(Source, spec::Spec)> {
+    async fn prepare_recreate(
+        &self,
+        id: &str,
+        patch: &Patch,
+        allow_sensitive: bool,
+    ) -> Result<(Source, spec::Spec)> {
         let source = self.recreate_source(id).await?;
         let reason = source.blocked(self);
         if !reason.is_empty() {
@@ -477,7 +539,7 @@ impl Service {
         {
             return Err(Error::invalid_request("该容器是停用的恢复副本"));
         }
-        let spec = self.build_recreate(&source, patch).await?;
+        let spec = self.build_recreate(&source, patch, allow_sensitive).await?;
         Ok((source, spec))
     }
 
@@ -488,11 +550,22 @@ impl Service {
     }
 }
 
-fn web_scope(session: &str) -> [u8; 32] {
-    let mut hash = Sha256::new();
-    hash.update(b"web:");
-    hash.update(session);
-    hash.finalize().into()
+enum Scope<'a> {
+    Web(&'a str),
+    Agent(&'a str),
+}
+
+impl Scope<'_> {
+    fn digest(self) -> [u8; 32] {
+        let (prefix, id) = match self {
+            Self::Web(id) => ("web:", id),
+            Self::Agent(id) => ("agent:", id),
+        };
+        let mut hash = Sha256::new();
+        hash.update(prefix);
+        hash.update(id);
+        hash.finalize().into()
+    }
 }
 
 fn token() -> Result<String> {

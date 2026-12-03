@@ -90,6 +90,7 @@ impl Fixture {
             events: events::Events::new(engine.clone(), String::new()).unwrap(),
             engine,
             image_pull: tokio::sync::Mutex::default(),
+            pull_tasks: None,
             mutations: Some(Arc::new(Mutations::new(
                 &root,
                 Arc::new(database::ProvisionBarrier::new(
@@ -155,6 +156,137 @@ fn submission(preview: &Preview) -> Submission {
         revision: preview.revision.clone(),
         request_id: REQUEST.into(),
     }
+}
+
+#[tokio::test]
+#[ignore = "requires the frozen Go rebuild ledger fixture"]
+async fn frozen_go_agent_rebuild_records() {
+    let root = PathBuf::from(std::env::var_os("ELYSIAN_GO_RECREATE_RECORDS").unwrap());
+    let fixture = Fixture::new(Fault::None, false);
+    let input =
+        Submission::parse(&fs::read_to_string(root.join("go-input.json")).unwrap()).unwrap();
+    let reference = input.reference();
+    let records = fixture.root.join("state/agent-container-operations");
+    fs::create_dir_all(&records).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&records, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::copy(
+        root.join("go-task.json"),
+        records.join(format!("{}.json", reference.id)),
+    )
+    .unwrap();
+
+    let task = fixture
+        .docker
+        .submit_agent_recreate(input, "rust", None, async { Ok(()) })
+        .await
+        .unwrap();
+    assert!(task.reference() == reference);
+    assert_eq!(task.state, State::Unknown);
+    assert_eq!(task.stage, "recreate-switching");
+    assert_eq!(task.recreate.changes[0].field, "环境变量 MODE");
+    assert!(fixture.state.lock().unwrap().writes.is_empty());
+
+    let patch = serde_json::from_value(json!({"env":[{"key":"MODE","value":"rust"}]})).unwrap();
+    let preview = fixture
+        .service()
+        .preview_agent_recreate(OLD, patch, "rust")
+        .await
+        .unwrap();
+    let input = submission(&preview);
+    let reference = input.reference();
+    fs::write(
+        root.join("rust-input.json"),
+        serde_json::to_vec(&input).unwrap(),
+    )
+    .unwrap();
+    fixture
+        .docker
+        .submit_agent_recreate(input, "rust", None, async { Ok(()) })
+        .await
+        .unwrap();
+    assert_eq!(fixture.settled().await.state, State::Succeeded);
+    let task_file = format!("{}.json", reference.id);
+    fs::copy(records.join(&task_file), root.join("rust").join(task_file)).unwrap();
+}
+
+#[tokio::test]
+async fn agent_rebuild_checks_run_scope_sensitive_fields_and_durable_cancellation() {
+    let fixture = Fixture::new(Fault::None, true);
+    let service = fixture.service();
+    let patch = |key| {
+        serde_json::from_value(json!({
+            "env": [{"key":key,"value":"new-value"}]
+        }))
+        .unwrap()
+    };
+    assert_eq!(
+        service
+            .preview_agent_recreate(OLD, patch("API_TOKEN"), "run-a")
+            .await
+            .err()
+            .unwrap()
+            .to_string(),
+        "敏感环境变量请在 Web 修改"
+    );
+    let preview = service
+        .preview_agent_recreate(OLD, patch("MODE"), "run-a")
+        .await
+        .unwrap();
+    assert!(
+        service
+            .recreate_approval_notes(&submission(&preview), "run-a")
+            .contains(&"环境变量 MODE · 目标 修改".into())
+    );
+    assert_eq!(
+        service.recreate_approval_notes(&submission(&preview), "run-b"),
+        ["重建预览已失效，请重新预览"]
+    );
+    let rejected = fixture
+        .docker
+        .submit_agent_recreate(submission(&preview), "run-b", None, async { Ok(()) })
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(rejected.status(), StatusCode::CONFLICT);
+    assert!(
+        fixture
+            .docker
+            .submit_recreate(submission(&preview), "run-a", None)
+            .await
+            .is_err()
+    );
+    assert!(
+        fixture
+            .docker
+            .submit_agent_recreate(submission(&preview), "run-a", None, async {
+                Err(Error::rejected("授权已撤销"))
+            },)
+            .await
+            .is_err()
+    );
+    assert!(fixture.state.lock().unwrap().writes.is_empty());
+
+    let expected = submission(&preview).reference();
+    let task = fixture
+        .docker
+        .submit_agent_recreate(submission(&preview), "run-a", None, async { Ok(()) })
+        .await
+        .unwrap();
+    assert!(task.reference() == expected);
+    timeout(WAIT, fixture.creating.notified()).await.unwrap();
+    fixture
+        .docker
+        .cancel_container_operation(&expected)
+        .unwrap();
+    fixture.create.add_permits(1);
+    let result = fixture.settled().await;
+    assert_eq!(result.state, State::Failed);
+    assert_eq!(result.error_code, "docker-recreate-rolled-back");
+    assert_eq!(result.extra["cancelRequested"], true);
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(state.old["State"]["Running"], true);
+    assert!(state.next.is_null());
 }
 
 #[tokio::test]
