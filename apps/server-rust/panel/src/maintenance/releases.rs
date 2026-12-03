@@ -134,6 +134,9 @@ pub(super) struct Asset {
     url: String,
     #[serde(default)]
     digest: Option<String>,
+    // Gitee's release response omits size. The separate attachment listing
+    // supplies it, and every attachment used for an update must have a size.
+    #[serde(default)]
     size: u64,
     #[serde(default)]
     state: String,
@@ -753,6 +756,20 @@ fn arch() -> io::Result<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gitee_release_summary_accepts_unsized_inline_assets() {
+        let release: Release = serde_json::from_str(
+            r#"{
+                "id":42,"tag_name":"v1","prerelease":false,
+                "assets":[{"name":"release-index.json","browser_download_url":"https://gitee.com/example/releases/download/v1/release-index.json"}]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(release.id, 42);
+        assert_eq!(release.prerelease, Some(false));
+        assert_eq!(release.assets[0].size, 0);
+    }
 
     #[test]
     fn github_readiness_requires_both_architectures_and_verified_checksum_assets() {
