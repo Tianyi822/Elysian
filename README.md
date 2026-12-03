@@ -54,12 +54,15 @@ Ely 智能体的新任务支持按执行证据纠错、只读暂时故障重试�
 
 ```bash
 bun install && bun run dev              # 前端与 mock 数据
-bash scripts/dev.sh up                  # Docker 开发栈（前端 + Go 后端）
+bash scripts/dev.sh up                  # Docker 开发栈（前端 + Rust 后端）
+bash scripts/dev.sh restart-backend     # 重建 Rust 后端并保留开发数据
 bun run test                            # Vitest 全量测试
-bash apps/server-go/dev-check.sh ./...  # Go 门禁（Docker 容器内运行）
+bash apps/server-rust/compat/verify-rust.sh # Rust 测试及 Clippy，退出时清理临时构建目录
 ```
 
-本地执行 `bash scripts/configure-push-remotes.sh` 后，一次 `git push origin main` 同时推送两站；仅显式推送 `v*` 标签触发发包。Gitee Go 首次开通和发布凭据设置见部署指南。
+Docker 开发保留原面板数据卷和 SSH 主机密钥。面板使用 `127.0.0.1:48100`，直连 API 使用 `127.0.0.1:48102`。需要开发账号时，用 `ELYSIAN_AUTH_DEV=1 bash scripts/dev.sh up` 或同样设置后执行 `restart-backend`。
+
+本地执行 `bash scripts/configure-push-remotes.sh` 后，一次 `git push origin main` 同时推送两站；仅显式推送 `v*` 标签触发发包。Gitee 首次开通和发布凭据设置见部署指南。
 
 完整安装、更新、恢复与验证说明见 [scripts/README-deploy.md](scripts/README-deploy.md)。
 
