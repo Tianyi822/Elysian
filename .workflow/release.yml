@@ -1,6 +1,6 @@
 version: "1.0"
 name: elysian-linux-release
-displayName: 构建与发布 Linux 安装包
+displayName: 构建与发布 Rust Linux 安装包
 stages:
 - name: 双架构构建与不可变发布
   displayName: 双架构构建与不可变发布
@@ -32,4 +32,3 @@ triggers:
 notify: []
 ref_variable:
 - ELYSIAN_GITEE_TOKEN
-- ELYSIAN_RELEASE_RUNTIME
