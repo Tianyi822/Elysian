@@ -2,7 +2,11 @@ use super::*;
 use elysian_panel::{
     harness::state::tool_execution::{ExecutedTool, ToolRequest},
     platform::{DiskUsage, HostSource, Platform},
-    tools::{Catalogs, PLATFORM_SAMPLE_V2, Registry, digest, sampling_v2_digest},
+    tools::{
+        Catalogs, PLATFORM_SAMPLE_V2, Registry, digest,
+        events::{Call, Listener, Outcome, ToolError, ToolNext},
+        sampling_v2_digest,
+    },
 };
 
 const TOOL: &str = "platform_sample";
@@ -297,6 +301,206 @@ fn seed_waiter(fixture: &Fixture, blocker: &str) -> (Arc<SqliteStore>, Store, Co
     )
     .unwrap();
     (store, profiles, db, digest)
+}
+
+struct TemporaryReads {
+    remaining: usize,
+    source: Arc<Samples>,
+}
+
+impl Listener for TemporaryReads {
+    fn post<'a>(
+        &'a self,
+        call: &'a Call,
+        outcome: &'a Outcome,
+        next: ToolNext<'a>,
+    ) -> kardia::BoxFuture<'a, Outcome> {
+        assert_eq!(call.name, TOOL);
+        assert!(outcome.is_ok());
+        if self.source.0.load(Ordering::SeqCst) <= self.remaining {
+            return Box::pin(async {
+                Err(ToolError::TemporaryRead {
+                    code: "read-temporary",
+                    message: "读取通道暂不可用".into(),
+                })
+            });
+        }
+        next()
+    }
+}
+
+async fn verify_read_retry(policy: &str, max_calls: i64, failures: usize, cancel_on_retry: bool) {
+    let fixture = Fixture::new();
+    let (store, profiles, db, _) = seed_waiter(&fixture, "released");
+    let mut frozen = snapshot();
+    frozen["recoveryPolicy"] = policy.into();
+    frozen["digest"] = "".into();
+    frozen["digest"] = digest(frozen.to_string().as_bytes()).into();
+    db.execute(
+        "UPDATE runs SET document=json_set(document,'$.snapshot',json(?2),
+            '$.limits.maxSteps',?3,'$.limits.tokenBudget',100,'$.limits.runResultBytes',8192,
+            '$.budgetPolicy','resource-budget/v1','$.recoveryPolicy','evidence-recovery/v1') WHERE id=?1",
+        params![RUN, frozen.to_string(), max_calls],
+    )
+    .unwrap();
+    drop(db);
+    let runtime = ModelRuntime::new(
+        store.clone(),
+        profiles,
+        CompletionClient::default(),
+        allow(),
+    );
+    let source = Arc::new(Samples::default());
+    let catalogs = Catalogs::new(
+        Registry::new(
+            runtime.dispatch_authorizer().authority(),
+            vec![Arc::new(TemporaryReads {
+                remaining: failures,
+                source: source.clone(),
+            })],
+        ),
+        Platform::new(source.clone(), fixture.0.clone()),
+    );
+    let cancel = CancellationToken::new();
+    let result = if cancel_on_retry {
+        let (cancelled, result) = tokio::join!(
+            async {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let run: Value =
+                            serde_json::from_str(store.run(RUN).unwrap().unwrap().get()).unwrap();
+                        if run["recovery"]["status"] == "correcting" {
+                            cancel.cancel();
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+            },
+            runtime.execute_tool(&catalogs, tool_request("model"), &cancel)
+        );
+        cancelled.unwrap();
+        result
+    } else {
+        runtime
+            .execute_tool(&catalogs, tool_request("model"), &cancel)
+            .await
+    };
+    let facts = store.run_calls(RUN, "0", 20).unwrap();
+    assert_eq!(facts.items.len(), 1);
+    let call: Value = serde_json::from_str(facts.items[0].get()).unwrap();
+    let attempts = call["attempts"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let run: Value = serde_json::from_str(store.run(RUN).unwrap().unwrap().get()).unwrap();
+    let events = store.run_events(RUN, "0", 20).unwrap();
+    let retries: Vec<Value> = events
+        .items
+        .iter()
+        .map(|event| serde_json::from_str::<Value>(event.get()).unwrap())
+        .filter(|event| event["type"] == "recovery/tool-retry")
+        .collect();
+    let executed = source.0.load(Ordering::SeqCst);
+    match (policy, max_calls, cancel_on_retry, failures) {
+        (_, _, true, _) => {
+            assert_eq!(executed, 1);
+            assert_eq!(attempts.len(), 1);
+            assert_eq!(run["usage"]["calls"], 2);
+            assert_eq!(call["error"]["code"], "cancelled");
+            assert_eq!(run["recovery"]["status"], "exhausted");
+        }
+        ("", _, _, _) => {
+            assert_eq!(executed, 1);
+            assert!(attempts.is_empty());
+            assert_eq!(run["usage"]["calls"], 1);
+            assert_eq!(call["error"]["code"], "read-temporary");
+        }
+        (_, 1, _, _) => {
+            assert_eq!(executed, 1);
+            assert_eq!(attempts.len(), 1);
+            assert_eq!(run["usage"]["calls"], 1);
+            assert_eq!(call["error"]["code"], "call-budget");
+        }
+        _ => {
+            assert_eq!(executed, 3);
+            assert_eq!(attempts.len(), 3);
+            assert_eq!(run["usage"]["calls"], 3);
+            if failures == 2 {
+                assert_eq!(call["status"], "succeeded");
+                assert_eq!(call["result"]["sampledAt"], AT);
+                assert!(attempts[2].get("error").is_none());
+                assert_eq!(run["recovery"]["status"], "recovered");
+            } else {
+                assert_eq!(call["error"]["code"], "read-temporary");
+                assert_eq!(run["recovery"]["status"], "exhausted");
+            }
+        }
+    }
+    assert_eq!(
+        retries.len(),
+        if policy.is_empty() {
+            0
+        } else {
+            failures.min(executed)
+        }
+    );
+    for (index, (attempt, retry)) in attempts.iter().zip(&retries).enumerate() {
+        assert_eq!(attempt["number"], json!(index + 1));
+        assert_eq!(attempt["error"]["code"], "read-temporary");
+        assert_eq!(retry["data"]["attempt"], attempt["number"]);
+        assert_eq!(retry["data"]["error"], attempt["error"]);
+        assert_eq!(retry["callId"], call["id"]);
+    }
+    if !cancel_on_retry {
+        let ExecutedTool::Completed(receipt) = result.unwrap() else {
+            panic!("call did not settle")
+        };
+        let ExecutedTool::Completed(replay) = runtime
+            .execute_tool(&catalogs, tool_request("model"), &cancel)
+            .await
+            .unwrap()
+        else {
+            panic!("receipt did not replay")
+        };
+        assert_eq!(replay.get(), receipt.get());
+    }
+    assert_eq!(executed, source.0.load(Ordering::SeqCst));
+    let db = Connection::open(fixture.database()).unwrap();
+    let (dispatches, leases): (i64, i64) = db
+        .query_row(
+            "SELECT (SELECT COUNT(DISTINCT document->>'$.dispatchId') FROM agent_record_outbox
+            WHERE fact_type='operations' AND document->>'$.runId'=?1),
+            (SELECT COUNT(*) FROM resource_leases WHERE run_id=?1 AND state='released')",
+            [RUN],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(dispatches, run["usage"]["calls"].as_i64().unwrap());
+    assert_eq!(leases, 1);
+    catalogs.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn read_retries_reauthorize_and_preserve_one_receipt() {
+    verify_read_retry("evidence-recovery/v1", 3, 2, false).await;
+}
+
+#[tokio::test]
+async fn read_retries_stop_at_limit_and_preserve_the_last_failure() {
+    verify_read_retry("evidence-recovery/v1", 10, 3, false).await;
+}
+
+#[tokio::test]
+async fn read_retry_budget_and_frozen_policy_gate_redispatch() {
+    verify_read_retry("evidence-recovery/v1", 1, 1, false).await;
+    verify_read_retry("", 10, 1, false).await;
+}
+
+#[tokio::test]
+async fn cancelled_read_retry_preserves_failure_and_releases_lease() {
+    verify_read_retry("evidence-recovery/v1", 3, 1, true).await;
 }
 
 #[tokio::test]
