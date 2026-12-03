@@ -600,9 +600,12 @@ async fn info(agent: &Agent) -> Value {
     } else if replica.is_some() {
         health["recovery"] = "retrying".into();
     }
-    let batch_error = guard_error.or_else(|| service.readiness().err());
+    // A write fault can latch while the dispatch gate is being checked.
+    let storage_error = (!write_ready || replica.is_some()).then_some("记录存储不可用，派发已暂停");
+    let governance_error = guard_error.map(|error| error.message).or(storage_error);
+    let batch_error = service.readiness().err().map(|error| error.message);
     let read_error = (!read_ready).then_some("任务存储不可用，无法确认运行状态");
-    let reason = batch_error.map(|error| error.message).or(read_error);
+    let reason = governance_error.or(batch_error).or(read_error);
     let mut body = runtime_info(
         worker,
         storage,
@@ -616,7 +619,6 @@ async fn info(agent: &Agent) -> Value {
         },
     );
     body["storageHealth"] = health;
-    let governance_error = guard_error.map(|error| error.message);
     body["approvals"] = capability(governance_error);
     body["resourceLocks"] = capability(governance_error);
     let chat_error = service.chat_ready().err();
