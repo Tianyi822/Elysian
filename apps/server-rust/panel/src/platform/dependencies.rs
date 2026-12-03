@@ -6,7 +6,7 @@ use crate::{
 use hyper::body::Bytes;
 use nix::errno::Errno;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -60,6 +60,11 @@ impl Dependencies {
             docker,
             caddy: caddy_reading(caddy),
         }
+    }
+
+    pub(crate) async fn agent_states(&self) -> Value {
+        let report = self.probe().await;
+        json!({"docker": report.docker.state, "caddy": report.caddy.state})
     }
 }
 
