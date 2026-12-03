@@ -9,8 +9,10 @@ use crate::{
             DomainFuture, Intent, Reference, TaskObservation, TaskOutcome, TaskProgress,
         },
         sessionstore::{
-            ReadView,
-            sqlite::{SqliteStore, seed_database_recovery, seed_waiting_receipt},
+            ReadView, SessionStore,
+            sqlite::{
+                SqliteStore, seed_accepted_workflow, seed_database_recovery, seed_waiting_receipt,
+            },
         },
     },
     http::{Entry, Ingress},
@@ -48,6 +50,7 @@ struct Domain {
     seals: AtomicU32,
     reviews: AtomicU32,
     task_finished: AtomicBool,
+    completed_receipt: Option<&'static str>,
 }
 
 impl DomainTasks for Domain {
@@ -65,7 +68,9 @@ impl DomainTasks for Domain {
             },
             receipt: finished.then(|| {
                 RawValue::from_string(
-                    r#"{"state":"succeeded","result":{"database":"cache"}}"#.into(),
+                    self.completed_receipt
+                        .unwrap_or(r#"{"state":"succeeded","result":{"database":"cache"}}"#)
+                        .into(),
                 )
                 .unwrap()
             }),
@@ -73,6 +78,7 @@ impl DomainTasks for Domain {
                 state: "running",
                 message: "正在部署数据库".into(),
                 updated_at: "2026-12-01T00:00:00Z".into(),
+                ..Default::default()
             }),
         }))
     }
@@ -83,6 +89,7 @@ impl DomainTasks for Domain {
 
     fn seal<'a>(
         &'a self,
+        _: &'a str,
         reference: &'a Reference,
         args: &'a RawValue,
         _: &'a CancellationToken,
@@ -184,6 +191,76 @@ async fn pool_observes_a_persisted_database_task_and_releases_its_barrier() {
     assert_eq!(call["result"]["result"]["database"], "cache");
     assert_eq!(call["status"], "succeeded");
     assert!(timeline().await["entries"][1]["progress"].is_null());
+    pool.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn pool_settles_a_workflow_operation_after_reopening_the_store() {
+    let scratch = Scratch(
+        nix::unistd::mkdtemp(&std::env::temp_dir().join("ely-flow-task.XXXXXXXX")).unwrap(),
+    );
+    let path = scratch.0.join("harness.sqlite");
+    let store = SqliteStore::open(&path).unwrap();
+    let db = Connection::open(&path).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let tx = db.unchecked_transaction().unwrap();
+    seed_waiting_receipt(&tx);
+    seed_accepted_workflow(&tx, "workflow/v2", "operation", true);
+    tx.commit().unwrap();
+    drop(store);
+    let store = Arc::new(SqliteStore::open(&path).unwrap());
+    let cancel = CancellationToken::new();
+    store
+        .update(&cancel, &mut |tx| {
+            tx.recover_at_start("2026-12-01T00:00:00Z", false)
+        })
+        .unwrap();
+    let mut pool = BatchPool::open(
+        store.clone(),
+        Arc::new(NoBatch),
+        Options {
+            path: scratch.0.join("unused-worker"),
+            args: Vec::new(),
+            handshake_timeout: Duration::from_secs(1),
+        },
+        Default::default(),
+        Arc::new(|| Box::pin(async { Ok(Box::new(()) as DispatchPermit) })),
+    )
+    .unwrap();
+    let receipt = r#"{"exact":9007199254740993}"#;
+    let domain = Arc::new(Domain {
+        completed_receipt: Some(receipt),
+        ..Domain::default()
+    });
+    domain.task_finished.store(true, Ordering::SeqCst);
+    pool.watch_task_reconciliations(domain);
+    let output =
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let output: Option<String> = db.query_row(
+                "SELECT document->>'$.outputJson' FROM workflow_instances WHERE id='workflow'",
+                [], |row| row.get(0),
+            ).unwrap();
+                if let Some(output) = output {
+                    break output;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(output, receipt);
+    let watermark = store.committed_watermark().unwrap();
+    store.await_replicated(watermark, &cancel).await.unwrap();
+    let name = format!("{}.jsonl", crate::tools::digest(b"session"));
+    let replica = fs::read_to_string(scratch.0.join("agent-records/sessions").join(name)).unwrap();
+    assert!(replica.contains("9007199254740993") && replica.contains("workflow_attempts"));
+    assert!(
+        store
+            .monitored_tasks("2026-12-01T00:00:00Z")
+            .unwrap()
+            .is_empty()
+    );
     pool.close().await.unwrap();
 }
 
