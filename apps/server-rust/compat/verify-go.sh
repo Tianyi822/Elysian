@@ -15,6 +15,13 @@ if [ "${1:-}" = "--files-interop" ]; then
   fi
   interop_mount=(-v "$2:/rust-files-test:ro")
 fi
+if [ "${1:-}" = "--docker-update-interop" ] || [ "${1:-}" = "--docker-operations-interop" ]; then
+  if [ "$#" -ne 2 ] || [[ "$2" != /* ]] || [ ! -f "$2" ]; then
+    printf 'Pass the absolute path to the Linux Rust elysian_panel library test executable.\n' >&2
+    exit 2
+  fi
+  interop_mount=(-v "$2:/rust-docker-update-test:ro")
+fi
 if [ "${1:-}" = "--log-storage-interop" ]; then
   if [ "$#" -ne 2 ] || [[ "$2" != /* ]] || [ ! -f "$2" ]; then
     printf 'Pass the absolute path to the Linux Rust HTTP test executable.\n' >&2
@@ -78,7 +85,12 @@ if [ "${1:-}" = "--worker-parent-interop" ]; then
   fi
   interop_mount=(-v "$2:/rust-agent-worker-process:ro")
 fi
-git -C "$root" archive "$(cat go-revision)" apps/server-go | tar -x -C "$scratch"
+if [ "${1:-}" = "--rollback-catalog" ]; then
+  [ "$#" -eq 1 ] || { printf 'Use --rollback-catalog without arguments.\n' >&2; exit 2; }
+  bash prepare-go-rollback.sh "$scratch"
+else
+  git -C "$root" archive "$(cat go-revision)" apps/server-go | tar -x -C "$scratch"
+fi
 source_mount="$scratch/apps/server-go:/src:ro"
 source_workdir=/src
 test_home=/fixture
@@ -109,6 +121,15 @@ cp helper_baseline_test.go "$scratch/apps/server-go/internal/platformhelper/rust
 cp worker_baseline_test.go "$scratch/apps/server-go/internal/agent/harness/worker/rust_baseline_test.go"
 cp auth_interop_test.go "$scratch/apps/server-go/internal/auth/rust_interop_test.go"
 cp jscompat_baseline_test.go "$scratch/apps/server-go/internal/jscompat/rust_baseline_test.go"
+if [ "${1:-}" = "--skills-store-fixture" ]; then
+  cp skills_baseline_test.go "$scratch/apps/server-go/internal/agent/harness/skills/rust_baseline_test.go"
+fi
+if [ "${1:-}" = "--mcp-store-fixture" ]; then
+  cp mcp_baseline_test.go "$scratch/apps/server-go/internal/agent/mcp/rust_baseline_test.go"
+fi
+if [ "${1:-}" = "--resource-rules-fixture" ]; then
+  cp resource_rules_baseline_test.go "$scratch/apps/server-go/internal/agent/harness/state/rust_resource_rules_test.go"
+fi
 if [ "${1:-}" = "--sqlite-interop" ]; then
   cp sqlite_interop_test.go "$scratch/apps/server-go/internal/database/rust_sqlite_interop_test.go"
 fi
@@ -117,6 +138,12 @@ if [ "${1:-}" = "--files-interop" ]; then
 fi
 if [ "${1:-}" = "--docker-view-receipts" ]; then
   cp docker_views_test.go "$scratch/apps/server-go/internal/docker/rust_views_test.go"
+fi
+if [ "${1:-}" = "--docker-update-interop" ] || [ "${1:-}" = "--docker-operations-interop" ]; then
+  cp docker_update_baseline_test.go "$scratch/apps/server-go/internal/docker/rust_update_records_test.go"
+  cp docker_recreate_baseline_test.go "$scratch/apps/server-go/internal/docker/rust_recreate_records_test.go"
+  cp docker_exec_baseline_test.go "$scratch/apps/server-go/internal/docker/rust_exec_records_test.go"
+  cp docker_service_baseline_test.go "$scratch/apps/server-go/internal/docker/rust_service_records_test.go"
 fi
 if [ "${1:-}" = "--docker-observation-catalog" ]; then
   cp docker_observation_catalog_test.go "$scratch/apps/server-go/internal/agent/harness/rust_observation_catalog_test.go"
@@ -229,7 +256,20 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
   ${interop_mount[@]+"${interop_mount[@]}"} \
   ${gate_options[@]+"${gate_options[@]}"} \
   -e HOME="$test_home" -e GOCACHE=/tmp/build -e GOPROXY=off -e GOSUMDB=off \
-  -w "$source_workdir" golang:1.27.4-bookworm sh -ec '
+  -w "$source_workdir" "${ELYSIAN_GO_TEST_IMAGE:-golang:1.27.4-bookworm}" sh -ec '
+    if [ "$1" = "--context-compaction" ]; then
+      exec go test -count=1 -v -run "^(TestAgent(ProactiveCompaction|SkipsProactiveCompaction|DoesNotRepeatCompaction).*|Test(EffectiveContextCapacity|CanProactivelyCompact|ProactiveCompaction).*)$" ./internal/agent/harness
+    fi
+    if [ "$1" = "--continuous-recovery" ]; then
+      exec go test -count=1 -v \
+        -run "^Test(Continuous(ReplicaFaultKeepsHistoryAndInflightReceiptThenResumes|ModelWaitPreservesRunAndLogicalRequestAcrossRestart|CancellationNeverRevivesWaitingRun|MethodFailureDiagnosesWithoutRedispatch|RepeatedWorkerFailureStopsWithoutToolReplay)|ModelTransientRetryKeepsBudgetAndRestoresResponse|ModelRetryCancellationPreservesFactsAndStopsRecoveryLabel|ReadRetriesAreAuthorizedCountedAndPersisted|RealClientContinuationCorrectsUnloadedToolWithoutPartialExecution|ToolCorrectionIsBoundedByPersistentFailuresAndRequestBudget|MalformedModelResponseDoesNotTriggerCorrection|SchemaCorrectionsRejectWholeBatchAndReturnSpecificFields|IdenticalSchemaFailureIgnoresNewRequestIDsAndStops|FailureAnalysisIsToolFreeAndOnlyRequestedOnce|ContextReadInterruptCleansUpBeforeMappingFailure|StoreReadInterruptReplacesConnectionAndInitializesPragmas)$" \
+        ./internal/agent/harness ./internal/agent/harness/sessionstore/sqlite
+    fi
+    if [ "$1" = "--rollback-catalog" ]; then
+      exec go test -count=1 -v -ldflags="-X elysian/server/internal/agent/harness.continuousPolicies=freeze" \
+        -run "^(TestRustRollbackPlatformCatalog|TestContinuousFrozenUnknownKeepsProtectionUntilTrustedReceipt)$" \
+        ./internal/agent/harness
+    fi
     if [ "$1" = "--host-receipts" ]; then
       exec go test -count=1 -v -run "^TestRustHostFixtures$" ./internal/platform
     fi
@@ -239,12 +279,48 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
     if [ "$1" = "--jscompat-receipts" ]; then
       exec go test -count=1 -v ./internal/jscompat
     fi
+    if [ "$1" = "--mcp-store-fixture" ]; then
+      exec go test -count=1 -v -run "^TestRustMCPFixture$" ./internal/agent/mcp
+    fi
+    if [ "$1" = "--resource-rules-fixture" ]; then
+      exec go test -count=1 -v -run "^TestRustResourceRuleDocuments$" ./internal/agent/harness/state
+    fi
+    if [ "$1" = "--skills-store-fixture" ]; then
+      exec go test -count=1 -v -run "^TestRustSkillStoreFixture$" ./internal/agent/harness/skills
+    fi
     if [ "$1" = "--helper-receipts" ]; then
       exec go test -count=1 -v ./internal/platformhelper
     fi
     if [ "$1" = "--docker-view-receipts" ]; then
       test -z "$(gofmt -l internal/docker/rust_views_test.go)"
       exec go test -count=1 -v -run "^TestRustDockerViews$" ./internal/docker
+    fi
+    if [ "$1" = "--docker-update-interop" ] || [ "$1" = "--docker-operations-interop" ]; then
+      test -z "$(gofmt -l internal/docker/rust_update_records_test.go internal/docker/rust_recreate_records_test.go internal/docker/rust_exec_records_test.go internal/docker/rust_service_records_test.go)"
+      export ELYSIAN_GO_UPDATE_RECORDS=/tmp/update-records
+      mkdir -m 0700 -p "$ELYSIAN_GO_UPDATE_RECORDS/rust"
+      go test -c -o /tmp/go-docker-update-test ./internal/docker
+      ELYSIAN_GO_UPDATE_PHASE=write /tmp/go-docker-update-test -test.v -test.run "^TestRustAgentUpdateRecords$"
+      /rust-docker-update-test --exact docker::container_mutations::tests::agent_lifecycle_uses_frozen_approval_target_and_docker_readback
+      ELYSIAN_GO_UPDATE_PHASE=read /tmp/go-docker-update-test -test.v -test.run "^TestRustAgentUpdateRecords$"
+      if [ "$1" = "--docker-update-interop" ]; then
+        exit 0
+      fi
+      export ELYSIAN_GO_RECREATE_RECORDS=/tmp/recreate-records
+      mkdir -m 0700 -p "$ELYSIAN_GO_RECREATE_RECORDS/rust"
+      ELYSIAN_GO_RECREATE_PHASE=write /tmp/go-docker-update-test -test.v -test.run "^TestRustAgentRecreateRecords$"
+      /rust-docker-update-test --ignored --exact docker::recreate::tests::frozen_go_agent_rebuild_records
+      ELYSIAN_GO_RECREATE_PHASE=read /tmp/go-docker-update-test -test.v -test.run "^TestRustAgentRecreateRecords$"
+      export ELYSIAN_GO_EXEC_RECORDS=/tmp/exec-records
+      mkdir -m 0700 -p "$ELYSIAN_GO_EXEC_RECORDS/rust"
+      ELYSIAN_GO_EXEC_PHASE=write /tmp/go-docker-update-test -test.v -test.run "^TestRustAgentExecRecords$"
+      /rust-docker-update-test --exact docker::container_mutations::tests::exec_checks_frozen_scope_redacts_output_and_recovers_an_uncertain_stream
+      ELYSIAN_GO_EXEC_PHASE=read /tmp/go-docker-update-test -test.v -test.run "^TestRustAgentExecRecords$"
+      export ELYSIAN_GO_SERVICE_RECORDS=/tmp/service-records
+      mkdir -m 0700 -p "$ELYSIAN_GO_SERVICE_RECORDS"
+      ELYSIAN_GO_SERVICE_PHASE=write /tmp/go-docker-update-test -test.v -test.run "^TestRustAgentServiceRecords$"
+      /rust-docker-update-test --exact docker::container_mutations::tests::service_creation::frozen_agent_service_create_preserves_receipts_preflight_and_unknown_barriers
+      exec env ELYSIAN_GO_SERVICE_PHASE=read /tmp/go-docker-update-test -test.v -test.run "^TestRustAgentServiceRecords$"
     fi
     if [ "$1" = "--docker-observation-catalog" ]; then
       test -z "$(gofmt -l internal/agent/harness/rust_observation_catalog_test.go)"

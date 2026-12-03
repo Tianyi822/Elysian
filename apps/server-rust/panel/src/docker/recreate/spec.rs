@@ -97,7 +97,12 @@ impl Spec {
 }
 
 impl Service {
-    pub(super) async fn build_recreate(&self, source: &Source, patch: &Patch) -> Result<Spec> {
+    pub(super) async fn build_recreate(
+        &self,
+        source: &Source,
+        patch: &Patch,
+        allow_sensitive: bool,
+    ) -> Result<Spec> {
         let mut body = source
             .config()
             .as_object()
@@ -117,7 +122,7 @@ impl Service {
             body.remove("Hostname");
         }
         let mut changes = Vec::new();
-        apply_environment(&mut body, &patch.env, &mut changes)?;
+        apply_environment(&mut body, &patch.env, &mut changes, allow_sensitive)?;
         if !patch.image_id.is_empty() {
             let requested = views::object_id(&patch.image_id);
             if !super::hex_id(requested) {
@@ -435,6 +440,7 @@ fn apply_environment(
     body: &mut Map<String, Value>,
     patch: &[Environment],
     changes: &mut Vec<Change>,
+    allow_sensitive: bool,
 ) -> Result<()> {
     let mut lines = env(body.get("Env").unwrap_or(&Value::Null))?;
     if patch.len() > 128 {
@@ -447,6 +453,9 @@ fn apply_environment(
             || change.remove == change.value.is_some()
         {
             return Err(Error::invalid_request("环境变量改动无效或重复"));
+        }
+        if !allow_sensitive && views::sensitive_env_key(&change.key) {
+            return Err(Error::invalid_request("敏感环境变量请在 Web 修改"));
         }
         let mut entries = lines
             .iter_mut()

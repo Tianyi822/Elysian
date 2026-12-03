@@ -18,5 +18,8 @@ for (const file of scripts) {
 const hash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 const files = Object.fromEntries(['elysian', 'platform-helper', ...scripts.map(file => `scripts/${file}`)].map(file => [file, hash(path.join(directory, file))]))
 fs.writeFileSync(path.join(directory, 'release.json'), `${JSON.stringify({ schema: 'elysian-release/v1', repository: 'Tianyi822/Elysian', commit, os: 'linux', arch, files }, null, 2)}\n`)
-execFileSync('tar', ['-czf', path.join(output, `${name}.tar.gz`), '-C', output, name], { stdio: 'inherit' })
+execFileSync('tar', ['-czf', path.join(output, `${name}.tar.gz`), '-C', output, name], {
+  env: { ...process.env, COPYFILE_DISABLE: '1' },
+  stdio: 'inherit',
+})
 fs.writeFileSync(path.join(output, `${name}.tar.gz.sha256`), `${hash(path.join(output, `${name}.tar.gz`))}  ${name}.tar.gz\n`)

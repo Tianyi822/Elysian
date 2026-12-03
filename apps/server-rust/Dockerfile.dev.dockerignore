@@ -1,0 +1,14 @@
+**
+!apps/server-rust/Cargo.toml
+!apps/server-rust/Cargo.lock
+!apps/server-rust/rust-toolchain.toml
+!apps/server-rust/dev-entrypoint.sh
+!apps/server-rust/agent-worker/**
+!apps/server-rust/execution/**
+!apps/server-rust/go-compat/**
+!apps/server-rust/kardia/**
+!apps/server-rust/panel/**
+!apps/server-rust/platform-helper/**
+!apps/server-rust/compat/go-inventory.json
+!packages/foundation/contracts/src/container/registry-presets.json
+**/target

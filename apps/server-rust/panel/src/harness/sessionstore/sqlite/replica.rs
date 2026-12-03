@@ -1,7 +1,7 @@
 use super::{super::ReplicaError, store::Database};
 use elysian_go_compat::{compact_json_for_go, escape_json_for_go};
 use nix::{fcntl::OFlag, unistd::mkstemp};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
@@ -406,6 +406,26 @@ fn file_digest(path: &Path) -> Result<Option<String>> {
     let mut digest = Sha256::new();
     io::copy(&mut file, &mut digest)?;
     Ok(Some(format!("{:x}", digest.finalize())))
+}
+
+pub(super) fn purge_owner(db: &Connection, kind: &str, id: &str) -> io::Result<()> {
+    db.execute(
+        "INSERT OR IGNORE INTO agent_record_cleanup(owner_kind,owner_id) VALUES(?1,?2)",
+        params![kind, id],
+    )
+    .map_err(io::Error::other)?;
+    for table in [
+        "agent_record_outbox",
+        "agent_record_dirty",
+        "agent_record_watermarks",
+    ] {
+        db.execute(
+            &format!("DELETE FROM {table} WHERE owner_kind=?1 AND owner_id=?2"),
+            params![kind, id],
+        )
+        .map_err(io::Error::other)?;
+    }
+    Ok(())
 }
 
 fn cleanup(db: &Database, root: &Path) -> Result<()> {

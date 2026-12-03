@@ -1,7 +1,10 @@
 use crate::atomic_file::{self, ReplaceError};
 use nix::{fcntl::OFlag, unistd::getuid};
 use serde::{Deserialize, Serialize};
-use serde_json::value::{RawValue, to_raw_value};
+use serde_json::{
+    Value, json,
+    value::{RawValue, to_raw_value},
+};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -19,20 +22,19 @@ pub(crate) struct Document {
 }
 
 impl Document {
+    pub(crate) fn matches_filename(&self, id: &str) -> bool {
+        self.path
+            .file_name()
+            .is_some_and(|name| name == format!("{id}.json").as_str())
+    }
+
     pub(crate) fn decode<T: for<'a> Deserialize<'a>>(&self) -> io::Result<T> {
         Ok(serde_json::from_slice(&self.json)?)
     }
 
     pub(crate) fn check_id(&self, domain: &str, id: &str, request_id: &str) -> io::Result<()> {
         let expected = id_for_request(domain, request_id);
-        let filename = format!("{id}.json");
-        if hex_id(request_id)
-            && id == expected
-            && self
-                .path
-                .file_name()
-                .is_some_and(|name| name == filename.as_str())
-        {
+        if hex_id(request_id) && id == expected && self.matches_filename(id) {
             Ok(())
         } else {
             Err(io::Error::other("持久任务身份不匹配"))
@@ -83,6 +85,38 @@ pub(crate) fn hex_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+pub(crate) fn log_page(
+    entries: &[Value],
+    cursor: &str,
+    limit: Option<&Value>,
+) -> Result<Value, &'static str> {
+    let offset = if cursor.is_empty() {
+        0
+    } else {
+        cursor
+            .parse::<usize>()
+            .ok()
+            .filter(|offset| *offset <= isize::MAX as usize && offset.to_string() == cursor)
+            .ok_or("结构化日志游标无效")?
+    };
+    let limit = match limit.map_or(Some(0), |value| {
+        crate::json_number::exact_integer(&value.to_string())
+    }) {
+        Some(0) => 50,
+        Some(limit @ 1..=100) => limit as usize,
+        _ => return Err("日志分页数量须为 1 到 100"),
+    };
+    if offset > entries.len() {
+        return Err("结构化日志游标超出范围");
+    }
+    let end = (offset + limit).min(entries.len());
+    let more = end < entries.len();
+    Ok(json!({
+        "entries": &entries[offset..end], "cursor": cursor, "limit": limit,
+        "next": if more { end.to_string() } else { String::new() }, "hasMore": more,
+    }))
+}
+
 pub(crate) fn visit(
     root: &Path,
     limit: u64,
@@ -103,22 +137,27 @@ pub(crate) fn visit(
             continue;
         }
         let path = entry.path();
-        let file = OpenOptions::new()
-            .read(true)
-            .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits())
-            .open(&path)?;
-        let info = file.metadata()?;
-        if !info.is_file() || info.uid() != uid || info.mode() & 0o077 != 0 || info.len() > limit {
-            return Err(io::Error::other("持久任务文件身份或权限无效"));
-        }
-        let mut json = Vec::new();
-        file.take(limit + 1).read_to_end(&mut json)?;
-        if json.len() as u64 > limit {
-            return Err(io::Error::other("持久任务文件超出读取限制"));
-        }
+        let json = read_file(&path, limit)?;
         visit(Document { path, json })?;
     }
     Ok(())
+}
+
+pub(crate) fn read_file(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits())
+        .open(path)?;
+    let info = file.metadata()?;
+    if !info.is_file() || info.uid() != getuid().as_raw() || info.mode() & 0o077 != 0 || info.len() > limit {
+        return Err(io::Error::other("持久任务文件身份或权限无效"));
+    }
+    let mut json = Vec::new();
+    file.take(limit + 1).read_to_end(&mut json)?;
+    if json.len() as u64 > limit {
+        return Err(io::Error::other("持久任务文件超出读取限制"));
+    }
+    Ok(json)
 }
 
 #[derive(Default)]
@@ -163,7 +202,7 @@ pub(crate) enum State {
     Unknown,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Identity {
     pub(crate) id: String,

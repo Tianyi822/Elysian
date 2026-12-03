@@ -124,7 +124,7 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
-pub(super) fn valid_request_id(value: &str) -> bool {
+pub(crate) fn valid_request_id(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() <= 128
         && bytes.first().is_some_and(u8::is_ascii_alphanumeric)

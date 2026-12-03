@@ -100,7 +100,7 @@ impl Authority {
         issued.verify()?;
         Ok(Ticket(Arc::new(issued)))
     }
-    pub(super) fn admit(
+    pub(crate) fn admit(
         &self,
         ticket: &Ticket,
         catalog: &str,
@@ -142,7 +142,7 @@ impl Ticket {
         self.0.file_root.clone()
     }
 
-    pub(super) fn binding(&self) -> &Binding {
+    pub(crate) fn binding(&self) -> &Binding {
         &self.0.binding
     }
 
@@ -156,6 +156,13 @@ impl Ticket {
             return Err("调用已取消".into());
         }
         Ok(())
+    }
+
+    pub(crate) fn recheck_backend(&self, cancel: &CancellationToken) -> Result<()> {
+        if cancel.is_cancelled() || self.0.stage.load(Ordering::Acquire) != 2 {
+            return Err("单次工具授权无效或已取消".into());
+        }
+        self.0.verify()
     }
 }
 use crate::files::RootGrant;

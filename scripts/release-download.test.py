@@ -132,6 +132,71 @@ class DownloadTest(unittest.TestCase):
                 release.metadata('https://api.github.com/')
 
 
+class GitHubIndexedDownloadTest(unittest.TestCase):
+    def fixture(self, new_incomplete=False, damage=None):
+        responses = {}
+        api = f'https://api.github.com/repos/{release.REPO}'
+        release_path = f'https://github.com/{release.REPO}/releases/download'
+
+        def formal(tag, missing_arm64=False):
+            base = f'{release_path}/{tag}/'
+            index = dict(schema=release.INDEX_SCHEMA, repository=release.REPO, commit=COMMIT,
+                         os='linux', artifacts={})
+            assets = []
+
+            def attachment(name, data):
+                url = base + name
+                responses[url] = data
+                assets.append(dict(name=name, browser_download_url=url, size=len(data),
+                                   state='uploaded', digest='sha256:' + hashlib.sha256(data).hexdigest()))
+
+            for arch in ['amd64', 'arm64']:
+                name = f'elysian-linux-{arch}.tar.gz'
+                body = archive(arch=arch)
+                digest = hashlib.sha256(body).hexdigest()
+                index['artifacts'][arch] = dict(name=name, size=len(body), sha256=digest)
+                attachment(name, body)
+                if arch != 'arm64' or not missing_arm64:
+                    attachment(name + '.sha256', f'{digest}  {name}\n'.encode())
+            attachment('release-index.json', json.dumps(index).encode())
+            if damage is not None and not missing_arm64:
+                damage(assets)
+            ref = dict(object=dict(type='commit', sha=COMMIT))
+            responses[api + '/git/ref/tags/' + tag] = json.dumps(ref).encode()
+            return dict(tag_name=tag, draft=False, prerelease=False, assets=assets)
+
+        ready = formal('v1.0.0')
+        latest = formal('v1.1.0', True) if new_incomplete else ready
+        responses[api + '/releases/latest'] = json.dumps(latest).encode()
+        responses[api + '/releases?per_page=100&page=1'] = json.dumps([latest, ready]).encode()
+        seen = []
+
+        def get(url):
+            seen.append(url)
+            return io.BytesIO(responses[url])
+
+        return get, seen
+
+    def test_latest_and_pinned_commit_use_formal_assets(self):
+        for requested in ['', COMMIT]:
+            get, seen = self.fixture(new_incomplete=True)
+            with tempfile.TemporaryDirectory() as temp, patch.object(release, 'get', get):
+                self.assertEqual(release.download(Path(temp) / 'bundle', 'arm64', requested), COMMIT)
+            self.assertTrue(seen[-1].endswith('/v1.0.0/elysian-linux-arm64.tar.gz'))
+            self.assertFalse(any('/build-' in url for url in seen))
+
+    def test_rejects_wrong_digests_and_duplicate_assets(self):
+        for damage in [
+            lambda assets: assets[-1].update(digest='sha256:' + '0' * 64),
+            lambda assets: assets[3].update(digest='sha256:' + '0' * 64),
+            lambda assets: assets.append(assets[0]),
+        ]:
+            get, seen = self.fixture(damage=damage)
+            with patch.object(release, 'get', get), self.assertRaises(ValueError):
+                release.github_asset('amd64', '')
+            self.assertFalse(any('/build-' in url for url in seen))
+
+
 class GiteeDownloadTest(unittest.TestCase):
     def fixture(self, change=None, incomplete_newer=False, tag_commit=COMMIT):
         body = archive()

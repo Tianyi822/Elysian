@@ -202,8 +202,14 @@ async fn frozen_go_file_dispatch_interop() {
         .execute(first.ticket, first.arguments, cancel.clone())
         .await
         .unwrap();
-    assert_eq!(read["root"], "/fixtures");
-    assert_eq!(read["path"], "go-revision");
+    assert_eq!(
+        read["root"],
+        std::env::var("ELYSIAN_TEST_MODEL_RUNTIME_GO_ROOT").unwrap()
+    );
+    assert_eq!(
+        read["path"],
+        std::env::var("ELYSIAN_TEST_MODEL_RUNTIME_GO_PATH").unwrap()
+    );
     assert_eq!(read["content"], include_str!("../../../compat/go-revision"));
     let revocable = store
         .dispatch_records("go-file-revocable-operation")

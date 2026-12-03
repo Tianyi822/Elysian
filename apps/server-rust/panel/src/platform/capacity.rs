@@ -80,6 +80,7 @@ impl HostCapacity {
             memory_available_mib: nonzero(available / MIB),
             reserve_mib: nonzero(reserve / MIB),
             usable_mib: nonzero(usable / MIB),
+            usable_bytes: usable,
             cores: (cores != 0).then_some(cores),
             load1,
             root_free_mib,
@@ -112,6 +113,8 @@ pub(crate) struct Report {
     reserve_mib: Option<u64>,
     #[serde(rename = "usableMiB", skip_serializing_if = "Option::is_none")]
     usable_mib: Option<u64>,
+    #[serde(skip)]
+    usable_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     cores: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -133,6 +136,31 @@ impl Report {
 
     pub(crate) fn fits_smallest(&self) -> bool {
         self.tiers.first().is_some_and(|tier| tier.fits)
+    }
+
+    pub(crate) fn require_container(&self, need: &str, required: u64) -> Result<(), String> {
+        if let Some(reason) = self.reason {
+            return Err(format!(
+                "{reason}，未创建容器；请与用户确认资源情况或稍后重试"
+            ));
+        }
+        if self.usable_bytes >= required {
+            return Ok(());
+        }
+        let fitting = self
+            .tiers
+            .iter()
+            .filter(|tier| tier.fits)
+            .map(|tier| tier.tier)
+            .collect::<Vec<_>>()
+            .join("、");
+        let fitting = if fitting.is_empty() { "无" } else { &fitting };
+        Err(format!(
+            "宿主可用内存 {} MiB，扣除系统保留 {} MiB 后不足以容纳{need}（需要 {} MiB）；当前可容纳的档位：{fitting}。未创建容器，请与用户确认降低档位、释放内存或取消",
+            self.memory_available_mib.unwrap_or_default(),
+            self.reserve_mib.unwrap_or_default(),
+            required / MIB,
+        ))
     }
 
     pub(crate) fn require_tier(&self, tier: &ResourceTier) -> Result<(), String> {

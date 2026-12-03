@@ -1,5 +1,6 @@
 mod create;
 mod instances;
+mod lifecycle;
 mod logical;
 mod projection;
 mod provision;
@@ -300,15 +301,24 @@ impl Service {
 
     pub(crate) async fn remove(&self, id: &str) -> Result<(), Error> {
         let _mutation = self.mutation.lock().await;
-        let mut rows = self.registry.read().await?;
+        let rows = self.registry.read().await?;
+        self.remove_registered(id, rows, &mut false, async || Ok(()))
+            .await
+    }
+
+    async fn remove_registered(
+        &self,
+        id: &str,
+        mut rows: Vec<Record>,
+        dispatched: &mut bool,
+        authorize: impl AsyncFnOnce() -> Result<(), String>,
+    ) -> Result<(), Error> {
         let group = registry::group(&rows, id)?;
         let _lease = self.docker.guard(id, &group[0].container_name).await?;
         let managed = registry::managed(&group)
             .ok_or_else(|| Error::new(403, "只能删除面板创建的数据库容器和专属卷"))?;
         let volume = &managed.volume_name;
-        static VOLUME: LazyLock<regex::Regex> =
-            LazyLock::new(|| regex::Regex::new(r"^elysian-db-[0-9a-f-]{36}$").unwrap());
-        if !VOLUME.is_match(volume) {
+        if !valid_owned_volume(volume) {
             return Err(Error::new(409, "数据库持久卷名称无效"));
         }
         let info = self.docker.inspect(id).await?;
@@ -331,21 +341,26 @@ impl Service {
                 return Err(Error::new(409, "数据库持久卷身份核对失败"));
             }
         }
-        if let Some(info) = info {
+        if let Some(info) = &info {
             let labels = &info["Config"]["Labels"];
-            if self.docker.protected(&info)
+            if info["Id"] != id
+                || self.docker.protected(info)
                 || labels["elysian.managed"] != "true"
                 || labels["elysian.database"] != "true"
                 || labels["elysian.database.engine"] != managed.engine
                 || labels["elysian.database.version"] != managed.version_tag
                 || labels["elysian.database.volume"] != volume.as_str()
-                || !self.registered_image(&info, managed).await?
+                || !self.registered_image(info, managed).await?
             {
                 return Err(Error::new(409, "容器或持久卷不属于面板管理的数据库"));
             }
-            if !mounted(&info, volume) {
+            if !mounted(info, volume) {
                 return Err(Error::new(409, "容器没有挂载登记的数据库持久卷"));
             }
+        }
+        authorize().await.map_err(|error| Error(409, error))?;
+        *dispatched = true;
+        if let Some(info) = info {
             if running(&info) {
                 self.docker.stop(id).await?;
             }
@@ -489,6 +504,12 @@ impl Service {
             ))
         }
     }
+}
+
+fn valid_owned_volume(name: &str) -> bool {
+    static VOLUME: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^elysian-db-[0-9a-f-]{36}$").unwrap());
+    VOLUME.is_match(name)
 }
 
 pub(crate) use create::Request as CreateRequest;

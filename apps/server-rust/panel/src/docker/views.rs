@@ -99,6 +99,16 @@ pub struct Image {
 }
 
 impl Image {
+    pub(super) fn matches_digest(&self, hex: &str) -> bool {
+        let content = format!("sha256:{hex}");
+        self.id == hex
+            || self.digest == content
+            || self
+                .digest
+                .rsplit_once('@')
+                .is_some_and(|(_, digest)| digest == content)
+    }
+
     pub(super) fn has_primary_tag(&self, name: &str, tag: &str) -> bool {
         self.name == name && self.tag == tag
     }
@@ -235,16 +245,19 @@ fn environment(config: &Value) -> Result<Vec<Variable>> {
             .split_once('=')
             .filter(|(key, _)| !key.is_empty())
             .ok_or_else(|| Error::message("容器详情格式无效：环境变量行格式错误"))?;
-        let upper = key.to_uppercase();
-        let sensitive = ["PASSWORD", "PASSWD", "SECRET", "TOKEN", "CREDENTIAL", "KEY"]
-            .iter()
-            .any(|pattern| upper.contains(pattern));
         vars.push(Variable {
             key: key.into(),
-            value: (!sensitive).then(|| value.to_owned()),
+            value: (!sensitive_env_key(key)).then(|| value.to_owned()),
         });
     }
     Ok(vars)
+}
+
+pub(super) fn sensitive_env_key(key: &str) -> bool {
+    let upper = key.to_uppercase();
+    ["PASSWORD", "PASSWD", "SECRET", "TOKEN", "CREDENTIAL", "KEY"]
+        .iter()
+        .any(|pattern| upper.contains(pattern))
 }
 
 fn mounts(value: &Value) -> Result<Vec<Mount>> {

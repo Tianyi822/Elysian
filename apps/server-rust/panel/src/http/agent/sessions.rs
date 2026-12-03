@@ -8,7 +8,7 @@ use crate::harness::{
 use axum::{
     extract::Request,
     http::{HeaderValue, Method, StatusCode, header},
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use percent_encoding::percent_decode_str;
 use serde::Deserialize;
@@ -35,6 +35,7 @@ pub(super) enum Endpoint<'a> {
     Title(&'a str),
     Model(&'a str),
     Messages(&'a str),
+    Environment(&'a str),
     Tasks(&'a str),
     Task(&'a str),
     TaskRuns(&'a str),
@@ -66,6 +67,7 @@ impl<'a> Endpoint<'a> {
             "title" => Some(Self::Title(id)),
             "model" => Some(Self::Model(id)),
             "messages" => Some(Self::Messages(id)),
+            "environment" => Some(Self::Environment(id)),
             "tasks" => Some(Self::Tasks(id)),
             _ => None,
         }
@@ -139,6 +141,36 @@ pub(super) async fn route(agent: Agent, req: Request, endpoint: Endpoint<'_>) ->
         (Endpoint::Session(raw), Method::GET) => {
             let id = id(raw);
             blocking(move |_| Ok(json_reply(StatusCode::OK, chat::get(batch.store(), &id)?))).await
+        }
+        (Endpoint::Session(raw), Method::DELETE) => {
+            let id = id(raw);
+            match tokio::task::spawn_blocking(move || batch.delete_session(&id)).await {
+                Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+                Ok(Err(error)) => super::Problem::update(error).response(),
+                Err(_) => super::Problem::internal().response(),
+            }
+        }
+        (Endpoint::Environment(raw), method @ (Method::GET | Method::PUT)) => {
+            let id = id(raw);
+            let Some(resolve) = agent.chat_environment else {
+                return failure(503, "unavailable", "Agent 会话环境服务不可用");
+            };
+            let input = if method == Method::PUT {
+                match read_input(req, &["expectedRevision", "environment"], false).await {
+                    Ok((_, input)) => Some(input),
+                    Err(error) => return failure(error.status, error.code, &error.message),
+                }
+            } else {
+                None
+            };
+            blocking(move |cancel| {
+                Ok(json_reply(
+                    StatusCode::OK,
+                    crate::harness::chat::environment(batch.store(), &resolve, &id, input, cancel)
+                        .map_err(chat::Error::from)?,
+                ))
+            })
+            .await
         }
         (Endpoint::Messages(raw), Method::GET) => {
             let id = id(raw);

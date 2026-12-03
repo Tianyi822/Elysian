@@ -53,7 +53,7 @@ impl Default for BatchLimits {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct BatchRejection {
     pub status: u16,
     pub code: &'static str,

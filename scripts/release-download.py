@@ -10,6 +10,7 @@ import stat
 import tarfile
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import urllib.parse
 from pathlib import Path
@@ -23,7 +24,7 @@ SCRIPTS = ['install.sh', 'install-release.sh', 'uninstall.sh', 'tui.sh', 'platfo
 class GitHubRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, url):
         parsed = urllib.parse.urlsplit(url)
-        if parsed.scheme != 'https' or parsed.hostname not in {'github.com', 'api.github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}:
+        if parsed.scheme != 'https' or parsed.netloc not in {'github.com', 'api.github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}:
             raise ValueError('GitHub 安装包重定向地址不允许')
         return super().redirect_request(req, fp, code, msg, headers, url)
 class GiteeRedirect(urllib.request.HTTPRedirectHandler):
@@ -66,35 +67,88 @@ def github_tag_commit(tag):
 def github_asset(arch, requested):
     if requested and not re.fullmatch(r'[a-f0-9]{40}', requested):
         raise ValueError('ELYSIAN_COMMIT 必须是完整的 40 位提交 SHA')
-    if requested:
-        commit = ''
-        for page in range(1, 101):
-            rows = metadata(f'https://api.github.com/repos/{REPO}/releases?per_page=100&page={page}')
-            if not isinstance(rows, list):
-                raise ValueError('GitHub 发布列表无效')
-            for row in rows:
-                if github_formal_release(row) and github_tag_commit(row['tag_name']) == requested:
-                    commit = requested
-                    break
-            if commit or len(rows) < 100:
-                break
-        if not commit:
-            raise ValueError('指定提交没有对应的 GitHub 正式发版')
-    else:
-        release = metadata(f'https://api.github.com/repos/{REPO}/releases/latest')
-        if not github_formal_release(release):
-            raise ValueError('GitHub 正式发版信息无效')
-        commit = github_tag_commit(release['tag_name'])
+    seen = set()
+    for row in github_releases(requested):
+        tag = row['tag_name']
+        if tag in seen:
+            continue
+        seen.add(tag)
+        commit = github_tag_commit(tag)
+        if requested and commit != requested:
+            continue
+        assets = release_assets(row.get('assets', []))
+        if 'release-index.json' in assets:
+            base = f'https://github.com/{REPO}/releases/download/{urllib.parse.quote(tag, safe="")}/'
+            try:
+                asset = indexed_asset(arch, commit, base, assets, 'github')
+            except ReleaseNotReady:
+                continue
+            if github_tag_commit(tag) != commit:
+                raise ValueError('GitHub 发版标签与提交不一致')
+            return commit, asset
+        try:
+            return commit, github_legacy_asset(arch, commit)
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+    raise ValueError('暂无匹配且已就绪的 GitHub 正式安装包' if not requested else '指定提交没有对应的 GitHub 正式安装包')
+
+
+def github_releases(requested):
+    endpoint = f'https://api.github.com/repos/{REPO}/releases'
+    if not requested:
+        try:
+            latest = metadata(endpoint + '/latest')
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+        else:
+            if not github_formal_release(latest):
+                raise ValueError('GitHub 正式发版信息无效')
+            yield latest
+    for page in range(1, 101):
+        rows = metadata(f'{endpoint}?per_page=100&page={page}')
+        if not isinstance(rows, list):
+            raise ValueError('GitHub 发布列表无效')
+        yield from filter(github_formal_release, rows)
+        if len(rows) < 100:
+            return
+    raise ValueError('GitHub 发布列表超出查询范围')
+
+
+def github_legacy_asset(arch, commit):
     tag = 'build-' + commit
     release = metadata(f'https://api.github.com/repos/{REPO}/releases/tags/{tag}')
     if release.get('draft') or release.get('tag_name') != tag:
         raise ValueError('GitHub 预编译版本尚未发布')
     name = f'elysian-linux-{arch}.tar.gz'
-    asset = next((a for a in release.get('assets', []) if a['name'] == name), None)
+    asset = release_assets(release.get('assets', [])).get(name)
     url = f'https://github.com/{REPO}/releases/download/{tag}/{name}'
-    if not asset or asset.get('browser_download_url') != url or asset.get('state') != 'uploaded' or not 0 < asset.get('size', 0) <= LIMIT or not re.fullmatch(r'sha256:[a-f0-9]{64}', asset.get('digest', '')):
+    if not asset or not github_attachment(asset, url, LIMIT):
         raise ValueError('预编译安装包尚未就绪，或 GitHub 文件摘要无效；请等待 Actions 完成后重试')
-    return commit, asset
+    return asset
+
+
+def github_attachment(asset, url, limit, digest=None):
+    known = asset.get('digest')
+    return (asset.get('browser_download_url') == url and asset.get('state') == 'uploaded'
+            and type(asset.get('size')) is int and 0 < asset['size'] <= limit
+            and isinstance(known, str) and re.fullmatch(r'sha256:[a-f0-9]{64}', known)
+            and (digest is None or known == 'sha256:' + digest))
+
+
+def release_assets(rows):
+    if not isinstance(rows, list):
+        raise ValueError('Release 附件列表无效')
+    result = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError('Release 附件格式无效')
+        name = row.get('name')
+        if not isinstance(name, str) or name in result:
+            raise ValueError('Release 附件名称无效或重名')
+        result[name] = row
+    return result
 
 def gitee_releases():
     for page in range(1, 101):
@@ -121,7 +175,7 @@ def gitee_tag_commit(tag):
             break
     raise ValueError('Gitee 发版标签不存在或超出查询范围')
 
-class GiteeNotReady(ValueError):
+class ReleaseNotReady(ValueError):
     pass
 
 def gitee_asset(arch, requested):
@@ -136,9 +190,9 @@ def gitee_asset(arch, requested):
             continue
         try:
             return gitee_release_asset(arch, commit, tag)
-        except GiteeNotReady:
+        except ReleaseNotReady:
             continue
-    raise GiteeNotReady('暂无匹配且已就绪的 Gitee 正式安装包；请等待 v* 标签流水线完成')
+    raise ReleaseNotReady('暂无匹配且已就绪的 Gitee 正式安装包；请等待 v* 标签流水线完成')
 
 
 def gitee_release_asset(arch, commit, tag, prerelease=False):
@@ -149,38 +203,48 @@ def gitee_release_asset(arch, commit, tag, prerelease=False):
     if release.get('tag_name') != tag or release.get('prerelease') is not prerelease or type(release.get('id')) is not int or release['id'] <= 0:
         raise ValueError('Gitee 发布信息无效')
     rows = metadata(f"https://gitee.com/api/v5/repos/{GITEE_REPO}/releases/{release['id']}/attach_files?per_page=100")
-    if not isinstance(rows, list):
-        raise ValueError('Gitee 附件列表无效')
-    assets = {}
-    for row in rows:
-        name = row.get('name')
-        if name in assets:
-            raise ValueError('Gitee 附件重名')
-        assets[name] = row
+    asset = indexed_asset(arch, commit, base, release_assets(rows), 'gitee')
+    if gitee_tag_commit(tag) != commit:
+        raise ValueError('Gitee 发版标签与提交不一致')
+    return commit, asset
+
+
+def indexed_asset(arch, commit, base, assets, source):
     if 'release-index.json' not in assets:
-        raise GiteeNotReady('Gitee 安装包尚未就绪，请等待流水线完成后重试')
+        raise ReleaseNotReady('安装包尚未就绪，请等待流水线完成后重试')
     marker = assets['release-index.json']
-    if marker.get('browser_download_url') != base + 'release-index.json' or type(marker.get('size')) is not int or not 0 < marker['size'] <= 64 << 10:
+    marker_url = base + 'release-index.json'
+    if source == 'github':
+        if not github_attachment(marker, marker_url, 64 << 10):
+            raise ValueError('GitHub 发布索引附件无效')
+    elif marker.get('browser_download_url') != marker_url or type(marker.get('size')) is not int or not 0 < marker['size'] <= 64 << 10:
         raise ValueError('Gitee 发布索引地址或大小无效')
     with get(marker['browser_download_url']) as response:
         body = response.read((64 << 10) + 1)
     if len(body) != marker['size'] or len(body) > 64 << 10:
-        raise ValueError('Gitee 发布索引大小无效')
+        raise ValueError('发布索引大小无效')
+    if source == 'github' and marker['digest'] != 'sha256:' + hashlib.sha256(body).hexdigest():
+        raise ValueError('GitHub 发布索引 SHA256 校验失败')
     index = json.loads(body)
     if index.get('schema') != INDEX_SCHEMA or index.get('repository') != REPO or index.get('commit') != commit or index.get('os') != 'linux' or set(index.get('artifacts', {})) != {'amd64', 'arm64'}:
-        raise ValueError('Gitee 发布索引身份无效')
+        raise ValueError('发布索引身份无效')
+    limit = LIMIT if source == 'github' else 100000000
     for target in ['amd64', 'arm64']:
         item = index['artifacts'][target]
         name = f'elysian-linux-{target}.tar.gz'
         asset, checksum = assets.get(name), assets.get(name + '.sha256')
         if not asset or not checksum:
-            raise GiteeNotReady('Gitee 双架构附件不完整')
-        if item.get('name') != name or type(item.get('size')) is not int or not 0 < item['size'] <= 100000000 or not re.fullmatch(r'[a-f0-9]{64}', item.get('sha256', '')) or asset.get('size') != item['size'] or asset.get('browser_download_url') != base + name or checksum.get('browser_download_url') != base + name + '.sha256' or type(checksum.get('size')) is not int or not 0 < checksum['size'] <= 1024:
-            raise ValueError('Gitee 安装包地址、大小或摘要无效')
-    if gitee_tag_commit(tag) != commit:
-        raise ValueError('Gitee 发版标签与提交不一致')
+            raise ReleaseNotReady('双架构附件不完整')
+        if item.get('name') != name or type(item.get('size')) is not int or not 0 < item['size'] <= limit or not re.fullmatch(r'[a-f0-9]{64}', item.get('sha256', '')) or asset.get('size') != item['size'] or asset.get('browser_download_url') != base + name or checksum.get('browser_download_url') != base + name + '.sha256' or type(checksum.get('size')) is not int or not 0 < checksum['size'] <= 1024:
+            raise ValueError('安装包地址、大小或摘要无效')
+        if source == 'github':
+            expected = f"{item['sha256']}  {name}\n".encode()
+            if (not github_attachment(asset, base + name, limit, item['sha256'])
+                    or checksum['size'] != len(expected)
+                    or not github_attachment(checksum, base + name + '.sha256', 1024, hashlib.sha256(expected).hexdigest())):
+                raise ValueError('GitHub 安装包或校验文件与索引不一致')
     item = index['artifacts'][arch]
-    return commit, dict(assets[item['name']], digest='sha256:' + item['sha256'])
+    return dict(assets[item['name']], digest='sha256:' + item['sha256'])
 
 def download(output, arch, requested, source=None):
     source = source or os.environ.get('ELYSIAN_RELEASE_SOURCE', 'github')
@@ -205,27 +269,30 @@ def download(output, arch, requested, source=None):
                 target.write(chunk)
         if count != asset['size'] or 'sha256:' + digest.hexdigest() != asset['digest']:
             raise ValueError('预编译安装包 SHA256 或大小校验失败')
-        with tarfile.open(archive, 'r|gz') as bundle:
-            total = 0
-            for number, member in enumerate(bundle, 1):
-                if number > 5000 or time.monotonic() > deadline:
-                    raise ValueError('安装包文件过多或解包超时')
-                parts = Path(member.name).parts
-                total += member.size
-                if member.name.startswith('/') or '\\' in member.name or '..' in parts or not parts or parts[0] != f'elysian-linux-{arch}' or not (member.isfile() or member.isdir()) or member.size < 0 or total > 1024**3:
-                    raise ValueError('安装包包含非法路径、链接或超限内容')
-                relative = Path(*parts[1:])
-                target = output / relative
-                if member.isdir():
-                    target.mkdir(parents=True, exist_ok=True)
-                elif relative != Path('.'):
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with bundle.extractfile(member) as src, target.open('xb') as dest:
-                        shutil.copyfileobj(src, dest)
-        verify(output, arch, commit)
+        verify_archive(archive, output, arch, commit, deadline)
     finally:
         archive.unlink(missing_ok=True)
     return commit
+
+def verify_archive(archive, output, arch, commit, deadline):
+    with tarfile.open(archive, 'r|gz') as bundle:
+        total = 0
+        for number, member in enumerate(bundle, 1):
+            if number > 5000 or time.monotonic() > deadline:
+                raise ValueError('安装包文件过多或解包超时')
+            parts = Path(member.name).parts
+            total += member.size
+            if member.name.startswith('/') or '\\' in member.name or '..' in parts or not parts or parts[0] != f'elysian-linux-{arch}' or not (member.isfile() or member.isdir()) or member.size < 0 or total > 1024**3:
+                raise ValueError('安装包包含非法路径、链接或超限内容')
+            relative = Path(*parts[1:])
+            target = output / relative
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+            elif relative != Path('.'):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with bundle.extractfile(member) as src, target.open('xb') as dest:
+                    shutil.copyfileobj(src, dest)
+    return verify(output, arch, commit)
 
 def verify(directory, arch, commit=''):
     manifest_file = directory / 'release.json'
@@ -256,11 +323,15 @@ def verify(directory, arch, commit=''):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('operation', choices=['download', 'verify'])
+    parser.add_argument('operation', choices=['download', 'verify', 'verify-archive'])
     parser.add_argument('directory', type=Path)
     parser.add_argument('arch', choices=['amd64', 'arm64'])
     parser.add_argument('commit', nargs='?', default='')
     args = parser.parse_args()
+    if args.operation == 'verify-archive':
+        with tempfile.TemporaryDirectory(prefix='elysian-verify-release-') as temporary:
+            print(verify_archive(args.directory, Path(temporary), args.arch, args.commit, time.monotonic() + 600))
+        return
     args.directory.mkdir(parents=True, exist_ok=True)
     print(download(args.directory, args.arch, args.commit) if args.operation == 'download' else verify(args.directory, args.arch, args.commit))
 if __name__ == '__main__':

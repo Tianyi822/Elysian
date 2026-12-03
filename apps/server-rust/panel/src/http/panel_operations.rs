@@ -32,11 +32,51 @@ pub(super) async fn route(
                 .info(panel.ports, &panel.commit, BUILD_TIME, RELEASE_TAG)
                 .await
         }
-        (&Method::PUT, "/ports") | (&Method::POST, "/restart") => {
-            let kind = if method == Method::PUT {
-                "ports"
+        (&Method::GET, path @ ("/update" | "/commits")) => {
+            let mut channel = None;
+            let mut source = None;
+            for (key, value) in
+                form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
+            {
+                if key == "channel" {
+                    channel.get_or_insert(value);
+                } else if key == "source" {
+                    source.get_or_insert(value);
+                }
+            }
+            let channel = channel.as_deref().unwrap_or_default();
+            let source = source.as_deref().unwrap_or_default();
+            if path == "/update" {
+                panel
+                    .maintenance
+                    .check_update(channel, source, &panel.commit)
+                    .await
             } else {
-                "restart"
+                panel
+                    .maintenance
+                    .update_history(channel, source, &panel.commit)
+                    .await
+            }
+        }
+        (&Method::POST, "/update/preflight") => {
+            let body = match read_json_limit(request, 8192).await {
+                Ok(body) => body,
+                Err((status, message)) => return error(status, message),
+            };
+            let input = match Input::deserialize(body) {
+                Ok(input) => input,
+                Err(_) => return error(StatusCode::BAD_REQUEST, "资源预检参数无效"),
+            };
+            panel
+                .maintenance
+                .preflight_update(input, &panel.commit)
+                .await
+        }
+        (&Method::PUT, "/ports") | (&Method::POST, "/restart" | "/update") => {
+            let kind = match path.trim_end_matches('/') {
+                "/ports" => "ports",
+                "/restart" => "restart",
+                _ => "update",
             };
             let origin = request
                 .headers()
@@ -76,6 +116,29 @@ pub(super) async fn route(
             }
             return response;
         }
+        (&Method::POST, path)
+            if path.starts_with("/tasks/") && path.ends_with("/cli-registration/retry") =>
+        {
+            let Some(id) = path
+                .strip_prefix("/tasks/")
+                .and_then(|tail| tail.strip_suffix("/cli-registration/retry"))
+                .filter(|id| !id.is_empty() && !id.contains('/'))
+            else {
+                return plain_not_found();
+            };
+            let id = percent_decode_str(id).decode_utf8_lossy().into_owned();
+            let outcome = tokio::spawn(async move {
+                panel
+                    .maintenance
+                    .retry_cli_registration(&id, &panel.commit)
+                    .await
+            })
+            .await;
+            return match outcome {
+                Ok(result) => reply(StatusCode::OK, result),
+                Err(_) => internal(),
+            };
+        }
         (&Method::GET, path) if path.starts_with("/tasks/by-request/") => {
             let id = &path["/tasks/by-request/".len()..];
             if id.contains('/') {
@@ -106,6 +169,7 @@ fn reply(status: StatusCode, result: Result<Value, Error>) -> Response {
         Err(Error::Invalid(message)) => error(StatusCode::BAD_REQUEST, message),
         Err(Error::Missing(message)) => error(StatusCode::NOT_FOUND, message),
         Err(Error::Unavailable(message)) => error(StatusCode::SERVICE_UNAVAILABLE, message),
+        Err(Error::Upstream(failure)) => error(StatusCode::BAD_GATEWAY, &failure.to_string()),
         Err(Error::Conflict) => error(
             StatusCode::CONFLICT,
             "面板维护任务尚未完成，请等待或处理恢复错误",

@@ -1,7 +1,10 @@
 use super::{Change, Error, Result};
 use crate::{
-    docker::container_mutations::{Mutations, history},
-    task_records::{self, State, hex_id},
+    docker::{
+        container_mutations::{Mutations, history},
+        container_operations::{Active, DOMAIN},
+    },
+    task_records::{self, Identity, Reference, State, hex_id},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{
@@ -11,6 +14,7 @@ use serde_json::{
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, io, sync::Arc};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +60,16 @@ pub(super) struct Observation {
 }
 
 impl Task {
+    pub(crate) fn reference(&self) -> Reference {
+        Reference {
+            domain: DOMAIN.into(),
+            id: self.id.clone(),
+            request_id: self.request_id.clone(),
+            target: self.target.clone(),
+            digest: self.digest.clone(),
+        }
+    }
+
     pub(super) fn public(mut self) -> Self {
         self.extra.remove("resolution");
         self.extra.remove("attemptedVolumes");
@@ -117,17 +131,22 @@ impl Mutations {
         access(move || {
             let active = store.history.lock().unwrap();
             let mut result: Option<Task> = None;
-            history::visit(&store.operations, &active, |document, _, _| {
-                if let Some(task) = decode(&document)?
-                    && (task.target == id || task.recreate.candidate_id == id)
-                    && result
-                        .as_ref()
-                        .is_none_or(|previous| task.updated_at > previous.updated_at)
-                {
-                    result = Some(task);
-                }
-                Ok(())
-            })?;
+            history::visit(
+                &store.operations,
+                &active,
+                &store.identities,
+                |document, _, _| {
+                    if let Some(task) = decode(&document)?
+                        && (task.target == id || task.recreate.candidate_id == id)
+                        && result
+                            .as_ref()
+                            .is_none_or(|previous| task.updated_at > previous.updated_at)
+                    {
+                        result = Some(task);
+                    }
+                    Ok(())
+                },
+            )?;
             Ok(result)
         })
         .await
@@ -138,12 +157,17 @@ impl Mutations {
         access(move || {
             let active = store.history.lock().unwrap();
             let mut result = None;
-            history::visit(&store.operations, &active, |document, identity, _| {
-                if identity.id == id {
-                    result = decode(&document)?;
-                }
-                Ok(())
-            })?;
+            history::visit(
+                &store.operations,
+                &active,
+                &store.identities,
+                |document, identity, _| {
+                    if identity.id == id {
+                        result = decode(&document)?;
+                    }
+                    Ok(())
+                },
+            )?;
             Ok(result)
         })
         .await
@@ -164,16 +188,21 @@ impl Mutations {
         access(move || {
             let active = store.history.lock().unwrap();
             let mut result = None;
-            history::visit(&store.operations, &active, |document, identity, _| {
-                if identity.id == id {
-                    result = Some(if identity.target != target || identity.digest != digest {
-                        None
-                    } else {
-                        decode(&document)?
-                    });
-                }
-                Ok(())
-            })?;
+            history::visit(
+                &store.operations,
+                &active,
+                &store.identities,
+                |document, identity, _| {
+                    if identity.id == id {
+                        result = Some(if identity.target != target || identity.digest != digest {
+                            None
+                        } else {
+                            decode(&document)?
+                        });
+                    }
+                    Ok(())
+                },
+            )?;
             Ok(result)
         })
         .await?
@@ -181,7 +210,7 @@ impl Mutations {
         .transpose()
     }
 
-    pub(super) async fn record_recreate(self: &Arc<Self>, task: &Task) -> Result<()> {
+    pub(super) async fn record_recreate(self: &Arc<Self>, task: &Task) -> Result<Active> {
         let (store, task) = (self.clone(), task.clone());
         access(move || {
             let mut active = store.history.lock().unwrap();
@@ -190,18 +219,47 @@ impl Mutations {
                 return Err(io::Error::other("重建任务已存在"));
             }
             save(&store, &task)?;
-            active.insert(task.id);
-            Ok(())
+            store.identities.lock().unwrap().insert(
+                task.id.clone(),
+                Identity {
+                    id: task.id.clone(),
+                    request_id: task.request_id.clone(),
+                    target: task.target.clone(),
+                    digest: task.digest.clone(),
+                },
+            );
+            let cancel = CancellationToken::new();
+            store
+                .cancellations
+                .lock()
+                .unwrap()
+                .insert(task.id.clone(), cancel.clone());
+            active.insert(task.id.clone());
+            drop(active);
+            Ok(Active {
+                store,
+                id: task.id,
+                cancel,
+            })
         })
         .await
     }
 
     pub(super) async fn update_recreate(self: &Arc<Self>, task: &Task) -> Result<()> {
-        let (store, task) = (self.clone(), task.clone());
+        let (store, mut task) = (self.clone(), task.clone());
         access(move || {
             let active = store.history.lock().unwrap();
             if !active.contains(&task.id) {
                 return Err(io::Error::other("重建任务已结束"));
+            }
+            if store
+                .cancellations
+                .lock()
+                .unwrap()
+                .get(&task.id)
+                .is_some_and(CancellationToken::is_cancelled)
+            {
+                task.extra.insert("cancelRequested".into(), true.into());
             }
             save(&store, &task)
         })
@@ -217,12 +275,17 @@ impl Mutations {
         access(move || {
             let active = store.history.lock().unwrap();
             let mut matched = None;
-            history::visit(&store.operations, &active, |document, identity, _| {
-                if identity.id == expected.id {
-                    matched = decode(&document)?.map(|task| (document, task));
-                }
-                Ok(())
-            })?;
+            history::visit(
+                &store.operations,
+                &active,
+                &store.identities,
+                |document, identity, _| {
+                    if identity.id == expected.id {
+                        matched = decode(&document)?.map(|task| (document, task));
+                    }
+                    Ok(())
+                },
+            )?;
             let (document, mut current) =
                 matched.ok_or_else(|| io::Error::other("无法核实重建记录"))?;
             if !active.contains(&current.id)
@@ -250,17 +313,6 @@ impl Mutations {
             Ok(current)
         })
         .await
-    }
-}
-
-pub(super) struct Active {
-    pub(super) store: Arc<Mutations>,
-    pub(super) id: String,
-}
-
-impl Drop for Active {
-    fn drop(&mut self) {
-        self.store.history.lock().unwrap().remove(&self.id);
     }
 }
 

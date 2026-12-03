@@ -1,27 +1,31 @@
 use super::{
     super::{
         AcceptedRequest, Attachment, CommitReceipt, DispatchRecords, EnvironmentRevision, FactPage,
-        PendingChat, ReadView, ReplicaError, RunQuery, SessionStore, Transaction, UpdateError,
+        PendingChat, ReadInterrupted, ReadView, ReplicaError, RunQuery, SessionStore, Transaction,
+        UpdateError, WorkflowPromotion,
     },
     approvals, attachments, batch, chat, chat_context, dispatch, history, invalid, migrations,
     model_requests, open_readonly, path_with_suffix, reconciliation,
     replica::{Replica, recover_rebuilds},
-    tasks, timeline, tool_execution,
+    resource_rules, revocations, session_cleanup, skill_loading, tasks, timeline, tool_execution,
 };
 use crate::harness::state::{
     MessageAttachment, Session,
-    batch::QueuedBatch,
-    batch_execution::{BatchCall, BatchEvent, BatchSnapshot},
+    batch::{BatchLimits, QueuedBatch},
+    batch_execution::{BatchCall, BatchEvent, BatchSnapshot, Failure},
     chat::{QueuedChat, WorkerExit},
     chat_context::InferenceFacts,
     chat_input::{AnswerInput, AnswerReceipt},
     chat_timeline::Snapshot,
-    model_request::{ModelEvent, ModelRequest},
-    tool_execution::{ExecutedTool, ToolOutcome, ToolRequest, ToolStart},
+    model_request::{ModelCorrection, ModelEvent, ModelRequest},
+    tool_execution::{
+        ExecutedTool, ReadRetry, ToolOutcome, ToolPreparation, ToolRequest, ToolStart,
+    },
 };
+use crate::harness::workspace::{Store as Workspaces, Version as WorkspaceVersion};
 use elysian_go_compat::escape_json_for_go;
 use nix::fcntl::{Flock, FlockArg, OFlag};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, params};
 use serde_json::value::RawValue;
 use std::{
     collections::HashSet,
@@ -29,7 +33,7 @@ use std::{
     future::Future,
     io,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
-    path::Path,
+    path::{Path, PathBuf},
     pin::Pin,
     sync::{
         Arc, Mutex, MutexGuard,
@@ -46,7 +50,10 @@ include!(concat!(env!("OUT_DIR"), "/harness-schema.rs"));
 pub struct SqliteStore {
     // Stop the replica before dropping the database and its process lock.
     replica: Replica,
+    reader: Mutex<Option<Connection>>,
     db: Arc<Database>,
+    path: PathBuf,
+    workspaces: Workspaces,
 }
 
 pub(super) struct Database {
@@ -148,8 +155,51 @@ impl SqliteStore {
         recover_rebuilds(&db, &records_root).map_err(io::Error::other)?;
         Ok(Self {
             replica: Replica::start(db.clone(), records_root)?,
+            reader: Mutex::new(None),
             db,
+            workspaces: Workspaces::new(path.with_file_name("agent-workspaces")),
+            path,
         })
+    }
+
+    fn open_reader(&self) -> io::Result<Connection> {
+        let db = Connection::open_with_flags(
+            &self.path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(io::Error::other)?;
+        db.busy_timeout(Duration::from_secs(5))
+            .map_err(io::Error::other)?;
+        db.pragma_update(None, "foreign_keys", true)
+            .map_err(io::Error::other)?;
+        db.pragma_update(None, "synchronous", "FULL")
+            .map_err(io::Error::other)?;
+        Ok(db)
+    }
+
+    fn read<T>(&self, read: impl Fn(&Connection) -> io::Result<T>) -> io::Result<T> {
+        let mut reader = self
+            .reader
+            .lock()
+            .map_err(|_| io::Error::other("运行存储读取已中断"))?;
+        for _ in 0..2 {
+            if reader.is_none() {
+                *reader = Some(self.open_reader()?);
+            }
+            let db = reader.as_mut().expect("read connection opened");
+            let result = (|| {
+                let tx = db.transaction().map_err(io::Error::other)?;
+                let value = read(&tx)?;
+                tx.commit().map_err(io::Error::other)?;
+                Ok(value)
+            })();
+            if !matches!(&result, Err(error) if sqlite_interrupted(error)) {
+                return result;
+            }
+            // The query results and read transaction have dropped before reopening.
+            reader.take();
+        }
+        Err(io::Error::other(ReadInterrupted))
     }
 
     fn write(
@@ -204,6 +254,13 @@ impl SqliteStore {
     }
 }
 
+fn sqlite_interrupted(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<rusqlite::Error>())
+        .is_some_and(|cause| cause.sqlite_error_code() == Some(ErrorCode::OperationInterrupted))
+}
+
 impl Database {
     pub(super) fn connection(&self) -> io::Result<MutexGuard<'_, Connection>> {
         let db = self
@@ -222,56 +279,86 @@ impl Database {
 }
 
 impl ReadView for SqliteStore {
+    fn resource_rules(&self) -> io::Result<Vec<Box<RawValue>>> {
+        self.read(|db| SqliteTransaction(db).resource_rules())
+    }
+    fn resource_rule(&self, id: &str, revision: i64) -> io::Result<Box<RawValue>> {
+        self.read(|db| SqliteTransaction(db).resource_rule(id, revision))
+    }
+    fn workspace_current(
+        &self,
+        task: &str,
+        require_idle: bool,
+    ) -> io::Result<(Option<WorkspaceVersion>, bool)> {
+        self.read(|db| SqliteTransaction(db).workspace_current(task, require_idle))
+    }
     fn inference_facts(&self, run_id: &str) -> io::Result<InferenceFacts> {
-        let mut db = self.db.connection()?;
-        let tx = db.transaction().map_err(io::Error::other)?;
-        let facts = chat_context::read(&tx, run_id)?;
-        tx.commit().map_err(io::Error::other)?;
-        Ok(facts)
+        self.read(|db| SqliteTransaction(db).inference_facts(run_id))
+    }
+    fn workflow_output_facts(&self, run: &str, response: &str) -> io::Result<InferenceFacts> {
+        self.read(|db| SqliteTransaction(db).workflow_output_facts(run, response))
+    }
+    fn final_memory_facts(&self, run: &str, source: &str) -> io::Result<Option<InferenceFacts>> {
+        self.read(|db| SqliteTransaction(db).final_memory_facts(run, source))
     }
     fn task_details(&self, id: &str) -> io::Result<Box<RawValue>> {
-        tasks::details(&*self.db.connection()?, id)
+        self.read(|db| SqliteTransaction(db).task_details(id))
     }
     fn list_tasks(&self, session_id: &str, cursor: i64, limit: i64) -> io::Result<FactPage> {
-        tasks::list(&*self.db.connection()?, session_id, cursor, limit)
+        self.read(|db| SqliteTransaction(db).list_tasks(session_id, cursor, limit))
     }
     fn task_memory(&self, id: &str, revision: i64) -> io::Result<Box<RawValue>> {
-        tasks::memory(&*self.db.connection()?, id, revision)
+        self.read(|db| SqliteTransaction(db).task_memory(id, revision))
     }
     fn task(&self, id: &str) -> io::Result<Option<Box<RawValue>>> {
-        chat::task(&*self.db.connection()?, id)
+        self.read(|db| SqliteTransaction(db).task(id))
     }
     fn list_runs(&self, query: &RunQuery) -> io::Result<FactPage> {
-        history::list_runs(&*self.db.connection()?, query)
+        self.read(|db| SqliteTransaction(db).list_runs(query))
     }
     fn run_with_task(&self, id: &str) -> io::Result<Option<Box<RawValue>>> {
-        history::run_with_task(&*self.db.connection()?, id)
+        self.read(|db| SqliteTransaction(db).run_with_task(id))
     }
     fn queued_count(&self) -> io::Result<usize> {
-        history::queued_count(&*self.db.connection()?)
+        self.read(|db| SqliteTransaction(db).queued_count())
     }
     fn has_queued_batch(&self) -> io::Result<bool> {
-        batch::queued(&*self.db.connection()?)
+        self.read(|db| SqliteTransaction(db).has_queued_batch())
     }
     fn queued_chats(&self) -> io::Result<Vec<PendingChat>> {
-        chat::queued(&*self.db.connection()?)
+        self.read(|db| SqliteTransaction(db).queued_chats())
+    }
+    fn queued_workflow_models(&self) -> io::Result<Vec<PendingChat>> {
+        self.read(|db| SqliteTransaction(db).queued_workflow_models())
+    }
+    fn workflow_model_active(&self, run: &str, dispatch: bool) -> io::Result<bool> {
+        self.read(|db| SqliteTransaction(db).workflow_model_active(run, dispatch))
+    }
+    fn queued_workflow_operations(&self) -> io::Result<Vec<(ToolRequest, String)>> {
+        self.read(|db| SqliteTransaction(db).queued_workflow_operations())
+    }
+    fn next_workflow_control(&self) -> io::Result<Option<String>> {
+        self.read(|db| SqliteTransaction(db).next_workflow_control())
+    }
+    fn next_workflow_promotion(&self, capacity: usize) -> io::Result<Option<WorkflowPromotion>> {
+        self.read(|db| SqliteTransaction(db).next_workflow_promotion(capacity))
     }
     fn has_chat_resource_waiters(&self) -> io::Result<bool> {
-        chat::has_resource_waiters(&*self.db.connection()?)
+        self.read(|db| SqliteTransaction(db).has_chat_resource_waiters())
     }
-    fn due_chat_model_waiters(&self, at: &str) -> io::Result<Vec<PendingChat>> {
-        chat::due_model_waiters(&*self.db.connection()?, at)
+    fn due_continuous_chat_waiters(&self, at: &str) -> io::Result<Vec<PendingChat>> {
+        self.read(|db| SqliteTransaction(db).due_continuous_chat_waiters(at))
     }
 
     fn accepted_request(&self, id: &str) -> io::Result<Option<AcceptedRequest>> {
-        history::request(&*self.db.connection()?, id)
+        self.read(|db| SqliteTransaction(db).accepted_request(id))
     }
 
     fn session(&self, id: &str) -> io::Result<Option<Session>> {
-        read_session(&*self.db.connection()?, id)
+        self.read(|db| SqliteTransaction(db).session(id))
     }
     fn environment(&self, id: &str) -> io::Result<Option<EnvironmentRevision>> {
-        history::environment(&*self.db.connection()?, id)
+        self.read(|db| SqliteTransaction(db).environment(id))
     }
 
     fn list_sessions(
@@ -279,71 +366,195 @@ impl ReadView for SqliteStore {
         order: &crate::harness::state::SessionOrder,
         limit: i64,
     ) -> io::Result<FactPage> {
-        history::list_sessions(&*self.db.connection()?, order, limit)
+        self.read(|db| SqliteTransaction(db).list_sessions(order, limit))
     }
 
     fn session_messages(&self, id: &str, after: i64, limit: i64) -> io::Result<FactPage> {
-        history::session_messages(&*self.db.connection()?, id, after, limit)
+        self.read(|db| SqliteTransaction(db).session_messages(id, after, limit))
     }
 
     fn run(&self, id: &str) -> io::Result<Option<Box<RawValue>>> {
-        history::run(&*self.db.connection()?, id)
+        self.read(|db| SqliteTransaction(db).run(id))
     }
 
     fn chat_snapshot(&self, id: &str) -> io::Result<Snapshot> {
-        let mut db = self.db.connection()?;
-        let tx = db.transaction().map_err(io::Error::other)?;
-        let snapshot = timeline::read(&tx, id)?;
-        tx.commit().map_err(io::Error::other)?;
-        Ok(snapshot)
+        self.read(|db| SqliteTransaction(db).chat_snapshot(id))
     }
 
     fn run_operations(&self, id: &str) -> io::Result<Vec<Box<RawValue>>> {
-        history::operations(&*self.db.connection()?, id)
+        self.read(|db| SqliteTransaction(db).run_operations(id))
     }
 
     fn dispatch_records(&self, operation: &str) -> io::Result<Option<DispatchRecords>> {
-        dispatch::read(&*self.db.connection()?, operation)
+        self.read(|db| SqliteTransaction(db).dispatch_records(operation))
     }
 
     fn approvals(&self, workflow: &str, run: &str) -> io::Result<Vec<Box<RawValue>>> {
-        approvals::list(&*self.db.connection()?, workflow, run)
+        self.read(|db| SqliteTransaction(db).approvals(workflow, run))
     }
 
-    fn dispatch_is_active(&self, operation: &str) -> io::Result<bool> {
-        dispatch::active(&*self.db.connection()?, operation)
+    fn dispatch_is_active(&self, operation: &str, dispatch: &str) -> io::Result<bool> {
+        self.read(|db| SqliteTransaction(db).dispatch_is_active(operation, dispatch))
+    }
+    fn verify_runtime_preparation(&self, operation: &RawValue, at: &str) -> io::Result<()> {
+        self.read(|db| SqliteTransaction(db).verify_runtime_preparation(operation, at))
     }
 
     fn run_context_items(&self, id: &str) -> io::Result<Vec<Box<RawValue>>> {
-        history::context_items(&*self.db.connection()?, id)
+        self.read(|db| SqliteTransaction(db).run_context_items(id))
+    }
+
+    fn skill_revoked(&self, id: &str, revision: i64) -> io::Result<bool> {
+        self.read(|db| SqliteTransaction(db).skill_revoked(id, revision))
+    }
+
+    fn mcp_revoked(&self, id: &str, revision: i64) -> io::Result<bool> {
+        self.read(|db| SqliteTransaction(db).mcp_revoked(id, revision))
+    }
+
+    fn grant_revoked(&self, id: &str, revision: i64) -> io::Result<bool> {
+        self.read(|db| SqliteTransaction(db).grant_revoked(id, revision))
+    }
+
+    fn skill_loads(&self, run_id: &str) -> io::Result<Vec<crate::harness::skill_loading::Loaded>> {
+        self.read(|db| SqliteTransaction(db).skill_loads(run_id))
+    }
+
+    fn capability_revocations(
+        &self,
+        kind: &str,
+        id: &str,
+        after: &str,
+        limit: i64,
+    ) -> io::Result<FactPage> {
+        self.read(|db| SqliteTransaction(db).capability_revocations(kind, id, after, limit))
     }
 
     fn execution_barriers(&self, workflow_id: &str) -> io::Result<Vec<Box<RawValue>>> {
-        history::execution_barriers(&*self.db.connection()?, workflow_id)
+        self.read(|db| SqliteTransaction(db).execution_barriers(workflow_id))
+    }
+
+    fn resource_leases(&self) -> io::Result<Vec<Box<RawValue>>> {
+        self.read(|db| SqliteTransaction(db).resource_leases())
+    }
+
+    fn mcp_probe_request(&self, id: &str) -> io::Result<Box<RawValue>> {
+        self.read(|db| SqliteTransaction(db).mcp_probe_request(id))
+    }
+    fn find_mcp_probe_request(
+        &self,
+        server: &str,
+        revision: i32,
+        request: &str,
+    ) -> io::Result<Option<Box<RawValue>>> {
+        self.read(|db| SqliteTransaction(db).find_mcp_probe_request(server, revision, request))
+    }
+
+    fn verify_mcp_probe(&self, lease: &str, server: &str, revision: i32) -> io::Result<()> {
+        self.read(|db| SqliteTransaction(db).verify_mcp_probe(lease, server, revision))
     }
 
     fn attachment(&self, id: &str) -> io::Result<Option<Attachment>> {
-        attachments::read(&*self.db.connection()?, id)
+        self.read(|db| SqliteTransaction(db).attachment(id))
     }
 
     fn run_events(&self, id: &str, after: &str, limit: i64) -> io::Result<FactPage> {
-        history::events(&*self.db.connection()?, id, after, limit)
+        self.read(|db| SqliteTransaction(db).run_events(id, after, limit))
     }
 
     fn run_calls(&self, id: &str, from: &str, limit: i64) -> io::Result<FactPage> {
-        history::calls(&*self.db.connection()?, id, from, limit)
+        self.read(|db| SqliteTransaction(db).run_calls(id, from, limit))
     }
 
     fn model_requests(&self, id: &str, from: &str, limit: i64) -> io::Result<FactPage> {
-        history::model_requests(&*self.db.connection()?, id, from, limit)
+        self.read(|db| SqliteTransaction(db).model_requests(id, from, limit))
     }
 
     fn model_request(&self, run_id: &str, id: &str) -> io::Result<Option<ModelRequest>> {
-        model_requests::read(&*self.db.connection()?, run_id, id)
+        self.read(|db| SqliteTransaction(db).model_request(run_id, id))
     }
 }
 
 impl SessionStore for SqliteStore {
+    fn workspace_files(&self) -> &Workspaces {
+        &self.workspaces
+    }
+
+    fn advance_workflow_composite(
+        &self,
+        id: &str,
+        at: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Option<CommitReceipt>, UpdateError> {
+        use super::workflow_recovery::composite::{Prepared, plan};
+        use UpdateError::NotCommitted;
+
+        let check_writable = || {
+            if self.write_faulted() {
+                return Err(io::Error::other("运行状态写入失败，已停止派发任务"));
+            }
+            if cancel.is_cancelled() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "工作流推进已取消",
+                ));
+            }
+            Ok(())
+        };
+        check_writable().map_err(NotCommitted)?;
+        let initial = {
+            let db = self.db.connection().map_err(NotCommitted)?;
+            plan(&db, id).map_err(NotCommitted)?
+        };
+        let Some(initial) = initial else {
+            return Ok(None);
+        };
+        let mut prepared = Prepared::default();
+        let discard = |candidate: &Prepared| {
+            if let Err(error) = candidate.discard(&self.workspaces) {
+                eprintln!("工作流候选工作区清理未完成：{error}");
+            }
+        };
+        if let Err(error) = initial.prepare(&self.workspaces, cancel, &mut prepared)
+            && !prepared.reject(&error)
+        {
+            discard(&prepared);
+            return Err(NotCommitted(error));
+        }
+
+        let mut advanced = false;
+        let mut adopted = false;
+        let receipt = self.write(cancel, |db| {
+            check_writable()?;
+            if let Some(fresh) = plan(db, id)?.filter(|fresh| initial.matches(fresh)) {
+                adopted = fresh.apply(db, &prepared, at)?;
+                advanced = true;
+            }
+            Ok(())
+        });
+        if matches!(receipt, Err(NotCommitted(_))) || (receipt.is_ok() && !adopted) {
+            discard(&prepared);
+        }
+        receipt.map(|receipt| advanced.then_some(receipt))
+    }
+
+    fn clean_session_workspaces(&self, cancel: &CancellationToken) -> io::Result<()> {
+        let db = self.db.connection()?;
+        session_cleanup::clean_workspaces(&db, self.workspaces.path(), cancel)
+    }
+
+    fn barrier_run(&self, id: &str) -> io::Result<Option<String>> {
+        self.db
+            .connection()?
+            .query_row(
+                "SELECT run_id FROM execution_barriers WHERE id=?",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(io::Error::other)
+    }
+
     fn unverified_operations(&self, run: &str) -> io::Result<Vec<Box<RawValue>>> {
         history::documents(
             &*self.db.connection()?,
@@ -355,12 +566,7 @@ impl SessionStore for SqliteStore {
     }
 
     fn pending_reconciliations(&self) -> io::Result<Vec<crate::harness::reconciliation::Intent>> {
-        history::documents(
-            &*self.db.connection()?,
-            "SELECT document->'$.reconciliation' FROM execution_barriers
-             WHERE state='unknown' AND document->>'$.reconciliation.tool'=? ORDER BY rowid",
-            crate::harness::reconciliation::TOOL,
-        )
+        reconciliation::pending(&*self.db.connection()?)
     }
 
     fn monitored_tasks(&self, at: &str) -> io::Result<Vec<Box<RawValue>>> {
@@ -399,8 +605,27 @@ impl SessionStore for SqliteStore {
 struct SqliteTransaction<'a>(&'a Connection);
 
 impl ReadView for SqliteTransaction<'_> {
+    fn resource_rules(&self) -> io::Result<Vec<Box<RawValue>>> {
+        resource_rules::list(self.0)
+    }
+    fn resource_rule(&self, id: &str, revision: i64) -> io::Result<Box<RawValue>> {
+        resource_rules::read(self.0, id, revision)
+    }
+    fn workspace_current(
+        &self,
+        task: &str,
+        require_idle: bool,
+    ) -> io::Result<(Option<WorkspaceVersion>, bool)> {
+        super::workspace::current(self.0, task, require_idle)
+    }
     fn inference_facts(&self, run_id: &str) -> io::Result<InferenceFacts> {
         chat_context::read(self.0, run_id)
+    }
+    fn workflow_output_facts(&self, run: &str, response: &str) -> io::Result<InferenceFacts> {
+        chat_context::read_output(self.0, run, response)
+    }
+    fn final_memory_facts(&self, run: &str, source: &str) -> io::Result<Option<InferenceFacts>> {
+        chat_context::read_final_memory(self.0, run, source)
     }
     fn task_details(&self, id: &str) -> io::Result<Box<RawValue>> {
         tasks::details(self.0, id)
@@ -429,11 +654,27 @@ impl ReadView for SqliteTransaction<'_> {
     fn queued_chats(&self) -> io::Result<Vec<PendingChat>> {
         chat::queued(self.0)
     }
+    fn queued_workflow_models(&self) -> io::Result<Vec<PendingChat>> {
+        super::workflow_recovery::operation::pending_models(self.0)
+    }
+    fn workflow_model_active(&self, run: &str, dispatch: bool) -> io::Result<bool> {
+        super::workflow_recovery::operation::model_binding(self.0, run, "running", !dispatch)
+            .map(|binding| binding.is_some())
+    }
+    fn queued_workflow_operations(&self) -> io::Result<Vec<(ToolRequest, String)>> {
+        super::workflow_recovery::operation::pending(self.0)
+    }
+    fn next_workflow_control(&self) -> io::Result<Option<String>> {
+        super::workflow_recovery::control::next(self.0)
+    }
+    fn next_workflow_promotion(&self, capacity: usize) -> io::Result<Option<WorkflowPromotion>> {
+        super::workflow_recovery::scheduler::next(self.0, capacity)
+    }
     fn has_chat_resource_waiters(&self) -> io::Result<bool> {
         chat::has_resource_waiters(self.0)
     }
-    fn due_chat_model_waiters(&self, at: &str) -> io::Result<Vec<PendingChat>> {
-        chat::due_model_waiters(self.0, at)
+    fn due_continuous_chat_waiters(&self, at: &str) -> io::Result<Vec<PendingChat>> {
+        chat::due_waiters(self.0, at)
     }
 
     fn accepted_request(&self, id: &str) -> io::Result<Option<AcceptedRequest>> {
@@ -479,16 +720,65 @@ impl ReadView for SqliteTransaction<'_> {
         approvals::list(self.0, workflow, run)
     }
 
-    fn dispatch_is_active(&self, operation: &str) -> io::Result<bool> {
-        dispatch::active(self.0, operation)
+    fn dispatch_is_active(&self, operation: &str, dispatch: &str) -> io::Result<bool> {
+        dispatch::active(self.0, operation, dispatch)
+    }
+    fn verify_runtime_preparation(&self, operation: &RawValue, at: &str) -> io::Result<()> {
+        tool_execution::verify_runtime_preparation(self.0, operation, at)
     }
 
     fn run_context_items(&self, id: &str) -> io::Result<Vec<Box<RawValue>>> {
         history::context_items(self.0, id)
     }
 
+    fn skill_revoked(&self, id: &str, revision: i64) -> io::Result<bool> {
+        revocations::contains(self.0, "skill", id, revision)
+    }
+
+    fn mcp_revoked(&self, id: &str, revision: i64) -> io::Result<bool> {
+        revocations::contains(self.0, "mcp", id, revision)
+    }
+
+    fn grant_revoked(&self, id: &str, revision: i64) -> io::Result<bool> {
+        revocations::contains(self.0, "grant", id, revision)
+    }
+
+    fn skill_loads(&self, run_id: &str) -> io::Result<Vec<crate::harness::skill_loading::Loaded>> {
+        skill_loading::history(self.0, run_id)
+    }
+
+    fn capability_revocations(
+        &self,
+        kind: &str,
+        id: &str,
+        after: &str,
+        limit: i64,
+    ) -> io::Result<FactPage> {
+        revocations::page(self.0, kind, id, after, limit)
+    }
+
     fn execution_barriers(&self, workflow_id: &str) -> io::Result<Vec<Box<RawValue>>> {
         history::execution_barriers(self.0, workflow_id)
+    }
+
+    fn resource_leases(&self) -> io::Result<Vec<Box<RawValue>>> {
+        super::mcp::leases(self.0)
+    }
+
+    fn mcp_probe_request(&self, id: &str) -> io::Result<Box<RawValue>> {
+        super::mcp::request(self.0, id)
+    }
+    fn find_mcp_probe_request(
+        &self,
+        server: &str,
+        revision: i32,
+        request: &str,
+    ) -> io::Result<Option<Box<RawValue>>> {
+        super::mcp::access::find(self.0, server, revision, request)
+    }
+
+    fn verify_mcp_probe(&self, lease: &str, server: &str, revision: i32) -> io::Result<()> {
+        super::mcp::verify_probe(self.0, lease, server, revision)
     }
 
     fn attachment(&self, id: &str) -> io::Result<Option<Attachment>> {
@@ -513,13 +803,100 @@ impl ReadView for SqliteTransaction<'_> {
 }
 
 impl Transaction for SqliteTransaction<'_> {
+    fn put_resource_rule(
+        &mut self,
+        id: Option<&str>,
+        expected: i64,
+        input: &crate::harness::resource_rules::Input,
+        at: &str,
+    ) -> io::Result<Box<RawValue>> {
+        resource_rules::put(self.0, id, expected, input, at)
+    }
+    fn commit_workspace(
+        &mut self,
+        version: &WorkspaceVersion,
+        require_idle: bool,
+    ) -> io::Result<()> {
+        super::workspace::commit(self.0, version, require_idle)
+    }
+
+    fn queue_orphan_workspace(&mut self, task: &str) -> io::Result<()> {
+        super::workspace::queue_orphan(self.0, task)
+    }
+
+    fn create_mcp_probe_request(
+        &mut self,
+        proposal: serde_json::Value,
+    ) -> io::Result<Box<RawValue>> {
+        super::mcp::access::create(self.0, proposal)
+    }
+    fn update_mcp_probe_request(
+        &mut self,
+        id: &str,
+        action: crate::harness::sessionstore::ProbeUpdate,
+        at: &str,
+    ) -> io::Result<(Box<RawValue>, bool)> {
+        super::mcp::access::update(self.0, id, action, at)
+    }
+    fn begin_mcp_probe(
+        &mut self,
+        lease: &str,
+        server: &str,
+        revision: i32,
+        at: &str,
+    ) -> io::Result<()> {
+        super::mcp::begin_probe(self.0, lease, server, revision, at)
+    }
+
+    fn finish_mcp_probe(
+        &mut self,
+        lease: &str,
+        server: &str,
+        revision: i32,
+        unknown: bool,
+        at: &str,
+    ) -> io::Result<bool> {
+        super::mcp::finish_probe(self.0, lease, server, revision, unknown, at)
+    }
+
+    fn cancel_mcp_probe_request(
+        &mut self,
+        id: &str,
+        request_id: &str,
+        at: &str,
+    ) -> io::Result<Box<RawValue>> {
+        super::mcp::cancel_request(self.0, id, request_id, at)
+    }
+
+    fn revoke_capability(
+        &mut self,
+        kind: &str,
+        id: &str,
+        revision: i64,
+        reason: &str,
+        at: &str,
+    ) -> io::Result<()> {
+        revocations::record(self.0, kind, id, revision, reason, at)
+    }
+
+    fn reconcile_probe_lease(
+        &mut self,
+        lease: &str,
+        evidence: &str,
+        decision: &str,
+        at: &str,
+    ) -> io::Result<Box<RawValue>> {
+        super::mcp::reconcile_probe(self.0, lease, evidence, decision, at)
+    }
     fn begin_reconciliation(
         &mut self,
         id: &str,
         decision: &str,
         evidence: &str,
+        observed_run: Option<&str>,
+        worker_active: bool,
     ) -> io::Result<crate::harness::reconciliation::Review> {
-        reconciliation::begin(self.0, id, decision, evidence)
+        reconciliation::begin(self.0, id, decision, evidence, observed_run, worker_active)
     }
 
     fn finish_reconciliation(
@@ -564,14 +941,38 @@ impl Transaction for SqliteTransaction<'_> {
     fn insert_chat(&mut self, request: &QueuedChat<'_>) -> io::Result<AcceptedRequest> {
         chat::insert(self.0, request)
     }
-    fn claim_chat(&mut self, id: &str, snapshot: &str, at: &str) -> io::Result<bool> {
-        chat::claim(self.0, id, snapshot, at)
+    fn step_workflow_control(&mut self, id: &str, at: &str) -> io::Result<bool> {
+        super::workflow_recovery::control::step(self.0, id, at)
     }
-    fn recover_at_start(&mut self, at: &str) -> io::Result<()> {
-        chat::recover_at_start(self.0, at)
+    fn promote_workflow(
+        &mut self,
+        job: &WorkflowPromotion,
+        limits: BatchLimits,
+        at: &str,
+    ) -> io::Result<bool> {
+        super::workflow_recovery::scheduler::promote(self.0, job, limits, at)
+    }
+    fn claim_chat(&mut self, id: &str, snapshot: &str, at: &str) -> io::Result<bool> {
+        if chat::claim(self.0, id, snapshot, at)? {
+            return Ok(true);
+        }
+        super::workflow_recovery::operation::claim(self.0, id, snapshot, at)
+    }
+    fn recover_at_start(&mut self, at: &str, maintenance_fence: bool) -> io::Result<()> {
+        chat::recover_at_start(self.0, at, maintenance_fence)?;
+        super::workflow_recovery::recover(self.0, at, maintenance_fence)
     }
     fn complete_chat(&mut self, id: &str, response_id: &str, at: &str) -> io::Result<()> {
         chat::complete(self.0, id, response_id, at)
+    }
+    fn complete_workflow_model(
+        &mut self,
+        id: &str,
+        answer: &str,
+        output: &str,
+        at: &str,
+    ) -> io::Result<()> {
+        super::workflow_recovery::operation::complete_agent(self.0, id, answer, output, at)
     }
     fn check_chat_completion(&mut self, id: &str, response_id: &str, at: &str) -> io::Result<bool> {
         chat::check_completion(self.0, id, response_id, at)
@@ -585,8 +986,11 @@ impl Transaction for SqliteTransaction<'_> {
     fn settle_chat_worker(&mut self, id: &str, at: &str, exit: &WorkerExit) -> io::Result<()> {
         chat::settle(self.0, id, at, exit)
     }
-    fn resume_chat_model(&mut self, id: &str, digest: &str, at: &str) -> io::Result<bool> {
-        chat::resume_model(self.0, id, digest, at)
+    fn settle_workflow_time(&mut self, id: &str, elapsed: i64, at: &str) -> io::Result<()> {
+        super::workflow_recovery::operation::settle_time(self.0, id, elapsed, at)
+    }
+    fn resume_continuous_chat(&mut self, id: &str, digest: &str, at: &str) -> io::Result<bool> {
+        chat::resume_waiter(self.0, id, digest, at)
     }
     fn answer_chat(
         &mut self,
@@ -597,20 +1001,82 @@ impl Transaction for SqliteTransaction<'_> {
     ) -> io::Result<AnswerReceipt> {
         chat::answer(self.0, run, question, input, at)
     }
-    fn write_model_event(&mut self, event: &ModelEvent, record: &ModelRequest) -> io::Result<()> {
+    fn write_model_event(&mut self, event: &ModelEvent, record: &ModelRequest) -> io::Result<bool> {
         model_requests::write(self.0, event, record)
+    }
+    fn observe_model_recovery(
+        &mut self,
+        record: &ModelRequest,
+        retry: Option<i64>,
+    ) -> io::Result<ModelCorrection> {
+        chat::protocol::observe(self.0, record, retry)
+    }
+    fn prepare_failure_summary(
+        &mut self,
+        id: &str,
+        failure: &crate::harness::state::batch_execution::Failure,
+    ) -> io::Result<Option<String>> {
+        super::retirement_report::prepare_summary(self.0, id, failure)
+    }
+    fn save_failure_analysis(&mut self, record: &ModelRequest) -> io::Result<()> {
+        super::retirement_report::save_analysis(self.0, record)
+    }
+    fn save_tool_diagnosis(
+        &mut self,
+        id: &str,
+        sequence: &str,
+        at: &str,
+        diagnosis: Option<&crate::harness::state::model_request::RunDiagnosis>,
+    ) -> io::Result<()> {
+        chat::diagnosis::save(self.0, id, sequence, at, diagnosis)
+    }
+    fn save_memory_checkpoint(
+        &mut self,
+        record: &ModelRequest,
+        coverage: crate::harness::state::chat::MemoryCursor,
+    ) -> io::Result<bool> {
+        chat::save_memory_checkpoint(self.0, record, coverage)
     }
     fn decide_approval(&mut self, id: &str, decision: &str, at: &str) -> io::Result<Box<RawValue>> {
         approvals::decide(self.0, id, decision, at)
     }
+    fn decide_access(
+        &mut self,
+        id: &str,
+        decision: &crate::harness::state::tool_execution::AccessDecision,
+        at: &str,
+    ) -> io::Result<Box<RawValue>> {
+        approvals::decide_access(self.0, id, decision, at)
+    }
     fn expire_approvals(&mut self, at: &str) -> io::Result<usize> {
         approvals::expire(self.0, at)
     }
-    fn start_tool(&mut self, request: &ToolRequest, at: &str) -> io::Result<ToolStart> {
-        tool_execution::start(self.0, request, at)
+    fn start_tool(
+        &mut self,
+        request: &ToolRequest,
+        prepared: Option<&ToolPreparation>,
+        at: &str,
+    ) -> io::Result<ToolStart> {
+        tool_execution::start(self.0, request, prepared, at)
     }
     fn promote_tool_waiters(&mut self, at: &str) -> io::Result<usize> {
         tool_execution::promote(self.0, at)
+    }
+    fn report_runtime_preparation(
+        &mut self,
+        operation: &RawValue,
+        progress: elysian_execution::engine::runtime::Progress,
+        at: &str,
+    ) -> io::Result<()> {
+        tool_execution::report_runtime_preparation(self.0, operation, progress, at)
+    }
+    fn runtime_preparation_failed(
+        &mut self,
+        operation: &RawValue,
+        failure: elysian_execution::engine::runtime::Error,
+        at: &str,
+    ) -> io::Result<()> {
+        tool_execution::runtime_preparation_failed(self.0, operation, failure, at)
     }
     fn finish_tool(
         &mut self,
@@ -620,8 +1086,43 @@ impl Transaction for SqliteTransaction<'_> {
     ) -> io::Result<ExecutedTool> {
         tool_execution::finish(self.0, operation, outcome, at)
     }
+    fn record_read_failure(
+        &mut self,
+        operation: &RawValue,
+        failure: &Failure,
+        cancelled: bool,
+        at: &str,
+    ) -> io::Result<ReadRetry> {
+        tool_execution::record_read_failure(self.0, operation, failure, cancelled, at)
+    }
     fn prune_batches(&mut self, cutoff: &str) -> io::Result<()> {
         batch::prune(self.0, cutoff)
+    }
+
+    fn prune_sessions(&mut self, cutoff: &str) -> io::Result<()> {
+        session_cleanup::prune(self.0, cutoff)
+    }
+
+    fn delete_session(&mut self, id: &str) -> io::Result<Vec<String>> {
+        session_cleanup::delete(self.0, id)
+    }
+
+    fn claim_session_task_cleanup(
+        &mut self,
+        now: &str,
+        retry_at: &str,
+    ) -> io::Result<Vec<(String, crate::task_records::Reference)>> {
+        session_cleanup::claim(self.0, now, retry_at)
+    }
+
+    fn complete_session_task_cleanup(&mut self, id: &str, retry_at: &str) -> io::Result<()> {
+        self.0
+            .execute(
+                "DELETE FROM session_task_cleanup WHERE id=?1 AND retry_at=?2",
+                params![id, retry_at],
+            )
+            .map_err(io::Error::other)?;
+        Ok(())
     }
     fn next_batch(&self) -> io::Result<Option<BatchSnapshot>> {
         batch::next(self.0)
@@ -680,6 +1181,21 @@ impl Transaction for SqliteTransaction<'_> {
 
     fn save_session(&mut self, session: &Session) -> io::Result<()> {
         save_session(self.0, session)
+    }
+
+    fn insert_environment(
+        &mut self,
+        id: &str,
+        revision: i64,
+        document: &RawValue,
+    ) -> io::Result<()> {
+        self.0
+            .execute(
+                "INSERT INTO environments(session_id,revision,document) VALUES(?,?,?)",
+                params![id, revision, document.get()],
+            )
+            .map_err(io::Error::other)?;
+        Ok(())
     }
 
     fn delete_unbound_attachment(&mut self, id: &str) -> io::Result<()> {
@@ -847,4 +1363,95 @@ pub(super) fn validate_objects(db: &Connection, version: i64) -> io::Result<()> 
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            Self(std::env::temp_dir().join(crate::harness::state::random_id().unwrap()))
+        }
+
+        fn open(&self) -> SqliteStore {
+            SqliteStore::open(&self.0.join("runs.sqlite")).unwrap()
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    fn interrupted() -> io::Error {
+        io::Error::other(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_INTERRUPT),
+            None,
+        ))
+    }
+
+    #[test]
+    fn interrupted_read_reopens_the_connection_with_its_read_pragmas() {
+        let fixture = Fixture::new();
+        let store = fixture.open();
+        assert_eq!(store.queued_count().unwrap(), 0);
+        store
+            .reader
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .progress_handler(1, Some(|| true))
+            .unwrap();
+        assert_eq!(store.queued_count().unwrap(), 0);
+        store
+            .read(|db| {
+                assert!(db.is_readonly("main").map_err(io::Error::other)?);
+                for (pragma, expected) in [
+                    ("foreign_keys", 1),
+                    ("synchronous", 2),
+                    ("busy_timeout", 5000),
+                ] {
+                    let actual: i64 = db
+                        .pragma_query_value(None, pragma, |row| row.get(0))
+                        .map_err(io::Error::other)?;
+                    assert_eq!(actual, expected);
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(!store.write_faulted());
+    }
+
+    #[test]
+    fn interrupted_reads_retry_once_and_never_clear_a_write_fault() {
+        let fixture = Fixture::new();
+        let store = fixture.open();
+        let tries = Cell::new(0);
+        assert!(matches!(
+            store.write(&CancellationToken::new(), |_| {
+                tries.set(tries.get() + 1);
+                Err(interrupted())
+            }),
+            Err(UpdateError::NotCommitted(_))
+        ));
+        assert_eq!(tries.replace(0), 1);
+        assert!(store.write_faulted());
+        let error = store
+            .read::<()>(|_| {
+                tries.set(tries.get() + 1);
+                Err(interrupted())
+            })
+            .unwrap_err();
+        assert!(error.get_ref().unwrap().is::<ReadInterrupted>());
+        assert_eq!(tries.get(), 2);
+        assert!(store.reader.lock().unwrap().is_none());
+        assert_eq!(store.queued_count().unwrap(), 0);
+        assert!(store.write_faulted());
+    }
 }

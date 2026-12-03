@@ -13,7 +13,83 @@ use tokio_util::sync::CancellationToken;
 pub(crate) type ObservedProgress = HashMap<String, (Reference, TaskProgress)>;
 
 pub(crate) async fn watch(service: BatchService, domain: Arc<dyn DomainTasks>) {
-    tokio::join!(monitor(&service, &domain), retry_reviews(&service, &domain));
+    tokio::join!(
+        monitor(&service, &domain),
+        retry_reviews(&service, &domain),
+        cancel_deleted_tasks(&service, &domain),
+    );
+}
+
+async fn cancel_deleted_tasks(service: &BatchService, domain: &Arc<dyn DomainTasks>) {
+    use time::{Duration as TimeDuration, OffsetDateTime, format_description::well_known::Rfc3339};
+
+    let stop = service.shutdown();
+    let mut tick = interval(Duration::from_secs(5));
+    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => return,
+            _ = tick.tick() => (),
+        }
+        if service.store().write_faulted() {
+            continue;
+        }
+        let now = OffsetDateTime::now_utc();
+        let (Ok(at), Ok(retry_at)) = (
+            now.format(&Rfc3339),
+            (now + TimeDuration::seconds(30)).format(&Rfc3339),
+        ) else {
+            continue;
+        };
+        let retry = retry_at.clone();
+        let Ok((pending, _)) = commit(service, stop, move |tx| {
+            tx.claim_session_task_cleanup(&at, &retry)
+        })
+        .await
+        else {
+            continue;
+        };
+        for (id, original) in pending {
+            let handled = async {
+                let reference = if original.id.is_empty() || original.request_id.is_empty() {
+                    let Some(task) = inspect(domain, &original, stop).await.ok().flatten() else {
+                        return false;
+                    };
+                    task.reference
+                } else {
+                    original.clone()
+                };
+                if reference.domain != original.domain
+                    || reference.id.is_empty()
+                    || reference.request_id.is_empty()
+                    || (!original.id.is_empty() && original.id != reference.id)
+                    || (!original.request_id.is_empty()
+                        && original.request_id != reference.request_id)
+                    || (!original.target.is_empty() && original.target != reference.target)
+                    || (!original.digest.is_empty() && original.digest != reference.digest)
+                {
+                    return false;
+                }
+                matches!(
+                    timeout(Duration::from_secs(5), domain.cancel(&reference)).await,
+                    Ok(Ok(()))
+                )
+            };
+            let success = tokio::select! {
+                biased;
+                _ = stop.cancelled() => return,
+                result = handled => result,
+            };
+            if success {
+                let retry = retry_at.clone();
+                let _ = commit(service, stop, move |tx| {
+                    tx.complete_session_task_cleanup(&id, &retry)
+                })
+                .await;
+            }
+        }
+    }
 }
 
 async fn monitor(service: &BatchService, domain: &Arc<dyn DomainTasks>) {
@@ -91,7 +167,7 @@ pub(super) async fn observe(
     let reference = operation.domain_task().ok_or_else(unavailable)?;
     let mut inspected = inspect(domain, &reference, cancel).await;
     if matches!(inspected, Ok(None))
-        && operation.database_task().is_some()
+        && operation.sealable_task().is_some()
         && reference.id.is_empty()
         && (manual || operation.recovery.is_some())
     {

@@ -13,6 +13,7 @@ import tempfile
 import time
 
 BASELINE = json.loads(Path(__file__).with_name("supervisor.json").read_text())
+IMAGE = os.environ.get("ELYSIAN_GO_TEST_IMAGE") or "golang:1.27.4-bookworm"
 
 def run_case(binary, name, command, mode="stdio", inputs=(), initial=None, proxy=False, start=None, stop_on_output=None):
     with tempfile.TemporaryDirectory(prefix="elysian-supervisor-") as scratch:
@@ -30,7 +31,7 @@ def run_case(binary, name, command, mode="stdio", inputs=(), initial=None, proxy
                 "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=67108864,mode=1777",
                 "--tmpfs", "/workspace:rw,nosuid,nodev,size=134217728,mode=0700,uid=65532,gid=65532",
                 "-v", f"{binary}:/supervisor:ro", "-v", f"{root}:/bundle/initial-workspace:ro",
-                "golang:1.27.4-bookworm", "/supervisor", "agent-exec-supervisor"]
+                IMAGE, "/supervisor", "agent-exec-supervisor"]
         process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
         def send(frame):

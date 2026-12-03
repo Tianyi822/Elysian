@@ -11,7 +11,40 @@ use tokio::{
     process::{Child, Command},
 };
 
-const WAIT: Duration = Duration::from_secs(12);
+// These waits cover panel subprocesses and their persisted receipts on both Linux platforms.
+const WAIT: Duration = Duration::from_secs(30);
+
+fn execution_recovery_reply(request: &HttpRequest) -> Option<Value> {
+    const FILTER: &str = "filters=%7B%22label%22%3A%5B%22elysian.agent.execution%3Dtrue%22%5D%7D";
+    let path = request.uri().path();
+    let query = request.uri().query()?;
+    if path == "/v1.41/containers/json" && query.strip_prefix("all=1&") == Some(FILTER) {
+        return Some(json!([]));
+    }
+    if path == "/v1.41/volumes" && query == FILTER {
+        return Some(json!({"Volumes":[]}));
+    }
+    None
+}
+
+#[path = "chat_worker/checkpoint.rs"]
+mod checkpoint;
+#[path = "chat_worker/diagnosis.rs"]
+mod diagnosis;
+#[path = "chat_worker/host_files.rs"]
+mod host_files;
+#[path = "chat_worker/mcp_chat.rs"]
+mod mcp_chat;
+#[path = "chat_worker/retry.rs"]
+mod retry;
+#[path = "chat_worker/skill_scripts.rs"]
+mod skill_scripts;
+#[path = "chat_worker/storage.rs"]
+mod storage;
+#[path = "chat_worker/workflow.rs"]
+mod workflow;
+#[path = "chat_worker/workspace.rs"]
+mod workspace;
 
 fn write_fixture(root: &Path, path: &str, value: Value) {
     let path = root.join(path);
@@ -101,9 +134,21 @@ async fn start_with_engine(root: &Fixture, engine: &Path) -> (Child, String) {
 }
 
 async fn start_candidate(root: &Fixture, engine: &Path, docker_mode: bool) -> (Child, String) {
+    start_candidate_with_mount(root, engine, docker_mode, None).await
+}
+
+async fn start_candidate_with_mount(
+    root: &Fixture,
+    engine: &Path,
+    docker_mode: bool,
+    mount: Option<&Path>,
+) -> (Child, String) {
     let binary = std::env::var_os("ELYSIAN_TEST_CANDIDATE")
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_elysian-candidate").into());
     let mut command = Command::new(binary);
+    if let Some(mount) = mount {
+        command.env("ELYSIAN_DOCKER_MOUNT_ROOT", mount);
+    }
     if docker_mode {
         command
             .env("ELYSIAN_DOCKER", "1")
@@ -189,6 +234,95 @@ async fn wait_for_run(db: &Connection, id: &str, status: &str) -> Value {
             "timed out waiting for {status}: {state}/{phase}, usage={usage:?}, cursor={cursor:?}"
         );
     })
+}
+
+#[tokio::test]
+async fn candidate_finishes_historical_chat_and_records_final_memory() {
+    for (driver, trustworthy) in [("v1", true), ("v2", false)] {
+        let root = Fixture::new();
+        let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let fixture = seed(&root, &provider);
+        let db = Connection::open(fixture.database()).unwrap();
+        db.busy_timeout(Duration::from_secs(5)).unwrap();
+        db.execute(
+            "UPDATE runs SET state='queued',document=json_set(json_remove(document,
+             '$.budgetPolicy','$.recoveryPolicy','$.startedAt','$.selection'),
+             '$.status','queued','$.phase','queued','$.driverVersion',?1,
+             '$.limits.maxModelRequests',8,'$.limits.tokenBudget',32768,
+             '$.limits.memoryBytes',16384) WHERE id=?2",
+            params![driver, RUN],
+        )
+        .unwrap();
+        let turns = Arc::new(AtomicUsize::new(0));
+        let router = Router::new().fallback({
+            let turns = turns.clone();
+            move |request: HttpRequest| {
+                let turn = turns.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    let body: Value = serde_json::from_slice(
+                        &axum::body::to_bytes(request.into_body(), 65536)
+                            .await
+                            .unwrap(),
+                    )
+                    .unwrap();
+                    match turn {
+                        0 => Json(response(false)),
+                        1 => {
+                            assert_eq!(
+                                body["tool_choice"]["function"]["name"],
+                                "store_working_memory"
+                            );
+                            assert_eq!(body["tools"].as_array().unwrap().len(), 1);
+                            let messages = body["messages"].as_array().unwrap();
+                            assert!(messages.iter().any(|entry| entry["content"] == "完成"));
+                            let fact = messages
+                                .iter()
+                                .rev()
+                                .filter_map(|entry| entry["content"].as_str())
+                                .find_map(|content| content.strip_prefix("任务事实来源："))
+                                .unwrap();
+                            let evidence: Value = serde_json::from_str(fact).unwrap();
+                            assert_eq!(evidence[0]["runId"], RUN);
+                            let sources = if trustworthy {
+                                evidence
+                            } else {
+                                json!([{"runId":"another-task","eventSeq":"1"}])
+                            };
+                            let args = json!({"expectedRevision":0,"constraints":[],"todos":[],
+                                "openQuestions":[],"summary":"历史聊天已完成",
+                                "facts":[{"text":"已生成答复","sources":sources}]});
+                            let mut reply = proposals(vec![proposal(
+                                "memory",
+                                "store_working_memory",
+                                &args.to_string(),
+                            )]);
+                            reply["usage"] = response(false)["usage"].clone();
+                            Json(reply)
+                        }
+                        _ => panic!("unexpected historical chat request {turn}"),
+                    }
+                }
+            }
+        });
+        let upstream = tokio::spawn(async move { axum::serve(provider, router).await.unwrap() });
+        let (mut child, _) = start(&root).await;
+        let run = wait_for_run(&db, RUN, "succeeded").await;
+        assert_eq!(
+            run["memoryStatus"],
+            if trustworthy { "updated" } else { "stale" }
+        );
+        let ledger: (i64, i64, String) = db.query_row(
+            "SELECT
+                (SELECT COUNT(*) FROM working_memories WHERE task_id='chat-task' AND revision=1),
+                (SELECT COUNT(*) FROM model_requests WHERE run_id=?1 AND document->>'$.purpose'='final-memory'),
+                (SELECT document->>'$.content' FROM messages WHERE run_id=?1 AND role='assistant')",
+            [RUN], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(ledger, (i64::from(trustworthy), 1, "完成".into()));
+        assert_eq!(turns.load(Ordering::SeqCst), 2);
+        stop(&mut child).await;
+        upstream.abort();
+    }
 }
 
 #[tokio::test]
@@ -532,6 +666,9 @@ async fn candidate_dispatches_frozen_docker_observation_versions() {
         let engine = tokio::spawn(async move {
             let router = Router::new().fallback(move |request: HttpRequest| async move {
                 assert_eq!(request.method(), "GET");
+                if let Some(reply) = execution_recovery_reply(&request) {
+                    return Json(reply).into_response();
+                }
                 let path = request.uri().path();
                 if path == "/v1.41/version" {
                     return Json(json!({"ApiVersion":"1.52"})).into_response();
@@ -798,6 +935,9 @@ async fn candidate_dispatches_frozen_docker_reads() {
             let container_lists = container_lists.clone();
             async move {
                 assert_eq!(request.method(), "GET");
+                if let Some(reply) = execution_recovery_reply(&request) {
+                    return Json(reply);
+                }
                 match request.uri().path() {
                     "/v1.41/version" => Json(json!({"ApiVersion":"1.52"})),
                     "/v1.41/containers/json" => {
@@ -1205,7 +1345,7 @@ async fn candidate_suspends_for_input_and_resumes_after_restart_and_http_answer(
     ]}]}"#;
     let root = Fixture::new();
     let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let fixture = seed_catalog(&root, &provider, input_snapshot());
+    let fixture = seed_catalog_with_context(&root, &provider, input_snapshot(), 16_384);
     seed_auth(&root);
     let db = Connection::open(fixture.database()).unwrap();
     db.busy_timeout(Duration::from_secs(5)).unwrap();
@@ -1335,7 +1475,7 @@ async fn candidate_suspends_for_input_and_resumes_after_restart_and_http_answer(
 async fn candidate_checks_plan_completion_and_reads_only_current_task_history() {
     let root = Fixture::new();
     let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let fixture = seed_catalog(&root, &provider, local_tool_snapshot());
+    let fixture = seed_catalog_with_context(&root, &provider, local_tool_snapshot(), 16_384);
     let db = Connection::open(fixture.database()).unwrap();
     db.busy_timeout(Duration::from_secs(5)).unwrap();
     db.execute(
@@ -1461,33 +1601,126 @@ async fn candidate_checks_plan_completion_and_reads_only_current_task_history() 
 }
 
 #[tokio::test]
-async fn candidate_rejects_entire_batch_including_search_when_a_tool_is_not_loaded() {
+async fn candidate_corrects_unloaded_tools_and_invalid_parameters_without_dispatching_rejected_batches()
+ {
     let root = Fixture::new();
     let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let fixture = seed_catalog(&root, &provider, discovery_snapshot());
     let db = Connection::open(fixture.database()).unwrap();
     db.busy_timeout(Duration::from_secs(5)).unwrap();
-    let router = Router::new().fallback(|| async {
-        Json(proposals(vec![
-            proposal("find", "tool_search", r#"{"query":"platform_sample"}"#),
-            proposal("sample", "platform_sample", r#"{"scope":"host"}"#),
-        ]))
+    let requests = Arc::new(AtomicUsize::new(0));
+    let correcting = Arc::new(Notify::new());
+    let router = Router::new().fallback({
+        let requests = requests.clone();
+        let correcting = correcting.clone();
+        let database = fixture.database();
+        move |request: HttpRequest| {
+            let turn = requests.fetch_add(1, Ordering::SeqCst);
+            let correcting = correcting.clone();
+            let database = database.clone();
+            async move {
+                let body = axum::body::to_bytes(request.into_body(), 65_536).await.unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                let loaded = &body["tool_choice"]["function"]["name"];
+                let messages = body["messages"].to_string();
+                let find = proposal("find", "tool_search", r#"{"query":"platform_sample"}"#);
+                let sample = proposal("sample", "platform_sample", r#"{"scope":"process"}"#);
+                let reply = match turn {
+                    0 => proposals(vec![find, sample]),
+                    1 | 2 => {
+                        assert_eq!(loaded, "tool_search");
+                        assert!(messages.contains("整批均未执行"));
+                        let committed: i64 = Connection::open(database).unwrap().query_row(
+                            "SELECT (SELECT COUNT(*) FROM calls)+(SELECT COUNT(*) FROM operations)",[],|r| r.get(0)
+                        ).unwrap();
+                        assert_eq!(committed, 0);
+                        if turn == 1 {
+                            correcting.notify_one();
+                            return std::future::pending::<HttpResponse>().await;
+                        }
+                        proposals(vec![find])
+                    }
+                    3 => proposals(vec![sample, proposal("invalid", "platform_sample", r#"{"scope":"invalid"}"#)]),
+                    4 => {
+                        assert_ne!(loaded, "tool_search");
+                        assert!(messages.contains("本批操作均未执行"));
+                        proposals(vec![sample])
+                    }
+                    5 => response(false),
+                    _ => panic!("unexpected inference {turn}"),
+                };
+                Json(reply).into_response()
+            }
+        }
     });
     let upstream = tokio::spawn(async move { axum::serve(provider, router).await.unwrap() });
     let (mut child, _) = start(&root).await;
-    let failed = state(&db, "failed").await;
-    assert_eq!(failed["endReason"], "model-tool-not-loaded");
+    tokio::time::timeout(WAIT, correcting.notified())
+        .await
+        .unwrap();
+    child.kill().await.unwrap();
+    (child, _) = start(&root).await;
+    let done = state(&db, "succeeded").await;
+    assert_eq!(done["usage"]["calls"], 2);
+    assert_eq!(requests.load(Ordering::SeqCst), 6);
     stop(&mut child).await;
     upstream.abort();
-    let facts: (i64, i64) = db
+    let facts: (i64, i64, i64) = db
         .query_row(
             "SELECT (SELECT COUNT(*) FROM calls WHERE run_id=?1),
-                (SELECT COUNT(*) FROM operations WHERE run_id=?1)",
+                (SELECT COUNT(*) FROM model_requests WHERE run_id=?1 AND state='failed'),
+                (SELECT COUNT(*) FROM model_requests WHERE run_id=?1 AND state='interrupted')",
             [RUN],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .unwrap();
-    assert_eq!(facts, (0, 0));
+    assert_eq!(facts, (2, 2, 1));
+}
+
+#[tokio::test]
+async fn candidate_stops_after_three_diagnoses_of_the_same_rejected_proposal() {
+    let root = Fixture::new();
+    let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fixture = seed(&root, &provider);
+    let db = Connection::open(fixture.database()).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let requests = Arc::new(AtomicUsize::new(0));
+    let router = Router::new().fallback({
+        let requests = requests.clone();
+        move |Json(body): Json<Value>| {
+            let requests = requests.clone();
+            async move {
+                if !body["tools"].is_array() {
+                    assert!(
+                        body["messages"]
+                            .to_string()
+                            .contains("被拒绝的调用均未执行")
+                    );
+                    return Json(response(false));
+                }
+                let turn = requests.fetch_add(1, Ordering::SeqCst);
+                assert!(turn < 6, "repeated proposal was not stopped");
+                Json(proposals(vec![proposal(
+                    &format!("bad-{turn}"),
+                    "platform_sample",
+                    r#"{"scope":"invalid"}"#,
+                )]))
+            }
+        }
+    });
+    let upstream = tokio::spawn(async move { axum::serve(provider, router).await.unwrap() });
+    let (mut child, _) = start(&root).await;
+    let failed = state(&db, "interrupted").await;
+    assert_eq!(failed["endReason"], "no-progress");
+    assert_eq!(failed["diagnosis"]["rounds"], 3);
+    assert_eq!(requests.load(Ordering::SeqCst), 6);
+    assert_eq!(failed["report"]["analysis"], "完成");
+    let count: i64 = db
+        .query_row("SELECT COUNT(*) FROM calls", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    stop(&mut child).await;
+    upstream.abort();
 }
 
 fn seed_auth(root: &Fixture) {
@@ -1572,6 +1805,466 @@ async fn candidate_cancels_active_model_through_the_public_route() {
 }
 
 #[tokio::test]
+async fn candidate_deletes_active_chat_and_cleans_its_persisted_files() {
+    let root = Fixture::new();
+    let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fixture = seed(&root, &provider);
+    let db = Connection::open(fixture.database()).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let task: String = db
+        .query_row("SELECT task_id FROM runs WHERE id=?", [RUN], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let data = fixture.database().parent().unwrap().to_owned();
+    let workspace = data.join("agent-workspaces");
+    fs::create_dir(&workspace).unwrap();
+    for filename in [
+        format!("{task}.1.tar"),
+        format!("{task}.sequence"),
+        "other.1.tar".into(),
+    ] {
+        fs::write(workspace.join(filename), b"fixture").unwrap();
+    }
+    let record = data.join("agent-records/sessions").join(format!(
+        "{}.jsonl",
+        elysian_panel::tools::digest(SESSION.as_bytes())
+    ));
+    let started = Arc::new(Notify::new());
+    let stopped = Arc::new(Notify::new());
+    let router = Router::new().fallback({
+        let (started, stopped) = (started.clone(), stopped.clone());
+        move || {
+            let (started, stopped) = (started.clone(), stopped.clone());
+            async move {
+                struct ObserveDrop(Arc<Notify>);
+                impl Drop for ObserveDrop {
+                    fn drop(&mut self) {
+                        self.0.notify_one();
+                    }
+                }
+                let _request = ObserveDrop(stopped);
+                started.notify_one();
+                std::future::pending::<StatusCode>().await
+            }
+        }
+    });
+    let upstream = tokio::spawn(async move { axum::serve(provider, router).await.unwrap() });
+    seed_auth(&root);
+    let (mut child, address) = start(&root).await;
+    tokio::time::timeout(WAIT, started.notified())
+        .await
+        .unwrap();
+    assert!(record.exists());
+    let client = reqwest::Client::new();
+    let request = || {
+        client
+            .delete(format!("{address}/api/agent/sessions/{SESSION}"))
+            .header(header::ORIGIN, &address)
+            .header(header::COOKIE, "elysian_session=worker-test")
+    };
+    let response = request().send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        request().send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    tokio::time::timeout(WAIT, stopped.notified())
+        .await
+        .unwrap();
+    tokio::time::timeout(WAIT, async {
+        while record.exists()
+            || workspace.join(format!("{task}.1.tar")).exists()
+            || workspace.join(format!("{task}.sequence")).exists()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let rows: i64 = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM runs WHERE id=?1) +
+                (SELECT count(*) FROM tasks WHERE id=?2) +
+                (SELECT count(*) FROM model_requests WHERE run_id=?1)",
+            rusqlite::params![RUN, task],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 0);
+    assert_eq!(fs::read(workspace.join("other.1.tar")).unwrap(), b"fixture");
+    stop(&mut child).await;
+    upstream.abort();
+}
+
+#[tokio::test]
+async fn production_chat_reads_pinned_skill_and_recovers_body_after_restart() {
+    const BODY: &str =
+        "---\nname: fixture-skill\ndescription: Compatibility fixture\n---\n\n正文边界。\n";
+    let root = Fixture::new();
+    let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = root.0.join("config/agent");
+    fs::create_dir_all(&config).unwrap();
+    fs::create_dir(root.0.join("data")).unwrap();
+    let database = root.0.join("data/harness.sqlite");
+    let profiles = Store::open(&config.join("models.json")).unwrap();
+    let mut profile = profile_input(
+        &format!("http://{}", provider.local_addr().unwrap()),
+        "fixture-key",
+        true,
+    );
+    profile.context_tokens = 32768;
+    let profile = profiles.create_profile(profile).unwrap();
+    let store = SqliteStore::open(&database).unwrap();
+    store
+        .update(&CancellationToken::new(), &mut |tx| {
+            tx.save_session(&Session {
+                id: SESSION.into(),
+                title: "Skill fixture".into(),
+                model_profile_id: profile.id.clone(),
+                model_revision: profile.revision,
+                created_at: AT.into(),
+                last_activity_at: AT.into(),
+                last_seq: "0".into(),
+                ..Default::default()
+            })
+        })
+        .unwrap();
+    drop(store);
+    drop(profiles);
+    seed_auth(&root);
+    let source = root.0.join("source");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("SKILL.md"), BODY).unwrap();
+    fs::write(source.join("notes.txt"), "中文资料").unwrap();
+
+    let seen = Arc::new(AtomicUsize::new(0));
+    let router = Router::new().fallback({
+        let seen = seen.clone();
+        move |request: HttpRequest| {
+            let seen = seen.clone();
+            async move {
+                let raw = axum::body::to_bytes(request.into_body(), 65536)
+                    .await
+                    .unwrap();
+                let body: Value = serde_json::from_slice(&raw).unwrap();
+                let n = seen.fetch_add(1, Ordering::SeqCst);
+                let tool = body["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|tool| tool["function"]["name"].as_str())
+                    .find(|name| name.starts_with("skill_"));
+                let messages = body["messages"].as_array().unwrap();
+                let instructions = messages
+                    .iter()
+                    .filter_map(|message| message["content"].as_str())
+                    .filter(|text| text.starts_with("已加载技能指令"))
+                    .collect::<Vec<_>>();
+                let read = r#"{"action":"read","path":"SKILL.md"}"#;
+                match n {
+                    0 => {
+                        assert!(tool.is_none());
+                        assert!(instructions.is_empty());
+                        assert!(messages.iter().any(|message| {
+                            message["content"]
+                                .as_str()
+                                .is_some_and(|text| text.contains("fixture-skill"))
+                        }));
+                        Json(proposals(vec![proposal(
+                            "search",
+                            "tool_search",
+                            r#"{"query":"fixture-skill","limit":1}"#,
+                        )]))
+                        .into_response()
+                    }
+                    1 => {
+                        assert!(instructions.is_empty());
+                        let tool = tool.unwrap();
+                        Json(proposals(vec![
+                            proposal(
+                                "slice",
+                                tool,
+                                r#"{"action":"read","path":"notes.txt","maxBytes":4}"#,
+                            ),
+                            proposal("body", tool, read),
+                        ]))
+                        .into_response()
+                    }
+                    2 | 3 => {
+                        assert_eq!(instructions.len(), 1);
+                        assert!(instructions[0].contains("正文边界"));
+                        if n == 2 {
+                            (
+                                StatusCode::TOO_MANY_REQUESTS,
+                                [(header::RETRY_AFTER, "900")],
+                                "retry",
+                            )
+                                .into_response()
+                        } else {
+                            Json(proposals(vec![proposal("cached", tool.unwrap(), read)]))
+                                .into_response()
+                        }
+                    }
+                    4 => {
+                        assert_eq!(instructions.len(), 1);
+                        let last = messages
+                            .iter()
+                            .rfind(|message| message["role"] == "tool")
+                            .unwrap();
+                        assert!(last["content"].as_str().unwrap().contains("already-loaded"));
+                        Json(response(false)).into_response()
+                    }
+                    5 => {
+                        assert!(tool.is_none());
+                        assert_eq!(instructions.len(), 1);
+                        assert!(instructions[0].contains("正文边界"));
+                        Json(response(false)).into_response()
+                    }
+                    6 => {
+                        assert!(tool.is_none());
+                        assert!(instructions.is_empty());
+                        assert!(messages.iter().filter_map(|message| message["content"].as_str())
+                            .any(|text| text.contains("可用技能摘要") && text.ends_with("：[]")));
+                        Json(response(false)).into_response()
+                    }
+                    _ => panic!("unexpected model request {n}"),
+                }
+            }
+        }
+    });
+    let upstream = tokio::spawn(async move { axum::serve(provider, router).await.unwrap() });
+    let client = reqwest::Client::new();
+    let (mut child, address) = start(&root).await;
+    let auth = |method, address: &str, path: &str| {
+        client
+            .request(method, format!("{address}{path}"))
+            .header(header::ORIGIN, address)
+            .header(header::COOKIE, "elysian_session=worker-test")
+    };
+    let import = auth(reqwest::Method::POST, &address, "/api/agent/skills/imports")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(json!({"requestId":"skill-import","source":{"kind":"directory","path":source.canonicalize().unwrap()},"enabled":true}).to_string())
+        .send().await.unwrap().error_for_status().unwrap();
+    let import_path = import.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let skill = tokio::time::timeout(WAIT, async {
+        loop {
+            let raw = auth(reqwest::Method::GET, &address, &import_path)
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap();
+            let task: Value = serde_json::from_str(&raw).unwrap();
+            match task["state"].as_str() {
+                Some("succeeded") => {
+                    let raw = auth(reqwest::Method::GET, &address, "/api/agent/skills")
+                        .send()
+                        .await
+                        .unwrap()
+                        .text()
+                        .await
+                        .unwrap();
+                    let skills: Vec<Value> = serde_json::from_str(&raw).unwrap();
+                    break skills.into_iter().next().unwrap();
+                }
+                Some("queued" | "running") => tokio::time::sleep(Duration::from_millis(30)).await,
+                _ => panic!("{task}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let run = auth(
+        reqwest::Method::POST,
+        &address,
+        &format!("/api/agent/sessions/{SESSION}/tasks"),
+    )
+    .header(header::CONTENT_TYPE, "application/json")
+    .body(
+        json!({"requestId":"skill-chat","content":"使用 fixture-skill","extensionMode":"enabled"})
+            .to_string(),
+    )
+    .send()
+    .await
+    .unwrap();
+    let status = run.status();
+    let raw = run.text().await.unwrap();
+    assert_eq!(status, StatusCode::ACCEPTED, "{raw}");
+    let accepted: Value = serde_json::from_str(&raw).unwrap();
+    let id = accepted["id"].as_str().unwrap();
+    let db = Connection::open(database).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let waiting = wait_for_run(&db, id, "waiting-model").await;
+    assert_eq!(
+        waiting["snapshot"]["automatic"]["skills"][0]["digest"],
+        skill["digest"]
+    );
+    assert_eq!(waiting["snapshot"]["automatic"]["skills"][0]["revision"], 1);
+    let skill_path = format!("/api/agent/skills/{}", skill["id"].as_str().unwrap());
+    auth(reqwest::Method::PUT, &address, &skill_path)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(r#"{"expectedRevision":1,"enabled":false}"#)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    stop(&mut child).await;
+    db.execute(
+        "UPDATE runs SET document=json_set(document,'$.wait.nextAt',?) WHERE id=?",
+        params![AT, id],
+    )
+    .unwrap();
+    let (mut child, address) = start(&root).await;
+    let done = wait_for_run(&db, id, "succeeded").await;
+    assert_eq!(done["usage"]["calls"], 4);
+    assert_eq!(seen.load(Ordering::SeqCst), 5);
+    let count: i64 = db.query_row(
+        "SELECT COUNT(*) FROM context_items WHERE run_id=?1 AND document->>'$.path'='SKILL.md' AND document->>'$.ref.revision'=1",
+        [id], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(count, 1);
+
+    auth(reqwest::Method::PUT, &address, &skill_path)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(r#"{"expectedRevision":2,"enabled":true}"#)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let tasks = format!("/api/agent/sessions/{SESSION}/tasks");
+    let submit = |request: &str, revision, digest| {
+        auth(reqwest::Method::POST, &address, &tasks)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(
+                json!({
+                    "requestId": request,
+                    "content": "按本轮附加资料回答",
+                    "extensionMode": "enabled",
+                    "skills": [{"id":skill["id"],"revision":revision,"digest":digest}]
+                })
+                .to_string(),
+            )
+    };
+    for (request, revision, digest) in [
+        ("skill-stale", 1, skill["digest"].as_str().unwrap()),
+        ("skill-bad-digest", 3, "wrong-digest"),
+    ] {
+        let denied = submit(request, revision, digest).send().await.unwrap();
+        assert_eq!(denied.status(), StatusCode::BAD_REQUEST);
+        let denied: Value = serde_json::from_str(&denied.text().await.unwrap()).unwrap();
+        assert_eq!(denied["code"], "skill-denied", "{denied}");
+    }
+    let attached: Value = serde_json::from_str(
+        &submit("skill-attached", 3, skill["digest"].as_str().unwrap())
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let attached_id = attached["id"].as_str().unwrap();
+    let result = wait_for_run(&db, attached_id, "succeeded").await;
+    assert_eq!(result["usage"]["calls"], 1);
+    assert_eq!(result["usage"]["modelRequests"], 1);
+    let facts: (String, String, String) = db.query_row(
+        "SELECT m.document->>'$.purpose', c.document->>'$.status', e.document->>'$.type'
+         FROM model_requests m JOIN calls c ON c.run_id=m.run_id AND c.document->>'$.modelRequestId'=m.id
+         JOIN run_events e ON e.run_id=m.run_id AND e.seq=CAST(m.document->>'$.eventSeq' AS INTEGER)
+         WHERE m.run_id=?1 AND m.request_index=-1",
+        [attached_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).unwrap();
+    assert_eq!(
+        facts,
+        (
+            "input-material".into(),
+            "succeeded".into(),
+            "materials/selected".into()
+        )
+    );
+    for (revision, reason) in [(3, "撤销当前修订"), (3, "重复请求"), (0, "撤销全部修订")]
+    {
+        let reply = auth(
+            reqwest::Method::POST,
+            &address,
+            &format!("{skill_path}/revoke"),
+        )
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(json!({"revision":revision,"reason":reason}).to_string())
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&reply).unwrap(),
+            json!({"revoked":true})
+        );
+    }
+    let query = format!(
+        "/api/agent/capability-revocations?kind=skill&id={}&limit=1",
+        skill["id"].as_str().unwrap()
+    );
+    let first: Value = serde_json::from_str(
+        &auth(reqwest::Method::GET, &address, &query)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(first["items"][0]["revision"], 3);
+    assert_eq!(first["items"][0]["reason"], "撤销当前修订");
+    assert_eq!(first["hasMore"], true);
+    let second_path = format!("{query}&cursor={}", first["nextCursor"].as_str().unwrap());
+    let second: Value = serde_json::from_str(
+        &auth(reqwest::Method::GET, &address, &second_path)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(second["items"][0]["revision"], 0);
+    assert_eq!(second["hasMore"], false);
+    let next: Value = serde_json::from_str(&auth(reqwest::Method::POST, &address, &format!("/api/agent/sessions/{SESSION}/tasks"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(json!({"requestId":"after-skill-revocation","content":"查看剩余技能","extensionMode":"enabled"}).to_string())
+        .send().await.unwrap().error_for_status().unwrap().text().await.unwrap()).unwrap();
+    let done = wait_for_run(&db, next["id"].as_str().unwrap(), "succeeded").await;
+    assert_eq!(done["snapshot"]["automatic"]["skills"], json!([]));
+    assert_eq!(
+        done["snapshot"]["automatic"]["unavailable"][0]["code"],
+        "capability-revoked"
+    );
+    assert_eq!(seen.load(Ordering::SeqCst), 7);
+    stop(&mut child).await;
+    upstream.abort();
+}
+
+#[tokio::test]
 async fn production_chat_discovers_website_alias_and_replays_shared_task_ledger() {
     const TOOL: &str = "website_deployment_get";
     const TASK: &str = "be77ab76-1d95-4d82-aaee-8fa45dd72d16";
@@ -1583,6 +2276,9 @@ async fn production_chat_discovers_website_alias_and_replays_shared_task_ledger(
     let engine = tokio::spawn(async move {
         let router = Router::new().fallback(|request: HttpRequest| async move {
             assert_eq!(request.method(), "GET");
+            if let Some(reply) = execution_recovery_reply(&request) {
+                return Json(reply);
+            }
             Json(match request.uri().path() {
                 "/v1.41/version" => json!({"ApiVersion":"1.44"}),
                 "/v1.41/containers/json" => json!([]),
@@ -1722,6 +2418,9 @@ async fn production_chat_checks_website_approval_and_settles_owned_tasks() {
     let engine = tokio::spawn(async move {
         let router = Router::new().fallback(|request: HttpRequest| async move {
             assert_eq!(request.method(), "GET");
+            if let Some(reply) = execution_recovery_reply(&request) {
+                return Json(reply);
+            }
             match request.uri().path() {
                 "/v1.41/version" => Json(json!({"ApiVersion":"1.52"})),
                 "/v1.41/containers/json" => Json(json!([])),
@@ -1977,6 +2676,9 @@ async fn production_chat_approves_and_settles_database_provision() {
                 "GET",
                 "the accepted request must not be dispatched again"
             );
+            if let Some(reply) = execution_recovery_reply(&request) {
+                return Json(reply);
+            }
             match request.uri().path() {
                 "/v1.41/version" => Json(json!({"ApiVersion":"1.52"})),
                 "/v1.41/containers/json" => Json(json!([])),

@@ -34,6 +34,20 @@ pub(super) struct Page {
     storage: Option<Storage>,
 }
 
+impl Page {
+    pub(super) fn into_agent(self, kind: Kind) -> Value {
+        let entries: Vec<_> = self
+            .entries
+            .into_iter()
+            .map(|row| agent_entry(kind, row))
+            .collect();
+        json!({
+            "category": kind.name(), "entries": entries, "total": self.total,
+            "truncated": self.truncated, "textOmitted": true,
+        })
+    }
+}
+
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Storage {
@@ -331,6 +345,33 @@ fn read_entry(kind: Kind, row: &Row<'_>) -> rusqlite::Result<Value> {
     })
 }
 
+fn agent_entry(kind: Kind, row: Value) -> Value {
+    match kind {
+        Kind::Runtime => {
+            let (source, event) = match row["source"].as_str() {
+                Some("server.http") => ("server.http", "request-failed"),
+                Some("logs.operation") => ("logs.operation", "panel-operation"),
+                Some("server.lifecycle") => ("server.lifecycle", "service-lifecycle"),
+                Some("logs.sweep") => ("logs.sweep", "log-retention"),
+                _ => ("other", "runtime-event"),
+            };
+            json!({"id": row["id"], "at": row["at"], "level": row["level"], "source": source, "event": event})
+        }
+        Kind::Operation => {
+            let action = row["action"].as_str().unwrap_or_default();
+            let action = include_str!("agent-actions.txt")
+                .lines()
+                .find(|label| *label == action)
+                .unwrap_or("操作");
+            json!({"id": row["id"], "at": row["at"], "category": row["category"], "action": action,
+                "result": row["result"], "httpStatus": row["httpStatus"]})
+        }
+        Kind::Login => {
+            json!({"id": row["id"], "time": row["time"], "status": row["status"], "ip": row["ip"]})
+        }
+    }
+}
+
 fn insert(
     db: &Connection,
     record: Record,
@@ -356,4 +397,36 @@ fn insert(
         ),
     }?;
     Ok(())
+}
+
+#[cfg(test)]
+mod agent_tests {
+    use super::*;
+
+    #[test]
+    fn agent_entries_keep_the_frozen_fields_and_omit_free_text() {
+        assert_eq!(
+            agent_entry(
+                Kind::Runtime,
+                json!({"id":"r", "at":"now", "level":"warning", "source":"server.http", "message":"private"})
+            ),
+            json!({"id":"r", "at":"now", "level":"warning", "source":"server.http", "event":"request-failed"})
+        );
+        for (action, visible) in [("登录面板", "登录面板"), ("private", "操作")] {
+            assert_eq!(
+                agent_entry(
+                    Kind::Operation,
+                    json!({"id":"o", "at":"now", "category":"auth", "action":action, "result":"failure", "httpStatus":401, "target":"private", "summary":"private", "path":"/private"})
+                ),
+                json!({"id":"o", "at":"now", "category":"auth", "action":visible, "result":"failure", "httpStatus":401})
+            );
+        }
+        assert_eq!(
+            agent_entry(
+                Kind::Login,
+                json!({"id":"l", "time":"now", "status":"success", "ip":"192.0.2.1", "location":"private", "userAgent":"private"})
+            ),
+            json!({"id":"l", "time":"now", "status":"success", "ip":"192.0.2.1"})
+        );
+    }
 }

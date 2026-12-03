@@ -1,5 +1,6 @@
 mod agent;
 mod assets;
+mod container_apps;
 mod databases;
 mod docker;
 mod files;
@@ -12,6 +13,7 @@ mod websites;
 
 use crate::{
     auth::{Auth, Change, ChangeError, Session},
+    container_apps::Service as ContainerApps,
     gateway::{self, Gateway, TrustedPeer, panel_ip_host},
     logs::{Audit, Error as LogError, Kind as LogKind, Logs},
     maintenance::{Error as MaintenanceError, Maintenance, Permit},
@@ -62,6 +64,7 @@ pub struct Panel {
     logs: Option<Logs>,
     dependencies: Option<Dependencies>,
     docker: Option<crate::docker::Docker>,
+    container_apps: Option<Arc<ContainerApps>>,
     firewall: Option<crate::firewall::Service>,
     ssh: Option<crate::security::ssh::Ssh>,
     users: Option<crate::security::users::Users>,
@@ -93,6 +96,7 @@ impl Panel {
             logs: None,
             dependencies: None,
             docker: None,
+            container_apps: None,
             firewall: None,
             ssh: None,
             users: None,
@@ -118,7 +122,13 @@ impl Panel {
     }
 
     pub fn with_docker(mut self, docker: crate::docker::Docker) -> Self {
+        self.agent.docker = Some(docker.clone());
         self.docker = Some(docker);
+        self
+    }
+
+    pub(crate) fn with_container_apps(mut self, service: Arc<ContainerApps>) -> Self {
+        self.container_apps = Some(service);
         self
     }
 
@@ -209,8 +219,53 @@ impl Panel {
         self
     }
 
+    pub(crate) fn with_mcp(mut self, store: Arc<crate::mcp::Store>) -> Self {
+        self.agent.mcp = Some(store);
+        self
+    }
+
+    pub(crate) fn with_mcp_engine(mut self, engine: elysian_execution::engine::Engine) -> Self {
+        self.agent.mcp_engine = Some(engine);
+        self
+    }
+
+    pub(crate) fn with_skills(mut self, store: Arc<crate::skills::Store>) -> Self {
+        self.agent.skills = Some(store);
+        self
+    }
+
+    pub(crate) fn with_execution_config(
+        mut self,
+        store: Arc<crate::execution_config::Store>,
+    ) -> Self {
+        self.agent.execution = Some(store);
+        self
+    }
+
+    pub(crate) async fn close_skills(&self) {
+        if let Some(store) = &self.agent.skills {
+            store.close().await;
+        }
+    }
+
     pub fn with_chat_snapshot(mut self, resolver: crate::harness::chat::SnapshotResolver) -> Self {
         self.agent.chat_snapshot = Some(resolver);
+        self
+    }
+
+    pub(crate) fn with_chat_environment(
+        mut self,
+        resolver: crate::harness::chat::EnvironmentResolver,
+    ) -> Self {
+        self.agent.chat_environment = Some(resolver);
+        self
+    }
+
+    pub(crate) fn with_agent_tool_catalog(
+        mut self,
+        resolver: crate::harness::chat::ToolCatalogResolver,
+    ) -> Self {
+        self.agent.tool_catalog = Some(resolver);
         self
     }
 
@@ -455,6 +510,20 @@ async fn dispatch(panel: Panel, ingress: Ingress, req: Request, path: &str) -> R
         && (relative.is_empty() || relative.starts_with('/'))
     {
         return docker::route(docker.clone(), req, relative, ingress, permit, panel.logs).await;
+    }
+    if let Some(service) = &panel.container_apps
+        && let Some(relative) = path.strip_prefix("/api/container-apps")
+        && (relative.is_empty() || relative.starts_with('/'))
+    {
+        return container_apps::route(
+            service.clone(),
+            req,
+            relative,
+            ingress,
+            permit,
+            panel.docker.as_ref(),
+        )
+        .await;
     }
     if let Some(relative) = path.strip_prefix("/api/security/firewall")
         && (relative.is_empty() || relative.starts_with('/'))

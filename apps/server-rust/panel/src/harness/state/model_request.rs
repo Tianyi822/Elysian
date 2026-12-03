@@ -57,7 +57,7 @@ pub struct ContextBreakdown {
     pub mcp_tools: i64,
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EvidenceRef {
     pub run_id: String,
@@ -77,6 +77,14 @@ pub struct ModelFailure {
     pub evidence: Option<Box<RawValue>>,
 }
 
+#[derive(Default, PartialEq, Eq)]
+pub enum ModelCorrection {
+    #[default]
+    None,
+    Protocol,
+    RetryTransient,
+}
+
 /// The rest of the Go Run document stays in the store and is never re-encoded here.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -86,6 +94,9 @@ pub struct ModelRun {
     pub workspace_revision: i64,
     pub session_id: String,
     pub workflow_id: String,
+    pub driver: String,
+    pub scope_id: String,
+    pub workflow_output_schema_json: String,
     pub driver_version: String,
     pub budget_policy: String,
     pub recovery_policy: String,
@@ -95,13 +106,42 @@ pub struct ModelRun {
     pub superseded_by_run_id: String,
     pub last_seq: String,
     pub history_seq: String,
+    pub initial_memory_revision: i64,
+    pub active_milliseconds: i64,
+    pub workflow_active_reserved: i64,
+    pub worker_restarts: i64,
+    pub worker_progress: i64,
     pub model: Option<Profile>,
     pub selection: Option<ModelSelection>,
     pub snapshot: Option<ModelSnapshot>,
     pub wait: Option<ModelWait>,
     pub resume: Option<ModelCursor>,
+    pub(crate) diagnosis: Option<RunDiagnosis>,
+    pub(crate) pending_failure: Option<PendingFailure>,
     pub usage: ModelUsage,
     pub limits: ModelLimits,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PendingFailure {
+    pub error: super::batch_execution::Failure,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RunDiagnosis {
+    pub(crate) methods: Vec<BlockedMethod>,
+    pub rounds: i64,
+    pub last_request: i64,
+    pub message: String,
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
+pub(crate) struct BlockedMethod {
+    pub key: String,
+    pub target: String,
+    pub tool: String,
+    pub reason: String,
 }
 
 #[derive(Deserialize)]
@@ -115,12 +155,17 @@ pub struct ModelCursor {
 #[serde(default, rename_all = "camelCase")]
 pub struct ModelSelection {
     pub reasoning_level: String,
+    pub(crate) skills: Option<Vec<super::chat::RevisionRef>>,
+    pub(crate) resources: Option<Vec<super::chat::ResourceRef>>,
+    pub(crate) prompts: Option<Vec<super::chat::PromptRef>>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ModelSnapshot {
     pub tool_loading: String,
+    pub authorization_mode: String,
+    pub policy_version: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -151,8 +196,11 @@ pub struct ModelLimits {
     pub max_steps: i64,
     pub max_model_requests: i64,
     pub model_timeout_seconds: i64,
+    pub call_timeout_seconds: i64,
+    pub run_timeout_seconds: i64,
     pub token_budget: i64,
     pub model_response_bytes: i64,
+    pub memory_bytes: usize,
     pub run_result_bytes: i64,
     pub result_bytes: i64,
 }
@@ -160,6 +208,8 @@ pub struct ModelLimits {
 pub struct ModelEvent {
     pub run_id: String,
     pub session_id: String,
+    pub(crate) workflow_id: String,
+    pub(crate) workflow_token_delta: i64,
     pub previous_sequence: String,
     pub sequence: i64,
     pub(crate) document: String,
@@ -169,6 +219,16 @@ pub struct ModelEvent {
 impl ModelRun {
     pub fn continuous(&self) -> bool {
         self.driver_version == "v2" && self.budget_policy == "resource-budget/v2"
+    }
+
+    pub(crate) fn evidence_recovery(&self) -> bool {
+        self.driver_version == "v2"
+            && !self.session_id.is_empty()
+            && self.workflow_id.is_empty()
+            && matches!(
+                self.recovery_policy.as_str(),
+                "evidence-recovery/v1" | "evidence-recovery/v2"
+            )
     }
 
     pub fn resource_budget(&self) -> bool {
@@ -223,6 +283,8 @@ impl ModelRun {
         Ok(ModelEvent {
             run_id: self.id.clone(),
             session_id: self.session_id.clone(),
+            workflow_id: self.workflow_id.clone(),
+            workflow_token_delta: 0,
             previous_sequence: self.last_seq.clone(),
             sequence,
             document,

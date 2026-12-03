@@ -98,6 +98,21 @@ impl Logs {
         result_json(store.page(kind, query))
     }
 
+    pub(crate) fn agent_page(&self, kind: Kind, limit: i64) -> Result<Value, Error> {
+        if !(1..=100).contains(&limit) {
+            return Err(Error::Invalid("日志条数须为 1–100".into()));
+        }
+        let query = Query {
+            pattern: None,
+            limit,
+            cursor: None,
+            filters: Vec::new(),
+        };
+        let lock = self.0.lock().unwrap();
+        let store = lock.as_ref().ok_or(Error::Unavailable)?;
+        result_json(store.page(kind, query).map(|page| page.into_agent(kind)))
+    }
+
     pub(crate) fn clear(&self, kind: Kind) -> Result<Value, Error> {
         let mut lock = self.0.lock().unwrap();
         let store = lock.as_mut().ok_or(Error::Unavailable)?;
@@ -216,6 +231,15 @@ impl Audit {
                 _ => None,
             })
             .filter(|(id, _)| !id.is_empty());
+        let build = path.strip_prefix("/api/container-apps/").and_then(|tail| {
+            match (method, tail.split('/').collect::<Vec<_>>().as_slice()) {
+                ("POST", [slug, "builds"]) if !slug.is_empty() => Some((*slug, "提交应用镜像构建")),
+                ("POST", [slug, "builds", id, "cancel"]) if !slug.is_empty() && !id.is_empty() => {
+                    Some((*slug, "取消应用镜像构建"))
+                }
+                _ => None,
+            }
+        });
         let firewall = firewall_operation(method, path);
         let ssh = ssh_operation(method, path);
         let website = path
@@ -297,6 +321,7 @@ impl Audit {
             _ if image_id.is_some() => Some(("containers", "删除镜像")),
             _ => container
                 .map(|(_, action)| ("containers", action))
+                .or_else(|| build.map(|(_, action)| ("containers", action)))
                 .or_else(|| website.map(|(_, action)| ("websites", action)))
                 .or_else(|| database.map(|(_, action)| ("database", action)))
                 .or_else(|| sqlite.map(|(_, action)| ("database", action)))
@@ -311,7 +336,7 @@ impl Audit {
             target: container
                 .map(|(id, _)| format!("容器 {id}"))
                 .or_else(|| {
-                    website.or(database).or(sqlite).map(|(id, _)| {
+                    build.or(website).or(database).or(sqlite).map(|(id, _)| {
                         percent_encoding::percent_decode_str(id)
                             .decode_utf8_lossy()
                             .into_owned()

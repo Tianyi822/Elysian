@@ -7,7 +7,7 @@ use crate::harness::{
     chat_worker::ChatWorker,
     model_runtime::ModelRuntime,
     reconciliation::ObservedProgress,
-    sessionstore::{SessionStore, UpdateError},
+    sessionstore::{SessionStore, UpdateError, WorkflowWork},
     state::batch::{BatchInput, BatchLimits, BatchRejection, reject},
 };
 use crate::tools::Catalogs;
@@ -23,11 +23,11 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::watch,
+    sync::{Notify, watch},
     task::JoinHandle,
     time::{Instant, sleep, sleep_until},
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const RETRY: Duration = Duration::from_secs(1);
@@ -44,10 +44,13 @@ struct Inner {
     chat: Option<ChatWorker>,
     limits: BatchLimits,
     gate: DispatchGate,
+    startup_block: Option<BatchRejection>,
     stop: CancellationToken,
     wake: watch::Sender<u64>,
+    workspace_cleanup: Notify,
     unavailable: AtomicUsize,
     task_progress: Mutex<ObservedProgress>,
+    probes: Mutex<TaskTracker>,
 }
 
 pub struct BatchPool {
@@ -74,35 +77,17 @@ impl BatchPool {
         limits: BatchLimits,
         gate: DispatchGate,
     ) -> Result<Self, UpdateError> {
-        Self::open_slots(store, tools, options, limits, gate, None)
+        Self::open_managed(store, tools, options, limits, gate, None, None)
     }
 
-    pub(crate) fn open_with_chat(
+    pub(crate) fn open_managed(
         store: Arc<dyn SessionStore>,
         tools: Arc<dyn BatchTools>,
         options: Options,
         limits: BatchLimits,
         gate: DispatchGate,
-        runtime: ModelRuntime,
-        catalogs: Catalogs,
-    ) -> Result<Self, UpdateError> {
-        Self::open_slots(
-            store,
-            tools,
-            options,
-            limits,
-            gate,
-            Some(ChatWorker::new(runtime, catalogs)),
-        )
-    }
-
-    fn open_slots(
-        store: Arc<dyn SessionStore>,
-        tools: Arc<dyn BatchTools>,
-        options: Options,
-        limits: BatchLimits,
-        gate: DispatchGate,
-        chat: Option<ChatWorker>,
+        startup_block: Option<BatchRejection>,
+        chat: Option<(ModelRuntime, Catalogs)>,
     ) -> Result<Self, UpdateError> {
         if !(1..=4).contains(&limits.concurrency) {
             return Err(UpdateError::NotCommitted(io::Error::new(
@@ -115,13 +100,16 @@ impl BatchPool {
         let inner = Arc::new(Inner {
             store,
             runtime,
-            chat,
+            chat: chat.map(|(runtime, catalogs)| ChatWorker::new(runtime, catalogs)),
             limits,
             gate,
+            startup_block,
             stop: CancellationToken::new(),
             wake,
+            workspace_cleanup: Notify::new(),
             unavailable: AtomicUsize::new(0),
             task_progress: Mutex::default(),
+            probes: Mutex::default(),
         });
         let mut tasks: Vec<_> = (0..limits.concurrency)
             .map(|_| tokio::spawn(slot(inner.clone(), options.clone())))
@@ -141,11 +129,21 @@ impl BatchPool {
     }
 
     pub fn stop(&self) {
+        let probes = self.service.0.probes.lock().expect("MCP 探测任务锁");
         self.service.0.stop.cancel();
+        probes.close();
     }
 
     pub async fn close(mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         self.stop();
+        let probes = self
+            .service
+            .0
+            .probes
+            .lock()
+            .expect("MCP 探测任务锁")
+            .clone();
+        probes.wait().await;
         let mut error = None;
         for slot in self.tasks.drain(..) {
             if let Err(failure) = slot.await {
@@ -165,6 +163,17 @@ impl Drop for BatchPool {
 }
 
 impl BatchService {
+    pub(crate) fn spawn_probe<T: Send + 'static>(
+        &self,
+        future: impl Future<Output = T> + Send + 'static,
+    ) -> Result<JoinHandle<T>, BatchRejection> {
+        let probes = self.0.probes.lock().expect("MCP 探测任务锁");
+        if probes.is_closed() {
+            return Err(problem("runtime-stopped", "任务运行内核已停止"));
+        }
+        Ok(probes.spawn(future))
+    }
+
     pub(crate) fn set_task_progress(&self, progress: ObservedProgress) {
         *self.0.task_progress.lock().expect("任务进度锁") = progress;
     }
@@ -213,6 +222,8 @@ impl BatchService {
                 "record-storage-unavailable",
                 "记录存储不可用，派发已暂停",
             ))
+        } else if let Some(error) = self.0.startup_block {
+            Some(error)
         } else if self.worker() != "ready" {
             Some(problem("worker-unavailable", "任务 Worker 尚未就绪"))
         } else {
@@ -254,6 +265,9 @@ impl BatchService {
                 "记录存储不可用，派发已暂停",
             ));
         }
+        if let Some(error) = self.0.startup_block {
+            return Err(error);
+        }
         if self.0.runtime.blocked() {
             return Err(problem("runtime-unavailable", "批处理派发已暂停"));
         }
@@ -267,11 +281,6 @@ impl BatchService {
             ));
         }
         Ok(())
-    }
-
-    pub(crate) async fn dispatch_ready(&self) -> Result<(), BatchRejection> {
-        self.readiness()?;
-        (self.0.gate)().await.map(drop)
     }
 
     pub fn submit(&self, input: BatchInput) -> Result<Submission, UpdateError> {
@@ -315,6 +324,19 @@ impl BatchService {
         self.0.signal();
         Ok(run)
     }
+
+    pub(crate) fn delete_session(&self, id: &str) -> Result<(), UpdateError> {
+        let store = self.store();
+        let cancel = &self.0.stop;
+        if let Some(chat) = &self.0.chat {
+            chat.delete_session(store, id, cancel)?;
+        } else {
+            store.update(cancel, &mut |tx| tx.delete_session(id).map(drop))?;
+        }
+        self.0.workspace_cleanup.notify_one();
+        self.wake();
+        Ok(())
+    }
 }
 
 impl Inner {
@@ -357,6 +379,7 @@ async fn slot(inner: Arc<Inner>, options: Options) {
     let mut idle = None;
     let mut retry = RETRY;
     let mut prefer_chat = false;
+    let mut prefer_workflow = true;
     let mut readiness = SlotReadiness {
         inner: &inner,
         failed: false,
@@ -378,13 +401,20 @@ async fn slot(inner: Arc<Inner>, options: Options) {
             continue;
         }
         let queue = inner.clone();
-        let (batch, chat) = match tokio::task::spawn_blocking(move || -> io::Result<_> {
+        let (batch, chat, workflow) = match tokio::task::spawn_blocking(move || -> io::Result<_> {
             let batch = queue.store.has_queued_batch()?;
-            let chat = match &queue.chat {
-                Some(worker) => worker.pending(&*queue.store)?,
-                None => None,
+            let Some(worker) = &queue.chat else {
+                return Ok((batch, None, None));
             };
-            Ok((batch, chat))
+            let chat = worker.pending(&*queue.store)?;
+            let work = match queue.store.next_workflow_control()? {
+                Some(id) => Some(WorkflowWork::Control(id)),
+                None => queue
+                    .store
+                    .next_workflow_promotion(queue.limits.queue_capacity)?
+                    .map(WorkflowWork::Promote),
+            };
+            Ok((batch, chat, work))
         })
         .await
         {
@@ -394,6 +424,20 @@ async fn slot(inner: Arc<Inner>, options: Options) {
                 continue;
             }
         };
+        if let Some(work) = workflow.filter(|_| prefer_workflow || !batch && chat.is_none()) {
+            prefer_workflow = false;
+            let runtime = inner.chat.as_ref().expect("workflow runtime is present");
+            match runtime
+                .advance_workflow(work, inner.limits, &inner.stop)
+                .await
+            {
+                Ok(true) => inner.signal(),
+                Ok(false) => {}
+                Err(_) => pause(&inner.stop, RETRY).await,
+            }
+            continue;
+        }
+        prefer_workflow = true;
         if !batch && chat.is_none() && !readiness.failed {
             if let Some(worker) = &process {
                 let until = *idle.get_or_insert_with(|| Instant::now() + IDLE_TIMEOUT);
@@ -501,8 +545,19 @@ async fn retention(inner: Arc<Inner>) {
     let mut interval = tokio::time::interval(Duration::from_secs(3600));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        tokio::select! {biased;_=inner.stop.cancelled()=>return,_=interval.tick()=>{}}
+        let sweep = tokio::select! {
+            biased;
+            _ = inner.stop.cancelled() => return,
+            _ = interval.tick() => true,
+            _ = inner.workspace_cleanup.notified() => false,
+        };
         if inner.dispatch_fault() {
+            continue;
+        }
+        if !sweep {
+            let (store, stop) = (inner.store.clone(), inner.stop.clone());
+            let _ =
+                tokio::task::spawn_blocking(move || store.clean_session_workspaces(&stop)).await;
             continue;
         }
         let read = inner.store.clone();
@@ -535,10 +590,11 @@ async fn retention(inner: Arc<Inner>) {
             store
                 .update(&stop, &mut |tx| {
                     tx.prune_batches(&cutoff)?;
+                    tx.prune_sessions(&cutoff)?;
                     tx.prune_unbound_attachments(&orphan_cutoff)
                 })
                 .map_err(io::Error::other)?;
-            Ok::<_, io::Error>(())
+            store.clean_session_workspaces(&stop)
         })
         .await;
     }

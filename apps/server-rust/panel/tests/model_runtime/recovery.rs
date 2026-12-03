@@ -2,7 +2,9 @@ use super::*;
 
 fn recover(store: &dyn SessionStore) -> i64 {
     store
-        .update(&CancellationToken::new(), &mut |tx| tx.recover_at_start(AT))
+        .update(&CancellationToken::new(), &mut |tx| {
+            tx.recover_at_start(AT, false)
+        })
         .unwrap()
         .watermark
 }

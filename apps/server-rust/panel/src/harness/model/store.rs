@@ -70,6 +70,18 @@ impl Store {
         Ok(profiles)
     }
 
+    pub(crate) fn available(&self) -> Result<bool, Problem> {
+        let records = self.records.read().map_err(|_| storage_error())?;
+        let current = latest(&records);
+        Ok(records.iter().any(|record| {
+            let profile = &record.profile;
+            profile.active
+                && profile.capabilities.text
+                && profile.capabilities.tools
+                && current[profile.id.as_str()].profile.active
+        }))
+    }
+
     pub fn services(&self) -> Result<Vec<Service>, Problem> {
         let records = self.records.read().map_err(|_| storage_error())?;
         let mut services: Vec<_> = groups(&records)

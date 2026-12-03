@@ -3,7 +3,7 @@ use super::{
     sessionstore::{AcceptedRequest, EnvironmentRevision, ReadView, SessionStore, UpdateError},
     state::{
         Session,
-        batch::BatchLimits,
+        batch::{BatchLimits, BatchRejection},
         chat::{Input, QueuedChat, RECOVERY_POLICY, Target},
         random_id, stamp,
     },
@@ -14,7 +14,7 @@ use std::{io, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 mod snapshot;
-pub(crate) use snapshot::current_resolver;
+pub(crate) use snapshot::{Environment, ExtensionCatalogs, ToolCatalogResolver, current_resolver};
 
 pub type SnapshotResolver = Arc<
     dyn Fn(
@@ -26,6 +26,81 @@ pub type SnapshotResolver = Arc<
         + Send
         + Sync,
 >;
+
+pub(crate) type EnvironmentResolver =
+    Arc<dyn Fn(&str, Option<Environment>) -> Result<Environment, Problem> + Send + Sync>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct EnvironmentUpdate {
+    #[serde(default)]
+    expected_revision: i64,
+    environment: Environment,
+}
+
+pub(crate) fn environment(
+    store: &dyn SessionStore,
+    resolve: &EnvironmentResolver,
+    id: &str,
+    input: Option<EnvironmentUpdate>,
+    cancel: &CancellationToken,
+) -> Result<Box<RawValue>, Problem> {
+    let session = |view: &dyn ReadView| {
+        view.session(id)?
+            .ok_or_else(|| rejection(404, "session-not-found", "Agent 会话不存在"))
+    };
+    let existing = |view: &dyn ReadView| view.environment(id);
+    let current = session(store).map_err(problem)?;
+    let saved = existing(store).map_err(problem)?;
+    let Some(input) = input else {
+        return match saved {
+            Some(saved) => Ok(saved.document),
+            None => encode_environment(&resolve(id, None)?),
+        };
+    };
+    let idle = |session: &Session| {
+        if !session.active_run_id.is_empty() || !session.active_workflow_id.is_empty() {
+            return Err(rejection(409, "session-busy", "会话忙碌时不能修改环境"));
+        }
+        Ok(())
+    };
+    let expected = |saved: Option<EnvironmentRevision>| {
+        if saved.map_or(0, |saved| saved.revision) != input.expected_revision {
+            return Err(rejection(409, "revision-conflict", "会话环境版本已变化"));
+        }
+        Ok(())
+    };
+    idle(&current).map_err(problem)?;
+    expected(saved).map_err(problem)?;
+    let mut candidate = input.environment;
+    candidate.session_id = id.into();
+    candidate.revision = input
+        .expected_revision
+        .checked_add(1)
+        .ok_or_else(unavailable)?;
+    let fixed = resolve(id, Some(candidate))?;
+    let document = encode_environment(&fixed)?;
+    store
+        .update(cancel, &mut |tx| {
+            idle(&session(tx)?)?;
+            expected(existing(tx)?)?;
+            super::resource_rules::current(
+                tx,
+                fixed.resource_rules.as_deref().unwrap_or_default(),
+            )?;
+            tx.insert_environment(id, fixed.revision, &document)
+        })
+        .map_err(|error| match error {
+            UpdateError::NotCommitted(error) => problem(error),
+            UpdateError::CommitUnknown(_) => unavailable(),
+        })?;
+    Ok(document)
+}
+
+fn encode_environment(environment: &Environment) -> Result<Box<RawValue>, Problem> {
+    let document = super::state::chat::encode(environment).map_err(problem)?;
+    RawValue::from_string(document).map_err(|_| unavailable())
+}
 
 pub struct Admission<'a> {
     pub store: &'a dyn SessionStore,
@@ -84,6 +159,20 @@ impl Admission<'_> {
             .map_or(0, |environment| environment.revision);
         let snapshot = resolve_snapshot(&session, &profile, &input, environment.as_ref())?;
         verify_snapshot(&snapshot, &session, revision)?;
+        let rules = super::resource_rules::frozen(&snapshot).map_err(problem)?;
+        let rules: Vec<_> = rules
+            .iter()
+            .map(super::resource_rules::Rule::reference)
+            .collect();
+        super::skill_loading::selected_tools(
+            &snapshot,
+            input.skills.as_deref().unwrap_or_default(),
+        )?;
+        super::mcp_tool::selected_materials(
+            &snapshot,
+            input.resources.as_deref().unwrap_or_default(),
+            input.prompts.as_deref().unwrap_or_default(),
+        )?;
         let mut result = None;
         let run_id = random_id().map_err(problem)?;
         let message_id = random_id().map_err(problem)?;
@@ -106,6 +195,7 @@ impl Admission<'_> {
                     {
                         return Err(rejection(409, "revision-conflict", "会话环境版本已变化"));
                     }
+                    super::resource_rules::current(tx, &rules)?;
                     result = Some((
                         tx.insert_chat(&QueuedChat {
                             input: &input,
@@ -203,10 +293,17 @@ fn problem(error: io::Error) -> Problem {
     if error.kind() == io::ErrorKind::Interrupted {
         return Problem::new(499, "request-cancelled", "任务提交已取消");
     }
-    error
+    match error
         .into_inner()
-        .and_then(|source| source.downcast::<Problem>().ok())
-        .map_or_else(unavailable, |source| *source)
+        .map(|source| source.downcast::<Problem>())
+    {
+        Some(Ok(problem)) => *problem,
+        Some(Err(source)) => source.downcast::<BatchRejection>().map_or_else(
+            |_| unavailable(),
+            |rejection| Problem::new(rejection.status, rejection.code, rejection.message),
+        ),
+        None => unavailable(),
+    }
 }
 
 fn unavailable() -> Problem {

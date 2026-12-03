@@ -340,6 +340,7 @@ impl Websites {
             state: "running",
             message: task.text("stage").into(),
             updated_at: task.text("updatedAt").into(),
+            ..Default::default()
         });
         Ok(Some(TaskObservation {
             reference: task_reference(&task),

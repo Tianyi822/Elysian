@@ -20,10 +20,16 @@ use std::{collections::BTreeMap, io};
 
 mod approvals;
 mod attachments;
+mod execution;
+mod mcp;
 mod models;
 mod recovery;
+mod resource_rules;
+mod revocations;
 mod sessions;
+mod skills;
 mod stream;
+mod workspace;
 
 const DEMO: &str = "本地演示模式不启用 Agent 任务运行";
 const NOT_FOUND: &str = "未知的任务运行端点";
@@ -31,10 +37,17 @@ const NOT_FOUND: &str = "未知的任务运行端点";
 #[derive(Clone, Default)]
 pub(super) struct Agent {
     pub(super) batch: Option<BatchService>,
+    pub(super) docker: Option<crate::docker::Docker>,
     pub(super) models: Option<models::Models>,
     pub(super) chat_snapshot: Option<crate::harness::chat::SnapshotResolver>,
+    pub(super) chat_environment: Option<crate::harness::chat::EnvironmentResolver>,
+    pub(super) tool_catalog: Option<crate::harness::chat::ToolCatalogResolver>,
     pub(super) drafts: crate::harness::model_runtime::Drafts,
     pub(super) recovery: Option<std::sync::Arc<dyn crate::harness::reconciliation::DomainTasks>>,
+    pub(super) mcp: Option<std::sync::Arc<crate::mcp::Store>>,
+    pub(super) mcp_engine: Option<elysian_execution::engine::Engine>,
+    pub(super) skills: Option<std::sync::Arc<crate::skills::Store>>,
+    pub(super) execution: Option<std::sync::Arc<crate::execution_config::Store>>,
 }
 
 pub(super) use models::Models;
@@ -70,14 +83,36 @@ async fn dispatch(
     stream_session: Option<(crate::auth::Auth, String)>,
 ) -> Result<Response, Problem> {
     let method = req.method().clone();
+    if let Some(endpoint) = revocations::Endpoint::parse(path) {
+        return revocations::route(agent.batch, req, endpoint).await;
+    }
     if let Some(endpoint) = models::Endpoint::parse(path) {
         return Ok(models::route(agent.models, req, endpoint).await);
+    }
+    if let Some(task) = path
+        .strip_prefix("/tasks/")
+        .and_then(|path| path.strip_suffix("/workspace"))
+        .filter(|id| !id.is_empty() && !id.contains('/'))
+    {
+        return workspace::route(agent.batch, req, task).await;
     }
     if let Some(endpoint) = sessions::Endpoint::parse(path) {
         return Ok(sessions::route(agent, req, endpoint).await);
     }
     if let Some(endpoint) = approvals::Endpoint::parse(path) {
-        return approvals::route(agent.batch, req, endpoint).await;
+        return approvals::route(agent.batch, agent.docker, req, endpoint).await;
+    }
+    if let Some(endpoint) = mcp::Endpoint::parse(path) {
+        return mcp::route(agent, req, endpoint).await;
+    }
+    if let Some(endpoint) = skills::Endpoint::parse(path) {
+        return skills::route(agent.skills, req, endpoint).await;
+    }
+    if let Some(endpoint) = execution::Endpoint::parse(path) {
+        return execution::route(agent.execution, req, endpoint).await;
+    }
+    if let Some(id) = resource_rules::endpoint(path) {
+        return resource_rules::route(agent.batch, req, id).await;
     }
     if path == "/attachments" {
         return attachments::upload(agent.batch, req).await;
@@ -97,6 +132,35 @@ async fn dispatch(
             "method-not-allowed",
             "任务运行端点不支持此请求方法",
         ));
+    }
+    if path == "/tools" {
+        if method != Method::GET {
+            return Err(Problem::new(
+                405,
+                "method-not-allowed",
+                "任务运行端点不支持此请求方法",
+            ));
+        }
+        return tool_catalog(agent, req.uri().query().unwrap_or_default()).await;
+    }
+    if path == "/execution-runtimes" {
+        if method != Method::GET {
+            return Err(Problem::new(
+                405,
+                "method-not-allowed",
+                "任务运行端点不支持此请求方法",
+            ));
+        }
+        let service = agent
+            .batch
+            .ok_or_else(|| Problem::new(503, "execution-unavailable", "容器执行服务未就绪"))?;
+        if service.shutdown().is_cancelled() {
+            return Err(Problem::new(503, "runtime-stopped", "任务运行内核已停止"));
+        }
+        let runtimes = agent
+            .mcp_engine
+            .map_or_else(Vec::new, |engine| engine.runtimes());
+        return Ok(json_reply(StatusCode::OK, runtimes));
     }
     if path == "/execution-barriers" {
         if method != Method::GET {
@@ -492,21 +556,35 @@ async fn info(agent: &Agent) -> Value {
         );
     };
     let worker = service.worker();
-    let readiness = service.dispatch_ready().await;
+    let guard_error = service.admit_chat_write().await.err();
     let store = service.store();
     let replica = store.replica_error();
     let write_ready = !store.write_faulted();
-    let storage = if write_ready && replica.is_none() {
+    let closed = service.shutdown().is_cancelled();
+    let clone = service.clone();
+    let profiles = agent.models.as_ref().map(|models| models.store.clone());
+    let (queue, model_error) = tokio::task::spawn_blocking(move || {
+        let queue = (!closed)
+            .then(|| clone.store().queued_count().ok())
+            .flatten();
+        let model_error = match profiles.map(|profiles| profiles.available()) {
+            Some(Ok(true)) => None,
+            Some(Ok(false)) => Some("请先配置支持文本与函数调用的模型".into()),
+            Some(Err(error)) => Some(error.message),
+            None => Some("模型配置服务不可用".into()),
+        };
+        (queue, model_error)
+    })
+    .await
+    .unwrap_or_else(|_| (None, Some("模型配置服务不可用".into())));
+    let read_ready = queue.is_some();
+    let storage = if closed {
+        "closed"
+    } else if read_ready && write_ready && replica.is_none() {
         "ready"
     } else {
         "unavailable"
     };
-    let clone = service.clone();
-    let queue = tokio::task::spawn_blocking(move || clone.store().queued_count())
-        .await
-        .ok()
-        .and_then(Result::ok);
-    let read_ready = queue.is_some();
     let mut health = json!({
         "read":if read_ready {"ready"}else{"unavailable"},
         "write":if write_ready {"ready"}else{"unavailable"},
@@ -522,11 +600,9 @@ async fn info(agent: &Agent) -> Value {
     } else if replica.is_some() {
         health["recovery"] = "retrying".into();
     }
-    let reason = readiness
-        .as_ref()
-        .err()
-        .map(|error| error.message)
-        .or((!read_ready).then_some("任务存储不可用，无法确认运行状态"));
+    let batch_error = guard_error.or_else(|| service.readiness().err());
+    let read_error = (!read_ready).then_some("任务存储不可用，无法确认运行状态");
+    let reason = batch_error.map(|error| error.message).or(read_error);
     let mut body = runtime_info(
         worker,
         storage,
@@ -540,7 +616,37 @@ async fn info(agent: &Agent) -> Value {
         },
     );
     body["storageHealth"] = health;
+    let governance_error = guard_error.map(|error| error.message);
+    body["approvals"] = capability(governance_error);
+    body["resourceLocks"] = capability(governance_error);
+    let chat_error = service.chat_ready().err();
+    body["agent"] = capability(
+        governance_error
+            .or(read_error)
+            .or(chat_error.as_ref().map(|error| error.message.as_ref()))
+            .or(model_error.as_deref())
+            .or(agent
+                .chat_snapshot
+                .is_none()
+                .then_some("聊天能力目录尚未就绪")),
+    );
+    body["mcp"] = capability((closed || agent.mcp.is_none()).then_some("MCP 服务尚未就绪"));
+    body["skills"] = capability((closed || agent.skills.is_none()).then_some("技能存储未就绪"));
+    let execution_unavailable = closed || agent.execution.is_none() || agent.mcp_engine.is_none();
+    let execution_error = guard_error
+        .filter(|error| error.code == "execution-recovery")
+        .map(|error| error.message);
+    body["containerExecution"] =
+        capability(execution_error.or(execution_unavailable.then_some("容器执行能力尚未就绪")));
+    body["executionRuntimes"] = body["containerExecution"].clone();
     body
+}
+
+fn capability(reason: Option<&str>) -> Value {
+    match reason {
+        Some(reason) => json!({"available":false,"reason":reason}),
+        None => json!({"available":true}),
+    }
 }
 
 fn runtime_info(
@@ -552,11 +658,11 @@ fn runtime_info(
     tools: Value,
 ) -> Value {
     let available = reason.is_none();
-    let pending = json!({"available":false,"reason":"此能力尚未接入 Rust 运行内核"});
+    let inactive = capability(Some(DEMO));
     let mut body = json!({
         "available":available,"worker":worker,"storage":storage,"queueDepth":depth,"limits":limits,"tools":tools,
-        "agent":pending,"approvals":pending,"resourceLocks":pending,"skills":pending,"mcp":pending,
-        "containerExecution":pending,"executionRuntimes":pending,
+        "agent":inactive,"approvals":inactive,"resourceLocks":inactive,"skills":inactive,"mcp":inactive,
+        "containerExecution":inactive,"executionRuntimes":inactive,
         "workflow":{"available":false,"reason":"工作流功能已退役"},
         "workflowV2":{"available":false,"reason":"工作流功能已退役"},
         "batch":{"available":available}
@@ -588,6 +694,39 @@ struct Query {
     fields: BTreeMap<String, String>,
     limit: i64,
 }
+
+async fn tool_catalog(agent: Agent, raw_query: &str) -> Result<Response, Problem> {
+    let (Some(service), Some(resolve)) = (agent.batch, agent.tool_catalog) else {
+        return Err(Problem::new(503, "unavailable", "扩展运行服务不可用"));
+    };
+    if service.shutdown().is_cancelled() {
+        return Err(Problem::new(503, "runtime-stopped", "任务运行内核已停止"));
+    }
+    let mut query = parse_query(raw_query, &["sessionId", "domain", "available"], 50)?;
+    let session = query.take("sessionId");
+    let domain = query.take("domain");
+    let available = match query.take("available").as_str() {
+        "" => None,
+        "1" | "t" | "T" | "true" | "TRUE" | "True" => Some(true),
+        "0" | "f" | "F" | "false" | "FALSE" | "False" => Some(false),
+        _ => {
+            return Err(Problem::new(
+                400,
+                "invalid-filter",
+                "available 必须为 true 或 false",
+            ));
+        }
+    };
+    let result =
+        tokio::task::spawn_blocking(move || resolve(service.store(), &session, &domain, available))
+            .await
+            .map_err(|_| Problem::internal())?;
+    Ok(match result {
+        Ok(catalog) => json_reply(StatusCode::OK, catalog),
+        Err(error) => failure(error.status, error.code, &error.message),
+    })
+}
+
 impl Query {
     fn take(&mut self, key: &str) -> String {
         self.fields.remove(key).unwrap_or_default()

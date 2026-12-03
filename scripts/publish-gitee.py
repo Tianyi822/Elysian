@@ -146,26 +146,9 @@ def fetch_attachment(asset, expected_url, destination):
 
 
 def validate_archive(file, arch, commit):
-    # Reuse the exact installer verifier, including archive path and ELF checks.
-    import tarfile
+    import time
     with tempfile.TemporaryDirectory(prefix='elysian-publish-verify-') as temporary:
-        output = Path(temporary)
-        total = 0
-        with tarfile.open(file, 'r|gz') as bundle:
-            for number, member in enumerate(bundle, 1):
-                parts = Path(member.name).parts
-                total += member.size
-                if number > 5000 or total > 1024**3 or member.size < 0 or member.name.startswith('/') or '\\' in member.name or '..' in parts or not parts or parts[0] != f'elysian-linux-{arch}' or not (member.isfile() or member.isdir()):
-                    raise ValueError('已有附件包含非法归档内容')
-                target = output.joinpath(*parts[1:])
-                if member.isdir():
-                    target.mkdir(parents=True, exist_ok=True)
-                elif len(parts) > 1:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with target.open('xb') as dest, bundle.extractfile(member) as src:
-                        import shutil
-                        shutil.copyfileobj(src, dest)
-        download.verify(output, arch, commit)
+        download.verify_archive(file, Path(temporary), arch, commit, time.monotonic() + 600)
 
 
 def release_notes(tag, commit):

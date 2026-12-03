@@ -144,20 +144,39 @@ pub(crate) async fn open_stream_json(
     path: &str,
     json: Option<Bytes>,
 ) -> Result<StreamResponse, RequestError> {
+    let request = engine_request(method, path, json.map(|bytes| ("application/json", bytes)))?;
+    stream_request(socket, request).await
+}
+
+pub(crate) async fn stream_tar(
+    socket: UnixStream,
+    path: &str,
+    source: tokio::fs::File,
+    length: u64,
+) -> Result<StreamResponse, RequestError> {
+    let mut request = engine_request(Method::POST, path, None)?;
+    request.headers_mut().insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/x-tar"),
+    );
+    request
+        .headers_mut()
+        .insert(header::CONTENT_LENGTH, length.into());
+    *request.body_mut() = Body::from_stream(tokio_util::io::ReaderStream::new(source));
+    stream_request(socket, request).await
+}
+
+async fn stream_request(
+    socket: UnixStream,
+    request: Request<Body>,
+) -> Result<StreamResponse, RequestError> {
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(socket))
         .await
         .map_err(hyper_error)?;
     let connection = AbortOnDropHandle::new(tokio::spawn(async {
         let _ = connection.await;
     }));
-    let response = sender
-        .send_request(engine_request(
-            method,
-            path,
-            json.map(|bytes| ("application/json", bytes)),
-        )?)
-        .await
-        .map_err(hyper_error)?;
+    let response = sender.send_request(request).await.map_err(hyper_error)?;
     Ok(StreamResponse {
         status: response.status(),
         body: response.into_body(),

@@ -406,7 +406,7 @@ fn changed(path: &Path) -> Error {
     ))
 }
 
-pub(super) fn rename_noreplace(
+pub(crate) fn rename_noreplace(
     source: &OwnedFd,
     from: &OsStr,
     target: &OwnedFd,

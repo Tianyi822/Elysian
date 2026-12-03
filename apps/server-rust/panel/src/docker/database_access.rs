@@ -144,14 +144,7 @@ impl DatabaseAccess {
         id: &str,
         name: &str,
     ) -> Result<(Reservation<'_>, Reservation<'_>)> {
-        let state =
-            self.service().mutations.as_ref().ok_or_else(|| {
-                Error::http(StatusCode::SERVICE_UNAVAILABLE, "容器操作保护不可用")
-            })?;
-        let operation = state.reserve(if id.is_empty() { name } else { id })?;
-        let deployment = state.reserve_database(id, name)?;
-        state.verify(id, name).await?;
-        Ok((operation, deployment))
+        self.service().guard_container_mutation(id, name).await
     }
 
     pub(crate) async fn guard_reconciliation(

@@ -150,6 +150,7 @@ describe('容器终端窗口的打开', () => {
     expect(adapter.attachTerminal).not.toHaveBeenCalled()
     expect(adapter.claimTerminalInput).not.toHaveBeenCalled()
     expect(state()).toMatchObject({ containerId: 'ctr-nginx-proxy', sessionId: 'new-ctr-nginx-proxy', status: 'connected', own: true, hasInput: true })
+    console.log('CALLS', JSON.stringify({ configure: runtime.configure.mock.calls.length, setInput: runtime.setInput.mock.calls.length }))
     expect(runtime.setInput).toHaveBeenLastCalledWith(true)
   })
 

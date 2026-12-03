@@ -17,6 +17,10 @@ pub enum ToolError {
         message: String,
         not_dispatched: bool,
     },
+    TemporaryRead {
+        code: &'static str,
+        message: String,
+    },
 }
 
 impl From<String> for ToolError {
@@ -34,7 +38,9 @@ impl From<&str> for ToolError {
 impl std::fmt::Display for ToolError {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Internal(message) | Self::Business { message, .. } => out.write_str(message),
+            Self::Internal(message)
+            | Self::Business { message, .. }
+            | Self::TemporaryRead { message, .. } => out.write_str(message),
         }
     }
 }

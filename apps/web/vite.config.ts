@@ -4,19 +4,20 @@ import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import { elysianEventsVitePlugin } from './src/adapters/sse/mockEventsPlugin.vite.ts'
 
-/** 后端 API 服务的契约端口：唯一权威在 Go 侧 apps/server-go/internal/config 的 ListenPort。 */
+/** 后端 API 服务的契约端口，与 Rust 的 default_ports 一致。 */
 export const API_PORT = 48101
 
-/** 缺省代理目标：宿主机直跑 Go 后端（go run ./cmd/elysian，监听本机回环契约端口）。 */
+/** 宿主机直跑后端时的回环代理目标。 */
 export const DEFAULT_API_ORIGIN = `http://127.0.0.1:${API_PORT}`
 
-/** 代理目标：web 容器内开发时由根 docker-compose.yml 注入 ELYSIAN_API_ORIGIN 指向 go-dev 容器。 */
+/** Docker 开发栈配置共享网络上的后端地址。 */
 const apiOrigin = process.env.ELYSIAN_API_ORIGIN ?? DEFAULT_API_ORIGIN
+const realMetrics = process.env.ELYSIAN_DOCKER === '1' || Boolean(process.env.ELYSIAN_API_ORIGIN)
 
 /**
  * Host 允许名单：写请求的 Host 头必须解析到名单内的本机地址。Origin 与 Host 互相一致
  * 挡不住 DNS rebinding（攻击域名两头上自身一致），名单把可写的访问面钉死在本机回环；
- * Go 侧 apps/server-go/internal/shared/allowedhostnames.go 是同一份清单，两道防线是
+ * 后端同源守卫有对应的回环地址检查，两道防线是
  * 一个显式决定，不依赖平台默认。
  */
 const ALLOWED_HOSTNAMES: readonly string[] = ['127.0.0.1', 'localhost', '[::1]']
@@ -27,7 +28,7 @@ const ALLOWED_HOSTNAMES: readonly string[] = ['127.0.0.1', 'localhost', '[::1]']
  * 将 403 拒掉全部写请求），对象形式才保持原 Host 头。
  * 终端与 docker 是 WebSocket，需额外设 ws:true 才代理升级请求；数据库 SQL 会话已退役，
  * /api/databases 只有普通 HTTP 请求。
- * /api/events 与 /api/resources/history 的 SSE 事件流由 elysianEventsVitePlugin 提供，不经代理。
+ * 前端独立演示用 Vite mock 提供历史与 SSE，连接真实后端时这两条路径由代理转发。
  */
 const apiProxy = {
   '/api/agent': { target: apiOrigin },
@@ -44,13 +45,17 @@ const apiProxy = {
   '/api/databases': { target: apiOrigin },
   '/api/websites': { target: apiOrigin },
   '/api/terminals': { target: apiOrigin, ws: true },
+  ...(realMetrics ? {
+    '/api/events': { target: apiOrigin },
+    '/api/resources/history': { target: apiOrigin },
+  } : {}),
 }
 
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    elysianEventsVitePlugin(),
+    ...(realMetrics ? [] : [elysianEventsVitePlugin()]),
   ],
   define: {
     'import.meta.env.ELYSIAN_BUILD_COMMIT': JSON.stringify(process.env.ELYSIAN_BUILD_COMMIT ?? ''),

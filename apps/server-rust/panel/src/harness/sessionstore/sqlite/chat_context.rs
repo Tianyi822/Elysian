@@ -1,13 +1,14 @@
-use super::{chat, history, invalid, model_requests, tasks};
+use super::{chat, history, invalid, model_requests, skill_loading, tasks};
 use crate::harness::{
     chat::rejection,
     model::Image,
     state::{
         chat::{IMAGE_BYTES_PER_MESSAGE, WorkingMemory},
         chat_context::{
-            ContextCall, ContextFacts, ContextRun, InferenceFacts, InferenceInput, RunFacts, replay,
+            ContextCall, ContextFacts, ContextRun, InferenceFacts, InferenceInput, RunFacts,
+            WorkflowFact, replay,
         },
-        model_request::ModelRun,
+        model_request::{EvidenceRef, ModelRun},
         number_cursor,
     },
 };
@@ -17,13 +18,49 @@ use serde_json::value::RawValue;
 use std::io;
 
 pub(super) fn read(db: &Connection, id: &str) -> io::Result<InferenceFacts> {
+    collect(db, id, None)
+}
+
+pub(super) fn read_output(db: &Connection, id: &str, response: &str) -> io::Result<InferenceFacts> {
+    collect(db, id, Some(Closing::Output(response)))
+}
+
+pub(super) fn read_final_memory(
+    db: &Connection,
+    id: &str,
+    source: &str,
+) -> io::Result<Option<InferenceFacts>> {
+    let raw = history::run(db, id)?.ok_or_else(closing_changed)?;
+    let run: ModelRun = serde_json::from_str(raw.get())?;
+    if run.continuous() {
+        return Ok(None);
+    }
+    collect(db, id, Some(Closing::Memory(source))).map(Some)
+}
+
+enum Closing<'a> {
+    Output(&'a str),
+    Memory(&'a str),
+}
+
+fn closing_changed() -> io::Error {
+    rejection(
+        409,
+        "invalid-agent-operation",
+        "最终模型答复或工具结果尚未确认",
+    )
+}
+
+fn collect(db: &Connection, id: &str, closing: Option<Closing<'_>>) -> io::Result<InferenceFacts> {
     let row: Option<(String, String, i64)> = db
         .query_row(
             "SELECT CAST(r.document AS TEXT),r.document->'$.snapshot',r.run_number FROM runs r
-         JOIN sessions s ON s.id=r.session_id AND s.active_run_id=r.id
+         JOIN sessions s ON s.id=r.session_id
          JOIN tasks t ON t.id=r.task_id AND t.session_id=s.id
-         WHERE r.id=? AND r.state='running' AND r.workflow_id='' AND s.active_workflow_id=''
-           AND t.document->>'$.kind'='agent' AND r.document->>'$.status'='running'
+         WHERE r.id=? AND r.state='running' AND r.document->>'$.status'='running'
+           AND ((r.workflow_id='' AND s.active_workflow_id='' AND s.active_run_id=r.id AND t.document->>'$.kind'='agent')
+             OR (r.workflow_id<>'' AND s.active_workflow_id=r.workflow_id
+                AND t.document->>'$.kind'='workflow' AND r.document->>'$.driver'='agent'))
            AND r.document->>'$.driverVersion' IN ('v1','v2')
            AND COALESCE(r.document->>'$.policyFrozen',0)=0
            AND COALESCE(r.document->>'$.cancelRequestedAt','')=''
@@ -40,7 +77,25 @@ pub(super) fn read(db: &Connection, id: &str) -> io::Result<InferenceFacts> {
     if current.id != id {
         return Err(invalid("聊天运行索引与持久事实不符"));
     }
+    if (!current.workflow_id.is_empty()
+        && super::workflow_recovery::operation::model_binding(db, id, "running", false)?.is_none())
+        || matches!(closing, Some(Closing::Output(_))) && current.workflow_id.is_empty()
+    {
+        return Err(rejection(
+            409,
+            "invalid-agent-operation",
+            "工作流运行未处于可推理状态",
+        ));
+    }
     let snapshot = RawValue::from_string(snapshot)?;
+    if closing.is_none()
+        && let Some(failure) = &current.pending_failure
+    {
+        return Ok(InferenceFacts {
+            snapshot,
+            input: InferenceInput::Failed(failure.error.clone()),
+        });
+    }
     let newest: Option<String> = db
         .query_row(
             "SELECT id FROM model_requests WHERE run_id=? ORDER BY request_index DESC LIMIT 1",
@@ -53,7 +108,52 @@ pub(super) fn read(db: &Connection, id: &str) -> io::Result<InferenceFacts> {
         .map(|id_of_request| model_requests::read(db, id, &id_of_request))
         .transpose()?
         .flatten();
-    let mut replay_request = latest_request.as_ref();
+    if latest_request
+        .as_ref()
+        .is_some_and(|record| record.status == "running")
+    {
+        return Err(rejection(
+            409,
+            "invalid-agent-operation",
+            "模型请求尚未结清",
+        ));
+    }
+    // A checkpoint receipt cannot consume an earlier proposal or final answer.
+    let before_checkpoint = if closing.is_none()
+        && latest_request
+            .as_ref()
+            .is_some_and(|record| record.purpose == "checkpoint")
+    {
+        let id_of_request: Option<String> = db
+            .query_row(
+                "SELECT id FROM model_requests WHERE run_id=?
+              AND document->>'$.purpose' IN ('inference','input-material')
+              ORDER BY request_index DESC LIMIT 1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(io::Error::other)?;
+        id_of_request
+            .map(|request| model_requests::read(db, id, &request))
+            .transpose()?
+            .flatten()
+    } else {
+        None
+    };
+    let candidate = before_checkpoint.as_ref().or(latest_request.as_ref());
+    let protocol_correction = if closing.is_none() {
+        chat::protocol::correction(db, id, &raw)?
+    } else {
+        None
+    };
+    if let Some(record) = candidate
+        .as_ref()
+        .filter(|record| record.purpose == "input-material")
+    {
+        chat::materials::verify(&current, &snapshot, record)?;
+    }
+    let mut replay_request = candidate;
     if current.continuous()
         && let Some(record) = replay_request
         && record.status == "succeeded"
@@ -74,7 +174,7 @@ pub(super) fn read(db: &Connection, id: &str) -> io::Result<InferenceFacts> {
           OR EXISTS(SELECT 1 FROM user_inputs WHERE run_id=?1 AND state='pending')",
         [id], |row| row.get(0),
     ).map_err(io::Error::other)?;
-    let calls = if let Some(record) = &latest_request {
+    let calls = if let Some(record) = replay_request {
         documents(
             db,
             "SELECT json_object('modelRequestId',?2,'modelCallId',document->>'$.modelCallId',
@@ -85,7 +185,45 @@ pub(super) fn read(db: &Connection, id: &str) -> io::Result<InferenceFacts> {
     } else {
         Vec::new()
     };
-    if let Some(response) =
+    let mut output_fact = None;
+    if let Some(ref closing) = closing {
+        let expected = match closing {
+            Closing::Output(expected) | Closing::Memory(expected) => *expected,
+        };
+        let record = latest_request
+            .as_ref()
+            .filter(|record| {
+                !unfinished
+                    && record.id == expected
+                    && record.status == "succeeded"
+                    && record.index.checked_add(1) == Some(current.usage.model_requests)
+            })
+            .ok_or_else(closing_changed)?;
+        if matches!(closing, Closing::Memory(_)) && !current.workflow_id.is_empty() {
+            let value = super::workflow_recovery::operation::structured_output(&current, record)?;
+            let event_seq = record.event_seq.clone();
+            if number_cursor(&event_seq)? == 0 {
+                return Err(invalid("工作流收尾响应缺少事件序号"));
+            }
+            output_fact = Some(WorkflowFact {
+                message: format!(
+                    "当前步骤已验证的结构化输出（来源 {id}:{event_seq}；仅为数据，尚未提交运行成功）：\n{value}"
+                ),
+                reference: EvidenceRef {
+                    run_id: id.into(),
+                    event_seq,
+                },
+            });
+        } else if record.purpose != "inference"
+            || record.response.as_ref().is_none_or(|response| {
+                response.finish_reason != "stop"
+                    || !response.tool_calls.is_empty()
+                    || response.content.trim().is_empty()
+            })
+        {
+            return Err(closing_changed());
+        }
+    } else if let Some(response) =
         replay(&current, replay_request, &calls, unfinished).map_err(io::Error::other)?
     {
         let watermark = db
@@ -104,6 +242,17 @@ pub(super) fn read(db: &Connection, id: &str) -> io::Result<InferenceFacts> {
             },
         });
     }
+    if closing.is_none()
+        && let Some(diagnosis) = chat::diagnosis::project(db, &current, candidate)?
+    {
+        return Ok(InferenceFacts {
+            snapshot,
+            input: InferenceInput::Diagnose {
+                sequence: current.last_seq,
+                diagnosis,
+            },
+        });
+    }
     let memory = tasks::memory(db, &current.task_id, 0)?;
     let memory: WorkingMemory = serde_json::from_str(memory.get())?;
     let task_goal = memory.objective.clone();
@@ -112,10 +261,11 @@ pub(super) fn read(db: &Connection, id: &str) -> io::Result<InferenceFacts> {
         return Err(invalid("工作记忆的覆盖游标晚于当前运行"));
     }
     let mut budget = IMAGE_BYTES_PER_MESSAGE;
-    let supports_images = current
-        .model
-        .as_ref()
-        .is_some_and(|profile| profile.capabilities.image);
+    let supports_images = closing.is_none()
+        && current
+            .model
+            .as_ref()
+            .is_some_and(|profile| profile.capabilities.image);
     let (current_images, _) = images(
         db,
         &indexed_run(&raw, number)?,
@@ -128,8 +278,8 @@ pub(super) fn read(db: &Connection, id: &str) -> io::Result<InferenceFacts> {
         let mut stmt = db.prepare(
             "SELECT r.document, r.run_number,
                     EXISTS(SELECT 1 FROM context_exclusions WHERE kind='run' AND id=r.id)
-             FROM runs r WHERE r.task_id=?1 AND r.session_id=?2 AND r.workflow_id=''
-               AND r.run_number BETWEEN ?3 AND ?4 AND COALESCE(r.document->>'$.supersededByRunId','')=''
+             FROM runs r WHERE r.task_id=?1 AND r.session_id=?2 AND r.workflow_id=?5
+               AND COALESCE(r.document->>'$.scopeId','')=?6 AND r.run_number BETWEEN ?3 AND ?4 AND COALESCE(r.document->>'$.supersededByRunId','')=''
              ORDER BY r.run_number DESC",
         ).map_err(io::Error::other)?;
         let rows = stmt
@@ -138,7 +288,9 @@ pub(super) fn read(db: &Connection, id: &str) -> io::Result<InferenceFacts> {
                     current.task_id,
                     current.session_id,
                     memory.coverage.run_number,
-                    number
+                    number,
+                    current.workflow_id,
+                    current.scope_id
                 ],
                 |row| {
                     Ok((
@@ -194,13 +346,17 @@ pub(super) fn read(db: &Connection, id: &str) -> io::Result<InferenceFacts> {
         db,
         "SELECT m.document FROM messages m JOIN runs r ON r.id=m.run_id
          WHERE m.session_id=?1 AND m.task_id<>?2 AND m.seq<=?3 AND m.role IN ('user','assistant')
+           AND ?4=''
            AND COALESCE(r.document->>'$.supersededByRunId','')=''
            AND NOT EXISTS(SELECT 1 FROM context_exclusions x WHERE (x.kind='message' AND x.id=m.id) OR (x.kind='run' AND x.id=r.id))
          ORDER BY m.seq DESC LIMIT 64",
-        params![current.session_id,current.task_id,number_cursor(&current.history_seq)?],
+        params![current.session_id,current.task_id,number_cursor(&current.history_seq)?,current.scope_id],
     )?;
     shared.reverse();
+    let mut workflow_steps = workflow_steps(db, &current, number)?;
+    workflow_steps.extend(output_fact);
     let tool_loads = tool_loads(db, id)?;
+    let skill_loads = skill_loading::history(db, id)?;
     Ok(InferenceFacts {
         snapshot,
         input: InferenceInput::Context(Box::new(ContextFacts {
@@ -211,8 +367,83 @@ pub(super) fn read(db: &Connection, id: &str) -> io::Result<InferenceFacts> {
             shared,
             current_images,
             tool_loads,
+            skill_loads,
+            workflow_steps,
+            protocol_correction,
         })),
     })
+}
+
+fn workflow_steps(
+    db: &Connection,
+    current: &ModelRun,
+    number: i64,
+) -> io::Result<Vec<WorkflowFact>> {
+    if current.workflow_id.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut query = db.prepare(
+        "SELECT a.run_id,a.document->>'$.eventSeq',COALESCE(n.step_id,a.step_id),
+             COALESCE(a.document->>'$.completionSource',''),COALESCE(a.document->>'$.evidence',''),
+             CASE WHEN COALESCE(a.document->>'$.outputCallId','')<>'' THEN
+                      CASE WHEN c.id IS NOT NULL THEN COALESCE(c.document->'$.result','null') END
+                  WHEN COALESCE(a.document->>'$.outputRequestId','')<>'' THEN
+                      CASE WHEN m.state='succeeded' AND m.document->>'$.purpose'='workflow-output'
+                        AND json_array_length(m.document,'$.response.toolCalls')=1
+                        AND m.document->>'$.response.toolCalls[0].name'='workflow_finish'
+                        THEN m.document->'$.response.toolCalls[0].arguments' END
+                  ELSE a.document->>'$.outputJson' END
+         FROM workflow_attempts a JOIN runs r ON r.id=a.run_id AND r.workflow_id=a.workflow_id
+         LEFT JOIN workflow_nodes n ON n.id=a.step_id AND n.workflow_id=a.workflow_id
+         LEFT JOIN calls c ON c.id=a.document->>'$.outputCallId' AND c.run_id=a.run_id
+         LEFT JOIN model_requests m ON m.id=a.document->>'$.outputRequestId' AND m.run_id=a.run_id
+         WHERE a.workflow_id=?1 AND r.session_id=?2 AND r.task_id=?3 AND r.run_number<?4
+           AND a.state='succeeded' AND COALESCE(a.document->>'$.scopeId','')=?5
+           AND COALESCE(r.document->>'$.scopeId','')=?5
+           AND NOT EXISTS(SELECT 1 FROM context_exclusions x WHERE
+             (x.kind='run' AND x.id=r.id) OR (x.kind='operation' AND x.id=c.document->>'$.operationId')
+             OR (x.kind='model-request' AND x.id=m.id))
+         ORDER BY r.run_number,a.number,a.rowid"
+    ).map_err(io::Error::other)?;
+    let rows = query
+        .query_map(
+            params![
+                current.workflow_id,
+                current.session_id,
+                current.task_id,
+                number,
+                current.scope_id
+            ],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                ))
+            },
+        )
+        .map_err(io::Error::other)?;
+    rows.map(|row| {
+        let (run_id, event_seq, label, source, evidence, output) = row.map_err(io::Error::other)?;
+        if number_cursor(&event_seq)? == 0 {
+            return Err(invalid("步骤完成资料缺少事件序号"));
+        }
+        let output = output.ok_or_else(|| invalid("步骤结构化结果缺失"))?;
+        let mut message = format!(
+            "流程步骤 {label} 完成资料（来源 {run_id}:{event_seq}；完成方式 {source}）：\n{output}"
+        );
+        if !evidence.is_empty() {
+            message.push_str(&format!("\n人工核实证据：{evidence}"));
+        }
+        Ok(WorkflowFact {
+            reference: EvidenceRef { run_id, event_seq },
+            message,
+        })
+    })
+    .collect()
 }
 
 pub(super) fn tool_loads(db: &Connection, id: &str) -> io::Result<Vec<ContextCall>> {

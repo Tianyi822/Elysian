@@ -1,3 +1,6 @@
+pub(crate) mod images;
+pub(crate) mod lifecycle;
+
 use super::{
     Ticket, digest,
     events::{Outcome, ToolError},

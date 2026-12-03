@@ -2,7 +2,7 @@ use super::{
     ChatMessage,
     chat::WorkingMemory,
     chat_timeline::{Approval, Call, Operation, terminal},
-    model_request::{ModelRequest, ModelRun},
+    model_request::{ModelRequest, ModelRun, RunDiagnosis},
 };
 use crate::harness::model::{Image, Problem, Profile};
 use elysian_agent_worker::protocol::{ModelResponse, ToolCall};
@@ -16,6 +16,11 @@ pub struct InferenceFacts {
 }
 
 pub(crate) enum InferenceInput {
+    Failed(super::batch_execution::Failure),
+    Diagnose {
+        sequence: String,
+        diagnosis: Option<RunDiagnosis>,
+    },
     Replay {
         response: ModelResponse,
         sequence: String,
@@ -32,6 +37,20 @@ pub(crate) struct ContextFacts {
     pub(crate) shared: Vec<ChatMessage>,
     pub(crate) current_images: Vec<Image>,
     pub(crate) tool_loads: Vec<ContextCall>,
+    pub(crate) skill_loads: Vec<crate::harness::skill_loading::Loaded>,
+    pub(crate) workflow_steps: Vec<WorkflowFact>,
+    pub(crate) protocol_correction: Option<ProtocolCorrection>,
+}
+
+pub(crate) struct ProtocolCorrection {
+    pub(crate) message: String,
+    pub(crate) search: bool,
+    pub(crate) stopped: bool,
+}
+
+pub(crate) struct WorkflowFact {
+    pub(crate) reference: super::model_request::EvidenceRef,
+    pub(crate) message: String,
 }
 
 pub(crate) fn replay(
@@ -54,13 +73,18 @@ pub(crate) fn replay(
     if record.status == "running" {
         return Err(invalid("模型请求尚未结清"));
     }
-    if record.status != "succeeded" || record.purpose != "inference" {
+    if record.status != "succeeded"
+        || !matches!(record.purpose.as_str(), "inference" | "input-material")
+    {
         return Ok(None);
     }
     let response = record
         .response
         .as_ref()
         .ok_or_else(|| invalid("模型响应缺失"))?;
+    if record.purpose == "input-material" && response.tool_calls.is_empty() {
+        return Ok(None);
+    }
     let settled = |id: &str| {
         calls.iter().any(|call| {
             call.model_request_id == record.id && call.model_call_id == id && terminal(&call.status)

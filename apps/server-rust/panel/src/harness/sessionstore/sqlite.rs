@@ -11,18 +11,27 @@ mod chat_context;
 mod dispatch;
 mod history;
 mod local_tool;
+mod mcp;
 mod migrations;
 mod model_requests;
 mod reconciliation;
 mod replica;
+mod resource_rules;
 mod retirement;
 mod retirement_report;
 mod retirement_workflow;
+mod revocations;
+mod session_cleanup;
+mod skill_loading;
 
 mod store;
 mod tasks;
 mod timeline;
 mod tool_execution;
+mod workflow_recovery;
+mod workspace;
+#[cfg(test)]
+pub(crate) use reconciliation::tests::workflow_receipts::accepted_workflow as seed_accepted_workflow;
 #[cfg(test)]
 pub(crate) use reconciliation::tests::{seed as seed_database_recovery, seed_waiting_receipt};
 pub use store::SqliteStore;

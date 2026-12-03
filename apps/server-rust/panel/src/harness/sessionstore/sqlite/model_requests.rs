@@ -1,5 +1,8 @@
 use super::invalid;
-use crate::harness::state::model_request::{ModelEvent, ModelRequest};
+use crate::harness::state::{
+    batch::reject,
+    model_request::{ModelEvent, ModelRequest},
+};
 use elysian_go_compat::escape_json_for_go;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::io;
@@ -24,10 +27,11 @@ pub(super) fn read(db: &Connection, run_id: &str, id: &str) -> io::Result<Option
     .transpose()
 }
 
-pub(super) fn write(db: &Connection, event: &ModelEvent, record: &ModelRequest) -> io::Result<()> {
+pub(super) fn write(db: &Connection, event: &ModelEvent, record: &ModelRequest) -> io::Result<bool> {
     if record.run_id != event.run_id || record.index < 0 || event.session_id.is_empty() {
         return Err(invalid("模型请求与运行身份不符"));
     }
+    let over_limit = !event.workflow_id.is_empty() && account_workflow(db, event, record)?;
     let document = escape_json_for_go(&serde_json::to_string(record)?);
     // Match the Go write order. Table triggers capture each fact in the same transaction.
     let changed = match record.status.as_str() {
@@ -69,18 +73,48 @@ pub(super) fn write(db: &Connection, event: &ModelEvent, record: &ModelRequest) 
     let changed = db
         .execute(
             "UPDATE runs SET document=json_patch(document,?1)
-         WHERE id=?2 AND session_id=?3 AND workflow_id='' AND state='running'
+         WHERE id=?2 AND session_id=?3 AND workflow_id=?5 AND state='running'
            AND json_extract(document,'$.lastSeq')=?4",
             params![
                 event.changes,
                 event.run_id,
                 event.session_id,
-                event.previous_sequence
+                event.previous_sequence,
+                event.workflow_id,
             ],
         )
         .map_err(io::Error::other)?;
     if changed != 1 {
         return Err(invalid("模型请求所属运行已变化"));
     }
-    Ok(())
+    Ok(over_limit)
+}
+
+fn account_workflow(db: &Connection, event: &ModelEvent, record: &ModelRequest) -> io::Result<bool> {
+    let args = params![event.workflow_id, event.workflow_token_delta];
+    if record.status == "running" {
+        let changed = db.execute(
+            "UPDATE workflow_instances SET document=json_set(document,
+               '$.usage.modelRequests',COALESCE(document->>'$.usage.modelRequests',0)+1,
+               '$.usage.tokens',COALESCE(document->>'$.usage.tokens',0)+?2,
+               '$.revision',document->>'$.revision'+1,'$.allowedActions',json('[]'))
+             WHERE id=?1 AND COALESCE(document->>'$.usage.modelRequests',0)<document->>'$.limits.modelRequests'
+               AND COALESCE(document->>'$.usage.tokens',0)<=document->>'$.limits.tokens'-?2
+               AND state IN ('queued','running','waiting-approval','waiting-resource','waiting-task','ready')
+               AND COALESCE(document->>'$.gateClosed',0)=0",
+            args,
+        ).map_err(io::Error::other)?;
+        return if changed == 1 { Ok(false) } else {
+            Err(reject(409, "workflow-budget", "工作流模型请求或 token 预算不足"))
+        };
+    }
+    db.query_row(
+            "UPDATE workflow_instances SET document=json_set(document,
+               '$.usage.tokens',COALESCE(document->>'$.usage.tokens',0)+?2,
+               '$.revision',document->>'$.revision'+1,'$.allowedActions',json('[]'))
+             WHERE id=?1 AND COALESCE(document->>'$.usage.tokens',0)+?2>=0
+               AND typeof(COALESCE(document->>'$.usage.tokens',0)+?2)='integer'
+             RETURNING document->>'$.usage.tokens'>document->>'$.limits.tokens'",
+            args, |row| row.get(0),
+    ).map_err(io::Error::other)
 }

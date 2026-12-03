@@ -139,6 +139,9 @@ pub fn run(candidate: bool) -> Result<i32> {
                 "commit": COMMIT, "buildTime": BUILD_TIME,
                 "os": env::consts::OS, "arch": arch, "runtime": "rust"
             });
+            if !RELEASE_TAG.is_empty() {
+                info["releaseTag"] = json!(RELEASE_TAG);
+            }
             if cfg!(target_os = "linux") {
                 info["dockerFirewall"] = json!("v1");
             }
@@ -461,13 +464,13 @@ async fn serve(config: Config) -> Result<()> {
         ports,
         COMMIT.into(),
     )?;
-    if public.is_some() {
-        let mut maintenance = Maintenance::new(&config.root);
-        if !config.candidate && config.docker_mode == DockerMode::Host {
-            maintenance = maintenance.installed(&config.docker_socket);
-        }
-        panel = panel.with_maintenance(maintenance);
+    let mut installed_maintenance = None;
+    let mut maintenance = Maintenance::new(&config.root);
+    if public.is_some() && !config.candidate && config.docker_mode == DockerMode::Host {
+        maintenance = maintenance.installed(&config.docker_socket);
+        installed_maintenance = Some(maintenance.clone());
     }
+    panel = panel.with_maintenance(maintenance.clone());
     if config.docker_mode != DockerMode::Demo {
         panel = panel.with_terminals();
         let mut worker = crate::sqlite_worker::process::Options::current()?;
@@ -483,6 +486,28 @@ async fn serve(config: Config) -> Result<()> {
         None
     };
     let stop = CancellationToken::new();
+    let cli_registration = installed_maintenance.map(|maintenance| {
+        let stop = stop.clone();
+        tokio::spawn(async move {
+            loop {
+                if stop.is_cancelled() {
+                    break;
+                }
+                match maintenance.register_committed_cli(None, COMMIT).await {
+                    Err(crate::maintenance::operations::Error::Conflict) => (),
+                    Err(error) => {
+                        eprintln!("Elysian CLI 注册：{error:?}");
+                        break;
+                    }
+                    Ok(_) => break,
+                }
+                tokio::select! {
+                    _ = stop.cancelled() => break,
+                    _ = tokio::time::sleep(Duration::from_secs(1)) => (),
+                }
+            }
+        })
+    });
     let gateway = public_addr
         .map(|addr| Gateway::new(addr.port(), private_addr, stop.clone()))
         .transpose()?;
@@ -535,7 +560,7 @@ async fn serve(config: Config) -> Result<()> {
         config.docker_mode,
         config.docker_socket.clone(),
         DockerPolicy {
-            mount_root: config.docker_mount_root,
+            mount_root: config.docker_mount_root.clone(),
             reserved_ports: [22, ports.frontend_port, ports.backend_port],
         },
         &config.root,
@@ -559,7 +584,75 @@ async fn serve(config: Config) -> Result<()> {
     if website_tools && let Err(error) = websites.recover_sources().await {
         logs.runtime("error", "websites.sources", &error.to_string());
     }
+    let container_apps = Arc::new(crate::container_apps::Service::new(
+        &config.root,
+        Path::new(&config.docker_mount_root),
+    ));
+    if !config.candidate
+        && let Err(error) = container_apps.recover_builds(logs.clone()).await
+    {
+        logs.runtime("error", "container-apps.builds", &error.to_string());
+    }
+    let dependencies = Dependencies::new(config.docker_socket.clone(), config.caddy_socket.clone());
     let agent_pool = if let Some(limits) = agent_limits {
+        let host_tools = crate::tools::HostTools {
+            dependencies: Some(dependencies.clone()),
+            logs: Some(logs.clone()),
+            firewall: firewall.clone(),
+            web: true,
+            panel: Some(crate::tools::PanelReads {
+                maintenance,
+                ports,
+                commit: COMMIT,
+            }),
+        };
+        let mcp_path = config.root.join("config/agent/mcp-servers.json");
+        let mcp =
+            match tokio::task::spawn_blocking(move || crate::mcp::Store::open(&mcp_path)).await? {
+                Ok(store) => {
+                    let store = Arc::new(store);
+                    panel = panel.with_mcp(store.clone());
+                    Some(store)
+                }
+                Err(error) => {
+                    logs.runtime("error", "agent.mcp", error.message);
+                    None
+                }
+            };
+        let skills_path = config.root.join("config/agent/skills.json");
+        let packages = config.root.join("data/skills");
+        let skills = match tokio::task::spawn_blocking(move || {
+            crate::skills::Store::open(&skills_path, &packages)
+        })
+        .await?
+        {
+            Ok(store) => {
+                let store = Arc::new(store);
+                panel = panel.with_skills(store.clone());
+                Some(store)
+            }
+            Err(error) => {
+                logs.runtime("error", "agent.skills", error.message);
+                None
+            }
+        };
+        let panel_root = config.root.clone();
+        let mount_root = config.docker_mount_root.clone();
+        let execution_config = match tokio::task::spawn_blocking(move || {
+            crate::execution_config::Store::open_in_panel(&panel_root, Path::new(&mount_root))
+        })
+        .await?
+        {
+            Ok(store) => {
+                let store = Arc::new(store);
+                panel = panel.with_execution_config(store.clone());
+                Some(store)
+            }
+            Err(error) => {
+                logs.runtime("error", "agent.execution", error.message);
+                None
+            }
+        };
         let guard =
             (config.docker_mode == DockerMode::Host).then(|| Maintenance::new(&config.root));
         let profiles =
@@ -575,12 +668,27 @@ async fn serve(config: Config) -> Result<()> {
                 }
             };
         let agent_files = files.clone().map(crate::tools::FileTools::from_dispatch);
+        let agent_file_tools = agent_files.is_some() && execution_config.is_some();
         let agent_security = ssh
             .clone()
             .zip(users.clone())
             .map(|(ssh, users)| crate::tools::SecurityTools::new(ssh, users));
         let security_tools = agent_security.is_some();
-        let (mut pool, runtime) = agent::assemble(
+        let execution_engine = if docker.service().is_some() {
+            match std::env::current_exe().and_then(|exe| {
+                elysian_execution::engine::Engine::new(config.docker_socket.clone(), exe)
+                    .map_err(io::Error::other)
+            }) {
+                Ok(engine) => Some(engine.with_mount_root(config.docker_mount_root.clone().into())),
+                Err(error) => {
+                    logs.runtime("error", "agent.mcp.execution", &error.to_string());
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let (mut pool, runtime, extensions, execution_recovery) = agent::assemble(
             &config.root,
             docker.clone(),
             guard,
@@ -589,33 +697,57 @@ async fn serve(config: Config) -> Result<()> {
             agent::DomainServices {
                 files: agent_files,
                 security: agent_security,
+                firewall: firewall.clone(),
                 databases: databases.clone(),
                 websites: website_tools.then(|| websites.clone()),
+                apps: container_apps.clone(),
+                host_tools: host_tools.clone(),
+                skills,
+                mcp,
+                execution_socket: config.docker_socket.clone(),
+                execution_engine: execution_engine.clone(),
+                execution_config,
             },
         )
         .await?;
-        let recovery = (databases.is_some() || website_tools).then(|| {
-            Arc::new(agent::TaskDomains {
-                databases: databases.clone(),
-                websites: website_tools.then(|| websites.clone()),
-            }) as Arc<dyn crate::harness::reconciliation::DomainTasks>
-        });
+        if let Some(error) = execution_recovery {
+            logs.runtime("error", "agent.execution.recovery", &error.to_string());
+        } else if let Some(engine) = execution_engine {
+            panel = panel.with_mcp_engine(engine);
+        }
+        let recovery = Some(Arc::new(agent::TaskDomains {
+            databases: databases.clone(),
+            legacy_database_state: config.root.join("state"),
+            websites: website_tools.then(|| websites.clone()),
+            apps: container_apps.clone(),
+            docker: docker.clone(),
+        })
+            as Arc<dyn crate::harness::reconciliation::DomainTasks>);
         if let Some(domain) = &recovery {
             pool.watch_task_reconciliations(domain.clone());
         }
         panel = panel
             .with_agent(pool.service())
             .with_agent_task_recovery(recovery);
+        let (snapshot, environment, catalog) = crate::harness::chat::current_resolver(
+            crate::tools::CurrentTools {
+                docker: true,
+                docker_lifecycle: docker.service().is_some(),
+                security: security_tools,
+                databases: databases.is_some(),
+                websites: website_tools,
+                apps: true,
+                files: agent_file_tools,
+                host_tools,
+            },
+            Some(extensions),
+        )?;
+        panel = panel.with_agent_tool_catalog(catalog);
         if let Some(runtime) = runtime {
-            let resolver = crate::harness::chat::current_resolver(
-                true,
-                security_tools,
-                databases.is_some(),
-                website_tools,
-            )?;
             panel = panel
                 .with_model_runtime(&runtime)
-                .with_chat_snapshot(resolver);
+                .with_chat_snapshot(snapshot)
+                .with_chat_environment(environment);
         }
         Some(pool)
     } else {
@@ -623,6 +755,7 @@ async fn serve(config: Config) -> Result<()> {
     };
     let panel = panel
         .with_docker(docker.clone())
+        .with_container_apps(container_apps.clone())
         .with_firewall(firewall.clone())
         .with_database_service(databases)
         .with_users(users.clone())
@@ -630,7 +763,7 @@ async fn serve(config: Config) -> Result<()> {
         .with_websites(websites.clone())
         .with_metrics(metrics)
         .with_logs(logs.clone())
-        .with_dependencies(Dependencies::new(config.docker_socket, config.caddy_socket));
+        .with_dependencies(dependencies);
     if config.candidate {
         println!(
             "Rust 候选服务 public={} private={private_addr}",
@@ -693,6 +826,9 @@ async fn serve(config: Config) -> Result<()> {
             }
         };
         let (served, sampling) = tokio::join!(server, sampler);
+        if let Some(registration) = cli_registration {
+            registration.await?;
+        }
         if let Some(service) = &firewall {
             service.close().await;
         }
@@ -713,13 +849,15 @@ async fn serve(config: Config) -> Result<()> {
         }
         Ok::<(), tokio::time::error::Elapsed>(())
     };
-    let (frontends, agent, (), file_result, (), firewall) = tokio::join!(
+    let (frontends, agent, (), file_result, (), (), firewall, ()) = tokio::join!(
         frontends,
         agent,
         websites.close(),
         file_shutdown,
         docker.close(),
-        firewall_watch
+        container_apps.close_builds(),
+        firewall_watch,
+        panel.close_skills()
     );
     if let Some(users) = &users {
         users.close().await;

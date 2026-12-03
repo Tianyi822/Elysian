@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     caddy,
-    docker::Docker,
+    docker::{ContainerMutation, Docker, LifecycleFailure},
     maintenance::Permit,
     task_records::{Reservation, Reservations},
 };
@@ -241,19 +241,120 @@ impl Websites {
     }
 
     pub(crate) async fn set_running(&self, id: &str, running: bool) -> Result<Value, Error> {
+        let operation = if running {
+            ContainerMutation::Start
+        } else {
+            ContainerMutation::Stop
+        };
+        self.change_container_state(id, None, operation, &mut false, async || Ok(()))
+            .await
+    }
+
+    pub(crate) async fn agent_container_registered(&self, id: &str) -> Result<bool, Error> {
+        Ok(self
+            .read_registry()
+            .await?
+            .iter()
+            .any(|row| row.container_id.as_deref() == Some(id)))
+    }
+
+    pub(crate) async fn agent_container_power(
+        &self,
+        container: &str,
+        operation: ContainerMutation,
+        authorize: impl AsyncFnOnce() -> Result<(), String>,
+    ) -> Result<bool, LifecycleFailure> {
+        let rows = self
+            .read_registry()
+            .await
+            .map_err(|error| LifecycleFailure::new(error, false))?;
+        let mut matches = rows
+            .iter()
+            .filter(|row| row.container_id.as_deref() == Some(container));
+        let Some(row) = matches.next() else {
+            return Ok(false);
+        };
+        if matches.next().is_some() {
+            return Err(LifecycleFailure::new(
+                "容器被多个网站登记引用，不能执行容器级操作",
+                false,
+            ));
+        }
+        if operation == ContainerMutation::Delete {
+            return Err(LifecycleFailure::new("网站容器须在网站页处理", false));
+        }
+        let mut dispatched = false;
+        self.change_container_state(
+            &row.id,
+            Some(container),
+            operation,
+            &mut dispatched,
+            authorize,
+        )
+        .await
+        .map_err(|error| LifecycleFailure::new(error, dispatched))?;
+        Ok(true)
+    }
+
+    async fn change_container_state(
+        &self,
+        id: &str,
+        expected: Option<&str>,
+        operation: ContainerMutation,
+        dispatched: &mut bool,
+        authorize: impl AsyncFnOnce() -> Result<(), String>,
+    ) -> Result<Value, Error> {
         let _write = self.reserve_project(id).await?;
         let row = self.record(id).await?;
         let container = row.container_id.as_deref().ok_or(Error::NoContainer)?;
+        if expected.is_some_and(|expected| expected != container) {
+            return Err(Error::Conflict(
+                "网站登记的容器已变化，请回读实际状态".into(),
+            ));
+        }
         if !container_id(container) {
             return Err(Error::InvalidContainerId);
         }
         let docker = self.docker.service().expect("website service is available");
+        let _container_guard = if expected.is_some() {
+            Some(
+                docker
+                    .guard_container_mutation(
+                        container,
+                        row.container_name.as_deref().unwrap_or_default(),
+                    )
+                    .await
+                    .map_err(Error::Engine)?,
+            )
+        } else {
+            None
+        };
         let before = docker
             .inspect_container(container)
             .await
             .map_err(Error::Engine)?
             .ok_or(Error::MissingContainer)?;
         verify_container(&row, &before, docker.self_id())?;
+        authorize().await.map_err(Error::Conflict)?;
+        *dispatched = true;
+        if operation == ContainerMutation::Restart {
+            docker
+                .set_website_container_running(container, false)
+                .await
+                .map_err(Error::Engine)?;
+            let stopped = docker
+                .inspect_container(container)
+                .await
+                .map_err(Error::Engine)?
+                .ok_or(Error::MissingContainer)?;
+            verify_container(&row, &stopped, docker.self_id())?;
+            if stopped["State"]["Running"].as_bool() != Some(false) {
+                return Err(Error::Failed(
+                    "站点容器停止结果未确认，请回读实际状态".into(),
+                ));
+            }
+        }
+        let running = operation != ContainerMutation::Stop;
         docker
             .set_website_container_running(container, running)
             .await

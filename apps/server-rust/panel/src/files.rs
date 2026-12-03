@@ -1,6 +1,7 @@
 mod agent;
 mod downloads;
 mod mutations;
+pub(crate) use mutations::rename_noreplace;
 mod walk;
 
 pub use agent::RootGrant;

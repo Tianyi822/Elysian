@@ -1,15 +1,25 @@
 use super::{
     Maintenance, TaskKind, TaskState, install,
-    operations::{now, store_lock},
-    recovery::{Host, INSTALL, Journal, Recovery, System, exclusive, log, write_durable},
+    operations::{
+        now, store_lock,
+        update::{DELIVERY, require_resources},
+    },
+    recovery::{
+        BUILD_ROOT, Host, INSTALL, Journal, Recovery, System, activate_release, exclusive, log,
+        write_durable,
+    },
+    releases::{Remote, Source, package, valid_commit, valid_tag},
     snapshot, valid_id,
 };
 use crate::{firewall::panel_ports, startup::network::read_ports};
 use serde_json::json;
-use std::{fs, io, path::Path, time::Duration};
+use std::{
+    fs, io,
+    os::unix::fs::{DirBuilderExt, MetadataExt},
+    path::Path,
+    time::Duration,
+};
 use tokio::time::{Instant, timeout};
-
-mod execution;
 
 pub(crate) async fn run(root: &Path, socket: &Path, id: &str) -> io::Result<()> {
     if !valid_id(id) {
@@ -81,11 +91,6 @@ async fn execute(
     host: &impl Host,
     task: &mut Journal,
 ) -> io::Result<()> {
-    if task.record.kind == TaskKind::Update {
-        return Err(io::Error::other(
-            "旧更新任务无法由此维护 Worker 重新派发，请重新检查更新",
-        ));
-    }
     let old = task.record.old_ports;
     let next = task.record.new_ports;
     if read_ports(root)? != old {
@@ -93,12 +98,21 @@ async fn execute(
     }
     let mut budget = Duration::from_secs(180);
     preflight(root, socket, old, next, &mut budget).await?;
-    let previous = fs::canonicalize(Path::new(INSTALL).join("current/elysian"))?;
-    let releases = fs::canonicalize(Path::new(INSTALL).join("releases"))?;
-    if !previous.starts_with(&releases) || !fs::metadata(&previous)?.is_file() {
+    let install = fs::canonicalize(INSTALL)?;
+    let previous = fs::canonicalize(install.join("current/elysian"))?;
+    let releases = install.join("releases");
+    if fs::canonicalize(&releases)? != releases
+        || !previous.starts_with(&releases)
+        || !fs::metadata(&previous)?.is_file()
+    {
         return Err(io::Error::other("当前程序不在面板发布目录中"));
     }
     task.document["previousBinary"] = json!(previous);
+    let candidate = if task.record.kind == TaskKind::Update {
+        Some(prepare_update(root, socket, maintenance, task, &releases).await?)
+    } else {
+        None
+    };
     preflight(root, socket, old, next, &mut budget).await?;
     panel_ports::begin_maintenance(old, next, |rules| {
         task.document["firewallBefore"] = json!(rules);
@@ -111,7 +125,7 @@ async fn execute(
     task.document["panelRestored"] = json!(false);
     phase(task, maintenance, "stopping")?;
     host.service("stop").await?;
-    execution::confirm_stopped(root, socket).await?;
+    host.recover_execution(root).await?;
     preflight(root, socket, old, next, &mut budget).await?;
     let backup = root.join("backups/panel-maintenance").join(&task.record.id);
     let source = root.to_owned();
@@ -122,15 +136,100 @@ async fn execute(
     task.document["activated"] = json!(true);
     phase(task, maintenance, "activating")?;
     write_durable(&root.join("config/panel-network.json"), &next)?;
+    if let Some(candidate) = candidate {
+        activate_release(Path::new(INSTALL), &candidate)?;
+        super::cli::register(maintenance, task).await?;
+    }
     host.service("start").await?;
 
     phase(task, maintenance, "verifying")?;
-    host.healthy(next, "").await?;
+    let commit = if task.record.kind == TaskKind::Update {
+        task.document["targetCommit"]
+            .as_str()
+            .ok_or_else(super::invalid_record)?
+    } else {
+        ""
+    };
+    host.healthy(next, commit).await?;
     task.document["panelRestored"] = json!(true);
     task.save(maintenance)?;
     panel_ports::finish_maintenance(old, next).await?;
     task.document["committed"] = json!(true);
     task.finish(maintenance, "succeeded", "")
+}
+
+async fn prepare_update(
+    root: &Path,
+    socket: &Path,
+    maintenance: &Maintenance,
+    task: &mut Journal,
+    releases: &Path,
+) -> io::Result<std::path::PathBuf> {
+    let field = |name: &str| task.document[name].as_str().unwrap_or_default();
+    if field("updateDelivery") != DELIVERY || field("updateChannel") != "release" {
+        return Err(io::Error::other("旧更新任务不可重新派发，请重新检查更新"));
+    }
+    let target = field("targetCommit").to_owned();
+    let tag = field("releaseTag").to_owned();
+    if !valid_commit(&target) || !valid_tag(&tag) {
+        return Err(super::invalid_record());
+    }
+    let source = Source::parse(field("updateSource")).ok_or_else(super::invalid_record)?;
+    require_resources(root)?;
+    let scratch_root = Path::new(BUILD_ROOT);
+    match fs::DirBuilder::new().mode(0o711).create(scratch_root) {
+        Ok(()) => (),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
+        Err(error) => return Err(error),
+    }
+    let info = scratch_root.symlink_metadata()?;
+    if !info.is_dir() || info.uid() != 0 || info.mode() & 0o022 != 0 {
+        return Err(io::Error::other("安装包临时目录权限无效"));
+    }
+    let scratch = scratch_root.join(&task.record.id);
+    let candidate = releases
+        .join(format!("{target}-{}", task.record.id))
+        .join("elysian");
+    let _ = log(
+        maintenance,
+        &task.record.id,
+        &format!(
+            "更新来源：{}\n版本：{tag}\n目标提交：{target}\n",
+            source.name()
+        ),
+    );
+    phase(task, maintenance, "downloading-release")?;
+    let remote = Remote::new(source)?;
+    let result = package::prepare(
+        &remote,
+        &tag,
+        &target,
+        &scratch,
+        &candidate,
+        socket,
+        |progress| {
+            let serialized = serde_json::to_value(progress)?;
+            task.document["updatedAt"] = serialized["updatedAt"].clone();
+            if serialized["status"] == "verifying" {
+                task.document["phase"] = json!("preparing-release");
+            }
+            task.document["download"] = serialized;
+            task.save(maintenance)
+        },
+    )
+    .await;
+    if scratch.is_dir() {
+        let cleanup = fs::remove_dir_all(&scratch);
+        if result.is_ok() {
+            cleanup?;
+        }
+    }
+    result?;
+    require_resources(root)?;
+    task.document["candidate"] = json!(candidate);
+    task.save(maintenance)?;
+    let _ = log(maintenance, &task.record.id, "预编译安装包校验完成\n");
+    Ok(candidate)
 }
 
 async fn preflight(
@@ -157,6 +256,7 @@ fn phase(task: &mut Journal, maintenance: &Maintenance, name: &str) -> io::Resul
     task.save(maintenance)?;
     let message = match name {
         "checking" => "检查端口与宿主状态",
+        "downloading-release" => "下载安装包",
         "firewall" => "迁移面板防火墙规则",
         "stopping" => "停止面板服务",
         "activating" => "切换面板配置",

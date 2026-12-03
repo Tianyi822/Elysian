@@ -142,7 +142,9 @@ pub(super) fn unavailable() -> Problem {
 
 pub(super) fn transport_error(error: reqwest::Error) -> Problem {
     if error.is_timeout() {
-        Problem::new(504, "model-timeout", "模型请求超过时间限制")
+        let mut problem = Problem::new(504, "model-timeout", "模型请求超过时间限制");
+        problem.retryable = true;
+        problem
     } else {
         unavailable()
     }

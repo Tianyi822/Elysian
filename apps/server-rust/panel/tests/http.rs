@@ -2649,9 +2649,50 @@ async fn agent_http_runs_durable_batch_through_the_pool_and_preserves_wire_contr
     let (status, _, response) = call(&demo, get("/api/agent/runs", COOKIE)).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body(&response)["code"], "unavailable");
+    let runtimes = "/api/agent/execution-runtimes";
+    let (status, _, response) = call(&demo, get(runtimes, COOKIE)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body(&response)["code"], "execution-unavailable");
+    let (status, _, _) = call(&router, get(runtimes, "")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, response) = call(&router, get(runtimes, COOKIE)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body(&response), json!([]));
 
     let (status, _, _) = call(&router, get("/api/agent/runtime", "")).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, response) = call(&router, get("/api/agent/runtime", COOKIE)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body(&response)["workflow"]["available"], false);
+    assert_eq!(body(&response)["workflowV2"]["available"], false);
+    for (method, path) in [
+        (Method::GET, "/api/agent/workflow-definitions"),
+        (Method::POST, "/api/agent/workflow-instances"),
+        (
+            Method::GET,
+            "/api/agent/workflow-instances/retired/execution-tree",
+        ),
+        (
+            Method::POST,
+            "/api/agent/workflow-instances/retired/recover",
+        ),
+    ] {
+        let request = Request::builder()
+            .method(method.clone())
+            .uri(path)
+            .header(header::HOST, HOST)
+            .header(header::COOKIE, COOKIE)
+            .header(header::ORIGIN, format!("http://{HOST}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(if method == Method::GET {
+                Body::empty()
+            } else {
+                Body::from("{}")
+            })
+            .unwrap();
+        let (status, _, _) = call(&router, request).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
     let request = Request::builder()
         .method(Method::POST)
         .uri("/api/agent/runs")
@@ -2740,6 +2781,10 @@ async fn agent_http_runs_durable_batch_through_the_pool_and_preserves_wire_contr
     let report = body(&response);
     assert_eq!(report["queueDepth"], 2);
     assert_eq!(report["batch"]["available"], false);
+    for capability in ["agent", "approvals", "resourceLocks"] {
+        assert_eq!(report[capability]["available"], false);
+        assert_eq!(report[capability]["reason"], report["batch"]["reason"]);
+    }
     assert_eq!(report["tools"].as_array().unwrap().len(), 4);
 
     let (status, _, response) = call(

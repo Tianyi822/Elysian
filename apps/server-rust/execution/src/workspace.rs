@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 const MAX_BYTES: u64 = 128 << 20;
 const MAX_FILES: usize = 4096;
 
-fn relative_path(path: &Path) -> bool {
+pub(super) fn relative_path(path: &Path) -> bool {
     path.to_str().is_some_and(|text| {
         !text.is_empty()
             && text.len() <= 1024

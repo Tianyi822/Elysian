@@ -63,7 +63,7 @@ pub struct Tool {
     pub parameters: Box<RawValue>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct ToolCall {
     pub id: String,
     pub name: String,
@@ -105,6 +105,13 @@ pub struct Progress<'a> {
 }
 
 impl Progress<'_> {
+    pub(in crate::harness) fn reborrow(&mut self) -> Progress<'_> {
+        Progress {
+            reasoning: self.reasoning.as_mut().map(|emit| &mut **emit as _),
+            content: self.content.as_mut().map(|emit| &mut **emit as _),
+        }
+    }
+
     fn streaming(&self) -> bool {
         self.reasoning.is_some() || self.content.is_some()
     }
@@ -467,6 +474,28 @@ pub(crate) fn correction_fingerprint(calls: &[ToolCall]) -> String {
     }
     parts.sort();
     crate::tools::digest(parts.join("|").as_bytes())
+}
+
+pub(crate) fn recovery_method(tool: &str, arguments: &RawValue) -> (String, String) {
+    let Ok(value) = json::parse(arguments.get().as_bytes()) else {
+        return (format!("{tool}|{tool}:"), tool.into());
+    };
+    let Json::Object(fields) = &value else {
+        return (format!("{tool}|{tool}:"), tool.into());
+    };
+    let target = ["id", "name", "target"]
+        .into_iter()
+        .find_map(|name| {
+            fields.iter().find_map(|(key, value)| match value {
+                Json::String(value) if key == name && !value.is_empty() => Some(value.as_str()),
+                _ => None,
+            })
+        })
+        .unwrap_or(tool);
+    (
+        format!("{target}|{tool}:{}", fingerprint::arguments(&value)),
+        target.into(),
+    )
 }
 
 fn valid_call_id(id: &str) -> bool {

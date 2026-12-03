@@ -1,7 +1,9 @@
 use super::{chat, history, invalid, store};
 use crate::harness::state::{
     ChatMessage,
+    batch_execution::Failure,
     chat_timeline::{Call, Operation, Run, TerminalResult, tool_status},
+    model_request::{ModelRequest, ModelRun},
     random_id,
     report::{Plan, Report, Step, budget_text},
 };
@@ -26,6 +28,77 @@ struct Source {
 #[derive(Deserialize)]
 struct BudgetStop {
     resource: String,
+}
+
+pub(super) fn prepare_summary(
+    db: &Connection,
+    id: &str,
+    failure: &Failure,
+) -> io::Result<Option<String>> {
+    let raw = history::run(db, id)?.ok_or_else(|| invalid("运行记录不存在"))?;
+    let current: ModelRun = serde_json::from_str(raw.get())?;
+    let source: Source = serde_json::from_str(raw.get())?;
+    if current.driver_version != "v2"
+        || !matches!(
+            current.recovery_policy.as_str(),
+            "evidence-recovery/v1" | "evidence-recovery/v2"
+        )
+        || !current.workflow_id.is_empty()
+        || current.session_id.is_empty()
+        || current.status != "running"
+        || source.budget_stop.is_some()
+        || chat::recovery::has_unsettled(db, id)?
+        || current.continuous()
+            && matches!(
+                failure.code.as_str(),
+                "model-auth-failed"
+                    | "model-http-failed"
+                    | "model-unavailable"
+                    | "model-unresponsive"
+            )
+    {
+        return Ok(None);
+    }
+    let already_requested: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM model_requests
+         WHERE run_id=? AND document->>'$.purpose'='failure-summary')",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(io::Error::other)?;
+    if already_requested {
+        return Ok(None);
+    }
+    let mut run: Run = serde_json::from_str(raw.get())?;
+    run.error = Some(serde_json::to_value(failure)?);
+    let report = build(db, &run, &source)?;
+    let pending = serde_json::json!({"error":failure,"report":report});
+    db.execute(
+        "UPDATE runs SET document=json_set(document,'$.pendingFailure',json(?2)) WHERE id=?1",
+        params![id, crate::harness::state::chat::encode(&pending)?],
+    )
+    .map_err(io::Error::other)?;
+    Ok(Some(report.text()))
+}
+
+pub(super) fn save_analysis(db: &Connection, record: &ModelRequest) -> io::Result<()> {
+    let Some(response) = record.response.as_ref().filter(|response| {
+        response.finish_reason == "stop"
+            && response.tool_calls.is_empty()
+            && !response.content.trim().is_empty()
+    }) else {
+        return Ok(());
+    };
+    db.execute(
+        "UPDATE runs SET document=json_set(document,'$.failureAnalysis',?2,
+           '$.pendingFailure.report.analysis',?2)
+         WHERE id=?1 AND state='running' AND document->'$.pendingFailure' IS NOT NULL
+           AND COALESCE(document->>'$.cancelRequestedAt','')=''",
+        params![record.run_id, response.content],
+    )
+    .map_err(io::Error::other)?;
+    Ok(())
 }
 
 pub(super) fn save_terminal_result(db: &Connection, id: &str) -> io::Result<()> {

@@ -1,4 +1,6 @@
-use super::super::{chat, history, invalid, retirement, retirement_report, store, tool_execution};
+use super::super::{
+    chat, invalid, retirement, retirement_report, store, tool_execution, workflow_recovery,
+};
 use crate::harness::{
     reconciliation::{Operation, Recovery, TaskObservation, TaskOutcome},
     state::{batch_execution::Failure, chat::encode, model_request::ModelRun},
@@ -8,19 +10,27 @@ use serde_json::{json, value::RawValue};
 use std::io;
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 
+const OWNED_WORKFLOW_RECEIPT: &str = "
+    (r.workflow_id='' OR r.state IN ('succeeded','failed','cancelled','interrupted') OR
+     (r.state<>'running' AND EXISTS(
+        SELECT 1 FROM workflow_attempts a JOIN workflow_instances w ON w.id=a.workflow_id
+        WHERE a.run_id=r.id AND a.workflow_id=r.workflow_id AND w.session_id=r.session_id)))";
+
 pub(in crate::harness::sessionstore::sqlite) fn monitored_tasks(
     db: &Connection,
     at: &str,
 ) -> io::Result<Vec<Box<RawValue>>> {
     let mut query = db
         .prepare(
-            "SELECT o.document FROM operations o JOIN runs r ON r.id=o.run_id
-        WHERE o.state IN ('waiting-task','unknown') AND o.document->>'$.task.domain' IN ('database-provision','website')
-          AND r.workflow_id='' AND (julianday(o.document->>'$.recovery.nextCheckAt') IS NULL
+            &format!("SELECT o.document FROM operations o JOIN runs r ON r.id=o.run_id
+        WHERE o.state IN ('waiting-task','unknown') AND o.document->>'$.task.domain' IN
+          ('database','database-provision','website','container-app-build','docker-image-pull','docker-container-operation')
+          AND {OWNED_WORKFLOW_RECEIPT}
+          AND (julianday(o.document->>'$.recovery.nextCheckAt') IS NULL
           OR julianday(o.document->>'$.recovery.nextCheckAt')<=julianday(?1))
           AND NOT EXISTS(SELECT 1 FROM execution_barriers b WHERE b.operation_id=o.id
             AND (b.state='reconciled' OR json_type(b.document,'$.reconciliation')='object'))
-        ORDER BY o.rowid",
+        ORDER BY o.rowid"),
         )
         .map_err(io::Error::other)?;
     let rows = query
@@ -37,19 +47,22 @@ pub(in crate::harness::sessionstore::sqlite) fn record_task_observation(
     at: &str,
 ) -> io::Result<bool> {
     let expected: Operation = serde_json::from_str(expected.get())?;
-    let current: Option<(String, String, String, i64)> = db
+    type TaskRecord = (String, String, String, i64, String);
+    let current: Option<TaskRecord> = db
         .query_row(
-            "SELECT o.document,o.state,o.model_request_id,o.call_index FROM operations o
+            &format!("SELECT o.document,o.state,o.model_request_id,o.call_index,r.document FROM operations o
          JOIN runs r ON r.id=o.run_id WHERE o.id=?1 AND o.run_id=?2
-           AND o.state IN ('waiting-task','unknown') AND r.workflow_id=''
+           AND o.state IN ('waiting-task','unknown')
+           AND {OWNED_WORKFLOW_RECEIPT}
+           AND r.document->>'$.status'=r.state AND COALESCE(r.document->>'$.workflowId','')=r.workflow_id
            AND NOT EXISTS(SELECT 1 FROM execution_barriers b WHERE b.operation_id=o.id
-             AND (b.state='reconciled' OR json_type(b.document,'$.reconciliation')='object'))",
+             AND (b.state='reconciled' OR json_type(b.document,'$.reconciliation')='object'))"),
             params![expected.id, expected.run_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()
         .map_err(io::Error::other)?;
-    let Some((raw, status, model, index)) = current else {
+    let Some((raw, status, model, index, run)) = current else {
         return Ok(false);
     };
     let operation: Operation = serde_json::from_str(&raw)?;
@@ -73,18 +86,18 @@ pub(in crate::harness::sessionstore::sqlite) fn record_task_observation(
     {
         return Ok(false);
     }
-    let Some(run) = history::run(db, &operation.run_id)? else {
-        return Ok(false);
-    };
-    let mut run: ModelRun = serde_json::from_str(run.get())?;
-    if run.id != operation.run_id || !run.workflow_id.is_empty() {
+    let mut run: ModelRun = serde_json::from_str(&run)?;
+    if run.id != operation.run_id {
         return Err(invalid("异步任务与运行身份不符"));
     }
+    let workflow = !run.workflow_id.is_empty();
     let now = parse_time(at)?;
     let mut recovery = operation.recovery.clone();
     let mut failure_since = operation.task_observation_failed_at.clone();
     let result = match observation.map(|o| (&o.outcome, o.receipt.as_deref())) {
-        Some((TaskOutcome::Succeeded, receipt)) => Some((false, None, receipt)),
+        Some((TaskOutcome::Succeeded | TaskOutcome::SucceededWithEvidence(_), receipt)) => {
+            Some((false, None, receipt))
+        }
         Some((TaskOutcome::Failed(err), receipt)) => Some((false, Some(err.clone()), receipt)),
         Some((TaskOutcome::Unknown(err), receipt)) => Some((true, Some(err.clone()), receipt)),
         Some((TaskOutcome::Running, _)) => {
@@ -110,7 +123,7 @@ pub(in crate::harness::sessionstore::sqlite) fn record_task_observation(
         None => None,
     };
     let active = can_resume(db, &run)?;
-    if result.as_ref().is_some_and(|(unknown, _, _)| *unknown) && recovery.is_none() {
+    if !workflow && result.as_ref().is_some_and(|(unknown, _, _)| *unknown) && recovery.is_none() {
         recovery = Some(Recovery {
             operation_id: operation.id.clone(),
             tool: operation.tool().into(),
@@ -132,7 +145,7 @@ pub(in crate::harness::sessionstore::sqlite) fn record_task_observation(
             }
             .into();
             recovery.next_check_at.clear();
-        } else {
+        } else if !workflow {
             defer(recovery, &run, now)?;
         }
     }
@@ -187,7 +200,21 @@ pub(in crate::harness::sessionstore::sqlite) fn record_task_observation(
     } else {
         0
     };
+    let waiting = workflow_recovery::task_receipt::BoundRun::load(db, &run)?;
     let (receipt, failure, used) = bounded_receipt(&run, old_bytes, receipt, failure, unknown)?;
+    if workflow {
+        let previous = if recorded.settled {
+            old_bytes
+        } else {
+            run.limits.result_bytes
+        };
+        workflow_recovery::settle_result_bytes(
+            db,
+            &run.workflow_id,
+            previous,
+            receipt.len() as i64,
+        )?;
+    }
     let call_status = if unknown {
         "interrupted"
     } else if failure.is_some() {
@@ -196,7 +223,7 @@ pub(in crate::harness::sessionstore::sqlite) fn record_task_observation(
         "succeeded"
     };
     let task_state = match observation.map(|o| &o.outcome) {
-        Some(TaskOutcome::Succeeded) => "succeeded",
+        Some(TaskOutcome::Succeeded | TaskOutcome::SucceededWithEvidence(_)) => "succeeded",
         Some(TaskOutcome::Failed(_)) => "failed",
         Some(TaskOutcome::Unknown(_)) => "unknown",
         _ => "",
@@ -206,11 +233,12 @@ pub(in crate::harness::sessionstore::sqlite) fn record_task_observation(
     let reserve = (unknown && run.resource_budget())
         .then(|| run.limits.result_bytes.saturating_sub(receipt.len() as i64))
         .filter(|n| *n > 0);
-    let evidence = failure
-        .as_ref()
-        .and_then(|error| error.evidence.as_ref())
-        .map(encode)
-        .transpose()?;
+    let evidence = match observation.map(|o| &o.outcome) {
+        Some(TaskOutcome::SucceededWithEvidence(evidence)) => Some(evidence),
+        _ => failure.as_ref().and_then(|error| error.evidence.as_ref()),
+    }
+    .map(encode)
+    .transpose()?;
     let updated: String = db.query_row("SELECT json_set(json_patch(
          json_remove(CASE WHEN ?8 THEN ?1 ELSE json_remove(?1,'$.modelContent') END,'$.error','$.evidence'),
          json_object('status',?2,'endedAt',?3,'error',json(?5),'evidence',json(?6),'reservedResultBytes',?7)),
@@ -236,7 +264,8 @@ pub(in crate::harness::sessionstore::sqlite) fn record_task_observation(
         json!({"operationId":operation.id,"status":call_status,"domainTaskState":task_state}),
     )?;
     // An observed result can close protection on an inactive run without advancing its cursor.
-    let cursor = active.then(|| json!({"responseId":model,"callIndex":next}));
+    let cursor =
+        (active || waiting.is_some()).then(|| json!({"responseId":model,"callIndex":next}));
     db.execute("UPDATE runs SET document=json_set(CASE WHEN ?4 IS NULL THEN document
         ELSE json_set(document,'$.resume',json(?4)) END,'$.lastSeq',?2,'$.usage.resultBytes',?3) WHERE id=?1",
         params![run.id,run.last_seq,used,cursor.as_ref().map(encode).transpose()?]).map_err(io::Error::other)?;
@@ -250,6 +279,22 @@ pub(in crate::harness::sessionstore::sqlite) fn record_task_observation(
         if !unknown || active && supports_recovery(&run) {
             record_recovery(db, &mut run, at, kind, recovery)?;
         }
+    }
+    if let Some(waiting) = waiting {
+        return waiting.settle(
+            db,
+            &mut run,
+            workflow_recovery::task_receipt::Receipt {
+                call_id: &operation.call_id,
+                tool: operation.tool(),
+                model_request: &model,
+                step_index: recorded.step,
+                value: receipt,
+                failure: failure.as_ref(),
+                unknown,
+            },
+            at,
+        );
     }
     if active && unknown {
         if let Some(recovery) = recovery {
@@ -294,7 +339,7 @@ impl RecordedCall {
                 AND e.document->>'$.type'='call/finished' AND e.document->>'$.callId'=c.id),
             c.document->>'$.error.code',c.document->>'$.error.message'
             FROM calls c WHERE c.id=?1 AND c.run_id=?2 AND c.document->>'$.operationId'=?3
-              AND c.document->>'$.modelRequestId'=?4 AND ?5>=0 AND c.state IN ('running','interrupted')",
+              AND COALESCE(c.document->>'$.modelRequestId','')=?4 AND ?5>=0 AND c.state IN ('running','interrupted')",
             params![operation.call_id,operation.run_id,operation.id,model,index], |r| Ok(Self {
                 document:r.get(0)?, step:r.get(1)?, result_bytes:r.get(2)?, settled:r.get(3)?,
                 code:r.get(4)?, message:r.get(5)?,

@@ -1,14 +1,14 @@
 use super::{
-    Docker, ENGINE_TIMEOUT, Error, HEALTH_WAIT, MARKER, Plan, Result, Service, Source,
+    Docker, ENGINE_TIMEOUT, Error, HEALTH_WAIT, MARKER, Plan, Result, Scope, Service, Source,
     disabled_policy, fingerprint, hex_id,
-    ledger::{Active, Record, Task, now, operation_id},
+    ledger::{Record, Task, now, operation_id},
     spec::Spec,
-    text, web_scope,
+    text,
 };
 use crate::{
-    docker::{container_mutations::Mutations, query, views},
+    docker::{container_mutations::Mutations, container_operations::DOMAIN, query, views},
     maintenance::Permit,
-    task_records::State,
+    task_records::{Identity, Reference, State},
 };
 use axum::{
     body::Bytes,
@@ -17,11 +17,12 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
+use std::{future::Future, sync::Arc};
 use tokio::{
     sync::oneshot,
     time::{Instant, sleep, timeout},
 };
+use tokio_util::sync::CancellationToken;
 
 const OK: StatusCode = StatusCode::OK;
 const NO_CONTENT: StatusCode = StatusCode::NO_CONTENT;
@@ -42,7 +43,34 @@ pub(crate) struct Submission {
 }
 
 impl Submission {
-    fn digest(&self) -> Result<String> {
+    pub(crate) fn parse(raw: &str) -> std::result::Result<Self, &'static str> {
+        let input: Self = serde_json::from_str(raw).map_err(|_| "重建参数无效")?;
+        if [
+            &input.id,
+            &input.plan_id,
+            &input.revision,
+            &input.request_id,
+        ]
+        .into_iter()
+        .all(|id| hex_id(id))
+        {
+            Ok(input)
+        } else {
+            Err("重建参数或运行身份无效")
+        }
+    }
+
+    pub(crate) fn reference(&self) -> Reference {
+        Identity {
+            id: operation_id(&self.request_id),
+            request_id: self.request_id.clone(),
+            target: self.id.clone(),
+            digest: self.digest(),
+        }
+        .reference(DOMAIN)
+    }
+
+    fn digest(&self) -> String {
         #[derive(Serialize)]
         struct Identity<'a> {
             operation: &'static str,
@@ -52,8 +80,8 @@ impl Submission {
             operation: "recreate/v1",
             input: self,
         })
-        .map_err(|_| Error::message("无法编码重建请求"))?;
-        Ok(format!("{:x}", Sha256::digest(raw)))
+        .expect("container rebuild identity is serializable");
+        format!("{:x}", Sha256::digest(raw))
     }
 }
 
@@ -64,19 +92,43 @@ impl Docker {
         session: &str,
         permit: Option<Permit>,
     ) -> Result<Task> {
+        self.submit_scoped_recreate(submission, Scope::Web(session), permit, async { Ok(()) })
+            .await
+    }
+
+    pub(crate) async fn submit_agent_recreate(
+        &self,
+        submission: Submission,
+        run: &str,
+        permit: Option<Permit>,
+        verify: impl Future<Output = Result<()>> + Send + 'static,
+    ) -> Result<Task> {
+        self.submit_scoped_recreate(submission, Scope::Agent(run), permit, verify)
+            .await
+    }
+
+    async fn submit_scoped_recreate(
+        &self,
+        submission: Submission,
+        scope: Scope<'_>,
+        permit: Option<Permit>,
+        verify: impl Future<Output = Result<()>> + Send + 'static,
+    ) -> Result<Task> {
         if !hex_id(&submission.request_id) {
             return Err(Error::invalid_request("重建请求 ID 无效"));
         }
         if !hex_id(&submission.id) {
             return Err(Error::invalid_request("容器 ID 无效，须使用完整 ID"));
         }
-        let scope = web_scope(session);
+        let scope = scope.digest();
         let (send, accepted) = oneshot::channel();
         let docker = self.clone();
         let _worker = self.start_mutation(permit, async move {
             let service = docker.service().expect("Docker readiness is fixed");
             let mut send = Some(send);
-            let result = service.admit_recreate(submission, scope, &mut send).await;
+            let result = service
+                .admit_recreate(submission, scope, verify, &mut send)
+                .await;
             if let Some(send) = send {
                 let _ = send.send(result);
             }
@@ -93,12 +145,13 @@ impl Service {
         &self,
         submission: Submission,
         scope: [u8; 32],
+        verify: impl Future<Output = Result<()>>,
         accepted: &mut Option<oneshot::Sender<Result<Task>>>,
     ) -> Result<Task> {
         let store = self.recreate_history()?;
         let admission = store.recreate_admission.lock().await;
         let task_id = operation_id(&submission.request_id);
-        let digest = submission.digest()?;
+        let digest = submission.digest();
         if let Some(prior) = store.prior(&task_id, &submission.id, &digest).await? {
             return Ok(prior);
         }
@@ -129,6 +182,7 @@ impl Service {
         store.verify(&submission.id, &record.name).await?;
         store.verify("", &record.candidate_name).await?;
         store.verify("", &record.backup_name).await?;
+        verify.await?;
         if Instant::now() >= plan.expires {
             return Err(Error::http(
                 StatusCode::CONFLICT,
@@ -148,11 +202,7 @@ impl Service {
             error_code: String::new(),
             extra: Map::from_iter([("cancelRequested".to_owned(), Value::Bool(false))]),
         };
-        store.record_recreate(&task).await?;
-        let _active = Active {
-            store: store.clone(),
-            id: task_id,
-        };
+        let active = store.record_recreate(&task).await?;
         self.recreate_plans.remove(&submission.plan_id);
         if let Some(send) = accepted.take() {
             let _ = send.send(Ok(task.clone()));
@@ -162,6 +212,7 @@ impl Service {
             task,
             service: self,
             store,
+            cancel: &active.cancel,
         };
         let result = worker.execute(&plan).await;
         worker.finish(result).await;
@@ -180,7 +231,9 @@ impl Service {
         if !reason.is_empty() {
             return Err(Error::invalid_request(reason));
         }
-        let spec = self.build_recreate(&source, &plan.patch).await?;
+        let spec = self
+            .build_recreate(&source, &plan.patch, plan.allow_sensitive)
+            .await?;
         if fingerprint(&spec.body) != plan.create {
             return Err(Error::http(
                 StatusCode::CONFLICT,
@@ -288,6 +341,7 @@ impl From<DockerWrite> for Failure {
 struct Worker<'a> {
     service: &'a Service,
     store: &'a Arc<Mutations>,
+    cancel: &'a CancellationToken,
     task: Task,
 }
 
@@ -336,6 +390,9 @@ impl Worker<'_> {
 
     async fn execute(&mut self, plan: &Plan) -> std::result::Result<Value, Failure> {
         self.stage("dispatched").await?;
+        if self.cancel.is_cancelled() {
+            return Err(Failure::Rejected("容器重建已取消".into()));
+        }
         if self.service.stop.is_cancelled() {
             return Err(Failure::Rejected("容器操作服务已停止".into()));
         }
@@ -344,6 +401,9 @@ impl Worker<'_> {
             .revalidate(plan)
             .await
             .map_err(|error| Failure::Rejected(error.to_string()))?;
+        if self.cancel.is_cancelled() {
+            return Err(Failure::Rejected("容器重建已取消".into()));
+        }
         let candidate = self.create_candidate(&source, &spec, plan).await?;
         let _candidate = self
             .store
@@ -358,6 +418,10 @@ impl Worker<'_> {
             self.delete_candidate(&candidate).await?;
             return Err(Failure::Rejected("容器配置已经变更，请重新预览".into()));
         }
+        if self.cancel.is_cancelled() {
+            self.delete_candidate(&candidate).await?;
+            return Err(Failure::RolledBack("容器重建已取消"));
+        }
         self.stage("recreate-switching").await?;
         if let Err(error) = self.switch(&candidate).await {
             return match error {
@@ -366,7 +430,11 @@ impl Worker<'_> {
             };
         }
         self.stage("recreate-verifying").await?;
-        if !self.await_health(&candidate).await? {
+        let healthy = self.await_health(&candidate).await?;
+        if self.cancel.is_cancelled() {
+            return self.rollback("容器重建已取消").await;
+        }
+        if !healthy {
             return self.rollback("新容器未通过启动或健康核验").await;
         }
         self.stage("recreate-committing").await?;
@@ -510,7 +578,10 @@ impl Worker<'_> {
             {
                 return Ok(false);
             }
-            sleep(std::time::Duration::from_secs(1)).await;
+            tokio::select! {
+                _ = self.cancel.cancelled() => return Ok(false),
+                _ = sleep(std::time::Duration::from_secs(1)) => {}
+            }
         }
     }
 

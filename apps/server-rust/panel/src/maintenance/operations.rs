@@ -1,7 +1,7 @@
 use super::{
     Maintenance, Permit, Record, TaskKind, TaskState, invalid_record, open_lock, read_document,
-    recovery::{Worker, exclusive, log, probe, write_durable},
-    snapshot, valid_id,
+    recovery::{Journal, Worker, exclusive, log, probe, write_durable},
+    valid_id,
 };
 use crate::{http::Ports, system_command};
 use nix::{
@@ -18,6 +18,8 @@ use std::{
     time::Duration,
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+pub(super) mod update;
 
 const UNAVAILABLE: &str = "仅支持 systemd 安装版，请先使用安装脚本完成维护能力引导";
 const MAX_LOG: u64 = 2 << 20;
@@ -54,6 +56,7 @@ pub(crate) enum Error {
     Missing(&'static str),
     Conflict,
     Unavailable(&'static str),
+    Upstream(io::Error),
     State(io::Error),
 }
 
@@ -70,13 +73,10 @@ pub(crate) struct Input {
     frontend_port: i64,
     backend_port: i64,
     target_commit: String,
-    #[serde(rename = "channel")]
-    _channel: String,
-    #[serde(rename = "source")]
-    _source: String,
-    #[serde(rename = "releaseTag")]
-    _release_tag: String,
-    resource_plan: Option<Value>,
+    channel: String,
+    source: String,
+    release_tag: String,
+    resource_plan: Option<update::Plan>,
 }
 
 impl Input {
@@ -154,14 +154,14 @@ impl Row {
             }
             value
         };
-        if self.document["cliRegistration"].is_object() {
-            return Some(status(&self.document["cliRegistration"], "status"));
-        }
         if self.record.kind != TaskKind::Update
             || self.record.state != TaskState::Succeeded
             || (commit != "unknown" && commit != self.text("targetCommit"))
         {
             return None;
+        }
+        if self.document["cliRegistration"].is_object() {
+            return Some(status(&self.document["cliRegistration"], "status"));
         }
         let path = dir
             .join("cli-registration")
@@ -212,7 +212,10 @@ impl Maintenance {
                         .file_stem()
                         .and_then(|name| name.to_str())
                         .ok_or_else(invalid_record)?;
-                    if id != snapshot::FENCE_ID {
+                    if path
+                        .file_name()
+                        .is_none_or(|name| name != super::workflow_fence::FILENAME)
+                    {
                         rows.push(Row::read(self, id)?);
                     }
                 }
@@ -238,7 +241,8 @@ impl Maintenance {
         build_time: &str,
         release_tag: &str,
     ) -> Result<Value, Error> {
-        let available = self.system.as_ref().is_some_and(System::available);
+        let mut info = self.base_info(ports, commit, build_time, release_tag);
+        let available = info["available"].as_bool().unwrap_or(false);
         let mut rows = self.rows()?;
         let mut active = None;
         for row in &mut rows {
@@ -250,17 +254,35 @@ impl Maintenance {
                 break;
             }
         }
+        info["activeTask"] = json!(active);
+        info["lastTask"] = json!(rows.first().map(|row| row.public(&self.dir, commit)));
+        Ok(info)
+    }
+
+    pub(crate) fn agent_info(
+        &self,
+        ports: Ports,
+        commit: &str,
+        build_time: &str,
+        release_tag: &str,
+    ) -> Result<Value, Error> {
+        self.rows()?;
+        Ok(self.base_info(ports, commit, build_time, release_tag))
+    }
+
+    fn base_info(&self, ports: Ports, commit: &str, build_time: &str, release_tag: &str) -> Value {
+        let available = self.system.as_ref().is_some_and(System::available);
         let mut info = json!({
             "updateDelivery": "precompiled/v1", "resourcePreflightVersion": 1,
             "ports": ports, "commit": commit, "buildTime": build_time,
             "repository": "Tianyi822/Elysian", "available": available,
             "reason": if available { "" } else { UNAVAILABLE },
-            "activeTask": active, "lastTask": rows.first().map(|row| row.public(&self.dir, commit)),
+            "activeTask": null, "lastTask": null,
         });
         if !release_tag.is_empty() {
             info["releaseTag"] = json!(release_tag);
         }
-        Ok(info)
+        info
     }
 
     pub(crate) async fn by_request(&self, request: &str, commit: &str) -> Result<Value, Error> {
@@ -389,8 +411,17 @@ impl Maintenance {
         if !valid_request(&input.request_id) {
             return Err(Error::Invalid("提交编号无效"));
         }
-        if input.resource_plan.is_some() {
+        if kind != "update" && input.resource_plan.is_some() {
             return Err(Error::Invalid("仅更新任务接受资源停止清单"));
+        }
+        let selection = (kind == "update")
+            .then(|| update::Selection::parse(&input.channel, &input.source))
+            .transpose()?;
+        if let Some(selection) = selection
+            && selection.channel == super::releases::Channel::Commit
+            && !input.release_tag.is_empty()
+        {
+            return Err(Error::Invalid("最新提交策略不能指定发版标签"));
         }
         let next = if kind == "ports" {
             let checked = |port| {
@@ -420,7 +451,23 @@ impl Maintenance {
             if row.text("kind") != kind
                 || kind == "ports" && row.record.new_ports != next
                 || row.text("targetCommit") != input.target_commit
-                || !row.document["resourcePlan"].is_null()
+                || !update::Plan::same_as(
+                    input.resource_plan.as_ref(),
+                    &row.document["resourcePlan"],
+                )
+                || selection.is_some_and(|selection| {
+                    let recorded = row.text("updateChannel");
+                    let recorded = if recorded.is_empty() {
+                        "commit"
+                    } else {
+                        recorded
+                    };
+                    (recorded != selection.channel.name()
+                        && !(input.channel.is_empty() && recorded == "commit"))
+                        || super::releases::Source::parse(row.text("updateSource"))
+                            != Some(selection.source)
+                        || row.text("releaseTag") != input.release_tag
+                })
             {
                 return Err(Error::Invalid("提交编号已用于不同操作"));
             }
@@ -429,15 +476,20 @@ impl Maintenance {
         if rows.iter().any(|row| row.record.state.needs_recovery())
             || self
                 .dir
-                .join(format!("{}.json", snapshot::FENCE_ID))
+                .join(super::workflow_fence::FILENAME)
                 .try_exists()?
         {
             return Err(Error::Conflict);
         }
+        let root = self.dir.ancestors().nth(2).ok_or_else(invalid_record)?;
+        if let Some(selection) = selection {
+            selection.check(root, &input, commit)?;
+            selection.validate_plan(&self.dir, &input)?;
+        }
         let id = crate::random_id::uuid_v4()?.replace('-', "");
         let worker = self.dir.join(format!("{id}.worker"));
         let time = now()?;
-        let record = json!({
+        let mut record = json!({
             "id": id, "kind": kind, "state": "queued", "phase": "checking",
             "createdAt": time, "updatedAt": time, "oldPorts": ports, "newPorts": next,
             "targetCommit": input.target_commit, "error": "", "origin": origin,
@@ -446,6 +498,15 @@ impl Maintenance {
             "activated": false, "committed": false, "firewallBefore": null,
             "firewallCaptured": false, "resourceFinalizer": true
         });
+        if let Some(selection) = selection {
+            record["updateChannel"] = json!(selection.channel);
+            record["updateSource"] = json!(selection.source);
+            record["updateDelivery"] = json!(update::DELIVERY);
+            record["releaseTag"] = json!(input.release_tag);
+            if let Some(plan) = &input.resource_plan {
+                record["resourcePlan"] = json!(plan);
+            }
+        }
         let copy = worker.clone();
         let path = self.dir.join(format!("{id}.json"));
         let queue = path.clone();
@@ -486,6 +547,77 @@ impl Maintenance {
             }
         }
         Ok(row.public(&self.dir, commit))
+    }
+
+    pub(crate) async fn retry_cli_registration(
+        &self,
+        id: &str,
+        commit: &str,
+    ) -> Result<Value, Error> {
+        if !valid_id(id) {
+            return Err(Error::Invalid("任务编号无效"));
+        }
+        self.register_committed_cli(Some(id), commit).await
+    }
+
+    pub(crate) async fn register_committed_cli(
+        &self,
+        retry: Option<&str>,
+        commit: &str,
+    ) -> Result<Value, Error> {
+        if !self.system.as_ref().is_some_and(System::available) {
+            return Err(Error::Invalid("仅 systemd 安装版支持 CLI 注册"));
+        }
+        let _operations = if retry.is_some() {
+            self.exclusive_operations().await?
+        } else {
+            self.ensure_dir()?;
+            exclusive(&self.dir.join("operations.lock"), true)?.ok_or(Error::Conflict)?
+        };
+        let _worker = exclusive(&self.dir.join("worker.lock"), true)?.ok_or(Error::Conflict)?;
+        let rows = self.rows()?;
+        if rows.iter().any(|row| row.record.state.needs_recovery()) {
+            return Err(Error::Conflict);
+        }
+        let Some(row) = rows.into_iter().find(|row| {
+            row.record.kind == TaskKind::Update
+                && row.record.committed
+                && row.record.state == TaskState::Succeeded
+        }) else {
+            return if retry.is_some() {
+                Err(Error::Invalid("没有已提交的更新可补注册 CLI"))
+            } else {
+                Ok(Value::Null)
+            };
+        };
+        if retry.is_some_and(|id| id != row.record.id) || row.text("targetCommit") != commit {
+            return if retry.is_some() {
+                Err(Error::Conflict)
+            } else {
+                Ok(Value::Null)
+            };
+        }
+        if retry.is_none()
+            && row.cli_status(&self.dir, commit).is_some_and(|status| {
+                matches!(status["status"].as_str(), Some("succeeded" | "failed"))
+            })
+        {
+            return Ok(Value::Null);
+        }
+        let id = &row.record.id;
+        let mut task = Journal::read(self, id)?;
+        if let Err(error) = super::cli::running_release() {
+            task.document["cliRegistration"] =
+                json!({"status": "failed", "error": error.to_string()});
+            task.save(self)?;
+        } else if let Err(error) = super::cli::register(self, &mut task).await {
+            let _ = log(
+                self,
+                id,
+                &format!("面板升级成功，CLI 注册失败：{error}；可在设置页重试\n"),
+            );
+        }
+        Ok(Row::read(self, id)?.public(&self.dir, commit))
     }
 
     async fn exclusive_operations(&self) -> Result<Permit, Error> {

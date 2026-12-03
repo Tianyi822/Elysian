@@ -16,17 +16,37 @@ use std::{
 use tokio::{net::UnixStream, time::timeout};
 use tokio_util::sync::CancellationToken;
 
+#[cfg(test)]
+mod tests;
+
 const LABEL: &str = "elysian.agent.execution";
 const IDENTITY: &str = "elysian.agent.execution.id";
 const CONFIG_LIMIT: u64 = 32 << 20;
 
-pub(super) async fn confirm_stopped(root: &Path, socket: &Path) -> io::Result<()> {
+pub(crate) async fn confirm_stopped(root: &Path, socket: &Path) -> io::Result<()> {
     let local = root.to_owned();
     let configured =
         tokio::task::spawn_blocking(move || config_requires_recovery(&local)).await??;
     if !configured && !socket.try_exists()? {
         return Ok(());
     }
+    sweep(socket).await
+}
+
+pub(crate) async fn recover_startup(root: &Path, socket: &Path) -> io::Result<()> {
+    if socket.try_exists()? {
+        return sweep(socket).await;
+    }
+    let root = root.to_owned();
+    if tokio::task::spawn_blocking(move || config_requires_recovery(&root)).await?? {
+        return Err(io::Error::other(
+            "Docker 通道不可用，无法确认遗留执行容器已停止",
+        ));
+    }
+    Ok(())
+}
+
+async fn sweep(socket: &Path) -> io::Result<()> {
     timeout(Duration::from_secs(30), remove_orphans(socket))
         .await
         .map_err(|_| io::Error::other("受管执行容器停止核对超时"))?
@@ -146,8 +166,12 @@ async fn remove_orphans(socket: &Path) -> io::Result<()> {
         let name = entry["Name"]
             .as_str()
             .filter(|name| {
-                name.strip_prefix("elysian-agent-")
-                    .is_some_and(super::valid_id)
+                name.strip_prefix("elysian-agent-").is_some_and(|id| {
+                    id.len() == 32
+                        && id
+                            .bytes()
+                            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                })
             })
             .ok_or_else(invalid)?;
         let identity = execution_id(&entry["Labels"])?;

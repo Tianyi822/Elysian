@@ -6,7 +6,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
-    // 路由和终端库按需加载；静态资源由 Go 单二进制内嵌，保留单块大小警告。
+    // 路由和终端库按需加载；静态资源内嵌在面板二进制中，保留单块大小警告。
     chunkSizeWarningLimit: 700,
     rolldownOptions: {
       // jquery.terminal 解析扩展命令参数的内部 eval（jquery.terminal.js:7022）：CommandTerminal
