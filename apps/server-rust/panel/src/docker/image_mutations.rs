@@ -3,6 +3,7 @@ use super::{
 };
 use axum::http::{Method, StatusCode};
 use futures_util::{StreamExt, TryStreamExt, stream};
+use pull_progress::{Failure as PullFailure, Mode as PullMode};
 use serde_json::Value;
 use std::time::Duration;
 use tokio::{sync::mpsc, time::timeout};
@@ -17,15 +18,30 @@ impl Service {
         body: &Value,
         output: Option<&mpsc::Sender<pull_progress::Progress>>,
     ) -> Result<Image> {
-        let _single = self
-            .image_pull
-            .try_lock()
-            .map_err(|_| Error::http(StatusCode::CONFLICT, "已有镜像正在拉取"))?;
+        self.pull_in_mode(body, output, PullMode::Web)
+            .await
+            .map_err(PullFailure::error)
+    }
+
+    pub(super) async fn pull_in_mode(
+        &self,
+        body: &Value,
+        output: Option<&mpsc::Sender<pull_progress::Progress>>,
+        mode: PullMode,
+    ) -> std::result::Result<Image, PullFailure> {
+        let _single = self.image_pull.try_lock().map_err(|_| {
+            PullFailure::Confirmed(Error::http(StatusCode::CONFLICT, "已有镜像正在拉取"))
+        })?;
+        let limit = if mode == PullMode::Agent {
+            Duration::from_secs(2 * 60 * 60)
+        } else {
+            PULL_LIMIT
+        };
         tokio::select! {
             biased;
-            _ = self.stop.cancelled() => Err(Error::message("拉取已取消")),
-            result = timeout(PULL_LIMIT, self.pull_inner(body, output)) => result
-                .map_err(|_| Error::message("镜像拉取请求超时，请刷新镜像列表核实结果"))?,
+            _ = self.stop.cancelled() => Err(Error::message("拉取已取消").into()),
+            result = timeout(limit, self.pull_inner(body, output, mode)) => result
+                .map_err(|_| PullFailure::Deadline)?,
         }
     }
 
@@ -33,38 +49,42 @@ impl Service {
         &self,
         body: &Value,
         output: Option<&mpsc::Sender<pull_progress::Progress>>,
-    ) -> Result<Image> {
-        let input = PullInput::parse(body)?;
-        let first = input.name.split('/').next().unwrap_or_default();
-        let embedded = (first == "localhost" || first.contains(['.', ':'])).then_some(first);
-        if input.registry.is_some() && embedded.is_some() {
-            return Err(Error::invalid_request("镜像源与引用中的仓库地址请只填一处"));
-        }
-        pull_progress::status(output, "preparing", "正在检查本地镜像").await?;
-        let expected = format!("{}:{}", input.name, input.tag);
-        if self
-            .images()
-            .await?
-            .iter()
-            .any(|image| image.has_primary_tag(&input.name, &input.tag))
-        {
-            return Err(Error::invalid_request(format!("镜像已存在：{expected}")));
-        }
-        if let Some(registry) = input.registry.or(embedded) {
-            pull_progress::status(output, "preparing", "正在校验镜像源").await?;
-            let registry = registry::allow_image_registry(registry).await?;
-            if input.registry.is_some() {
-                let name = if input.name.contains('/') {
-                    input.name.clone()
-                } else {
-                    format!("library/{}", input.name)
-                };
-                return self
-                    .pull_confirm(&input, &format!("{registry}/{name}:{}", input.tag), output)
-                    .await;
+        mode: PullMode,
+    ) -> std::result::Result<Image, PullFailure> {
+        let (input, reference) = async {
+            let input = PullInput::parse(body)?;
+            let embedded = embedded_registry(&input.name);
+            if input.registry.is_some() && embedded.is_some() {
+                return Err(Error::invalid_request("镜像源与引用中的仓库地址请只填一处"));
             }
+            pull_progress::status(output, "preparing", "正在检查本地镜像").await?;
+            let expected = format!("{}:{}", input.name, input.tag);
+            if self
+                .images()
+                .await?
+                .iter()
+                .any(|image| image.has_primary_tag(&input.name, &input.tag))
+            {
+                return Err(Error::invalid_request(format!("镜像已存在：{expected}")));
+            }
+            let mut reference = expected;
+            if let Some(registry) = input.registry.or(embedded) {
+                pull_progress::status(output, "preparing", "正在校验镜像源").await?;
+                let registry = registry::allow_image_registry(registry).await?;
+                if input.registry.is_some() {
+                    let name = if input.name.contains('/') {
+                        input.name.clone()
+                    } else {
+                        format!("library/{}", input.name)
+                    };
+                    reference = format!("{registry}/{name}:{}", input.tag);
+                }
+            }
+            Ok((input, reference))
         }
-        self.pull_confirm(&input, &expected, output).await
+        .await
+        .map_err(PullFailure::Confirmed)?;
+        self.pull_confirm(&input, &reference, output, mode).await
     }
 
     async fn pull_confirm(
@@ -72,12 +92,13 @@ impl Service {
         input: &PullInput<'_>,
         reference: &str,
         output: Option<&mpsc::Sender<pull_progress::Progress>>,
-    ) -> Result<Image> {
+        mode: PullMode,
+    ) -> std::result::Result<Image, PullFailure> {
         pull_progress::status(output, "preparing", "正在等待 Docker 返回镜像拉取进度").await?;
         let params = query(&[("fromImage", reference)]);
         let response =
-            pull_progress::open(&self.engine, &format!("/images/create?{params}")).await?;
-        pull_progress::read(response, output).await?;
+            pull_progress::open(&self.engine, &format!("/images/create?{params}"), mode).await?;
+        pull_progress::read(response, output, mode).await?;
         if input.registry.is_some() {
             pull_progress::status(output, "finalizing", "正在写入镜像标签").await?;
             let query = query(&[("repo", &input.name), ("tag", &input.tag)]);
@@ -88,12 +109,13 @@ impl Service {
                 return Err(Error::message(format!(
                     "镜像打标签失败（HTTP {}）：{message}",
                     response.status.as_u16()
-                )));
+                ))
+                .into());
             }
             if let Some(message) = self.delete_image_ref(reference).await? {
-                return Err(Error::invalid_request(format!(
-                    "拉取后清理镜像源标签失败：{message}"
-                )));
+                return Err(
+                    Error::invalid_request(format!("拉取后清理镜像源标签失败：{message}")).into(),
+                );
             }
         }
         pull_progress::status(output, "finalizing", "正在核对本地镜像").await?;
@@ -101,7 +123,7 @@ impl Service {
             .await?
             .into_iter()
             .find(|image| image.has_primary_tag(&input.name, &input.tag))
-            .ok_or_else(|| Error::message("拉取完成但未找到本地镜像"))
+            .ok_or_else(|| Error::message("拉取完成但未找到本地镜像").into())
     }
 
     pub(crate) async fn remove_image(&self, id: &str) -> Result<()> {
@@ -237,14 +259,19 @@ pub(super) fn engine_message<'a>(payload: &'a Value, default: &'a str) -> &'a st
         .unwrap_or(default)
 }
 
-struct PullInput<'a> {
+pub(super) fn embedded_registry(name: &str) -> Option<&str> {
+    let first = name.split('/').next().unwrap_or_default();
+    (first == "localhost" || first.contains(['.', ':'])).then_some(first)
+}
+
+pub(super) struct PullInput<'a> {
     name: String,
     tag: String,
     registry: Option<&'a str>,
 }
 
 impl<'a> PullInput<'a> {
-    fn parse(body: &'a Value) -> Result<Self> {
+    pub(super) fn parse(body: &'a Value) -> Result<Self> {
         let object = body
             .as_object()
             .ok_or_else(|| Error::invalid_request("请求体必须是 JSON 对象"))?;

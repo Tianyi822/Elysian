@@ -91,7 +91,7 @@ pub(super) async fn validate(raw: &str) -> Result<Target> {
     })
 }
 
-fn parse(raw: &str) -> Result<(&str, &str, u16)> {
+pub(super) fn parse(raw: &str) -> Result<(&str, &str, u16)> {
     let text = raw.trim();
     if text.starts_with("http://") {
         return Err(Error::invalid_request("镜像源须使用 https 协议或省略协议"));

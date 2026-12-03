@@ -29,9 +29,13 @@ impl Service {
             return Ok(());
         }
         let params = query(&[("fromImage", image)]);
-        let response =
-            pull_progress::open(&self.engine, &format!("/images/create?{params}")).await?;
-        pull_progress::read(response, None).await
+        let mode = pull_progress::Mode::Web;
+        let response = pull_progress::open(&self.engine, &format!("/images/create?{params}"), mode)
+            .await
+            .map_err(pull_progress::Failure::error)?;
+        pull_progress::read(response, None, mode)
+            .await
+            .map_err(pull_progress::Failure::error)
     }
 
     pub(crate) async fn website_fetch_put(
