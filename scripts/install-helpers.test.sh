@@ -523,11 +523,21 @@ DOCKER_INSTALLED_THIS_RUN=1
 docker_install_or_reuse >/dev/null
 assert_eq 0 "$DOCKER_INSTALLED_THIS_RUN" "既有 Docker 不进入新装自启分支"
 if enable_docker >/dev/null; then pass "enable_docker（stub active）通过"; else fail "enable_docker 异常"; fi
-if OUT="$(verify_docker)" && printf '%s' "$OUT" | grep -q 'Engine API 1.44'; then
+curl() { [ "$*" = "--fail --silent --max-time 5 --noproxy * --unix-socket /custom/docker.sock http://localhost/v1.41/version" ]; }
+if OUT="$(DOCKER_ENGINE_SOCKET=/custom/docker.sock verify_docker)" && printf '%s' "$OUT" | grep -q 'Engine API 1.44，支持 v1.41'; then
   pass "verify_docker 实测 API 版本 1.44（≥ 1.41）"
 else
   fail "verify_docker 未输出实测 Engine API"
 fi
+curl() { return 22; }
+if OUT="$(DOCKER_ENGINE_SOCKET=/custom/docker.sock verify_docker 2>&1)"; then
+  fail "最高 API 版本达标但 v1.41 被拒绝时仍通过预检"
+elif printf '%s' "$OUT" | grep -q '无法响应面板使用的 v1.41 接口'; then
+  pass "最高 API 版本达标但 v1.41 被拒绝时在预检报错"
+else
+  fail "v1.41 被拒绝时缺少明确的预检错误"
+fi
+unset -f curl
 docker() { printf '%s|%s|%s|%s\n' "${DOCKER_HOST:-}" "${DOCKER_CONTEXT:-}" "${DOCKER_TLS_VERIFY:-}" "$*"; }
 assert_eq '|||--host unix:///custom/docker.sock info' "$(DOCKER_ENGINE_SOCKET=/custom/docker.sock DOCKER_HOST=tcp://remote:2375 DOCKER_CONTEXT=remote DOCKER_TLS_VERIFY=1 docker_engine info)" "Docker 固定本机目标并忽略远端 context 与 TLS 环境"
 OUT="$(install_caddy)"; rc=$?
