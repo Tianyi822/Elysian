@@ -1,14 +1,18 @@
-use super::{cancellation, encode, interrupt_models, recovery, store};
-use crate::harness::state::{
-    chat::WorkerExit,
-    model_request::{ModelFailure, ModelRun},
+use super::{cancellation, encode, interrupt_models, protocol, recovery, store};
+use crate::harness::{
+    sessionstore::ReadInterrupted,
+    state::{
+        batch_execution::Failure,
+        chat::{RECOVERY_POLICY, WorkerExit},
+        model_request::{ModelFailure, ModelRun},
+    },
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{json, to_value};
 use std::io;
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 
-use super::super::{history, invalid, retirement, retirement_report};
+use super::super::{history, invalid, retirement, retirement_report, tool_execution};
 
 pub(in crate::harness::sessionstore::sqlite) fn settle(
     db: &Connection,
@@ -16,10 +20,16 @@ pub(in crate::harness::sessionstore::sqlite) fn settle(
     at: &str,
     exit: &WorkerExit,
 ) -> io::Result<()> {
-    let raw = history::run(db, id)?.ok_or_else(|| invalid("聊天运行不存在"))?;
+    let Some(raw) = history::run(db, id)? else {
+        // Session deletion can commit while the parent's callback is unwinding.
+        return Ok(());
+    };
     let run: ModelRun = serde_json::from_str(raw.get())?;
     if run.status != "running" {
         return Ok(());
+    }
+    if !run.workflow_id.is_empty() {
+        return super::super::workflow_recovery::operation::settle_exit(db, &run, exit, at);
     }
     let mut session =
         store::read_session(db, &run.session_id)?.ok_or_else(|| invalid("聊天会话不存在"))?;
@@ -39,28 +49,125 @@ pub(in crate::harness::sessionstore::sqlite) fn settle(
             false,
         );
     }
+    if run.policy_frozen || !run.superseded_by_run_id.is_empty() {
+        return Ok(());
+    }
+    if tool_execution::recover_runtime_preparation(db, &run, at)? {
+        return Ok(());
+    }
     if recovery::has_unsettled(db, id)? {
         return recovery::checkpoint(db, &run, at);
     }
-    let failure = match exit {
+    let mut failure = match exit {
         WorkerExit::Checkpoint => return recovery::checkpoint(db, &run, at),
+        WorkerExit::Shutdown if run.continuous() => return recovery::checkpoint(db, &run, at),
+        WorkerExit::Shutdown => Failure::new("panel-stopped", "面板停止中断了运行，未自动重跑"),
+        WorkerExit::WorkerLost if run.continuous() => {
+            let restarts = if run.worker_progress == run.usage.calls {
+                run.worker_restarts
+            } else {
+                0
+            };
+            if restarts < 3 {
+                return save_worker_checkpoint(db, &run, at, restarts + 1);
+            }
+            Failure::new(
+                "no-progress",
+                "执行进程已连续恢复三次，仍未取得新的工具执行事实；已保留检查点并停止重复重启，请检查进程故障后继续",
+            )
+        }
+        WorkerExit::WorkerLost => Failure::new("worker-lost", "Worker 中断，未自动重跑"),
         WorkerExit::WaitingModel(failure) => return wait_for_model(db, &run, failure, at),
-        WorkerExit::Failed(failure) => failure,
+        WorkerExit::WaitingStorage => return wait_for_storage(db, &run, at, false),
+        WorkerExit::WaitingRead if run.continuous() => return wait_for_storage(db, &run, at, true),
+        WorkerExit::WaitingRead => Failure::new(ReadInterrupted::CODE, ReadInterrupted::MESSAGE),
+        WorkerExit::Failed(failure) => failure.clone(),
     };
+    let budget_stop = if run.resource_budget() {
+        let budget = match failure.code.as_str() {
+            "model-budget" | "token-budget" => {
+                Some(("tokens", run.usage.tokens, run.limits.token_budget))
+            }
+            "run-timeout" => Some((
+                "active-time",
+                run.active_milliseconds,
+                run.limits.run_timeout_seconds.saturating_mul(1000),
+            )),
+            "result-budget" => Some((
+                "results",
+                run.usage.result_bytes,
+                run.limits.run_result_bytes,
+            )),
+            _ => None,
+        };
+        budget.map(|(resource, used, limit)| json!({"resource":resource,"used":used,"limit":limit}))
+    } else {
+        None
+    };
+    if budget_stop.is_some() {
+        failure.message = "本轮额度已用完，进度已保存".into();
+    }
     let seq = run.next_sequence()?;
+    let status = if budget_stop.is_some()
+        || matches!(
+            failure.code.as_str(),
+            "no-progress" | "outcome-unknown" | "worker-lost" | "panel-stopped"
+        ) {
+        "interrupted"
+    } else {
+        "failed"
+    };
     retirement::release_waiters(db, id, at)?;
     interrupt_models(db, id, at)?;
-    recovery::event(db, id, seq, "run/failed", at, Some(to_value(failure)?))?;
+    protocol::exhaust_correction(db, id, false)?;
+    recovery::event(
+        db,
+        id,
+        seq,
+        &format!("run/{status}"),
+        at,
+        Some(to_value(&failure)?),
+    )?;
     db.execute(
-        "UPDATE runs SET state='failed',ended_at=?2,document=json_set(json_remove(document,'$.wait'),
-         '$.status','failed','$.phase','completed','$.memoryStatus','stale','$.endedAt',?2,
+        "UPDATE runs SET state=?6,ended_at=?2,document=json_set(json_remove(
+           CASE WHEN document->>'$.pendingFailure.error.code'=?3
+                THEN json_set(document,'$.report',document->'$.pendingFailure.report') ELSE document END,
+           '$.wait','$.pendingFailure'),
+         '$.status',?6,'$.phase','completed','$.memoryStatus','stale','$.endedAt',?2,
          '$.endReason',?3,'$.error',json(?4),'$.lastSeq',?5) WHERE id=?1",
-        params![id, at, failure.code, encode(&json!(failure))?, seq.to_string()],
+        params![id, at, failure.code, encode(&json!(failure))?, seq.to_string(), status],
     ).map_err(io::Error::other)?;
+    if let Some(stop) = budget_stop {
+        db.execute(
+            "UPDATE runs SET document=json_set(document,'$.budgetStop',json(?2)) WHERE id=?1",
+            params![id, encode(&stop)?],
+        )
+        .map_err(io::Error::other)?;
+    }
     session.active_run_id.clear();
     session.last_activity_at = at.into();
     store::save_session(db, &session)?;
     retirement_report::save_terminal_result(db, id)
+}
+
+fn save_worker_checkpoint(
+    db: &Connection,
+    run: &ModelRun,
+    at: &str,
+    restarts: i64,
+) -> io::Result<()> {
+    let id = &run.id;
+    let seq = run.next_sequence()?;
+    interrupt_models(db, id, at)?;
+    recovery::event(db, id, seq, "recovery/worker-checkpoint", at, None)?;
+    db.execute(
+        "UPDATE runs SET state='queued',ended_at='',document=json_set(json_remove(document,
+         '$.endReason','$.endedAt','$.error'),'$.status','queued','$.phase','recovering','$.lastSeq',?2,
+         '$.workerRestarts',?3,'$.workerProgress',?4) WHERE id=?1",
+        params![id, seq.to_string(), restarts, run.usage.calls],
+    )
+    .map_err(io::Error::other)?;
+    Ok(())
 }
 
 fn wait_for_model(
@@ -69,37 +176,81 @@ fn wait_for_model(
     failure: &ModelFailure,
     at: &str,
 ) -> io::Result<()> {
-    const DELAYS: [i64; 5] = [15, 30, 60, 120, 300];
     let id = &run.id;
     let latest: Option<(String,i64)> = db.query_row(
         "SELECT COALESCE(NULLIF(document->>'$.logicalId',''),id),COALESCE(document->>'$.attempt',1)
          FROM model_requests WHERE run_id=?1 AND request_index=?2 AND state='failed'
-         AND document->>'$.purpose'='inference' AND document->>'$.error.code'=?3",
+         AND document->>'$.purpose' IN ('inference','checkpoint') AND document->>'$.error.code'=?3",
         params![id,run.usage.model_requests.saturating_sub(1),failure.code],
         |row| Ok((row.get(0)?,row.get(1)?)),
     ).optional().map_err(io::Error::other)?;
     let Some((request, attempts)) = latest else {
         return recovery::checkpoint(db, run, at);
     };
-    let delay = DELAYS[(attempts.clamp(1, 5) - 1) as usize].max(failure.retry_after_seconds);
+    let wait =
+        json!({"kind":"waiting-model","attempts":attempts,"requestId":request,"reason":failure});
+    persist_wait(db, run, wait, attempts, failure.retry_after_seconds, at)
+}
+
+fn wait_for_storage(db: &Connection, run: &ModelRun, at: &str, read: bool) -> io::Result<()> {
+    if !run.continuous() || run.recovery_policy != RECOVERY_POLICY {
+        return recovery::checkpoint(db, run, at);
+    }
+    if run.policy_frozen || !run.superseded_by_run_id.is_empty() {
+        return Ok(());
+    }
+    interrupt_models(db, &run.id, at)?;
+    let attempts = run
+        .wait
+        .as_ref()
+        .filter(|wait| wait.kind == "waiting-storage")
+        .map_or(1, |wait| wait.attempts.max(0).saturating_add(1));
+    let reason = if read {
+        Failure::new(ReadInterrupted::CODE, ReadInterrupted::MESSAGE)
+    } else {
+        Failure::new(
+            "record-storage-unavailable",
+            "记录副本暂时无法同步，已保存检查点并暂停新派发，恢复后自动继续",
+        )
+    };
+    let wait = json!({"kind":"waiting-storage","attempts":attempts,"reason":reason});
+    persist_wait(db, run, wait, attempts, 0, at)
+}
+
+fn persist_wait(
+    db: &Connection,
+    run: &ModelRun,
+    mut wait: serde_json::Value,
+    attempts: i64,
+    retry_after: i64,
+    at: &str,
+) -> io::Result<()> {
+    const DELAYS: [i64; 5] = [15, 30, 60, 120, 300];
+    let delay = DELAYS[(attempts.clamp(1, 5) - 1) as usize].max(retry_after);
     let next_at = OffsetDateTime::parse(at, &Rfc3339)
         .map_err(io::Error::other)?
         .checked_add(Duration::seconds(delay.min(9_223_372_036)))
-        .ok_or_else(|| invalid("模型重试时间无效"))?
+        .ok_or_else(|| invalid("恢复重试时间无效"))?
         .format(&Rfc3339)
         .map_err(io::Error::other)?;
-    let wait = json!({"kind":"waiting-model","nextAt":next_at,"attempts":attempts,"requestId":request,"reason":failure});
+    wait["nextAt"] = next_at.into();
     let seq = run.next_sequence()?;
-    recovery::event(db, id, seq, "recovery/waiting", at, Some(wait.clone()))?;
+    recovery::event(db, &run.id, seq, "recovery/waiting", at, Some(wait.clone()))?;
     db.execute(
-        "UPDATE runs SET state='waiting-model',document=json_set(document,'$.status','waiting-model',
-         '$.phase','waiting-model','$.lastSeq',?2,'$.wait',json(?3)) WHERE id=?1 AND state='running'",
-        params![id,seq.to_string(),encode(&wait)?],
-    ).map_err(io::Error::other)?;
+        "UPDATE runs SET state=?4,document=json_set(document,'$.status',?4,
+         '$.phase',?4,'$.lastSeq',?2,'$.wait',json(?3)) WHERE id=?1 AND state='running'",
+        params![
+            run.id,
+            seq.to_string(),
+            encode(&wait)?,
+            wait["kind"].as_str()
+        ],
+    )
+    .map_err(io::Error::other)?;
     Ok(())
 }
 
-pub(in crate::harness::sessionstore::sqlite) fn resume_model(
+pub(in crate::harness::sessionstore::sqlite) fn resume_waiter(
     db: &Connection,
     id: &str,
     digest: &str,
@@ -110,9 +261,9 @@ pub(in crate::harness::sessionstore::sqlite) fn resume_model(
             "SELECT r.document->>'$.lastSeq', r.document->'$.wait',
                 COALESCE(r.document->>'$.limits.queueCapacity',32)
          FROM runs r JOIN sessions s ON s.id=r.session_id AND s.active_run_id=r.id
-         WHERE r.id=?1 AND r.state='waiting-model' AND r.document->>'$.status'=r.state
+         WHERE r.id=?1 AND r.state IN ('waiting-model','waiting-storage') AND r.document->>'$.status'=r.state
            AND r.document->>'$.snapshot.digest'=?2 AND r.workflow_id='' AND s.active_workflow_id=''
-           AND r.document->>'$.wait.kind'='waiting-model'
+           AND r.document->>'$.wait.kind'=r.state
            AND julianday(r.document->>'$.wait.nextAt')<=julianday(?3)
            AND COALESCE(r.document->>'$.cancelRequestedAt','')=''
            AND COALESCE(r.document->>'$.supersededByRunId','')=''

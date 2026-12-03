@@ -1,8 +1,9 @@
 use super::{invalid, store};
 use crate::harness::{
     chat::rejection,
-    model::Profile,
+    model::{Problem, Profile},
     sessionstore::{AcceptedRequest, PendingChat},
+    skill_loading,
     state::{
         ChatMessage, MessageAttachment,
         chat::{
@@ -21,17 +22,21 @@ mod answer;
 mod cancellation;
 mod completion;
 pub(super) mod continuation;
+pub(super) mod diagnosis;
+pub(super) mod materials;
+pub(super) mod protocol;
 pub(super) mod recovery;
 mod worker;
 pub(super) use answer::answer;
 pub(super) use cancellation::cancel;
 pub(super) use cancellation::request_running;
 pub(super) use completion::{check as check_completion, complete, rejected as completion_rejected};
+pub(super) use completion::{save_final_memory, save_memory_checkpoint};
 use continuation::continuation;
 pub(super) use recovery::recover_at_start;
-pub(super) use worker::{resume_model, settle};
+pub(super) use worker::{resume_waiter, settle};
 
-fn interrupt_models(db: &Connection, id: &str, at: &str) -> io::Result<()> {
+pub(super) fn interrupt_models(db: &Connection, id: &str, at: &str) -> io::Result<()> {
     let changed = db.execute(
         "UPDATE model_requests SET state='interrupted',document=json_set(document,'$.status','interrupted',
           '$.endedAt',?2,'$.error',json_object('code','outcome-unknown','message','模型请求中断，结果未确认'))
@@ -65,23 +70,27 @@ pub(super) fn queued(db: &Connection) -> io::Result<Vec<PendingChat>> {
     pending(db, None)
 }
 
-pub(super) fn due_model_waiters(db: &Connection, at: &str) -> io::Result<Vec<PendingChat>> {
+pub(super) fn due_waiters(db: &Connection, at: &str) -> io::Result<Vec<PendingChat>> {
     pending(db, Some(at))
 }
 
 fn pending(db: &Connection, due: Option<&str>) -> io::Result<Vec<PendingChat>> {
     let mut query = db.prepare(
-        "SELECT r.id,r.session_id,r.document->'$.snapshot' FROM runs r
+        "SELECT r.id,r.session_id,r.document->'$.snapshot',
+            CASE r.document->>'$.driverVersion' WHEN 'v1' THEN 1 ELSE 2 END FROM runs r
          JOIN sessions s ON s.id=r.session_id AND s.active_run_id=r.id
          JOIN tasks t ON t.id=r.task_id AND t.session_id=s.id
          WHERE ((?3 IS NULL AND r.state='queued') OR
-                (?3 IS NOT NULL AND r.state='waiting-model'
-                 AND r.document->>'$.wait.kind'='waiting-model'
+                (?3 IS NOT NULL AND r.state IN ('waiting-model','waiting-storage')
+                 AND r.document->>'$.wait.kind'=r.state
                  AND julianday(r.document->>'$.wait.nextAt')<=julianday(?3)))
            AND r.workflow_id='' AND s.active_workflow_id=''
            AND t.document->>'$.kind'='agent' AND r.document->>'$.status'=r.state
-           AND r.document->>'$.driverVersion'='v2'
-           AND r.document->>'$.budgetPolicy'=?1 AND r.document->>'$.recoveryPolicy'=?2
+           AND ((r.document->>'$.driverVersion'='v2' AND r.document->>'$.budgetPolicy'=?1
+                AND r.document->>'$.recoveryPolicy'=?2)
+             OR (?3 IS NULL AND r.document->>'$.driverVersion' IN ('v1','v2')
+                AND COALESCE(r.document->>'$.budgetPolicy','') IN ('','resource-budget/v1')
+                AND COALESCE(r.document->>'$.recoveryPolicy','') IN ('','evidence-recovery/v1')))
            AND json_type(r.document,'$.model')='object'
            AND json_type(r.document,'$.snapshot')='object'
            AND COALESCE(r.document->>'$.policyFrozen',0)=0
@@ -95,14 +104,20 @@ fn pending(db: &Connection, due: Option<&str>) -> io::Result<Vec<PendingChat>> {
     ).map_err(io::Error::other)?;
     let rows = query
         .query_map(params![BUDGET_POLICY, RECOVERY_POLICY, due], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?))
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get::<_, String>(2)?,
+                row.get(3)?,
+            ))
         })
         .map_err(io::Error::other)?;
     rows.map(|row| {
-        let (id, session, bytes) = row.map_err(io::Error::other)?;
+        let (id, session, bytes, driver_version) = row.map_err(io::Error::other)?;
         Ok(PendingChat {
             id,
             session,
+            driver_version,
             snapshot: RawValue::from_string(bytes)?,
         })
     })
@@ -157,6 +172,7 @@ pub(super) fn claim(db: &Connection, id: &str, snapshot: &str, at: &str) -> io::
         params![sequence.to_string(), at, id],
     )
     .map_err(io::Error::other)?;
+    materials::select(db, id, at)?;
     Ok(true)
 }
 
@@ -239,6 +255,24 @@ pub(super) fn insert(db: &Connection, chat: &QueuedChat<'_>) -> io::Result<Accep
          VALUES(?,?,'queued',?,?,?,?,?,?)",
         params![chat.run_id, chat.task_id, chat.at, run, chat.session_id, chat.input.request_id, chat.canonical, run_number],
     ).map_err(io::Error::other)?;
+    if matches!(chat.target, Target::Task(_))
+        && let Some(budget) = skill_loading::body_budget(chat.snapshot)?
+    {
+        let history = super::skill_loading::history(db, chat.run_id)?;
+        let used: i64 = skill_loading::effective(chat.snapshot, &history)?
+            .iter()
+            .map(|item| skill_loading::instruction_tokens(&item.result))
+            .sum();
+        if used > budget {
+            return Err(io::Error::other(Problem::new(
+                400,
+                "skill-body-budget",
+                format!(
+                    "已加载技能正文估算需要 {used} token，超过本轮 {budget} token 预算；请切换容量更大的模型或新建任务"
+                ),
+            )));
+        }
+    }
     insert_message(db, &message)?;
     db.execute(
         "INSERT INTO run_events(run_id,seq,document) VALUES(?,1,?)",

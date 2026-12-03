@@ -1,4 +1,4 @@
-use super::super::{retirement, retirement_report};
+use super::super::{retirement, retirement_report, tool_execution};
 use super::{encode, interrupt_models, invalid, store};
 use crate::harness::state::{chat::RECOVERY_POLICY, model_request::ModelRun};
 use rusqlite::{Connection, params};
@@ -6,11 +6,20 @@ use serde_json::{Value, json};
 use std::io;
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 
+mod policy;
+
 pub(in crate::harness::sessionstore::sqlite) fn recover_at_start(
     db: &Connection,
     at: &str,
+    maintenance_fence: bool,
 ) -> io::Result<()> {
+    if maintenance_fence {
+        policy::freeze(db, at)?;
+    }
     retirement::recover_operations(db, at).map_err(io::Error::other)?;
+    if !maintenance_fence {
+        policy::restore(db, at)?;
+    }
     let mut stmt = db
         .prepare(
             "SELECT r.id, CAST(r.document AS TEXT) FROM runs r JOIN tasks t ON t.id=r.task_id
@@ -48,6 +57,9 @@ pub(in crate::harness::sessionstore::sqlite) fn recover_at_start(
                     |row| row.get::<_, bool>(0),
                 )
                 .map_err(io::Error::other)?;
+        if in_session && tool_execution::recover_runtime_preparation(db, &run, at)? {
+            continue;
+        }
         if run.continuous() && requested && in_session {
             retirement::interrupt_calls(db, &id, at)?;
             super::cancellation::terminal(
@@ -73,7 +85,11 @@ pub(in crate::harness::sessionstore::sqlite) fn recover_at_start(
     Ok(())
 }
 
-pub(super) fn checkpoint(db: &Connection, run: &ModelRun, at: &str) -> io::Result<()> {
+pub(in crate::harness::sessionstore::sqlite) fn checkpoint(
+    db: &Connection,
+    run: &ModelRun,
+    at: &str,
+) -> io::Result<()> {
     let id = &run.id;
     let seq = run.next_sequence()?;
     if has_unsettled(db, id)? {
@@ -120,7 +136,10 @@ pub(super) fn checkpoint(db: &Connection, run: &ModelRun, at: &str) -> io::Resul
     }
 }
 
-pub(super) fn has_unsettled(db: &Connection, id: &str) -> io::Result<bool> {
+pub(in crate::harness::sessionstore::sqlite) fn has_unsettled(
+    db: &Connection,
+    id: &str,
+) -> io::Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM execution_barriers WHERE run_id=?1 AND state IN ('dispatched','unknown')) OR
          EXISTS(SELECT 1 FROM resource_leases WHERE run_id=?1 AND state IN ('held','unknown')) OR

@@ -1,5 +1,5 @@
 use super::super::{retirement, retirement_report};
-use super::{encode, interrupt_models, invalid, next_sequence, number_cursor, store};
+use super::{encode, interrupt_models, invalid, next_sequence, number_cursor, protocol, store};
 use crate::harness::state::batch::reject;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
@@ -120,6 +120,7 @@ pub(super) fn terminal(
     )
     .map_err(io::Error::other)?;
     interrupt_models(db, id, at)?;
+    protocol::exhaust_correction(db, id, true)?;
 
     let mut seq = number_cursor(last_seq)?;
     let kinds = ["run/cancel-requested", "run/cancelled"];
@@ -133,7 +134,9 @@ pub(super) fn terminal(
         .map_err(io::Error::other)?;
     }
     db.execute(
-        "UPDATE runs SET state='cancelled',ended_at=?2,document=json_set(json_remove(document,'$.wait'),
+        "UPDATE runs SET state='cancelled',ended_at=?2,document=json_set(json_remove(
+         CASE WHEN document->'$.pendingFailure' IS NULL THEN document
+              ELSE json_remove(document,'$.failureAnalysis') END,'$.wait','$.pendingFailure'),
          '$.status','cancelled','$.cancelRequestedAt',?4,'$.endReason','cancelled','$.endedAt',?2,'$.lastSeq',?3)
          WHERE id=?1",
         params![id, at, seq.to_string(), requested_at],
