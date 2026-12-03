@@ -1,10 +1,12 @@
 //! The shared operation permit uses the same lock and task records as the Go worker.
+mod cli;
 pub(crate) mod install;
 pub(crate) mod operations;
 pub(crate) mod recovery;
 pub(crate) mod releases;
 mod snapshot;
 pub(crate) mod worker;
+pub(crate) mod workflow_fence;
 
 use crate::http::Ports;
 use axum::http::Method;
@@ -263,7 +265,10 @@ fn has_active_record(entries: fs::ReadDir) -> io::Result<bool> {
             .file_stem()
             .and_then(|name| name.to_str())
             .unwrap_or_default();
-        if id == snapshot::FENCE_ID {
+        if path
+            .file_name()
+            .is_some_and(|name| name == workflow_fence::FILENAME)
+        {
             // The new Harness consumes this marker after frozen recovery. Keep writes
             // protected while that fact is unresolved in the candidate.
             active = true;

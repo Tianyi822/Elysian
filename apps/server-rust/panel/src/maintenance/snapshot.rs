@@ -1,11 +1,10 @@
-use super::{Maintenance, recovery::write_durable};
+use super::{Maintenance, recovery::write_durable, workflow_fence};
 use crate::harness::sessionstore::Inspector;
 use crate::{http::Ports, startup::network::read_ports};
 use nix::{
     fcntl::OFlag,
     unistd::{Gid, Uid, fchown},
 };
-use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsStr,
     fs::{self, File, Metadata, OpenOptions},
@@ -13,10 +12,8 @@ use std::{
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::Path,
 };
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio_util::sync::CancellationToken;
 
-pub(super) const FENCE_ID: &str = "agent-workflow-recovery";
 const DOMAINS: [&str; 3] = ["config", "data", "state"];
 
 pub(super) fn capture(root: &Path, destination: &Path) -> io::Result<()> {
@@ -69,14 +66,6 @@ pub(super) fn restore_network(root: &Path, backup: &Path, expected: Ports) -> io
             Err(error) => Err(error),
         }
     }
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Fence {
-    version: u8,
-    reason: String,
-    created_at: String,
 }
 
 fn agent_item(domain: &str, name: &OsStr) -> Option<bool> {
@@ -132,34 +121,11 @@ fn inspect_agent(root: &Path) -> io::Result<bool> {
 }
 
 fn persist_fence(maintenance: &Maintenance) -> io::Result<()> {
-    let path = maintenance.dir.join(format!("{FENCE_ID}.json"));
-    match fs::symlink_metadata(&path) {
-        Ok(info) if info.is_file() && info.mode() & 0o777 == 0o600 && info.len() <= 1024 => {
-            let file = open_regular(&path)?;
-            let fence: Fence = serde_json::from_reader(&file)?;
-            if fence.version != 1
-                || fence.reason != "panel-rollback"
-                || OffsetDateTime::parse(&fence.created_at, &Rfc3339).is_err()
-            {
-                return Err(io::Error::other("已有工作流恢复冻结标记无效"));
-            }
-            file.sync_all()?;
-            File::open(&maintenance.dir)?.sync_all()
-        }
-        Ok(_) => Err(io::Error::other(
-            "已有工作流恢复冻结标记的类型、大小或权限无效",
-        )),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => write_durable(
-            &path,
-            &Fence {
-                version: 1,
-                reason: "panel-rollback".into(),
-                created_at: OffsetDateTime::now_utc()
-                    .format(&Rfc3339)
-                    .map_err(io::Error::other)?,
-            },
-        ),
-        Err(error) => Err(error),
+    let path = maintenance.dir.join(workflow_fence::FILENAME);
+    if let Some(fence) = workflow_fence::Pending::read(&path)? {
+        fence.sync()
+    } else {
+        write_durable(&path, &workflow_fence::Record::new()?)
     }
 }
 
