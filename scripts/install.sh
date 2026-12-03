@@ -1316,14 +1316,14 @@ write_unit() {
   tmp="$(mktemp)"
   cat > "$tmp" <<UNIT
 [Unit]
-Description=Elysian 运维工作台（Go 后端）
+Description=Elysian 运维工作台
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
 # 面板在裸机模式直接执行 ufw/sshd/账号等宿主操作，并为 SQLite 托管子进程降权到
-# uid 2001（syscall.Credential 要求 root 父进程），因此必须以 root 运行；
+# uid 2001，因此必须以 root 运行；
 # elysian 账号是数据目录归属账号，不承载服务进程。
 User=root
 # HOME 指向 StateDirectory：~/.Elysian 即 /var/lib/elysian/.Elysian，data/logs/state/
