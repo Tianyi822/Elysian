@@ -4,7 +4,7 @@
 
 `elysian-candidate` 使用两个回环入口验证 Axum 请求、面板会话文件、账号变更和 Web 静态资源。它提供带 `runtime: "rust"` 的进程内存响应，以及 Linux 指标历史和 SSE。指标和平台日志沿用 `data/metrics.sqlite` 与 `data/logs.sqlite`。支持三类日志分页、运行与操作日志清空、已接线路由的审计及旧 JSONL 分片导入。依赖检测从装配注入的 Docker 和 Caddy Unix socket 读取状态。托管 `__sqlite-worker` 已实现子进程协议及父进程管理，支持 UID/GID 降权、请求序号路由、超时中断、并发关闭和进程回收。数据库域的接线与验收范围见下文。正式启动入口已接通 Harness。旧库、旧 Run、各业务域及生产发布的整体验收见下文。
 
-同一工作区提供正式名称的 `elysian` 启动入口供隔离验证。它按 `HOME/.Elysian` 和既有模式环境变量读取配置。公开 TCP 入口校验 Host，并经实际 IPv4 回环 TCP 将请求转发到私有入口。私有入口校验进程内生成的密钥和回环连接后才采用代理提供的地址。流式请求、SSE 和 HTTP 升级不经整包缓冲，安全接口的 65 秒时限覆盖响应体读取。请求 ID 在后端回显或生成。`panel-ports`、`panel-init`、`release-info`、`ely --version` 和两种 `resetpwd` 入口已接通。改密使用现有跨进程写锁、scrypt、凭据代次和安全审计。Docker 防火墙预检和独立 watcher 已接入隔离验证入口。正式发布仍使用 Go，生产维护和回滚验收继续进行。
+同一工作区提供正式名称的 `elysian` 启动入口。它按 `HOME/.Elysian` 和既有模式环境变量读取配置。公开 TCP 入口校验 Host，并经实际 IPv4 回环 TCP 将请求转发到私有入口。私有入口校验进程内生成的密钥和回环连接后才采用代理提供的地址。流式请求、SSE 和 HTTP 升级不经整包缓冲，安全接口的 65 秒时限覆盖响应体读取。请求 ID 在后端回显或生成。`panel-ports`、`panel-init`、`release-info`、`ely --version` 和两种 `resetpwd` 入口已接通。改密使用现有跨进程写锁、scrypt、凭据代次和安全审计。Docker 防火墙预检和独立 watcher 已接入隔离验证入口。
 
 候选服务使用 Go 维护账本及共享操作锁保护写入。现有待执行、执行中或恢复失败的任务会阻止写入，恢复标记保留到 Harness 核实。`harness::sessionstore::Inspector` 通过 SQLite 只读快照识别执行屏障、资源租约和活动聊天 Run。独立夹具覆盖 v2／v3／v5／v12、残留 WAL、损坏文件和取消，冻结 Go v12 夹具验证 Rust 可读取已提交的 WAL，保持数据库和 WAL 原字节。
 
@@ -64,7 +64,7 @@ Web 文件管理已接入目录列表、大小统计、搜索、重命名、权�
 
 网站部署的 HTTP 入口接通提交、任务列表与详情、日志、取消、继续和回滚。保留 Go 部署账本目录、请求摘要和按字节分页的日志，源代码在限资源的一次性 Docker 容器内构建，支持原有 Java、Node、Go、Python 工具选择及自定义步骤。静态或已构建产物按配置选择，等待确认时保留暂存目录供继续。发布先写持久检查点，再切换容器、验证内部端口并更新登记与代理，未确认的清理继续阻止同项目写入。可设置 `ELYSIAN_TEST_WEBSITES_LIVE=1` 并指定 `ELYSIAN_TEST_DOCKER_EXEC_SOCKET`，在隔离 Engine 上验证静态发布、选择产物、回滚、Go 源码部署及取消。
 
-独立的 `platform-helper` crate 已实现安装辅助程序的 12 个命令，覆盖环境文件读写、Caddy 配置接入与语义比较、标准服务启动参数核验和残留 socket 清理。配置解析保留 Go 的浮点数、无效 Unicode 替换和 10,000 层嵌套上限。辅助进程按需提交独立线程栈页面以支持深层配置，预留 64 MiB 栈地址空间。`wait` 使用总预算约束 curl，并在超时后回收子进程组。生产安装器和双站发布入口的 Rust 切换待整体验收完成后接入。
+独立的 `platform-helper` crate 已实现安装辅助程序的 12 个命令，覆盖环境文件读写、Caddy 配置接入与语义比较、标准服务启动参数核验和残留 socket 清理。配置解析保留 Go 的浮点数、无效 Unicode 替换和 10,000 层嵌套上限。辅助进程按需提交独立线程栈页面以支持深层配置，预留 64 MiB 栈地址空间。`wait` 使用总预算约束 curl，并在超时后回收子进程组。
 
 `execution` crate 提供 `agent-exec-supervisor`，经候选主程序分发，仅允许在 Linux 专属容器内以 PID 1 启动。它支持原有 JSONL／base64 协议、stdio 与 script 模式、子进程组和逃离进程组的子孙进程回收、受限工作区复制与 TAR 回传，以及经父进程批准的 HTTP／CONNECT 通道。工作区沿用 128 MiB／4096 个文件上限，通道最多四条，输入队列最多 16 帧。JSON 无效 Unicode 替换由无 I/O 的 `go-compat` crate 共享。父进程执行器、授权目录及 Harness 接线见下文。
 
@@ -98,7 +98,7 @@ Agent 受限容器创建沿用冻结 v1。提交前核对宿主内存与本机�
 
 - GitHub Actions 运行 47075371341 的原生 Linux amd64／arm64 验证和打包均通过。两架构的 panel 单元测试各 210 项通过、10 项忽略，包含登录替换后的 PTY 重连与输入权接管。下载的两个候选包均通过 SHA256、包内清单、ELF 架构、完整提交及 `release-info` 核验。见 `candidate-github-ci.json` 和 `candidate-github-packages.json`。
 - 最终候选在没有宿主挂载的 ARM64 Ubuntu 24.04.5 VM 上完成全新安装。安装器自动安装 Docker CE 29.10.1，直接通过 v1.41 接口检查。面板、Docker、Caddy 与 SSH socket 均活跃，面板登录及 SSH 公钥握手通过。随后用 GitHub 的 ARM64 候选包升级冻结 Go。已提交的 Docker 回执保留原 Run、请求编号和目录摘要，未决任务阻止新写入并保有原执行屏障与租约。应急 Go 回读确认同一任务与回执，探针均只写一次。见 `delivery-clean-install.log` 和 `final-ci-package-roundtrip.log`。第二台 VM 使用已完成对账的数据验证同一 GitHub 归档写入新回执，应急 Go 完整回读，新探针只写一次。见 `final-ci-package-write.log`。
-- 双站正式切换待核对 Gitee Go 的标签触发、Rust 运行时变量和发布密文。就绪后使用同一正式标签发布，并分别回读两架构包、SHA256、就绪索引和 `release-info`。
+- 双站正式切换待用同一正式标签发布 Rust，并分别回读两架构包、SHA256、就绪索引和 `release-info`。
 
 早期安装、互操作和基准以 `a66e17eb6ddc2c8eb606fbf52f707eeb63826f80` 为基线。后续复跑的提交以各日志中的 `release-info` 或完整 SHA 为准。
 
@@ -141,7 +141,7 @@ bash compat/verify-linux.sh
 
 候选安装包可在仓库根目录用 `ELYSIAN_RELEASE_ARCH=amd64 bash scripts/build-release.sh --rust-only "$PWD" "$output" "$commit"` 构建。架构也可选 `arm64`，需要对应的 Rust Linux musl target 及能生成该架构对象文件的 C 编译器。设置 `ELYSIAN_RUST_USE_ZIG=1` 时使用 Zig 0.15.2 交叉编译。该命令使用 `apps/web/dist` 或 `ELYSIAN_WEB_DIST` 提供的前端产物，输出 `elysian` 和 `platform-helper`，可接入现有打包脚本生成清单与 SHA256。Cargo 编译目录和 Zig 缓存在退出时清理。
 
-手动运行 GitHub 的发布工作流会为当前提交构建两种架构的 Rust 候选包并保存为工作流产物。GitHub 和 Gitee 的标签流水线接收 `ELYSIAN_RELEASE_RUNTIME`，缺省为 `go`。切换验收通过后，两站使用 `rust` 构建同一正式标签。Rust 发布把两种架构的包、SHA256 和就绪索引放在该标签下。
+手动运行 GitHub 的发布工作流会为当前提交构建两种架构的 Rust 候选包并保存为工作流产物。GitHub 和 Gitee 的正式标签流水线均构建 Rust 面板和安装辅助程序，并将两种架构的包、SHA256 和就绪索引发布到正式标签。详见[双站发布流程](../../scripts/README-deploy.md)。
 
 应急 Go 回滚构建从 `compat/go-revision` 提取冻结源码，使用独立的应急提交标识。先构建该提交对应的 Web 产物，再从仓库根目录执行 `ELYSIAN_RELEASE_ARCH=amd64 ELYSIAN_WEB_DIST="$web_dist" bash scripts/build-release.sh --go-rollback "$PWD" "$output" "$rollback_commit"`，另以 `arm64` 重跑。构建启用 `continuousPolicies=freeze`，按确切摘要识别 Rust 的 `platform_sample` v2。可从 Rust 工作区运行 `bash compat/verify-go.sh --rollback-catalog` 核验固定目录与处于未知结果的执行保护。Go 源码与编译缓存位于临时目录，脚本退出时清理。
 

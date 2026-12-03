@@ -30,17 +30,17 @@ sudo env ELYSIAN_RELEASE_SOURCE=github bash install-release.sh
 
 ## GitHub 发布
 
-[release.yml](../.github/workflows/release.yml) 在原生 Linux amd64／arm64 runner 上构建安装包，前后端注入同一完整 SHA。手动运行只生成 Rust 候选产物。正式发布由 `v*` 标签推送触发，失败的 run 可用 Re-run 重跑。仓库变量 `ELYSIAN_RELEASE_RUNTIME` 缺省为 `go`，沿用历史固定提交发布流程。设为 `rust` 时，两个安装包及各自 SHA256 上传至同一个正式标签的草稿，校验后上传双架构索引并公开 Release。重跑会复用并核对已上传字节。
+[release.yml](../.github/workflows/release.yml) 在原生 Linux amd64／arm64 runner 上构建 Rust `elysian` 与 `platform-helper`，前后端注入同一完整 SHA。手动运行生成候选产物。正式发布由 `v*` 标签推送触发，两个安装包及各自 SHA256 上传至同一个正式标签的草稿，校验后上传双架构索引并公开 Release。重跑会复用并核对已上传字节。仍从 `build-<SHA>` 预发布版本读取 GitHub 安装包的 Go 面板，首次升级到 Rust 使用上方的 `install-release.sh` 入口。
 
 仓库 Actions 需要可用的 Ubuntu amd64／arm64 runner，发布 job 使用 `contents:write` 权限；工作流未完成或构建失败时目标提交不可安装。`scripts/build-release.sh` 仅供 CI 或开发者构建，服务器安装和在线维护不调用。
 
 ## Gitee 发布与双端推送
 
-[.workflow/release.yml](../.workflow/release.yml) 使用 Gitee Go 的 `version: 1.0`、`triggers.push.tags.prefix: [v]` 与 `stages/steps`，与 GitHub 的 `.github/workflows` 相互独立。x64 Ubuntu 构建通过 `ELYSIAN_RELEASE_RUNTIME` 选择 Go 或 Rust，缺省为 `go`。Rust 构建使用工作区锁定的工具链和校验过 SHA256 的 Zig 0.15.2，生成 Linux amd64／arm64 静态程序。AMD64 执行安装准备冒烟，ARM64 通过 QEMU 执行两个程序。Bun 1.4.2 用于前端构建和打包。
+[.workflow/release.yml](../.workflow/release.yml) 使用 Gitee Go 的 `version: 1.0`、`triggers.push.tags.prefix: [v]` 与 `stages/steps`。x64 Ubuntu runner 使用工作区锁定的 Rust 工具链和校验过 SHA256 的 Zig 0.15.2，生成 Linux amd64／arm64 的 `elysian` 与 `platform-helper` 静态程序。amd64 执行安装准备冒烟，arm64 通过 QEMU 执行两个程序。两种架构都用 `release-info` 核对 Rust 运行时和内嵌标签。Bun 1.4.2 用于前端构建和打包。
 
 首次设置：在 [Gitee 仓库](https://gitee.com/Chentyit/Elysian) 开通 Gitee Go（账号需已绑定手机号），从仓库现有 `.workflow/release.yml` 导入流水线，启用自动触发并设置串行执行，避免同一提交并发发布。将具有本仓库发布权限的 Gitee `projects` Token 保存为密文通用变量 `ELYSIAN_GITEE_TOKEN`，并保留 YAML 中 `ref_variable` 对该变量名的关联；不得将值填入 YAML、Git URL、命令行或提交记录。若账号配置只支持会入库的普通明文参数，应先配置平台安全凭据注入，不能把 Token 当普通参数保存。手机号验证和凭据录入由账号持有人在 Gitee 完成。导入优先复用已有 YAML；若平台生成初始化提交，先将该提交合并回本地及 GitHub，避免推送冲突。
 
-Gitee 脚本在首次 Go 测试前将国内镜像配置导出为 Go 实际读取的 `GOPROXY`，后续构建沿用相同配置，日志会打印生效的代理地址；`go.sum` 与 Go 校验数据库保持启用。修改发布脚本后须在新提交上创建新 `v*` 标签，重跑旧标签仍使用旧提交中的脚本。
+两站均从标签对应的提交读取发布脚本。启用 Rust 正式包需要在包含 Rust 工作流的提交上创建新的 `v*` 标签。
 
 构建、程序校验和双架构打包全部成功后，流水线只创建一个正式 `v*` Release，直接上传两个安装包与 SHA256 文件，最后上传 `release-index.json`；不创建 `build-<SHA>` 标签或预览发行版。索引 schema 为 `elysian-release-index/v1`，包含统一项目身份 `Tianyi822/Elysian`、完整提交、`linux` 和两个架构包的名称、大小与 SHA256。没有有效索引或缺少任一架构的版本不可安装。上传期间正式条目可能已可见，安装器和在线更新都只接受附件完整且索引有效的版本。下载仅允许 HTTPS 的 `gitee.com` 与其官方附件域名 `foruda.gitee.com`。
 
