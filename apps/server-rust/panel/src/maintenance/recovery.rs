@@ -29,8 +29,8 @@ mod tests;
 
 const SERVICE: &str = "elysian";
 pub(super) const INSTALL: &str = "/opt/elysian";
-const CLI: &str = "/usr/local/bin/ely";
-const BUILD_ROOT: &str = "/var/tmp/elysian-build";
+pub(super) const CLI: &str = "/usr/local/bin/ely";
+pub(super) const BUILD_ROOT: &str = "/var/tmp/elysian-build";
 static WEB_ASSETS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?:src|href)="(/assets/[^"<>]+)""#).expect("valid asset pattern")
 });
@@ -160,7 +160,10 @@ impl Recovery<'_> {
                 .file_stem()
                 .and_then(|name| name.to_str())
                 .unwrap_or_default();
-            if id == snapshot::FENCE_ID {
+            if path
+                .file_name()
+                .is_some_and(|name| name == super::workflow_fence::FILENAME)
+            {
                 continue;
             }
             if !valid_id(id) {
@@ -228,6 +231,7 @@ impl Recovery<'_> {
                 let previous = release_directory(self.install, &task.facts.previous_binary)?;
                 if finalize {
                     host.service("stop").await?;
+                    host.recover_execution(self.root).await?;
                 }
                 if task.facts.snapshot_ready {
                     let target = self
@@ -254,7 +258,12 @@ impl Recovery<'_> {
                 if let Some((root, release)) = previous {
                     replace_symlink(&release, &root.join("current"))?;
                 }
-                rollback_cli(self.install, self.cli, &task.facts)?;
+                rollback_cli(
+                    self.install,
+                    self.cli,
+                    task.facts.cli_created,
+                    &task.facts.cli_relinked_from,
+                )?;
             }
             if task.facts.firewall_captured {
                 host.firewall(
@@ -319,6 +328,23 @@ impl Recovery<'_> {
                 Err(error) => return Err(error),
             }
         }
+        if task.record.kind == TaskKind::Update
+            && task.document["updateDelivery"] == super::operations::update::DELIVERY
+            && super::releases::valid_commit(&task.facts.target_commit)
+        {
+            let root = fs::canonicalize(self.install)?;
+            let releases = root.join("releases");
+            if releases.symlink_metadata().is_ok_and(|info| info.is_dir()) {
+                let candidate =
+                    releases.join(format!("{}-{}", task.facts.target_commit, task.record.id));
+                let staging = super::releases::package::staging_path(&candidate)?;
+                if let Err(error) = fs::remove_dir_all(staging)
+                    && error.kind() != io::ErrorKind::NotFound
+                {
+                    return Err(error);
+                }
+            }
+        }
         match fs::remove_file(worker) {
             Ok(()) => File::open(&self.maintenance.dir)?.sync_all(),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -363,7 +389,12 @@ fn release_directory(install: &Path, binary: &Path) -> io::Result<Option<(PathBu
     )))
 }
 
-fn replace_symlink(destination: &Path, link: &Path) -> io::Result<()> {
+pub(super) fn activate_release(install: &Path, binary: &Path) -> io::Result<()> {
+    let (root, release) = release_directory(install, binary)?.ok_or_else(super::invalid_record)?;
+    replace_symlink(&release, &root.join("current"))
+}
+
+pub(super) fn replace_symlink(destination: &Path, link: &Path) -> io::Result<()> {
     let parent = link.parent().expect("link path with parent");
     let tmp = parent.join(format!(".elysian-link-{}", crate::random_id::uuid_v4()?));
     symlink(destination, &tmp)?;
@@ -374,8 +405,13 @@ fn replace_symlink(destination: &Path, link: &Path) -> io::Result<()> {
     File::open(parent)?.sync_all()
 }
 
-fn rollback_cli(install: &Path, cli: &Path, task: &Facts) -> io::Result<()> {
-    if !task.cli_created && task.cli_relinked_from.as_os_str().is_empty() {
+pub(super) fn rollback_cli(
+    install: &Path,
+    cli: &Path,
+    created: bool,
+    original: &Path,
+) -> io::Result<()> {
+    if !created && original.as_os_str().is_empty() {
         return Ok(());
     }
     let info = match fs::symlink_metadata(cli) {
@@ -386,11 +422,11 @@ fn rollback_cli(install: &Path, cli: &Path, task: &Facts) -> io::Result<()> {
     if !info.is_symlink() || fs::read_link(cli)? != install.join("current/elysian") {
         return Ok(());
     }
-    if task.cli_created {
+    if created {
         fs::remove_file(cli)?;
         File::open(cli.parent().unwrap())?.sync_all()
     } else {
-        replace_symlink(&task.cli_relinked_from, cli)
+        replace_symlink(original, cli)
     }
 }
 
@@ -473,6 +509,7 @@ pub(super) trait Host {
     async fn probe(&self, id: &str) -> Worker;
     async fn firewall(&self, ports: &[Ports], saved: &[String]) -> io::Result<()>;
     async fn service(&self, action: &str) -> io::Result<()>;
+    async fn recover_execution(&self, root: &Path) -> io::Result<()>;
     async fn healthy(&self, ports: Ports, commit: &str) -> io::Result<()>;
     async fn resource(&self, stop: &resources::Stop) -> io::Result<()>;
 }
@@ -504,6 +541,10 @@ pub(super) async fn probe(id: &str) -> Worker {
 }
 
 impl Host for System<'_> {
+    async fn recover_execution(&self, root: &Path) -> io::Result<()> {
+        crate::agent_execution::confirm_stopped(root, self.socket).await
+    }
+
     async fn resource(&self, stop: &resources::Stop) -> io::Result<()> {
         resources::restore(self.socket, stop).await
     }
