@@ -121,7 +121,7 @@ async fn a_port_rollback_preserves_new_agent_data_without_creating_a_workflow_fe
         !recovery
             .maintenance
             .dir
-            .join(format!("{}.json", snapshot::FENCE_ID))
+            .join(crate::maintenance::workflow_fence::FILENAME)
             .exists()
     );
     assert_eq!(
@@ -145,6 +145,11 @@ impl Stub {
 }
 
 impl Host for Stub {
+    async fn recover_execution(&self, _: &Path) -> io::Result<()> {
+        self.events.borrow_mut().push("execution");
+        Ok(())
+    }
+
     async fn resource(&self, _: &resources::Stop) -> io::Result<()> {
         panic!("unexpected resource action")
     }
@@ -270,7 +275,10 @@ async fn finalizer_restores_ports_release_and_cli_without_probing_its_own_unit()
         )
         .await
         .unwrap();
-    assert_eq!(*host.events.borrow(), ["stop", "ufw", "start", "healthy"]);
+    assert_eq!(
+        *host.events.borrow(),
+        ["stop", "execution", "ufw", "start", "healthy"]
+    );
     assert_eq!(
         fs::read_link(current_link).unwrap(),
         fs::canonicalize(old_release).unwrap()
