@@ -734,7 +734,7 @@ fn body(bytes: &[u8]) -> Value {
 }
 
 #[tokio::test]
-async fn retired_session_authorization_routes_preserve_the_go_not_found_response() {
+async fn retired_session_authorization_routes_use_the_agent_fallback() {
     let fixture = Fixture::new();
     let router = fixture.signed_panel().router(Entry::Public);
     for (method, path) in [
@@ -744,22 +744,31 @@ async fn retired_session_authorization_routes_preserve_the_go_not_found_response
             "/api/agent/sessions/old/authorizations/old-authorization",
         ),
     ] {
-        let request = |cookie| {
+        let request = |uri, cookie| {
             Request::builder()
                 .method(method.clone())
-                .uri(path)
+                .uri(uri)
                 .header(header::HOST, HOST)
                 .header(header::ORIGIN, format!("http://{HOST}"))
                 .header(header::COOKIE, cookie)
                 .body(Body::empty())
                 .unwrap()
         };
-        assert_eq!(call(&router, request("")).await.0, StatusCode::UNAUTHORIZED);
-        let (status, headers, bytes) = call(&router, request("elysian_session=web-id")).await;
+        assert_eq!(
+            call(&router, request(path, "")).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let cookie = "elysian_session=web-id";
+        let (status, headers, bytes) = call(&router, request(path, cookie)).await;
+        let (fallback_status, fallback_headers, fallback_bytes) =
+            call(&router, request("/api/agent/sessions/old/unknown", cookie)).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-        assert_eq!(headers[header::CONTENT_TYPE], "text/plain; charset=utf-8");
-        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
-        assert_eq!(bytes, b"404 page not found\n");
+        assert_eq!(status, fallback_status);
+        assert_eq!(
+            headers[header::CONTENT_TYPE],
+            fallback_headers[header::CONTENT_TYPE]
+        );
+        assert_eq!(bytes, fallback_bytes);
     }
 }
 

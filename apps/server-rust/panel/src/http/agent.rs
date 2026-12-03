@@ -11,7 +11,7 @@ use crate::harness::{
 use axum::{
     extract::Request,
     http::{Method, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use percent_encoding::percent_decode_str;
 use serde::Deserialize;
@@ -95,23 +95,6 @@ async fn dispatch(
         .filter(|id| !id.is_empty() && !id.contains('/'))
     {
         return workspace::route(agent.batch, req, task).await;
-    }
-    if let Some((session, suffix)) = path
-        .strip_prefix("/sessions/")
-        .and_then(|path| path.split_once('/'))
-        && !session.is_empty()
-        && (method == Method::GET && suffix == "authorizations"
-            || method == Method::DELETE
-                && suffix
-                    .strip_prefix("authorizations/")
-                    .is_some_and(|id| !id.is_empty() && !id.contains('/')))
-    {
-        return Ok((
-            StatusCode::NOT_FOUND,
-            [(header::X_CONTENT_TYPE_OPTIONS, "nosniff")],
-            "404 page not found\n",
-        )
-            .into_response());
     }
     if let Some(endpoint) = sessions::Endpoint::parse(path) {
         return Ok(sessions::route(agent, req, endpoint).await);

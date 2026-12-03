@@ -42,8 +42,6 @@ func registerCapabilityRoutes(r chi.Router, service runtimeService) {
 		v, e := m.VerifyRecovery(req.Context(), chi.URLParam(req, "id"))
 		respond(w, v, e)
 	}))
-	r.Get("/sessions/{id}/authorizations", http.NotFound)
-	r.Delete("/sessions/{id}/authorizations/{authorizationId}", http.NotFound)
 	r.Get("/sessions/{id}/environment", wrap(func(m *Manager, w http.ResponseWriter, req *http.Request) {
 		v, e := m.GetEnvironment(req.Context(), chi.URLParam(req, "id"))
 		respond(w, v, e)
