@@ -31,7 +31,31 @@ export CARGO_TARGET_DIR="$scratch/target"
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 # Model runtime fixtures each start a panel, an Agent Worker, and local servers.
 export RUST_TEST_THREADS="${RUST_TEST_THREADS:-4}"
-cargo test --locked --workspace --all-targets
+startup_smoke=bare_metal_startup_serves_both_ports_and_creates_credentials_only_once
+if [ "$(uname -s)" = Linux ] &&
+   { [ -d /run/systemd/system ] || [ -d /opt/elysian/docker-firewall ]; }; then
+  # This smoke test models an unmanaged host with no Docker Engine and UFW disabled.
+  cargo test --locked --workspace --all-targets -- --skip "$startup_smoke"
+  startup_test=$(cargo test --locked -p elysian-panel --test startup --no-run --message-format=json \
+    | jq -er 'select(.target.name == "startup" and .profile.test and .executable) | .executable')
+  root_command=()
+  if [ "$(id -u)" -ne 0 ]; then root_command=(sudo -n --); fi
+  "${root_command[@]}" unshare --mount --net --propagation private -- bash -euc '
+    mount -t tmpfs -o mode=0755 tmpfs /run
+    if [ -d /opt/elysian ]; then
+      mount -t tmpfs -o mode=0755 tmpfs /opt/elysian
+    fi
+    if [ -d /etc/ufw ]; then
+      mount -t tmpfs -o mode=0755 tmpfs /etc/ufw
+      printf "%s\n" "ENABLED=no" > /etc/ufw/ufw.conf
+    fi
+    ip link set lo up
+    export TMPDIR="$1"
+    exec "$2" --exact "$3"
+  ' startup-smoke "$TMPDIR" "$startup_test" "$startup_smoke"
+else
+  cargo test --locked --workspace --all-targets
+fi
 if [ "${ELYSIAN_TEST_NATIVE_FIREWALL_WATCHER:-0}" = 1 ]; then
   watcher_test=$(cargo test --locked -p elysian-panel --lib --no-run --message-format=json \
     | jq -er 'select(.target.name == "elysian_panel" and .profile.test and .executable) | .executable')
