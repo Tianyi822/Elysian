@@ -1,4 +1,6 @@
 //! Container execution protocol and PID 1 supervisor. Authorization belongs to the parent.
+pub mod engine;
+pub mod network;
 mod protocol;
 mod supervisor;
 #[cfg(test)]
