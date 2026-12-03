@@ -10,7 +10,7 @@
 
 安装器可调用 Rust 的 `maintenance-install-check`、`maintenance-bootstrap`、`maintenance-bootstrap-save` 和 `maintenance-bootstrap-restore`。依赖安装前仅推迟 Docker 核对，完整预检检查停止容器的保留端口。两个阶段都核对维护记录、网站任务与端口、SSH、宿主监听和 UFW 规则。引导备份沿用 Go 的 `ports` 和 `rules` 字段，恢复只修改已识别的面板规则并回读。`ely help` 和 `ely uninstall` 已接入，卸载转交随版本安装的脚本。
 
-`maintenance-recover`、`maintenance-finalize` 和 `maintenance-worker` 使用原任务账本和执行锁。Web 可以读取维护状态、按请求编号找回任务、按字节分页读日志，并在 systemd 安装版提交更新、重启和端口任务。提交先落盘再派发，派发结果不明时保留保护。Worker 在停服后核对遗留 Agent 执行资源，备份配置和数据，启动后检查双入口与 Web 资源。重启和端口任务回滚时恢复网络配置和 UFW 规则。收尾命令由 `ExecStopPost` 调用，旧业务资源按身份及停止代次核对后逐项写回。工作流冻结标记的消费、真实 systemd 安装与升级回滚仍需验收。
+`maintenance-recover`、`maintenance-finalize` 和 `maintenance-worker` 使用原任务账本和执行锁。Web 可以读取维护状态、按请求编号找回任务、按字节分页读日志，并在 systemd 安装版提交更新、重启和端口任务。提交先落盘再派发，派发结果不明时保留保护。Worker 在停服后核对遗留 Agent 执行资源，备份配置和数据，启动后检查双入口与 Web 资源。重启和端口任务回滚时恢复网络配置和 UFW 规则。收尾命令由 `ExecStopPost` 调用，旧业务资源按身份及停止代次核对后逐项写回。实际安装、升级、回滚和冻结标记消费的验收范围见下文。
 
 Rust `ely` 提供交互菜单和 `upgrade`。CLI 经私有回环端口登录，沿用 `~/.elysian/cli/session.json` 和 `upgrade.json`。升级确认后先保存精确目标与请求编号，再向维护 API 提交。重启断线时等待重新连接，提交结果未知时按原编号核实，退出监控后仍可恢复。更新终态排空日志、处理 CLI 注册，再独立核对实际运行提交。
 
@@ -94,17 +94,27 @@ Agent 受限容器创建沿用冻结 v1。提交前核对宿主内存与本机�
 
 ### 2026-12-03 切换验收
 
-候选提交为 `a66e17eb6ddc2c8eb606fbf52f707eeb63826f80`。本地证据在仓库根目录的 `out/rust-cutover/`。
+最终候选提交为 `d2a4997d2ef3cc77c987b4b8a9d53d96fbd05721`，GitHub 与 Gitee 的 `rust-cutover-2026-12-03` 分支均指向该提交。本地证据在仓库根目录的 `out/rust-cutover/`。
+
+- GitHub Actions 运行 47075371341 的原生 Linux amd64／arm64 验证和打包均通过。两架构的 panel 单元测试各 210 项通过、10 项忽略，包含登录替换后的 PTY 重连与输入权接管。下载的两个候选包均通过 SHA256、包内清单、ELF 架构、完整提交及 `release-info` 核验。见 `candidate-github-ci.json` 和 `candidate-github-packages.json`。
+- 最终候选在没有宿主挂载的 ARM64 Ubuntu 24.04.5 VM 上完成全新安装。安装器自动安装 Docker CE 29.10.1，直接通过 v1.41 接口检查。面板、Docker、Caddy 与 SSH socket 均活跃，面板登录及 SSH 公钥握手通过。随后用 GitHub 的 ARM64 候选包升级冻结 Go。已提交的 Docker 回执保留原 Run、请求编号和目录摘要，未决任务阻止新写入并保有原执行屏障与租约。应急 Go 回读确认同一任务与回执，探针均只写一次。见 `delivery-clean-install.log` 和 `final-ci-package-roundtrip.log`。第二台 VM 使用已完成对账的数据验证同一 GitHub 归档写入新回执，应急 Go 完整回读，新探针只写一次。见 `final-ci-package-write.log`。
+- 双站正式切换待核对 Gitee Go 的标签触发、Rust 运行时变量和发布密文。就绪后使用同一正式标签发布，并分别回读两架构包、SHA256、就绪索引和 `release-info`。
+
+早期安装、互操作和基准以 `a66e17eb6ddc2c8eb606fbf52f707eeb63826f80` 为基线。后续复跑的提交以各日志中的 `release-info` 或完整 SHA 为准。
 
 - 移除了旧的会话授权列表和撤回路由。仓库内 Web、CLI 和脚本均无调用。匿名请求由 Agent 鉴权返回 401，登录后按未知端点返回 404。旧 Run 依赖的授权记录、冻结描述符和派发校验继续用于恢复。
 - ARM64 Ubuntu 24.04.5 使用真实安装器从冻结 Go `99bf036db3126e695eafc4525d583c459cff1554` 升级到候选 Rust，再切换至应急 Go `258f9d3a46b73e2fa4239c0452ad7f21ddd956d4`。两次批处理的原 Run 编号、幂等行为和完整回执均可回读。Rust 通过 SSE 指标采样与终端协议 v3 续传。注入 systemd 启动失败后，安装器恢复应急 Go，服务就绪后两条回执仍可回读。相关日志为 `vm-go-roundtrip.log`、`vm-rust-upgrade.log`、`vm-rust-streams.log`、`vm-rollback.log` 和 `vm-start-failure-rollback.log`。
 - 第二台 ARM64 Ubuntu VM 全新安装 Rust 后，首次登录和 SSH socket 激活通过。放入 Go 格式的冻结标记后，已安装的 systemd 服务在启动时消费了标记。相关日志为 `vm-rust-fresh-install.log`、`vm-fresh-ssh-activation.log` 和 `vm-workflow-fence.log`。
-- 本机 `verify-rust.sh`、Clippy 和冻结 Go 的 `verify-go.sh` 通过。HTTPS Git 专项在本候选的前序提交上运行，使用隔离 TLS 服务核对了固定提交、文件预览和幂等，日志见 `skill-https-interop.log`。Web 类型检查与构建通过，全量测试为 3016/3017，剩余设置页用例单独重跑通过。
+- 本机 `verify-rust.sh`、Clippy 和冻结 Go 的 `verify-go.sh` 通过。HTTPS Git 专项在本候选的前序提交上运行，使用隔离 TLS 服务核对了固定提交、文件预览和幂等，见 `skill-https-interop.log`。Web 类型检查与构建通过。并行运行中出现单个用例失败，串行复跑通过 3017 项 Vitest 测试，另通过 5 项 Bun 测试。见 `continuation-web-serial.log` 和 `continuation-web-bun.log`。
 - 本机构建的 arm64、amd64 归档通过 SHA256、包内清单、`release-info` 和安装冒烟。完整摘要见 `final-package-smoke.log`。
 - 同一台隔离 Ubuntu VM 交替测试两个二进制，各运行两轮。Go 空闲面板内存中位数为 63.84–64.21 MiB，Rust 为 25.73–25.91 MiB。四个终端运行时进程树峰值分别为 111.68–119.27 MiB 和 50.39–50.40 MiB。`GET /api/terminals/sessions` 的 p95 分别为 0.391–0.445 ms 和 0.407–0.507 ms。原始测量见 `vm-backend-benchmark.json`。
-- Linux arm64 矩阵通过。amd64 的测试与 Go 互操作通过，防火墙 watcher 的可执行文件身份检查在 Rosetta 环境失败。`/proc/<pid>/exe` 实测指向 Rosetta 解释器，须在原生 amd64 重跑此门禁，见 `final-verify-linux.log` 和 `amd64-emulation-identity.log`。
+- Linux arm64 矩阵通过。amd64 的测试与 Go 互操作通过。Rosetta 下的 `/proc/<pid>/exe` 指向解释器，watcher 身份检查失败。同一候选测试程序在 QEMU 全系统模拟的 Ubuntu x86_64 客体内核上通过，覆盖 watcher 升级、回滚和删除。最终候选也在 GitHub 原生 Linux 双架构 runner 上通过 watcher 核验。见 `final-verify-linux.log`、`amd64-emulation-identity.log` 和 `ubuntu-amd64-guest-watcher.log`。
+- 在隔离 Ubuntu arm64 容器中，冻结 Go 通过真实 SQLite 和 JSONL 保存 v1／v2 工作流及待审批记录。Rust 候选进程通过 HTTP 批准原审批并完成原 Run。应急 Go 回读两版工作流的终态、原写操作回执及超出 JavaScript 安全整数的原值，每版的测试文件只写入一次。见 `ubuntu-workflow-write-roundtrip.log`。
+- 同一候选在 Ubuntu arm64 容器中通过存量 Harness 互操作、CLI 更新命令和 PTY 回归。Docker 域账本专项由冻结 Go 写入，Rust 使用隔离 Engine 响应夹具接续，应急 Go 回读更新、重建、容器执行和服务创建任务及未知状态。应急 Go 的冻结目录与执行保护专项均通过。见 `ubuntu-arm64-interop.log`。
 
-正式切换暂缓。原生 amd64、Web／CLI 在线更新、历史工作流与未决 Docker 写入在真实安装切换中的联合验收，以及 GitHub／Gitee 正式发行包回读仍待完成。
+- 在独立 ARM64 Ubuntu VM 中，从冻结 Go 真实升级到 Rust 后，已提交的 Docker 执行回执保留原 Run、请求编号和目录摘要。未决任务保持原任务编号、执行屏障与租约，切回应急 Go 后仍可回读。原 exec 结束后，Rust 根据 Docker 证据确认结果并释放租约。随后 Rust 写入的新回执经应急 Go 回读，探针标记均只有一次写入。该 VM 使用临时的 Docker API v1.41 兼容设置。见 `delivery-docker-real-roundtrip.log`、`delivery-docker-real-rollback.log`、`delivery-rust-write-and-go-readback.log`。
+- Rust 通过真实 GitHub 发行源执行 `ely upgrade --source github --yes`。修复 Gitee 发行版摘要缺少附件大小的解析问题后，Rust 通过面板的 Web 更新接口完成 Gitee 正式包下载、版本切换与 CLI 注册。两次均回读 `v0.0.46` 的完整提交 `99bf036db3126e695eafc4525d583c459cff1554`。见 `delivery-online-updates.log` 和 `delivery-gitee-online-fixed.log`。
+- 本机 20 轮并行终端回归均通过。候选增加了限时 WebSocket 关闭握手、统一的 Agent 存储健康视图和 SQLite 写事务的预先加锁。安装器会在切换前请求 Docker 的 `/v1.41/version`。Docker Engine 若拒绝该接口，会给出对应 socket 和版本提示。见 `terminal-close-macos-stress.log`、`agent-storage-health-macos.log`、`workflow-waiter-fixed.log` 和 `delivery-install-helpers.log`。
 
 ### 验证入口
 
@@ -315,7 +325,7 @@ Rust 防火墙 HTTP 接入端口、IP 和转发规则、系统同步、总开关
 
 系统账号包括列表、创建、更新、删除和同步五个 HTTP 入口。读操作通过 NSS 获取账号资料，写操作调用系统账号工具并在维护许可内回读结果。双架构脚本在断网 Debian 容器中覆盖账号状态转换、最后一个 sudo 成员保护、SSH 授权文件的符号链接边界、删除保留主目录和操作日志脱敏。账号域的冻结 Go 测试可用 `bash compat/verify-go.sh --security-gate` 重跑。
 
-SSH 已接入冻结清单中的 14 个 HTTP 入口。配置写入经 OpenSSH 预检，保留配置权限与备份，端口变更先核对 UFW 再核对实际监听。SSH 与系统账号共用写入锁及维护许可。私钥随创建响应下发，公钥读取、账号备注和登录历史按冻结的 Agent 目录约定投影。[`compat/verify-ssh-linux.sh`](compat/verify-ssh-linux.sh) 在断网 Debian 容器中使用 OpenSSH、iproute2 和 UFW 验证端口占用回滚、实际公钥登录和操作审计。挂载模型运行测试程序时，同一夹具还回放三个历史安全工具并核对持久化回执。裸机 systemd 的 service/socket 激活与恢复仍待真实系统验证。
+SSH 已接入冻结清单中的 14 个 HTTP 入口。配置写入经 OpenSSH 预检，保留配置权限与备份，端口变更先核对 UFW 再核对实际监听。SSH 与系统账号共用写入锁及维护许可。私钥随创建响应下发，公钥读取、账号备注和登录历史按冻结的 Agent 目录约定投影。[`compat/verify-ssh-linux.sh`](compat/verify-ssh-linux.sh) 在断网 Debian 容器中使用 OpenSSH、iproute2 和 UFW 验证端口占用回滚、实际公钥登录和操作审计。挂载模型运行测试程序时，同一夹具还回放三个历史安全工具并核对持久化回执。2026-12-03 的 ARM64 Ubuntu VM 全新安装演练通过 systemd 的 SSH socket 激活。
 
 SQLite 托管接入原有七个 HTTP 入口，覆盖列表、创建、流式导入、快照下载、删除、重新核对和清理登记。服务复用 `config/sqlite-databases.json` 和 `data/sqlite`，写入经维护许可和域内互斥，按 `pending`、`active`、`deleting` 保留对账状态。Linux 的管理 Worker 先进入 SQLite 数据目录，再切到 UID/GID 2001。该步骤使用 `SYS_CHROOT`、`SETUID` 和 `SETGID`，面板数据根目录可维持 `0700`。快照包含已提交 WAL 数据，每条流在结束或断开时释放并发名额。
 
@@ -381,11 +391,11 @@ Harness 的只读查询在独立 SQLite 连接上读取一致快照。`SQLITE_IN
 bash compat/verify-go.sh --harness-store-interop /absolute/path/to/linux/harness_store /absolute/path/to/linux/elysian-candidate
 ```
 
-2026-11-30 的 Worker 回放结果为 118/118。临时 Rust 变异构建将审批暂停识别改错，回放得到 116/118，`agent-approval` 和 `agent-tool-approval` 失败并返回非零退出码。SQLite 独立测试覆盖真实 WAL 数据的 VACUUM 快照、重开读取、分片与乱序应答、EOF 尾帧、异常退出、所有在途请求的超时中断、错误码、并发关闭及取消关闭等待后的回收所有权。Linux root 夹具仅开放 SETUID／SETGID 能力，验证切换到 UID/GID 2001。Rust 全工作区测试与 Clippy、Linux amd64／arm64 矩阵、两种架构的 Go 父进程互操作，以及冻结 Go 的完整 Agent／app／cmd 门禁均通过。全量数据接续、旧 Run 恢复、业务 API、终端、CLI 与生产切换仍待整体验收。
+2026-11-30 的 Worker 回放结果为 118/118。临时 Rust 变异构建将审批暂停识别改错，回放得到 116/118，`agent-approval` 和 `agent-tool-approval` 失败并返回非零退出码。SQLite 独立测试覆盖真实 WAL 数据的 VACUUM 快照、重开读取、分片与乱序应答、EOF 尾帧、异常退出、所有在途请求的超时中断、错误码、并发关闭及取消关闭等待后的回收所有权。Linux root 夹具仅开放 SETUID／SETGID 能力，验证切换到 UID/GID 2001。当前候选的验证环境、Go/Rust 互操作记录与发布条件见 2026-12-03 切换验收。
 
 正式名称入口的 Linux 矩阵验证端口配置、进程与 CLI 版本、交互改密取消与终端恢复。设置 `ELYSIAN_WEB_DIST` 时还验证真实双入口、首启账号、重启保留凭据和静态资源。凭据互操作使用临时目录，由冻结 Go 创建管理员，Rust CLI 改密，再由 Go 核对用户名、代次及新旧密码。
 
-GitHub 的原生 Linux 双架构 Rust 构建启用 `ELYSIAN_TEST_NATIVE_FIREWALL_WATCHER=1`，验证 Docker 防火墙同步进程在升级与回滚时的 `/proc` 可执行文件身份。该夹具以 root 运行，系统服务调用使用临时目录中的替身，进程身份由真实 Linux 内核提供。Apple Silicon 上的 Rosetta 将 amd64 的 `/proc/<pid>/exe` 解析为解释器路径，需以原生 amd64 运行结果判断该项。
+GitHub 的原生 Linux 双架构 Rust 构建启用 `ELYSIAN_TEST_NATIVE_FIREWALL_WATCHER=1`，验证 Docker 防火墙同步进程在升级与回滚时的 `/proc` 可执行文件身份。该夹具以 root 运行，系统服务调用使用临时目录中的替身，进程身份由 Linux 内核提供。Apple Silicon 上的 Rosetta 将 amd64 的 `/proc/<pid>/exe` 解析为解释器路径。具备独立 x86_64 内核的全系统仿真也可验证进程身份，正式候选包仍由原生 runner 构建和验收。
 
 ```sh
 bash compat/verify-go.sh --auth-interop /absolute/path/to/linux/elysian
