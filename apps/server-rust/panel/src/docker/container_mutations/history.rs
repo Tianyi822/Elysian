@@ -1,6 +1,14 @@
-use crate::task_records::{self, Identity, Resolution, State};
+use crate::{
+    docker::container_operations::ExecObservation,
+    task_records::{self, Identity, Resolution, State},
+};
 use serde::Deserialize;
-use std::{collections::HashSet, io, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+    path::Path,
+    sync::Mutex,
+};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 #[derive(Deserialize)]
@@ -15,36 +23,6 @@ pub(in crate::docker) struct Operation {
     exec_observed_running: bool,
     observation: Option<ExecObservation>,
     recreate: Option<Recreate>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ExecObservation {
-    task_id: String,
-    request_id: String,
-    target: String,
-    digest: String,
-    exec_id: String,
-    exit_code: i32,
-    observed_at: String,
-    #[serde(default)]
-    output_recovered: bool,
-}
-
-impl ExecObservation {
-    fn matches(&self, identity: &Identity, operation: &Operation) -> bool {
-        operation.state == State::Unknown
-            && operation.exec_observed_running
-            && !operation.exec_id.is_empty()
-            && self.exec_id == operation.exec_id
-            && self.task_id == identity.id
-            && self.request_id == identity.request_id
-            && self.target == identity.target
-            && self.digest == identity.digest
-            && (0..=255).contains(&self.exit_code)
-            && !self.observed_at.is_empty()
-            && !self.output_recovered
-    }
 }
 
 #[derive(Deserialize)]
@@ -88,8 +66,10 @@ pub(in crate::docker) const DOMAIN: &str = "docker-container-operation";
 pub(in crate::docker) fn visit(
     path: &Path,
     active: &HashSet<String>,
+    identities: &Mutex<HashMap<String, Identity>>,
     mut visitor: impl FnMut(task_records::Document, Identity, Operation) -> io::Result<()>,
 ) -> io::Result<()> {
+    let mut seen = HashMap::new();
     task_records::visit(path, 4 << 20, |mut document| {
         let identity: Identity = document.decode()?;
         let mut operation: Operation = document.decode()?;
@@ -102,11 +82,11 @@ pub(in crate::docker) fn visit(
         }) {
             return Err(io::Error::other("容器操作核实记录身份无效"));
         }
-        if operation
-            .observation
-            .as_ref()
-            .is_some_and(|observation| !observation.matches(&identity, &operation))
-        {
+        if operation.observation.as_ref().is_some_and(|observation| {
+            operation.state != State::Unknown
+                || !operation.exec_observed_running
+                || !observation.matches(&identity, &operation.exec_id)
+        }) {
             return Err(io::Error::other("容器操作观察证据身份无效"));
         }
         if operation.state == State::Running && !active.contains(&identity.id) {
@@ -116,20 +96,33 @@ pub(in crate::docker) fn visit(
             )?;
             operation.state = State::Unknown;
         }
+        seen.insert(identity.id.clone(), identity.clone());
         visitor(document, identity, operation)
-    })
+    })?;
+    let mut known = identities.lock().unwrap();
+    if known
+        .iter()
+        .any(|(id, identity)| seen.get(id) != Some(identity))
+    {
+        return Err(io::Error::other(
+            "容器操作任务目录不完整，不能确认原操作身份",
+        ));
+    }
+    *known = seen;
+    Ok(())
 }
 
-pub(super) fn blocks(
+pub(in crate::docker) fn blocks(
     path: &Path,
     active: &HashSet<String>,
+    identities: &Mutex<HashMap<String, Identity>>,
     id: &str,
     name: &str,
 ) -> io::Result<bool> {
     let mut blocked = false;
     let mut needs_name = false;
     let named_target = format!("name:{name}");
-    visit(path, active, |_, identity, operation| {
+    visit(path, active, identities, |_, identity, operation| {
         let recreate = operation.recreate.as_ref();
         if matches!(operation.state, State::Running | State::Unknown)
             && operation.resolution.is_none()

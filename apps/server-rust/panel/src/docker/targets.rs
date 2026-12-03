@@ -139,6 +139,94 @@ impl Service {
         Ok((response, target))
     }
 
+    pub(crate) async fn agent_target_notes(&self, id: &str) -> Result<TargetNotes> {
+        let (response, target) = within_deadline(self.read_host_target(id)).await?;
+        TargetNotes::for_inspect(&response.value, target)
+    }
+
+    pub(super) fn check_agent_lifecycle_target(
+        &self,
+        inspect: &Value,
+        templates_only: bool,
+    ) -> Result<()> {
+        let config = &inspect["Config"];
+        let host = &inspect["HostConfig"];
+        let labels = &config["Labels"];
+        if self.panel_runtime() == "unknown" || self.is_panel_container(inspect) {
+            return Err(Error::rejected("面板自身容器不可经 Agent 操作"));
+        }
+        if !config.is_object() || !host.is_object() {
+            return Err(Error::rejected("容器宿主配置无法核实"));
+        }
+        match classify_labels(labels) {
+            Target::User | Target::Panel if !templates_only => return Ok(()),
+            Target::Template if labels["elysian.managed"] == "true" => (),
+            Target::Database | Target::Website => {
+                return Err(Error::rejected("该容器必须通过所属领域操作"));
+            }
+            Target::Execution | Target::Internal | Target::SelfContainer => {
+                return Err(Error::rejected("面板内部容器不可经 Agent 操作"));
+            }
+            _ => return Err(Error::rejected("Agent 只操作已纳管的安全容器")),
+        }
+        if host["Privileged"] == true {
+            return Err(Error::rejected("Agent 不操作特权容器"));
+        }
+        if [
+            "NetworkMode",
+            "PidMode",
+            "IpcMode",
+            "UTSMode",
+            "CgroupnsMode",
+            "UsernsMode",
+        ]
+        .iter()
+        .any(|key| host[key] == "host")
+        {
+            return Err(Error::rejected("Agent 不操作共享宿主命名空间的容器"));
+        }
+        if ["Devices", "DeviceRequests", "CapAdd"]
+            .iter()
+            .any(|key| !array(&host[key]).is_empty())
+        {
+            return Err(Error::rejected("Agent 不操作额外设备或权限容器"));
+        }
+        let mounts = array(&inspect["Mounts"]);
+        match labels["elysian.agent.template"].as_str() {
+            Some("restricted-v1") => {
+                let user = text(&config["User"]);
+                if matches!(user.split(':').next(), Some("" | "0" | "root")) {
+                    return Err(Error::rejected("Agent 只操作已纳管的非 root 安全容器"));
+                }
+                if host["ReadonlyRootfs"] != true || host["NetworkMode"] != "none" {
+                    return Err(Error::rejected("Agent 仅操作固定安全模板容器"));
+                }
+                if !array(&host["CapDrop"]).iter().any(|entry| entry == "ALL")
+                    || !array(&host["SecurityOpt"])
+                        .iter()
+                        .any(|entry| entry == "no-new-privileges:true")
+                {
+                    return Err(Error::rejected("Agent 容器缺少强制权限隔离"));
+                }
+                if !mounts.is_empty() {
+                    return Err(Error::rejected("通用容器工具不操作任何持久挂载"));
+                }
+            }
+            Some("service-v1") => {
+                if host["ReadonlyRootfs"] == true {
+                    return Err(Error::rejected("服务模板容器不得为只读根"));
+                }
+                if mounts.iter().any(|mount| {
+                    mount["Type"] != "volume" || !text(&mount["Name"]).starts_with("elysian-agent-")
+                }) {
+                    return Err(Error::rejected("Agent 仅操作面板托管的专属卷容器"));
+                }
+            }
+            _ => return Err(Error::rejected("Agent 仅操作固定安全模板容器")),
+        }
+        Ok(())
+    }
+
     pub(crate) async fn agent_container_inspect(
         &self,
         id: &str,
@@ -163,6 +251,57 @@ impl Service {
             })
         })
         .await
+    }
+}
+
+pub(crate) struct TargetNotes {
+    pub(crate) name: String,
+    pub(crate) ownership: &'static str,
+    pub(crate) exposure: Vec<&'static str>,
+}
+
+impl TargetNotes {
+    pub(super) fn for_inspect(inspect: &Value, target: Target) -> Result<Self> {
+        let name = text(&inspect["Name"]).trim_start_matches('/');
+        if name.is_empty() {
+            return Err(Error::rejected("容器名称不可核验"));
+        }
+        Ok(Self {
+            name: name.to_owned(),
+            ownership: target.ownership(),
+            exposure: exposure(inspect),
+        })
+    }
+
+    pub(crate) fn descriptions(&self) -> Vec<&'static str> {
+        let owner = match self.ownership {
+            "user" => "非面板创建的用户容器",
+            "panel" => "面板创建的容器",
+            "agent-template" => "Agent 模板容器",
+            "database" => "面板受管数据库容器",
+            "website" => "面板网站容器",
+            "panel-internal" => "面板内部容器",
+            "panel-self" => "面板自身容器",
+            _ => "归属未知的容器",
+        };
+        std::iter::once(owner)
+            .chain(
+                [
+                    ("privileged", "特权"),
+                    ("host-network", "共享宿主网络命名空间"),
+                    ("host-pid", "共享宿主进程命名空间"),
+                    ("host-ipc", "共享宿主 IPC 命名空间"),
+                    ("host-uts", "共享宿主 UTS 命名空间"),
+                    ("host-user", "共享宿主用户命名空间"),
+                    ("docker-socket", "挂载 Docker socket"),
+                    ("cap-add", "额外 Linux 权限"),
+                    ("devices", "挂载宿主设备"),
+                    ("root-user", "容器内以 root 运行"),
+                ]
+                .into_iter()
+                .filter_map(|(flag, label)| self.exposure.contains(&flag).then_some(label)),
+            )
+            .collect()
     }
 }
 

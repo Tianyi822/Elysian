@@ -1,10 +1,16 @@
 //! Shared Docker views for Web and Agent.
+pub(crate) mod agent_creation;
+pub(crate) mod agent_service;
 mod container_create;
+pub(crate) mod container_exec;
 mod container_mutations;
+pub(crate) mod container_operations;
+pub(crate) mod container_update;
 pub(crate) mod database_access;
 mod events;
 mod identity;
 mod image_mutations;
+pub(crate) mod image_tasks;
 mod inventory;
 mod logs;
 mod published_ports;
@@ -24,7 +30,9 @@ mod website_fetch;
 use crate::firewall::ContainerFirewall;
 use crate::unix_http::{self, RequestError, StreamResponse};
 use axum::http::{Method, StatusCode};
-pub(crate) use container_mutations::{ContainerMutation, MutationReply, valid_web_id};
+pub(crate) use container_mutations::{
+    ContainerMutation, LifecycleFailure, MutationAccess, MutationReply, valid_web_id,
+};
 use futures_util::{Stream, StreamExt, stream};
 use hyper::body::Bytes;
 use nix::errno::Errno;
@@ -92,7 +100,7 @@ impl Error {
             status: StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
-    fn rejected(message: impl Into<String>) -> Self {
+    pub(crate) fn rejected(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             agent_kind: Some(AgentErrorKind::Rejected),
@@ -147,6 +155,7 @@ pub struct Service {
     engine: Engine,
     events: events::Events,
     image_pull: Mutex<()>,
+    pull_tasks: Option<Arc<image_tasks::PullTasks>>,
     mutations: Option<Arc<container_mutations::Mutations>>,
     recreate_plans: recreate::Plans,
     firewall: Option<ContainerFirewall>,
@@ -185,17 +194,23 @@ impl Docker {
             match engine.version().await {
                 Err(error) => State::Disconnected(error, engine),
                 Ok(()) => {
-                    let (mutations, firewall) = state.map_or((None, None), |(mutations, root)| {
-                        let firewall = (mode == Mode::Host && cfg!(target_os = "linux"))
-                            .then(|| ContainerFirewall::new(engine.clone(), root));
-                        (Some(mutations), firewall)
-                    });
+                    let (mutations, firewall, pull_tasks) =
+                        state.map_or((None, None, None), |(mutations, root)| {
+                            let firewall = (mode == Mode::Host && cfg!(target_os = "linux"))
+                                .then(|| ContainerFirewall::new(engine.clone(), root));
+                            (
+                                Some(mutations),
+                                firewall,
+                                Some(Arc::new(image_tasks::PullTasks::new(root))),
+                            )
+                        });
                     let (self_id, runtime) = identity::inspect(&engine, mode).await;
                     match events::Events::new(engine.clone(), self_id.clone()) {
                         Ok(events) => State::Ready(Box::new(Service {
                             engine,
                             events,
                             image_pull: Mutex::default(),
+                            pull_tasks,
                             mutations,
                             recreate_plans: recreate::Plans::default(),
                             firewall,
@@ -276,16 +291,116 @@ impl Docker {
     pub(crate) async fn close(&self) {
         if let Some(service) = self.service() {
             service.stop.cancel();
-            if let Some(mutations) = &service.mutations {
-                tokio::join!(service.events.close(), mutations.close());
-            } else {
-                service.events.close().await;
-            }
+            tokio::join!(
+                service.events.close(),
+                async {
+                    if let Some(mutations) = &service.mutations {
+                        mutations.close().await;
+                    }
+                },
+                async {
+                    if let Some(pulls) = &service.pull_tasks {
+                        pulls.close().await;
+                    }
+                }
+            );
         }
     }
 }
 
 impl Service {
+    pub(crate) async fn check_build_registry(host: &str) -> Result<()> {
+        registry::allow_image_registry(host).await.map(|_| ())
+    }
+
+    pub(crate) async fn build_repository_occupied(&self, repository: &str) -> Result<bool> {
+        let images = self.build_repository_images(repository).await?;
+        Ok(images
+            .iter()
+            .any(|image| image["Labels"]["elysian.managed"] != "true"))
+    }
+
+    pub(crate) async fn build_repository_images(&self, repository: &str) -> Result<Vec<Value>> {
+        let filters = serde_json::json!({"reference": [repository]}).to_string();
+        let query: String = form_urlencoded::Serializer::new(String::new())
+            .append_pair("filters", &filters)
+            .finish();
+        let response = inventory::within_deadline(
+            self.engine.json(&format!("/images/json?{query}"), 32 << 20),
+        )
+        .await?;
+        if response.status != StatusCode::OK {
+            return Err(Error::message(format!(
+                "查询镜像占用失败（HTTP {}）",
+                response.status.as_u16()
+            )));
+        }
+        let tagged = format!("{repository}:");
+        let items = match response.value {
+            Value::Null => Vec::new(),
+            Value::Array(items) => items,
+            _ => return Err(Error::message("查询镜像占用响应无效")),
+        };
+        Ok(items
+            .into_iter()
+            .filter(|image| {
+                image["RepoTags"].as_array().is_some_and(|tags| {
+                    tags.iter()
+                        .filter_map(Value::as_str)
+                        .any(|tag| tag == repository || tag.starts_with(&tagged))
+                })
+            })
+            .collect())
+    }
+
+    pub(crate) async fn start_workspace_build(
+        &self,
+        query: &str,
+        tar: tokio::fs::File,
+        length: u64,
+    ) -> Result<StreamResponse> {
+        let uri = format!("{API_PREFIX}/build?{query}");
+        let stream = self.engine.connect(&uri).await?;
+        unix_http::stream_tar(stream, &uri, tar, length)
+            .await
+            .map_err(transport_error)
+    }
+
+    pub(crate) async fn workspace_build_image(&self, reference: &str) -> Result<String> {
+        let response = self
+            .engine
+            .json(&format!("/images/{reference}/json"), 4 << 20)
+            .await
+            .map_err(|err| Error::message(format!("构建完成后回查产物镜像失败：{err}")))?;
+        if response.status != StatusCode::OK && response.status != StatusCode::NOT_FOUND {
+            return Err(Error::message(format!(
+                "构建完成后回查产物镜像失败（HTTP {}）",
+                response.status.as_u16()
+            )));
+        }
+        response.value["Id"]
+            .as_str()
+            .filter(|id| response.status == StatusCode::OK && !id.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| Error::message("构建完成但未找到产物镜像"))
+    }
+
+    pub(crate) async fn delete_workspace_build_tag(&self, reference: &str) -> Result<()> {
+        let (status, _) = inventory::within_deadline(self.engine.request(
+            Method::DELETE,
+            &format!("/images/{reference}"),
+            1 << 20,
+        ))
+        .await?;
+        if matches!(status, StatusCode::OK | StatusCode::NO_CONTENT) {
+            Ok(())
+        } else {
+            Err(Error::message(format!(
+                "HTTP {}，镜像可能正在使用，已保留",
+                status.as_u16()
+            )))
+        }
+    }
     pub(crate) fn event_stream(
         &self,
         last: &str,
