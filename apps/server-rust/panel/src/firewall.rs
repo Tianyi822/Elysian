@@ -16,7 +16,7 @@ use host::Host;
 pub(crate) use lifecycle::{remove, start};
 pub(crate) use rules::Kind;
 pub(crate) use scan::ScanChange;
-pub(crate) use service::{Error, Mutation, PortOpening, Service, SshPortSync};
+pub(crate) use service::{AgentMutation, Error, Mutation, PortOpening, Service, SshPortSync};
 use std::{io, path::Path, time::Duration};
 use tokio::time::{interval, timeout};
 use tokio_util::sync::CancellationToken;

@@ -18,6 +18,9 @@ use std::{
 use time::{OffsetDateTime, macros::format_description};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
+mod agent;
+pub(crate) use agent::AgentMutation;
+
 const IP_FORWARD: &str = "/proc/sys/net/ipv4/ip_forward";
 const MAX_USER_RULES: usize = 200;
 const MAX_FORWARD_RULES: usize = 32;
@@ -284,6 +287,12 @@ impl Service {
             return Ok(json!({"toggles": state.toggles, "rules": rows}));
         }
         Ok(json!({"rules": rows}))
+    }
+
+    pub(crate) async fn agent_snapshot(&self) -> Result<Value, Error> {
+        let state = State::read(&Linux).await?;
+        let times = self.inner.times.lock().unwrap();
+        Ok(state.agent_snapshot(&times))
     }
 
     pub(crate) async fn scan_status(&self) -> Result<Value, Error> {
@@ -965,6 +974,17 @@ impl State {
             })
             .collect()
     }
+
+    fn agent_snapshot(&self, times: &Times) -> Value {
+        let redacted = |kind| {
+            let mut rows = self.rows(kind, times);
+            for row in &mut rows {
+                row["note"] = Value::Null;
+            }
+            rows
+        };
+        json!({"rules": redacted(Kind::Port), "ipRules": redacted(Kind::Ip), "toggles": self.toggles})
+    }
 }
 
 struct FileChange {
@@ -1171,4 +1191,43 @@ async fn delete(host: &impl Host, rule: &Rule) -> Result<(), Error> {
         return Err(Error::system("防火墙规则删除结果未确认，请先同步"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod agent_tests {
+    use super::*;
+
+    #[test]
+    fn agent_snapshot_omits_port_and_ip_rule_notes() {
+        let state = State {
+            status: "Status: active".into(),
+            toggles: Toggles::read("Status: active", "").unwrap(),
+            user: [
+                "ufw allow 8080/tcp comment 'private'",
+                "ufw deny from 192.0.2.1 comment 'private'",
+            ]
+            .into_iter()
+            .map(|text| Rule::parse(text).unwrap())
+            .collect(),
+            forwards: Vec::new(),
+            ipv6: true,
+            listeners: HashSet::new(),
+            before: String::new(),
+        };
+        let times = Times {
+            memory: HashMap::new(),
+            connection: None,
+        };
+        let snapshot = state.agent_snapshot(&times);
+        for (kind, key) in [(Kind::Port, "rules"), (Kind::Ip, "ipRules")] {
+            let mut expected = state.rows(kind, &times);
+            assert!(!expected.is_empty());
+            for row in &mut expected {
+                assert_eq!(row["note"], "private");
+                row["note"] = Value::Null;
+            }
+            assert_eq!(snapshot[key], json!(expected));
+        }
+        assert_eq!(snapshot["toggles"]["firewallEnabled"], true);
+    }
 }
