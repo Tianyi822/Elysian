@@ -52,7 +52,11 @@ pub(super) fn recover_scoped_operations(
         .query_map([run], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for id in operations {
-        tx.execute("UPDATE operations SET state='unknown',document=json_set(document,'$.status','unknown',
+        tx.execute("UPDATE operations SET state='unknown',document=json_set(
+            CASE WHEN document->>'$.preparation.state'='pulling' THEN
+                json_set(document,'$.preparation',json_object('state','unknown',
+                    'error','运行环境准备结果未确认，请先核实镜像状态'))
+                ELSE document END,'$.status','unknown',
             '$.endedAt',?,'$.error',json_object('code','outcome-unknown','message','运行中断时操作已派发，结果未确认'))
             WHERE id=?", params![now,id])?;
         tx.execute("INSERT INTO execution_barriers(id,operation_id,run_id,state,document)
@@ -83,7 +87,7 @@ pub(super) fn next_sequence(raw: &str) -> io::Result<i64> {
 pub(super) struct InterruptedRun {
     pub(super) id: String,
     pub(super) task_id: String,
-    last_seq: String,
+    pub(super) last_seq: String,
     #[serde(default)]
     pub(super) session_id: String,
     #[serde(default)]
