@@ -1,9 +1,11 @@
 mod authority;
 mod catalog;
+pub(crate) mod container_apps;
 mod database;
 pub mod docker;
 pub mod events;
 mod files;
+mod host_tools;
 mod sampling;
 mod security;
 pub(crate) mod websites;
@@ -14,12 +16,23 @@ use crate::{
     websites::Websites,
 };
 pub use authority::{Authority, Binding, Ticket, arguments_digest, digest};
+pub(crate) use catalog::ContentTools;
 pub use catalog::{Catalogs, Lease};
 pub(crate) use database::DatabaseTools;
+pub(crate) use database::{
+    retired_name as retired_database_tool, retired_write as retired_database_write,
+};
 use docker::{DockerArguments, DockerRead, ReadTools};
+use docker::{
+    images::{self as docker_images, Images},
+    lifecycle::{self as docker_lifecycle, Lifecycle},
+};
 use events::{Call, Change, Listeners, Outcome, Report};
 use files::FileTool;
+pub(crate) use files::is_file_tool;
+pub(crate) use files::legacy_file_descriptor;
 pub use files::{FileTools, file_catalog_digest, file_descriptors};
+pub(crate) use host_tools::{HostTools, PanelReads, firewall_write};
 use kardia::{Generation, Installation, Plugin, Result};
 use sampling::Sampling;
 use security::SecurityRead;
@@ -46,36 +59,56 @@ pub fn sampling_v2_digest() -> String {
     digest(PLATFORM_SAMPLE_V2.trim_end().as_bytes())
 }
 
-pub(crate) fn current_chat_descriptors(
-    docker: bool,
-    security: bool,
-    databases: bool,
-    websites: bool,
-) -> Vec<Box<serde_json::value::RawValue>> {
-    let mut descriptors = vec![
-        serde_json::value::RawValue::from_string(PLATFORM_SAMPLE_V2.trim_end().into())
-            .expect("valid platform descriptor"),
-    ];
-    if docker {
-        descriptors.extend(DockerRead::current_descriptors());
+#[derive(Default)]
+pub(crate) struct CurrentTools {
+    pub(crate) docker: bool,
+    pub(crate) docker_lifecycle: bool,
+    pub(crate) security: bool,
+    pub(crate) databases: bool,
+    pub(crate) websites: bool,
+    pub(crate) apps: bool,
+    pub(crate) files: bool,
+    pub(crate) host_tools: HostTools,
+}
+
+impl CurrentTools {
+    pub(crate) fn descriptors(&self) -> Vec<Box<RawValue>> {
+        let mut descriptors = vec![
+            RawValue::from_string(PLATFORM_SAMPLE_V2.trim_end().into())
+                .expect("valid platform descriptor"),
+        ];
+        if self.docker {
+            descriptors.extend(DockerRead::current_descriptors());
+        }
+        if self.docker_lifecycle {
+            descriptors.extend(docker_lifecycle::current_descriptors());
+            descriptors.extend(docker_images::current_descriptors());
+        }
+        if self.security {
+            descriptors.extend(
+                [
+                    SecurityRead::Snapshot,
+                    SecurityRead::Users,
+                    SecurityRead::LoginRecords,
+                ]
+                .map(SecurityRead::descriptor),
+            );
+        }
+        if self.databases {
+            descriptors.extend(database::current_descriptors());
+        }
+        if self.websites {
+            descriptors.extend(websites::Tool::current_descriptors());
+        }
+        if self.apps {
+            descriptors.extend(container_apps::Tool::current_descriptors());
+        }
+        if self.files {
+            descriptors.extend(file_descriptors());
+        }
+        descriptors.extend(self.host_tools.current_descriptors());
+        descriptors
     }
-    if security {
-        descriptors.extend(
-            [
-                SecurityRead::Snapshot,
-                SecurityRead::Users,
-                SecurityRead::LoginRecords,
-            ]
-            .map(SecurityRead::descriptor),
-        );
-    }
-    if databases {
-        descriptors.extend(database::current_descriptors());
-    }
-    if websites {
-        descriptors.extend(websites::Tool::current_descriptors());
-    }
-    descriptors
 }
 
 pub(crate) fn builtin_descriptor(
@@ -91,12 +124,25 @@ pub(crate) fn builtin_descriptor(
     if let Some((_, raw)) = DockerRead::for_digest(expected).filter(|(tool, _)| tool.name == name) {
         return Some((expected.into(), raw));
     }
+    if let Some(tool) = docker_lifecycle::by_digest(expected).filter(|tool| tool.name == name) {
+        return Some((expected.into(), tool.descriptor.to_owned()));
+    }
+    if let Some(tool) = docker_images::by_digest(expected).filter(|tool| tool.name == name) {
+        return Some((expected.into(), tool.descriptor.to_owned()));
+    }
     if let Some((_, raw)) =
         SecurityRead::for_digest(expected).filter(|(tool, _)| tool.name() == name)
     {
         return Some((expected.into(), raw));
     }
+    if let Some(tool) = host_tools::by_digest(expected).filter(|tool| tool.name == name) {
+        return Some((expected.into(), tool.descriptor.to_owned()));
+    }
     if let Some(tool) = websites::Tool::for_digest(expected).filter(|tool| tool.name == name) {
+        return Some((expected.into(), tool.descriptor.to_owned()));
+    }
+    if let Some(tool) = container_apps::Tool::for_digest(expected).filter(|tool| tool.name == name)
+    {
         return Some((expected.into(), tool.descriptor.to_owned()));
     }
     if name == database::NAME {
@@ -110,6 +156,49 @@ pub(crate) fn builtin_descriptor(
     }
     let file = files::descriptor(name)?;
     (digest(file.get().as_bytes()) == expected).then(|| (file_catalog_digest().into(), file))
+}
+
+#[cfg(test)]
+#[test]
+fn frozen_go_tool_inventory_resolves_every_agent_digest() {
+    #[derive(serde::Deserialize)]
+    struct Inventory {
+        tools: Vec<Entry>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Entry {
+        name: String,
+        version: String,
+        agent_digest: String,
+    }
+
+    let inventory: Inventory =
+        serde_json::from_str(include_str!("../../../compat/go-inventory.json")).unwrap();
+    let mut mismatches = Vec::new();
+    for entry in inventory.tools {
+        let digests = if entry.name == NAME {
+            vec![entry.agent_digest.clone(), sampling_v2_digest()]
+        } else {
+            vec![entry.agent_digest.clone()]
+        };
+        for expected in digests {
+            let Some((_, raw)) = builtin_descriptor(&entry.name, &expected) else {
+                mismatches.push(format!("{}: {expected}", entry.name));
+                continue;
+            };
+            let raw: Value = serde_json::from_str(raw.get()).unwrap();
+            let version = if expected != entry.agent_digest {
+                "2"
+            } else {
+                &entry.version
+            };
+            assert_eq!(raw["name"], entry.name, "{expected}");
+            assert_eq!(raw["metadata"]["version"], version, "{}", entry.name);
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
 
 #[derive(Clone)]
@@ -215,6 +304,47 @@ impl Plugin for DockerReadPlugin {
     }
 }
 
+struct DockerLifecyclePlugin;
+impl Plugin for DockerLifecyclePlugin {
+    const NAME: &'static str = "docker";
+    const REQUIRES: &'static [&'static str] = &["tools"];
+    type Dependencies = (Registry, Lifecycle, String, &'static docker_lifecycle::Tool);
+    type Service = Handler;
+
+    async fn activate(
+        scope: &mut Installation,
+        (registry, service, catalog, tool): Self::Dependencies,
+    ) -> Result<Handler> {
+        Handler::register(
+            scope,
+            registry,
+            catalog,
+            Backend::DockerLifecycle(service, tool),
+        )
+        .await
+    }
+}
+
+struct DockerImagesPlugin;
+impl Plugin for DockerImagesPlugin {
+    const NAME: &'static str = "docker-images";
+    const REQUIRES: &'static [&'static str] = &["tools"];
+    type Dependencies = (Registry, Images, String, &'static docker_images::Tool);
+    type Service = Handler;
+    async fn activate(
+        scope: &mut Installation,
+        (registry, service, catalog, tool): Self::Dependencies,
+    ) -> Result<Handler> {
+        Handler::register(
+            scope,
+            registry,
+            catalog,
+            Backend::DockerImages(service, tool),
+        )
+        .await
+    }
+}
+
 struct SecurityPlugin;
 impl Plugin for SecurityPlugin {
     const NAME: &'static str = "security";
@@ -227,6 +357,21 @@ impl Plugin for SecurityPlugin {
         (registry, service, catalog, tool): Self::Dependencies,
     ) -> Result<Handler> {
         Handler::register(scope, registry, catalog, Backend::Security(service, tool)).await
+    }
+}
+
+struct HostToolPlugin;
+impl Plugin for HostToolPlugin {
+    const NAME: &'static str = "host-reads";
+    const REQUIRES: &'static [&'static str] = &["tools"];
+    type Dependencies = (Registry, host_tools::Bound, String);
+    type Service = Handler;
+
+    async fn activate(
+        scope: &mut Installation,
+        (registry, service, catalog): Self::Dependencies,
+    ) -> Result<Handler> {
+        Handler::register(scope, registry, catalog, Backend::HostTool(service)).await
     }
 }
 
@@ -260,14 +405,39 @@ impl Plugin for WebsitePlugin {
     }
 }
 
+struct ContainerAppsPlugin;
+impl Plugin for ContainerAppsPlugin {
+    const NAME: &'static str = "containerapps";
+    const REQUIRES: &'static [&'static str] = &["tools"];
+    type Dependencies = (Registry, container_apps::Apps, String, container_apps::Tool);
+    type Service = Handler;
+
+    async fn activate(
+        scope: &mut Installation,
+        (registry, service, catalog, tool): Self::Dependencies,
+    ) -> Result<Handler> {
+        Handler::register(
+            scope,
+            registry,
+            catalog,
+            Backend::ContainerApps(service, tool),
+        )
+        .await
+    }
+}
+
 #[derive(Clone)]
 enum Backend {
     Platform(Platform, Sampling),
     Files(FileTools, FileTool),
     Docker(ReadTools, DockerRead),
+    DockerLifecycle(Lifecycle, &'static docker_lifecycle::Tool),
+    DockerImages(Images, &'static docker_images::Tool),
     Security(SecurityTools, SecurityRead),
+    HostTool(host_tools::Bound),
     Database(database::Tool),
     Website(Arc<Websites>, websites::Tool),
+    ContainerApps(container_apps::Apps, container_apps::Tool),
 }
 
 impl Backend {
@@ -276,9 +446,13 @@ impl Backend {
             Self::Platform(_, sampling) => sampling.name(),
             Self::Files(_, tool) => tool.name,
             Self::Docker(_, tool) => tool.name,
+            Self::DockerLifecycle(_, tool) => tool.name,
+            Self::DockerImages(_, tool) => tool.name,
             Self::Security(_, tool) => tool.name(),
+            Self::HostTool(tool) => tool.name(),
             Self::Database(tool) => tool.name(),
             Self::Website(_, tool) => tool.name,
+            Self::ContainerApps(_, tool) => tool.name,
         }
     }
 }
@@ -287,9 +461,13 @@ enum Arguments {
     Sample(Scope),
     File(AgentArguments),
     Docker(DockerArguments),
+    DockerLifecycle(docker_lifecycle::Arguments),
+    DockerImages(docker_images::Arguments),
     Security,
+    HostTool(host_tools::Arguments),
     Database(database::Arguments),
     Website(websites::Arguments),
+    ContainerApps(container_apps::Arguments),
 }
 
 // Cloning a lookup result does not keep the catalog active. Generation checks wrap
@@ -359,20 +537,30 @@ impl Handler {
         caller: CancellationToken,
     ) -> Result<Report> {
         let canonical = elysian_go_compat::json::parse(raw.get().as_bytes())?.encode();
-        let args = serde_json::from_str(&canonical).map_err(|error| error.to_string())?;
+        let args: Value = serde_json::from_str(&canonical).map_err(|error| error.to_string())?;
         let args_digest = digest(canonical.as_bytes());
         let args_for_backend = match &self.backend {
             Backend::Platform(_, sampling) => Arguments::Sample(sampling.scope(&args)?),
             Backend::Files(_, tool) => Arguments::File(tool.args(&args)?),
             Backend::Docker(_, tool) => Arguments::Docker(tool.args(&args, &raw)?),
+            Backend::DockerLifecycle(_, tool) => {
+                Arguments::DockerLifecycle(tool.arguments(&args, &raw)?)
+            }
+            Backend::DockerImages(_, tool) => {
+                Arguments::DockerImages(tool.arguments(args.clone(), &raw)?)
+            }
             Backend::Security(_, _) => {
                 if !args.as_object().is_some_and(serde_json::Map::is_empty) {
                     return Err("tool-arguments-rejected: SSH 读取工具不接受参数".into());
                 }
                 Arguments::Security
             }
+            Backend::HostTool(tool) => Arguments::HostTool(tool.arguments(&args, &raw)?),
             Backend::Database(tool) => Arguments::Database(tool.arguments(&args, &raw)?),
             Backend::Website(_, tool) => Arguments::Website(tool.arguments(&raw, &canonical)?),
+            Backend::ContainerApps(_, tool) => {
+                Arguments::ContainerApps(tool.arguments(&raw, args.clone())?)
+            }
         };
         let name = self.name();
         let call = Call {
@@ -418,8 +606,19 @@ impl Handler {
                             (Backend::Docker(service, tool), Arguments::Docker(args)) => {
                                 service.invoke(tool, args, ticket, cancel.clone()).await
                             }
+                            (
+                                Backend::DockerLifecycle(service, tool),
+                                Arguments::DockerLifecycle(args),
+                            ) => service.invoke(tool, args, ticket, cancel.clone()).await,
+                            (
+                                Backend::DockerImages(service, tool),
+                                Arguments::DockerImages(args),
+                            ) => service.invoke(tool, args, ticket, cancel.clone()).await,
                             (Backend::Security(service, tool), Arguments::Security) => {
                                 service.invoke(tool, ticket, cancel.clone()).await
+                            }
+                            (Backend::HostTool(tool), Arguments::HostTool(args)) => {
+                                tool.invoke(args, ticket, cancel.clone()).await
                             }
                             (Backend::Database(service), Arguments::Database(args)) => {
                                 service.invoke(args, ticket, cancel.clone()).await
@@ -427,6 +626,10 @@ impl Handler {
                             (Backend::Website(service, tool), Arguments::Website(args)) => {
                                 tool.invoke(&service, args, ticket, cancel.clone()).await
                             }
+                            (
+                                Backend::ContainerApps(service, tool),
+                                Arguments::ContainerApps(args),
+                            ) => tool.invoke(service, args, ticket, cancel.clone()).await,
                             _ => unreachable!("arguments validated against backend"),
                         }
                     })

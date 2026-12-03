@@ -288,7 +288,11 @@ mod tests {
             ReadTools::new(engine.clone()),
             None,
             None,
-            Some(service.clone()),
+            crate::tools::ContentTools {
+                websites: Some(service.clone()),
+                apps: None,
+                ..Default::default()
+            },
         );
         let call = |name: &'static str, args: Value| {
             let auth = auth.clone();

@@ -1,7 +1,14 @@
 use super::{
-    DatabasePlugin, DatabaseTools, DockerRead, DockerReadPlugin, FilePlugin, FileTools, Handler,
+    ContainerAppsPlugin, DatabasePlugin, DatabaseTools, DockerImagesPlugin, DockerLifecyclePlugin,
+    DockerRead, DockerReadPlugin, FilePlugin, FileTools, Handler, HostToolPlugin, HostTools,
     PlatformPlugin, ReadTools, Registry, RegistryPlugin, SecurityPlugin, SecurityRead,
-    SecurityTools, WebsitePlugin, database, file_catalog_digest, sampling::Sampling,
+    SecurityTools, WebsitePlugin,
+    container_apps::{Apps, Tool as AppTool},
+    database,
+    docker_images::{self, Images},
+    docker_lifecycle::{self, Lifecycle},
+    file_catalog_digest, host_tools,
+    sampling::Sampling,
     websites::Tool as WebsiteTool,
 };
 use crate::{platform::Platform, websites::Websites};
@@ -26,9 +33,13 @@ enum Plan {
     Sampling(Sampling),
     Files(FileTools),
     Docker(ReadTools, DockerRead),
+    DockerLifecycle(Lifecycle, &'static docker_lifecycle::Tool),
+    DockerImages(Images, &'static docker_images::Tool),
     Security(SecurityTools, SecurityRead),
+    HostTool(host_tools::Bound),
     Database(database::Tool),
     Website(Arc<Websites>, WebsiteTool),
+    ContainerApps(Apps, AppTool),
 }
 
 type Slot = Arc<watch::Sender<Phase>>;
@@ -49,9 +60,18 @@ struct Inner {
     docker: Option<ReadTools>,
     security: Option<SecurityTools>,
     database: Option<DatabaseTools>,
-    websites: Option<Arc<Websites>>,
+    content: ContentTools,
     book: Mutex<Book>,
     runtime: Handle,
+}
+
+#[derive(Default)]
+pub(crate) struct ContentTools {
+    pub(crate) websites: Option<Arc<Websites>>,
+    pub(crate) apps: Option<Apps>,
+    pub(crate) host_tools: HostTools,
+    pub(crate) docker_lifecycle: Option<Lifecycle>,
+    pub(crate) docker_images: Option<Images>,
 }
 
 #[derive(Clone)]
@@ -65,11 +85,27 @@ pub struct Lease {
 
 impl Catalogs {
     pub fn new(registry: Registry, platform: Platform) -> Self {
-        Self::assemble(registry, platform, None, None, None, None, None)
+        Self::assemble(
+            registry,
+            platform,
+            None,
+            None,
+            None,
+            None,
+            ContentTools::default(),
+        )
     }
 
     pub fn new_with_files(registry: Registry, platform: Platform, files: FileTools) -> Self {
-        Self::assemble(registry, platform, Some(files), None, None, None, None)
+        Self::assemble(
+            registry,
+            platform,
+            Some(files),
+            None,
+            None,
+            None,
+            ContentTools::default(),
+        )
     }
 
     pub(crate) fn new_with_host_services(
@@ -79,7 +115,7 @@ impl Catalogs {
         docker: ReadTools,
         security: Option<SecurityTools>,
         database: Option<DatabaseTools>,
-        websites: Option<Arc<Websites>>,
+        content: ContentTools,
     ) -> Self {
         Self::assemble(
             registry,
@@ -88,7 +124,7 @@ impl Catalogs {
             Some(docker),
             security,
             database,
-            websites,
+            content,
         )
     }
 
@@ -99,7 +135,7 @@ impl Catalogs {
         docker: Option<ReadTools>,
         security: Option<SecurityTools>,
         database: Option<DatabaseTools>,
-        websites: Option<Arc<Websites>>,
+        content: ContentTools,
     ) -> Self {
         Self(Arc::new(Inner {
             registry,
@@ -108,7 +144,7 @@ impl Catalogs {
             docker,
             security,
             database,
-            websites,
+            content,
             book: Mutex::default(),
             runtime: Handle::current(),
         }))
@@ -119,8 +155,34 @@ impl Catalogs {
             Plan::Files(self.0.files.clone().ok_or("业务文件能力未配置")?)
         } else if let Some((tool, _)) = DockerRead::for_digest(id) {
             Plan::Docker(self.0.docker.clone().ok_or("Docker 能力未配置")?, tool)
+        } else if let Some(tool) = docker_lifecycle::by_digest(id) {
+            Plan::DockerLifecycle(
+                self.0
+                    .content
+                    .docker_lifecycle
+                    .clone()
+                    .ok_or("Docker 生命周期能力未配置")?,
+                tool,
+            )
+        } else if let Some(tool) = docker_images::by_digest(id) {
+            Plan::DockerImages(
+                self.0
+                    .content
+                    .docker_images
+                    .clone()
+                    .ok_or("镜像任务能力未配置")?,
+                tool,
+            )
         } else if let Some((tool, _)) = SecurityRead::for_digest(id) {
             Plan::Security(self.0.security.clone().ok_or("安全管理能力未就绪")?, tool)
+        } else if let Some(tool) = host_tools::by_digest(id) {
+            Plan::HostTool(
+                self.0
+                    .content
+                    .host_tools
+                    .bind(tool)
+                    .ok_or("宿主工具能力未就绪")?,
+            )
         } else if database::descriptor(id).is_some() {
             Plan::Database(database::Tool::Instances(
                 self.0.database.clone().ok_or("数据库能力未就绪")?,
@@ -132,7 +194,15 @@ impl Catalogs {
         } else if let Some(tool) = database::retired_for_digest(id) {
             Plan::Database(database::Tool::Retired(tool))
         } else if let Some(tool) = WebsiteTool::for_digest(id) {
-            Plan::Website(self.0.websites.clone().ok_or("网站能力未就绪")?, tool)
+            Plan::Website(
+                self.0.content.websites.clone().ok_or("网站能力未就绪")?,
+                tool,
+            )
+        } else if let Some(tool) = AppTool::for_digest(id) {
+            Plan::ContainerApps(
+                self.0.content.apps.clone().ok_or("容器应用能力未就绪")?,
+                tool,
+            )
         } else {
             Plan::Sampling(Sampling::for_digest(id).ok_or("无法还原该目录摘要")?)
         };
@@ -214,8 +284,20 @@ impl Catalogs {
                     .install::<DockerReadPlugin>((registry, service, id.clone(), tool))
                     .await
                     .map(|handler| vec![handler]),
+                Plan::DockerLifecycle(service, tool) => scope
+                    .install::<DockerLifecyclePlugin>((registry, service, id.clone(), tool))
+                    .await
+                    .map(|handler| vec![handler]),
+                Plan::DockerImages(service, tool) => scope
+                    .install::<DockerImagesPlugin>((registry, service, id.clone(), tool))
+                    .await
+                    .map(|handler| vec![handler]),
                 Plan::Security(service, tool) => scope
                     .install::<SecurityPlugin>((registry, service, id.clone(), tool))
+                    .await
+                    .map(|handler| vec![handler]),
+                Plan::HostTool(service) => scope
+                    .install::<HostToolPlugin>((registry, service, id.clone()))
                     .await
                     .map(|handler| vec![handler]),
                 Plan::Database(service) => scope
@@ -224,6 +306,10 @@ impl Catalogs {
                     .map(|handler| vec![handler]),
                 Plan::Website(service, tool) => scope
                     .install::<WebsitePlugin>((registry, service, id.clone(), tool))
+                    .await
+                    .map(|handler| vec![handler]),
+                Plan::ContainerApps(service, tool) => scope
+                    .install::<ContainerAppsPlugin>((registry, service, id.clone(), tool))
                     .await
                     .map(|handler| vec![handler]),
             }

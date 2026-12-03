@@ -212,6 +212,52 @@ pub(super) fn descriptor(name: &str) -> Option<Box<RawValue>> {
     to_raw_value(&tool.descriptor()).ok()
 }
 
+pub(crate) fn legacy_file_descriptor(
+    name: &str,
+    parameters: &RawValue,
+    expected: &str,
+) -> Option<(String, Box<RawValue>)> {
+    let mut descriptor = ALL.into_iter().find(|tool| tool.name == name)?.descriptor();
+    let canonical = elysian_go_compat::json::parse(parameters.get().as_bytes())
+        .ok()?
+        .encode();
+    let mut frozen: Value = serde_json::from_str(&canonical).ok()?;
+    let roots = frozen
+        .pointer_mut("/properties/root")?
+        .as_object_mut()?
+        .remove("enum")?;
+    let values = roots.as_array()?;
+    if values.is_empty()
+        || !values.iter().all(|value| {
+            value.as_str().is_some_and(|path| {
+                path == "/"
+                    || path.starts_with('/')
+                        && !path.contains('\0')
+                        && path[1..]
+                            .split('/')
+                            .all(|part| !matches!(part, "" | "." | ".."))
+            })
+        })
+        || frozen != descriptor.parameters
+    {
+        return None;
+    }
+    descriptor.parameters["properties"]["root"]["enum"] = roots;
+    let raw = serde_json::to_string(&descriptor).ok()?;
+    let raw = elysian_go_compat::compact_json_for_go(&raw);
+    if digest(raw.as_bytes()) != expected {
+        return None;
+    }
+    Some((
+        file_catalog_digest().into(),
+        RawValue::from_string(raw).ok()?,
+    ))
+}
+
+pub(crate) fn is_file_tool(name: &str) -> bool {
+    ALL.iter().any(|tool| tool.name == name)
+}
+
 /// Identity of the standalone file catalog used for compatibility checks.
 pub fn file_catalog_digest() -> &'static str {
     static DIGEST: OnceLock<String> = OnceLock::new();
