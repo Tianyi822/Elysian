@@ -25,7 +25,7 @@ use crate::harness::state::{
 use crate::harness::workspace::{Store as Workspaces, Version as WorkspaceVersion};
 use elysian_go_compat::escape_json_for_go;
 use nix::fcntl::{Flock, FlockArg, OFlag};
-use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde_json::value::RawValue;
 use std::{
     collections::HashSet,
@@ -210,22 +210,28 @@ impl SqliteStore {
         use UpdateError::{CommitUnknown, NotCommitted};
         let check_cancel = || {
             if cancel.is_cancelled() {
-                Err(NotCommitted(io::Error::new(
+                Err(io::Error::new(
                     io::ErrorKind::Interrupted,
                     "运行记录提交已取消",
-                )))
+                ))
             } else {
                 Ok(())
             }
         };
-        check_cancel()?;
+        check_cancel().map_err(NotCommitted)?;
         let mut db = self.db.connection().map_err(NotCommitted)?;
-        check_cancel()?;
-        let tx = db.transaction().map_err(|error| {
-            self.db.write_faulted.store(true, Ordering::Release);
-            NotCommitted(io::Error::other(error))
-        })?;
-        let watermark = match update(&tx).and_then(|()| committed_watermark(&tx)) {
+        check_cancel().map_err(NotCommitted)?;
+        // Reserve the writer before reading decisions that the same transaction applies.
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| {
+                self.db.write_faulted.store(true, Ordering::Release);
+                NotCommitted(io::Error::other(error))
+            })?;
+        let result = check_cancel()
+            .and_then(|()| update(&tx))
+            .and_then(|()| committed_watermark(&tx));
+        let watermark = match result {
             Ok(watermark) => watermark,
             Err(error) => {
                 if let Err(rollback) = tx.finish() {
@@ -1393,6 +1399,33 @@ mod read_tests {
             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_INTERRUPT),
             None,
         ))
+    }
+
+    #[test]
+    fn update_reserves_the_write_lock_before_reading() {
+        let fixture = Fixture::new();
+        let store = fixture.open();
+        let external = Connection::open(&store.path).unwrap();
+        external.busy_timeout(Duration::ZERO).unwrap();
+        store
+            .write(&CancellationToken::new(), |db| {
+                let count: i64 = db
+                    .query_row("SELECT COUNT(*) FROM runs", [], |row| row.get(0))
+                    .map_err(io::Error::other)?;
+                assert_eq!(count, 0);
+                assert_eq!(
+                    external
+                        .execute("DELETE FROM resource_leases", [])
+                        .unwrap_err()
+                        .sqlite_error_code(),
+                    Some(ErrorCode::DatabaseBusy)
+                );
+                db.execute("DELETE FROM resource_leases", [])
+                    .map(|_| ())
+                    .map_err(io::Error::other)
+            })
+            .unwrap();
+        assert!(!store.write_faulted());
     }
 
     #[test]
