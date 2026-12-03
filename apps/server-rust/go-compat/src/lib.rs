@@ -82,6 +82,11 @@ pub fn repair_json(body: &[u8]) -> Vec<u8> {
 
 /// Compact validated JSON without decoding raw numbers, keys or escaped strings.
 pub fn compact_json_for_go(raw: &str) -> String {
+    escape_json_for_go(&compact_json(raw))
+}
+
+/// Remove JSON whitespace without changing number spelling, escaping, or key order.
+pub fn compact_json(raw: &str) -> String {
     let mut compact = String::with_capacity(raw.len());
     let mut in_string = false;
     let mut escaped = false;
@@ -100,5 +105,5 @@ pub fn compact_json_for_go(raw: &str) -> String {
             in_string = ch == '"';
         }
     }
-    escape_json_for_go(&compact)
+    compact
 }
