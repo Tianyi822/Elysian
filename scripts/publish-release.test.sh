@@ -34,6 +34,8 @@ bash scripts/publish-release.sh "$test_root/assets" "$commit" v1-test >/dev/null
 [ "$(cat "$test_root/state/build-$commit")" = false ]
 [ "$(cat "$test_root/state/v1-test")" = false ]
 [ "$(grep -c '^release upload ' "$test_root/calls")" = 2 ]
+grep -Fq "release create build-$commit --target $commit" "$test_root/calls"
+grep -Fq "release edit build-$commit --draft=false --prerelease --latest=false" "$test_root/calls"
 bash scripts/publish-release.sh "$test_root/assets" "$commit" v1-test >/dev/null
 [ "$(grep -c '^release upload ' "$test_root/calls")" = 2 ]
 RELEASE_PUBLISH_MODE=upload-failure
