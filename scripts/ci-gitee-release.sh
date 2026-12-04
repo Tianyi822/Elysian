@@ -87,15 +87,17 @@ chmod +x "$tools_dir/rustup-init"
 "$tools_dir/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
 export PATH="$CARGO_HOME/bin:$PATH"
 install_rust_targets() (
-  cd apps/server-rust && timeout "$1" bash -ec '
-    rustup show
+  cd apps/server-rust && timeout --kill-after=15s "$1" bash -ec '
+    rustup toolchain install --no-self-update
     rustup component add clippy
     rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
   '
 )
 if [ -n "${ELYSIAN_CI_RUST_MIRROR:-}" ]; then
-  if ! RUSTUP_DIST_SERVER="$ELYSIAN_CI_RUST_MIRROR" install_rust_targets 240; then
-    printf '%s\n' 'Rust 工具链镜像下载失败，切回 Rust 官方源' >&2
+  if ! RUSTUP_DIST_SERVER="$ELYSIAN_CI_RUST_MIRROR" install_rust_targets 480; then
+    # A timed-out rustup can leave component files without their install manifest.
+    export RUSTUP_HOME="$tools_dir/rustup-official"
+    printf '%s\n' 'Rust 工具链镜像安装失败，使用官方源重新安装到独立目录' >&2
     RUSTUP_DIST_SERVER=https://static.rust-lang.org install_rust_targets 600
   fi
 else
