@@ -13,6 +13,7 @@ stages:
     gccVersion: "9.4"
     commands:
     - >-
+      CARGO_BUILD_JOBS=1
       ELYSIAN_CI_APT_MIRROR=https://mirrors.ustc.edu.cn/ubuntu
       ELYSIAN_CI_RUST_MIRROR=https://mirrors.ustc.edu.cn/rust-static
       ELYSIAN_CI_CARGO_MIRROR=sparse+https://mirrors.ustc.edu.cn/crates.io-index/
