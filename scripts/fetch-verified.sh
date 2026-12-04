@@ -21,7 +21,7 @@ for url in "$@"; do
     *) echo "拒绝非 HTTPS 下载地址：$url" >&2; continue ;;
   esac
   if curl --proto '=https' --proto-redir '=https' -fsSL \
-    --connect-timeout 15 --max-time 90 --retry 1 --retry-all-errors --retry-delay 2 \
+    --connect-timeout 15 --max-time 90 --speed-limit 102400 --speed-time 15 \
     "$url" -o "$download"; then
     if python3 - "$digest" "$download" <<'PY'
 import hashlib
