@@ -10,12 +10,12 @@ export GOFLAGS="${GOFLAGS:--trimpath -p=1}"
 export GOMAXPROCS="${GOMAXPROCS:-2}"
 export GOMEMLIMIT="${GOMEMLIMIT:-768MiB}"
 usage() {
-  echo '用法：build-release.sh [--web-only|--go-only|--rust-only|--go-rollback] <源码目录> <产物目录> <提交标识>' >&2
+  echo '用法：build-release.sh [--web-only|--go-only|--rust-only] <源码目录> <产物目录> <提交标识>' >&2
   exit 1
 }
 mode=all
 case "${1:-}" in
-  --web-only|--go-only|--rust-only|--go-rollback) mode="${1#--}"; shift ;;
+  --web-only|--go-only|--rust-only) mode="${1#--}"; shift ;;
   --*) usage ;;
 esac
 [ "$#" -eq 3 ] || usage
@@ -76,29 +76,13 @@ fi
 
 go_source="$SOURCE_DIR/apps/server-go"
 web_dist="$SOURCE_DIR/apps/web/dist"
-rollback_flags=
-if [ "$mode" = go-rollback ]; then
-  [[ "$BUILD_COMMIT" =~ ^[a-f0-9]{40}$ ]] && git -C "$SOURCE_DIR" cat-file -e "$BUILD_COMMIT^{commit}" \
-    || { echo '应急 Go 构建需要独立的完整 Git 提交标识' >&2; exit 1; }
-  case "${ELYSIAN_RELEASE_ARCH:-}" in
-    amd64|arm64) export GOOS=linux GOARCH="$ELYSIAN_RELEASE_ARCH" ;;
-    *) echo 'ELYSIAN_RELEASE_ARCH 必须为 amd64 或 arm64' >&2; exit 1 ;;
-  esac
-  build_scratch="$(mktemp -d "${TMPDIR:-/tmp}/elysian-go-rollback.XXXXXXXX")"
-  bash "$SOURCE_DIR/apps/server-rust/compat/prepare-go-rollback.sh" "$build_scratch"
-  go_source="$build_scratch/apps/server-go"
-  web_dist="${ELYSIAN_WEB_DIST:-$web_dist}"
-  export GOCACHE="$build_scratch/go-cache"
-  rollback_flags='-X elysian/server/internal/agent/harness.continuousPolicies=freeze'
-else
-  [ -f "$SOURCE_DIR/package.json" ] && [ -f "$SOURCE_DIR/bun.lock" ] || { echo '源码缺少前端构建文件或锁文件' >&2; exit 1; }
-  if [ "$mode" != go-only ]; then
-    (
-      cd "$SOURCE_DIR"
-      bun install --frozen-lockfile --registry="$BUN_CONFIG_REGISTRY"
-      ELYSIAN_BUILD_COMMIT="$BUILD_COMMIT" ELYSIAN_DOCKER=1 bun run build
-    )
-  fi
+[ -f "$SOURCE_DIR/package.json" ] && [ -f "$SOURCE_DIR/bun.lock" ] || { echo '源码缺少前端构建文件或锁文件' >&2; exit 1; }
+if [ "$mode" != go-only ]; then
+  (
+    cd "$SOURCE_DIR"
+    bun install --frozen-lockfile --registry="$BUN_CONFIG_REGISTRY"
+    ELYSIAN_BUILD_COMMIT="$BUILD_COMMIT" ELYSIAN_DOCKER=1 bun run build
+  )
 fi
 [ -f "$web_dist/index.html" ] || { echo '前端产物缺少 index.html' >&2; exit 1; }
 [ "$mode" != web-only ] || exit 0
@@ -111,6 +95,6 @@ mkdir -p "$go_source/web/dist"
 cp -a "$web_dist/." "$go_source/web/dist/"
 BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 cd "$go_source"
-CGO_ENABLED=0 go build -trimpath -mod=readonly -buildvcs=false -ldflags="-s -w -X elysian/server/internal/panel.Commit=${BUILD_COMMIT} -X elysian/server/internal/panel.BuildTime=${BUILD_TIME} -X elysian/server/internal/panel.ReleaseTag=$BUILD_RELEASE_TAG $rollback_flags" -o "$OUTPUT_DIR/elysian" ./cmd/elysian
+CGO_ENABLED=0 go build -trimpath -mod=readonly -buildvcs=false -ldflags="-s -w -X elysian/server/internal/panel.Commit=${BUILD_COMMIT} -X elysian/server/internal/panel.BuildTime=${BUILD_TIME} -X elysian/server/internal/panel.ReleaseTag=$BUILD_RELEASE_TAG" -o "$OUTPUT_DIR/elysian" ./cmd/elysian
 
 CGO_ENABLED=0 go build -trimpath -mod=readonly -buildvcs=false -ldflags="-s -w" -o "$OUTPUT_DIR/platform-helper" ./cmd/platform-helper
