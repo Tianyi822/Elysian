@@ -30,15 +30,20 @@ if [ "$(id -u)" = 0 ]; then ci_root=(); else ci_root=(sudo); fi
 "${ci_root[@]}" apt-get update -qq
 "${ci_root[@]}" apt-get install -y --no-install-recommends ca-certificates curl unzip xz-utils python3 jq qemu-user-static
 fetch_checked() {
-  local url="$1" file="$2" digest="$3"
-  curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 15 --max-time 300 "$url" -o "$file"
-  printf '%s  %s\n' "$digest" "$file" | sha256sum -c -
+  local digest="$1" file="$2"
+  shift 2
+  bash scripts/fetch-verified.sh "$digest" "$file" "$@"
 }
-fetch_checked https://registry.npmmirror.com/-/binary/bun/bun-v1.4.2/bun-linux-x64.zip "$tools_dir/bun.zip" 36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913
+fetch_checked 36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913 "$tools_dir/bun.zip" \
+  https://registry.npmmirror.com/-/binary/bun/bun-v1.4.2/bun-linux-x64.zip
 unzip -q "$tools_dir/bun.zip" -d "$tools_dir"
 export PATH="$tools_dir/bun-linux-x64:$PATH"
 export ELYSIAN_BUN_REGISTRY=https://registry.npmmirror.com
-fetch_checked https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz "$tools_dir/zig.tar.xz" 02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239
+fetch_checked 02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239 "$tools_dir/zig.tar.xz" \
+  https://fs.liujiacai.net/zigbuilds/zig-x86_64-linux-0.15.2.tar.xz \
+  https://zig.squirl.dev/zig-x86_64-linux-0.15.2.tar.xz \
+  https://mirror.bazel.build/ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz \
+  https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz
 tar -xJf "$tools_dir/zig.tar.xz" -C "$tools_dir"
 export PATH="$tools_dir/zig-x86_64-linux-0.15.2:$PATH"
 export RUSTUP_HOME="$tools_dir/rustup" CARGO_HOME="$tools_dir/cargo"
