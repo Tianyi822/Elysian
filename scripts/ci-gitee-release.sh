@@ -77,32 +77,41 @@ export PATH="$tools_dir/zig-x86_64-linux-0.15.2:$PATH"
 export RUSTUP_HOME="$tools_dir/rustup" CARGO_HOME="$tools_dir/cargo"
 export ELYSIAN_RUST_USE_ZIG=1
 rustup_path=rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init
-rustup_sources=("https://static.rust-lang.org/$rustup_path")
-if [ -n "${ELYSIAN_CI_RUST_MIRROR:-}" ]; then
-  rustup_sources=("$ELYSIAN_CI_RUST_MIRROR/$rustup_path" "${rustup_sources[@]}")
-fi
+rust_official=https://static.rust-lang.org
+rust_sources=()
+for rust_mirror in "${ELYSIAN_CI_RUST_MIRROR:-}" "${ELYSIAN_CI_RUST_FALLBACK_MIRROR:-}" "$rust_official"; do
+  if [ -n "$rust_mirror" ]; then rust_sources+=("$rust_mirror"); fi
+done
+rustup_sources=()
+for rust_mirror in "${rust_sources[@]}"; do
+  rustup_sources+=("$rust_mirror/$rustup_path")
+done
 bash scripts/fetch-verified.sh dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71 "$tools_dir/rustup-init" \
   "${rustup_sources[@]}"
 chmod +x "$tools_dir/rustup-init"
 "$tools_dir/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
 export PATH="$CARGO_HOME/bin:$PATH"
-install_rust_targets() (
-  cd apps/server-rust && timeout --kill-after=15s "$1" bash -ec '
-    rustup toolchain install --no-self-update
-    rustup component add clippy
-    rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-  '
-)
-if [ -n "${ELYSIAN_CI_RUST_MIRROR:-}" ]; then
-  if ! RUSTUP_DIST_SERVER="$ELYSIAN_CI_RUST_MIRROR" install_rust_targets 480; then
-    # A timed-out rustup can leave component files without their install manifest.
-    export RUSTUP_HOME="$tools_dir/rustup-official"
-    printf '%s\n' 'Rust 工具链镜像安装失败，使用官方源重新安装到独立目录' >&2
-    RUSTUP_DIST_SERVER=https://static.rust-lang.org install_rust_targets 600
+rust_channel="$(sed -nE 's/^[[:blank:]]*channel[[:blank:]]*=[[:blank:]]*"([^"]+)"[[:blank:]]*(#.*)?$/\1/p' apps/server-rust/rust-toolchain.toml)"
+: "${rust_channel:?rust-toolchain.toml 缺少 Rust 工具链版本}"
+mkdir "$tools_dir/rust-downloads"
+for rust_mirror in "${rust_sources[@]}"; do
+  # Keep incomplete installations isolated and reuse archives keyed by SHA256.
+  RUSTUP_HOME="$(mktemp -d "$tools_dir/rustup-attempt.XXXXXX")"
+  ln -s "$tools_dir/rust-downloads" "$RUSTUP_HOME/downloads"
+  rust_install_timeout=180
+  if [ "$rust_mirror" = "$rust_official" ]; then rust_install_timeout=300; fi
+  printf '安装 Rust %s：%s（读取等待 25 秒，单源最多 %s 秒）\n' "$rust_channel" "$rust_mirror" "$rust_install_timeout"
+  if RUSTUP_DIST_SERVER="$rust_mirror" RUSTUP_DOWNLOAD_TIMEOUT=25 RUSTUP_MAX_RETRIES=0 \
+      timeout --kill-after=15s "$rust_install_timeout" rustup toolchain install \
+        --no-self-update --profile minimal --component clippy \
+        --target x86_64-unknown-linux-musl,aarch64-unknown-linux-musl -- "$rust_channel"; then
+    break
+  else
+    rust_exit=$?
   fi
-else
-  install_rust_targets 600
-fi
+  printf 'Rust 工具链安装失败：%s（退出码 %s）\n' "$rust_mirror" "$rust_exit" >&2
+  if [ "$rust_mirror" = "$rust_official" ]; then exit "$rust_exit"; fi
+done
 printf '系统依赖与构建工具准备耗时：%s 秒\n' "$((SECONDS - tools_started))"
 output="$source_dir/out/gitee-release"
 mkdir -p "$output"
