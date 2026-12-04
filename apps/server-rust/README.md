@@ -141,9 +141,7 @@ bash compat/verify-linux.sh
 
 候选安装包可在仓库根目录用 `ELYSIAN_RELEASE_ARCH=amd64 bash scripts/build-release.sh --rust-only "$PWD" "$output" "$commit"` 构建。架构也可选 `arm64`，需要对应的 Rust Linux musl target 及能生成该架构对象文件的 C 编译器。设置 `ELYSIAN_RUST_USE_ZIG=1` 时使用 Zig 0.15.2 交叉编译。该命令使用 `apps/web/dist` 或 `ELYSIAN_WEB_DIST` 提供的前端产物，输出 `elysian` 和 `platform-helper`，可接入现有打包脚本生成清单与 SHA256。Cargo 编译目录和 Zig 缓存在退出时清理。
 
-手动运行 GitHub 的发布工作流会为当前提交构建两种架构的 Rust 候选包并保存为工作流产物。GitHub 和 Gitee 的正式标签流水线均构建 Rust 面板和安装辅助程序，并将两种架构的包、SHA256 和就绪索引发布到正式标签。详见[双站发布流程](../../scripts/README-deploy.md)。
-
-应急 Go 回滚构建从 `compat/go-revision` 提取冻结源码，使用独立的应急提交标识。先构建该提交对应的 Web 产物，再从仓库根目录执行 `ELYSIAN_RELEASE_ARCH=amd64 ELYSIAN_WEB_DIST="$web_dist" bash scripts/build-release.sh --go-rollback "$PWD" "$output" "$rollback_commit"`，另以 `arm64` 重跑。构建启用 `continuousPolicies=freeze`，按确切摘要识别 Rust 的 `platform_sample` v2。可从 Rust 工作区运行 `bash compat/verify-go.sh --rollback-catalog` 核验固定目录与处于未知结果的执行保护。Go 源码与编译缓存位于临时目录，脚本退出时清理。
+GitHub 和 Gitee 只在推送新的 `v*` 版本标签时构建 Rust 面板和安装辅助程序，并发布 amd64／arm64 包、SHA256 和就绪索引。发布流程不提供 Go 回退构建或手动触发入口。详见[双站发布流程](../../scripts/README-deploy.md)。
 
 双架构矩阵在一个无网络 Linux 容器中运行冻结 Go 与 Rust 的文件管理差分夹具。夹具比较 42 条 HTTP 回执，覆盖属主、时间戳、中文和加号路径、断链、链接环、虚拟目录保护、空关键词、同源守卫、演示模式、重命名、递归改权限、重名复制、同盘及跨文件系统移动、压缩及写后回读。新归档的创建时间单独校验字段存在，归档内容经实际解压核对。Rust 另检查硬链接、权限保留、复制失败后清理暂存、操作日志和维护期拒绝写入，并通过单元测试覆盖真实非空搜索、裁剪规则与扫描取消。
 

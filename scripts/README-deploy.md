@@ -30,7 +30,7 @@ sudo env ELYSIAN_RELEASE_SOURCE=github bash install-release.sh
 
 ## GitHub 发布
 
-[release.yml](../.github/workflows/release.yml) 在原生 Linux amd64／arm64 runner 上构建 Rust `elysian` 与 `platform-helper`，前后端注入同一完整 SHA。手动运行生成候选产物。正式发布由 `v*` 标签推送触发，两个安装包及各自 SHA256 上传至同一个正式标签的草稿，校验后上传双架构索引并公开 Release。重跑会复用并核对已上传字节。仍从 `build-<SHA>` 预发布版本读取 GitHub 安装包的 Go 面板，首次升级到 Rust 使用上方的 `install-release.sh` 入口。
+[release.yml](../.github/workflows/release.yml) 仅在推送新的 `v*` 版本标签时运行，在原生 Linux amd64／arm64 runner 上构建 Rust `elysian` 与 `platform-helper`，并将前后端绑定到该标签对应的完整 SHA。两个 Rust 架构包、SHA256 与双架构就绪索引直接发布到正式标签，不生成 Go 回退包，也不提供手动构建入口。重跑会复用并核对已上传字节。
 
 仓库 Actions 需要可用的 Ubuntu amd64／arm64 runner，发布 job 使用 `contents:write` 权限；工作流未完成或构建失败时目标提交不可安装。`scripts/build-release.sh` 仅供 CI 或开发者构建，服务器安装和在线维护不调用。
 
