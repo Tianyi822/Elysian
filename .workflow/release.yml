@@ -15,7 +15,8 @@ stages:
     - >-
       CARGO_BUILD_JOBS=1
       ELYSIAN_CI_APT_MIRROR=https://mirrors.ustc.edu.cn/ubuntu
-      ELYSIAN_CI_RUST_MIRROR=https://mirrors.ustc.edu.cn/rust-static
+      ELYSIAN_CI_RUST_MIRROR=https://rsproxy.cn
+      ELYSIAN_CI_RUST_FALLBACK_MIRROR=https://mirrors.ustc.edu.cn/rust-static
       ELYSIAN_CI_CARGO_MIRROR=sparse+https://mirrors.ustc.edu.cn/crates.io-index/
       bash scripts/ci-gitee-release.sh
     artifacts:
