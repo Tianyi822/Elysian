@@ -26,37 +26,108 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if [ "$(id -u)" = 0 ]; then ci_root=(); else ci_root=(sudo); fi
-"${ci_root[@]}" apt-get update -qq
-"${ci_root[@]}" apt-get install -y --no-install-recommends ca-certificates curl unzip xz-utils python3 jq qemu-user-static
-fetch_checked() {
-  local digest="$1" file="$2"
-  shift 2
-  bash scripts/fetch-verified.sh "$digest" "$file" "$@"
-}
-fetch_checked 36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913 "$tools_dir/bun.zip" \
-  https://registry.npmmirror.com/-/binary/bun/bun-v1.4.2/bun-linux-x64.zip
+tools_started=$SECONDS
+ci_apt=(apt-get)
+if [ "$(id -u)" != 0 ]; then ci_apt=(sudo apt-get); fi
+apt_missing=()
+for package in ca-certificates curl unzip xz-utils python3 jq qemu-user-static; do
+  if [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" != installed ]; then
+    apt_missing+=("$package")
+  fi
+done
+if [ -n "${apt_missing[*]:-}" ]; then
+  ubuntu_codename="$(. /etc/os-release; if [ "$ID" = ubuntu ]; then printf '%s' "${VERSION_CODENAME:-}"; fi)"
+  apt_options=(-o Acquire::Languages=none)
+  apt_install=(install -y --no-install-recommends "${apt_missing[@]}")
+  apt_mirror_ready=false
+  if [ -n "${ELYSIAN_CI_APT_MIRROR:-}" ] && [ -n "$ubuntu_codename" ]; then
+    printf 'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] %s %s main universe\n' \
+      "$ELYSIAN_CI_APT_MIRROR" "$ubuntu_codename" \
+      "$ELYSIAN_CI_APT_MIRROR" "$ubuntu_codename-updates" \
+      "$ELYSIAN_CI_APT_MIRROR" "$ubuntu_codename-security" >"$tools_dir/ubuntu.list"
+    apt_mirror_options=("${apt_options[@]}" -o "Dir::Etc::sourcelist=$tools_dir/ubuntu.list" -o Dir::Etc::sourceparts=-
+      -o APT::Get::List-Cleanup=false -o APT::Update::Error-Mode=any
+      -o Acquire::Retries=0 -o Acquire::https::Timeout=15)
+    if "${ci_apt[@]}" "${apt_mirror_options[@]}" update -qq &&
+       "${ci_apt[@]}" "${apt_mirror_options[@]}" --download-only "${apt_install[@]}"; then
+      apt_mirror_ready=true
+      apt_options=("${apt_mirror_options[@]}")
+    else
+      printf '%s\n' 'Ubuntu 镜像下载失败，切回构建环境原有 APT 源' >&2
+    fi
+  fi
+  if [ "$apt_mirror_ready" = false ]; then
+    "${ci_apt[@]}" "${apt_options[@]}" update -qq
+  fi
+  "${ci_apt[@]}" "${apt_options[@]}" "${apt_install[@]}"
+fi
+bash scripts/fetch-verified.sh 36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913 "$tools_dir/bun.zip" \
+  https://registry.npmmirror.com/-/binary/bun/bun-v1.4.2/bun-linux-x64.zip \
+  https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip
 unzip -q "$tools_dir/bun.zip" -d "$tools_dir"
 export PATH="$tools_dir/bun-linux-x64:$PATH"
 export ELYSIAN_BUN_REGISTRY=https://registry.npmmirror.com
-fetch_checked 02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239 "$tools_dir/zig.tar.xz" \
-  https://fs.liujiacai.net/zigbuilds/zig-x86_64-linux-0.15.2.tar.xz \
-  https://zig.squirl.dev/zig-x86_64-linux-0.15.2.tar.xz \
+bash scripts/fetch-verified.sh 02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239 "$tools_dir/zig.tar.xz" \
   https://mirror.bazel.build/ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz \
+  https://zig.squirl.dev/zig-x86_64-linux-0.15.2.tar.xz \
+  https://fs.liujiacai.net/zigbuilds/zig-x86_64-linux-0.15.2.tar.xz \
   https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz
 tar -xJf "$tools_dir/zig.tar.xz" -C "$tools_dir"
 export PATH="$tools_dir/zig-x86_64-linux-0.15.2:$PATH"
 export RUSTUP_HOME="$tools_dir/rustup" CARGO_HOME="$tools_dir/cargo"
 export ELYSIAN_RUST_USE_ZIG=1
-curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 15 --max-time 60 https://sh.rustup.rs -o "$tools_dir/rustup-init.sh"
-bash "$tools_dir/rustup-init.sh" -y --profile minimal --default-toolchain none --no-modify-path
+rustup_path=rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init
+rustup_sources=("https://static.rust-lang.org/$rustup_path")
+if [ -n "${ELYSIAN_CI_RUST_MIRROR:-}" ]; then
+  rustup_sources=("$ELYSIAN_CI_RUST_MIRROR/$rustup_path" "${rustup_sources[@]}")
+fi
+bash scripts/fetch-verified.sh dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71 "$tools_dir/rustup-init" \
+  "${rustup_sources[@]}"
+chmod +x "$tools_dir/rustup-init"
+"$tools_dir/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
 export PATH="$CARGO_HOME/bin:$PATH"
-(cd apps/server-rust && rustup show && rustup component add clippy \
-  && rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
+install_rust_targets() (
+  cd apps/server-rust && timeout "$1" bash -ec '
+    rustup show
+    rustup component add clippy
+    rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+  '
+)
+if [ -n "${ELYSIAN_CI_RUST_MIRROR:-}" ]; then
+  if ! RUSTUP_DIST_SERVER="$ELYSIAN_CI_RUST_MIRROR" install_rust_targets 240; then
+    printf '%s\n' 'Rust 工具链镜像下载失败，切回 Rust 官方源' >&2
+    RUSTUP_DIST_SERVER=https://static.rust-lang.org install_rust_targets 600
+  fi
+else
+  install_rust_targets 600
+fi
+printf '系统依赖与构建工具准备耗时：%s 秒\n' "$((SECONDS - tools_started))"
 output="$source_dir/out/gitee-release"
 mkdir -p "$output"
 bash scripts/build-release.sh --web-only "$source_dir" "$output" "$commit" &
 web_pid=$!
+cargo_started=$SECONDS
+fetch_rust_crates() (
+  cd apps/server-rust && cargo fetch --locked \
+    --target x86_64-unknown-linux-gnu --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
+)
+if [ -n "${ELYSIAN_CI_CARGO_MIRROR:-}" ]; then
+  cat >"$CARGO_HOME/config.toml" <<EOF
+[source.crates-io]
+replace-with = "gitee-ci-mirror"
+
+[source.gitee-ci-mirror]
+registry = "$ELYSIAN_CI_CARGO_MIRROR"
+EOF
+  if ! CARGO_HTTP_TIMEOUT=20 CARGO_NET_RETRY=1 fetch_rust_crates; then
+    printf '%s\n' 'Cargo 镜像下载失败，切回 crates.io' >&2
+    rm "$CARGO_HOME/config.toml"
+    fetch_rust_crates
+  fi
+else
+  fetch_rust_crates
+fi
+printf 'Cargo 锁定依赖下载耗时：%s 秒\n' "$((SECONDS - cargo_started))"
 bash apps/server-rust/compat/verify-rust.sh
 python3 -B scripts/release-download.test.py
 python3 -B scripts/publish-gitee.test.py
