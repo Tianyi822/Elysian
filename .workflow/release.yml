@@ -12,7 +12,11 @@ stages:
     displayName: 构建、验证并发布到 Gitee
     gccVersion: "9.4"
     commands:
-    - bash scripts/ci-gitee-release.sh
+    - >-
+      ELYSIAN_CI_APT_MIRROR=https://mirrors.ustc.edu.cn/ubuntu
+      ELYSIAN_CI_RUST_MIRROR=https://mirrors.ustc.edu.cn/rust-static
+      ELYSIAN_CI_CARGO_MIRROR=sparse+https://mirrors.ustc.edu.cn/crates.io-index/
+      bash scripts/ci-gitee-release.sh
     artifacts:
     - name: ELYSIAN_RELEASE_PACKAGES
       path:
