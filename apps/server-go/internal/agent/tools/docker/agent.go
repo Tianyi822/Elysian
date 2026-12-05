@@ -36,6 +36,7 @@ func (s *Service) imageDescriptors() []tools.Descriptor {
 			required = []string{"name"}
 			properties["name"], properties["registry"] = text, text
 		case "pull":
+			searchNames = []string{"拉取镜像", "镜像拉取", "下载镜像", "拉取官方镜像", "docker pull", "docker image pull"}
 			required = []string{"id", "requestId"}
 			properties["id"], properties["requestId"] = text, text
 			properties["registry"] = tools.Schema{Type: tools.SchemaString, Description: "可选 HTTPS 镜像源地址，省略使用官方 Docker Hub，从 docker_registry_list 获取；id 保持原始名称:标签，不同时内嵌源地址"}
@@ -51,7 +52,7 @@ func (s *Service) imageDescriptors() []tools.Descriptor {
 			properties["id"], properties["taskId"] = text, text
 			if action == "pull_get" {
 				// 承接已退役 docker_image_pull_logs 的搜索意图；任务回执本身已含日志页全部事实。
-				searchNames = []string{"拉取日志", "拉取任务日志"}
+				searchNames = []string{"拉取日志", "拉取任务日志", "拉取状态", "拉取任务状态", "pull status"}
 			}
 			if action == "pull_logs" {
 				properties["cursor"] = text

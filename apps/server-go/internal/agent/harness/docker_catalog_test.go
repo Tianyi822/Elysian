@@ -166,6 +166,9 @@ func TestDockerNewRunsRefreshCatalogWithoutChangingSavedEnvironmentOrOldSnapshot
 		if r.ToolChoice == "store_working_memory" {
 			return memoryReply(r), nil
 		}
+		if !strings.Contains(r.Messages[0].Content, "按精确工具名 docker_image_pull 搜索") {
+			t.Error("普通聊天缺少镜像拉取工具发现提示")
+		}
 		return finalReply("done"), nil
 	}, func(d *Deps) { d.Tools = bridge })
 	ctx := context.Background()
@@ -250,7 +253,15 @@ func TestDockerSearchFindsLocalListsBeforePullTaskObservers(t *testing.T) {
 		{"docker image inspect", "docker_image_inspect"},
 		{"启动容器", "docker_container_power"},
 		{"重启容器", "docker_container_power"},
+		{"拉取镜像", "docker_image_pull"},
+		{"镜像拉取", "docker_image_pull"},
+		{"下载镜像", "docker_image_pull"},
+		{"拉取 MySQL 镜像", "docker_image_pull"},
+		{"docker pull", "docker_image_pull"},
+		{"docker image pull", "docker_image_pull"},
 		{"docker_image_pull", "docker_image_pull"},
+		{"查询镜像拉取状态", "docker_image_pull_get"},
+		{"docker pull status", "docker_image_pull_get"},
 	} {
 		raw, _ := json.Marshal(map[string]any{"query": test.query})
 		result, err := searchTools(snapshot, raw)
@@ -270,6 +281,15 @@ func TestDockerSearchFindsLocalListsBeforePullTaskObservers(t *testing.T) {
 	}
 	if !contains(names, "docker_images_list") || !contains(names, "docker_containers_list") {
 		t.Fatalf("generic Docker search hid local lists: %s", result.Value)
+	}
+
+	if err := configureLoadingBudget(&snapshot, Run{Model: &model.Profile{ContextTokens: 65536, OutputTokens: 4096}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	result, err = searchToolsWithBudget(snapshot, json.RawMessage(`{"limit":5,"query":"docker 镜像列表与拉取"}`), nil)
+	page = toolSearchResult{}
+	if err != nil || json.Unmarshal(result.Value, &page) != nil || !contains(page.Loaded, "docker_images_list") || !contains(page.Loaded, "docker_image_pull") {
+		t.Fatalf("首屏搜索未同时加载镜像清单和拉取提交工具：%s %v", result.Value, err)
 	}
 }
 

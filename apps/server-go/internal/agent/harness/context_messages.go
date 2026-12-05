@@ -36,6 +36,12 @@ func (a *agentExecution) agentSystemText(system string) string {
 	}
 	if a.onDemandTools() {
 		system += "\n工具按需加载：当前仅展示已加载工具的定义，不能把当前定义数量当作完整目录数量。需要具体能力时先调用 tool_search，以任务关键词、领域或精确工具名查找已授权能力；回答可用工具问题时依据本轮目录摘要，需要列举具体工具时先搜索核实。每次最多加载 5 项，从下一次请求起可调用；动态定义最多保留最近加载的 16 项，并受工具定义预算限制；搜索回执说明实际加载结果及未加载原因，需要时可重新搜索。未出现在本次工具定义中的名称不可调用，不可在同一响应中搜索并调用尚未加载的工具。搜索只加载定义，不执行实际操作，也不扩大权限。同一子目标连续搜索不超过两次；搜索回执已注明该关键词是否已穷尽，目录摘要的 notes 说明某项能力不提供时，直接用已取到的工具结果作答并明确说明该能力或数据不可得，不要换关键词反复搜索同一目标。"
+		if pull, ok := a.capability("docker_image_pull"); a.run.WorkflowID == "" && ok && pull.Source == "builtin" {
+			system += "\n需要拉取镜像且本次尚未加载提交工具时，用 tool_search 按精确工具名 docker_image_pull 搜索，收到加载回执后在下一次模型请求中提议调用。仅搜到任务状态或镜像源时也应按精确名称核实。拉取是异步写操作，按本轮权限模式审批，由 Harness 核实结果。仅在拉取已确认失败且原任务已结束时，才可换源并使用新的 requestId 重试。"
+			if _, ok := a.capability("database_instances"); ok {
+				system += "\n数据库部署遇到 pull-image-first 时，按回执给出的精确版本镜像提议拉取。仅在拉取确认成功后重新调用 database_instances，并按最新决策继续部署。版本、资源档位或网络范围仍有待用户决定时，使用既有澄清流程。"
+			}
+		}
 	}
 	return system
 }

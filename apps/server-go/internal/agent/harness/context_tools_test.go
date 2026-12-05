@@ -131,6 +131,9 @@ func TestContextToolSearchDisciplineAndDomainBoundaries(t *testing.T) {
 			t.Errorf("按需加载系统提示词缺少 %q：%s", want, system)
 		}
 	}
+	if strings.Contains(system, "docker_image_pull") {
+		t.Error("固定目录缺少镜像拉取工具时不应注入其调用提示")
+	}
 	if !strings.Contains(toolSearchCapability().Description, "最多连续搜索两次") || !strings.Contains(toolSearchCapability().Description, "notes") {
 		t.Error("tool_search 描述缺少搜索纪律")
 	}
