@@ -167,12 +167,6 @@ fn sqlite_process_fixture() {
         println!("{{\"id\":1,\"ok\":true,\"value\":\"first\"}}");
     } else if mode == "fixture:errno" {
         println!("{{\"id\":1,\"ok\":false,\"error\":\"denied\",\"code\":\"EACCES\"}}");
-    } else if mode == "fixture:identity" {
-        println!(
-            "{{\"id\":1,\"ok\":true,\"value\":{{\"uid\":{},\"gid\":{}}}}}",
-            nix::unistd::getuid(),
-            nix::unistd::getgid()
-        );
     }
     std::io::stdout().flush().unwrap();
     line.clear();
@@ -352,18 +346,33 @@ async fn sqlite_parent_creates_validates_exports_wal_and_reopens() {
 
 #[tokio::test]
 async fn sqlite_parent_applies_configured_identity() {
-    let mut configured = fixture_options();
     let uid = nix::unistd::getuid().as_raw();
     let gid = nix::unistd::getgid().as_raw();
-    configured.identity = Some(if uid == 0 { (2001, 2001) } else { (uid, gid) });
-    let expected = configured.identity.unwrap();
-    let worker = Worker::spawn(Path::new("fixture:identity"), false, configured)
+    // 以 root 运行时切换到其他用户，否则只能切回自己的身份。
+    let identity = if uid == 0 { (2001, 2001) } else { (uid, gid) };
+    // 夹具用系统自带的 sh 报告自己的身份。降权后的用户必须能执行夹具程序，而构建目录（如 verify-rust.sh 的
+    // 私有临时目录）未必允许该用户进入，所以这里不能像其他用例那样执行本测试程序。
+    let configured = Options {
+        path: Path::new("/bin/sh").to_path_buf(),
+        args: vec![
+            "-c".into(),
+            r#"printf '{"id":0,"type":"ready"}\n'
+read -r request
+printf '{"id":1,"ok":true,"value":{"uid":%s,"gid":%s}}\n' "$(id -u)" "$(id -g)"
+read -r request
+"#
+            .into(),
+        ],
+        identity: Some(identity),
+        handshake_timeout: Duration::from_millis(500),
+    };
+    let worker = Worker::spawn(Path::new("identity"), false, configured)
         .await
         .unwrap();
     let actual = worker
         .request("probe", None, Duration::from_secs(1))
         .await
         .unwrap();
-    assert_eq!(actual, json!({"uid":expected.0,"gid":expected.1}));
+    assert_eq!(actual, json!({"uid":identity.0,"gid":identity.1}));
     worker.close().await;
 }
