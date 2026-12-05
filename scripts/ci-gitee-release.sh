@@ -30,7 +30,8 @@ tools_started=$SECONDS
 ci_apt=(apt-get)
 if [ "$(id -u)" != 0 ]; then ci_apt=(sudo apt-get); fi
 apt_missing=()
-for package in ca-certificates curl unzip xz-utils python3 jq qemu-user-static; do
+# The suite runs as root here, so the bare-metal startup smoke test reads /etc/ufw/ufw.conf before serving.
+for package in ca-certificates curl unzip xz-utils python3 jq qemu-user-static ufw; do
   if [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" != installed ]; then
     apt_missing+=("$package")
   fi
