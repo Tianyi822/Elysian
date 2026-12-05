@@ -17,6 +17,8 @@ export function CountdownRing({ progress, ...props }: SVGProps<SVGSVGElement> & 
 }
 
 export {
+  AArrowDown,
+  AArrowUp,
   ArrowLeftRight,
   ArrowRight,
   ArrowUp,

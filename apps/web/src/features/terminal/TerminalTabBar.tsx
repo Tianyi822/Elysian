@@ -1,11 +1,13 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { motion, useReducedMotion } from 'framer-motion'
 import { observeElementSize } from '../../utils/observeElementSize'
 import { isDockerRuntime } from '../../utils/isDockerRuntime'
 import { useIntrinsicWidth } from '../../app/layout/headerAccessoryWidth'
 import { IconButton } from '../../components/IconButton'
-import { CTL_GROUP, CTL_PRIMARY, CTL_TOOLBAR } from '../../components/formControl'
+import { CTL_PRIMARY } from '../../components/formControl'
 import { GooeySelect } from '../../components/GooeySelect'
-import { X, ZoomIn, ZoomOut } from '../../components/icons'
+import { AArrowDown, AArrowUp, Plus, Terminal, X } from '../../components/icons'
+import { motionTransitions } from '../../components/easyui/motion-tokens'
 import {
   TERMINAL_FONT_SIZE_MAX,
   TERMINAL_FONT_SIZE_MIN,
@@ -25,8 +27,8 @@ const STATUS_TEXT: Record<HostTerminalSession['status'], string | undefined> = {
 }
 const STATUS_DANGER: ReadonlySet<HostTerminalSession['status']> = new Set(['disconnected', 'ended'])
 
-/** 组内图标成员比外壳收一档，留出呼吸；外壳高度跟随通知按钮尺寸令牌。 */
-const MEMBER_SIZE = 'size-[calc(var(--ctl-height)_-_8px)]'
+const TAB_CLOSE_SIZE = 'size-6 shrink-0'
+const FONT_BUTTON_SIZE = 'size-7 px-0 sm:size-[var(--message-button-size)]'
 
 /**
  * 终端页的标签栏：不再套外层胶囊壳，控件直接浮在画布上；所有成员高度统一跟随
@@ -63,6 +65,7 @@ export function TerminalTabBar({
   const rowRef = useRef<HTMLDivElement>(null)
   const trailingRef = useRef<HTMLDivElement>(null)
   const probeRef = useRef<HTMLDivElement>(null)
+  const indicatorId = useId()
   const [availableWidth, setAvailableWidth] = useState(Number.POSITIVE_INFINITY)
   const flatWidth = useIntrinsicWidth(probeRef)
 
@@ -77,7 +80,8 @@ export function TerminalTabBar({
         row.clientWidth -
         (Number.parseFloat(style.paddingLeft) || 0) -
         (Number.parseFloat(style.paddingRight) || 0)
-      setAvailableWidth(content - trailing.getBoundingClientRect().width)
+      const gap = Number.parseFloat(style.columnGap) || 0
+      setAvailableWidth(content - trailing.getBoundingClientRect().width - gap)
     }
 
     measure()
@@ -98,13 +102,8 @@ export function TerminalTabBar({
         aria-hidden
         className="pointer-events-none invisible absolute top-0 left-0 overflow-hidden"
       >
-        <div ref={probeRef} className="flex w-max items-center">
-          <TabItems
-            sessions={sessions}
-            activeId={activeId}
-            onSelect={onSelect}
-            onClose={onClose}
-          />
+        <div ref={probeRef} className="flex w-max items-center gap-1">
+          <TabItems sessions={sessions} activeId={activeId} />
         </div>
       </div>
 
@@ -119,7 +118,7 @@ export function TerminalTabBar({
             activeId={activeId}
             onSelect={onSelect}
             onClose={onClose}
-            labelled
+            indicatorId={indicatorId}
           />
         </div>
       </div>
@@ -127,7 +126,7 @@ export function TerminalTabBar({
       <div
         className={`${
           expanded ? 'hidden' : 'flex'
-        } min-w-0 flex-1 items-center gap-1 overflow-hidden`}
+        } min-w-0 flex-1 items-center gap-1`}
       >
         <GooeySelect
           ariaLabel="终端会话"
@@ -137,53 +136,54 @@ export function TerminalTabBar({
           fallbackLabel="终端会话"
           disabled={!sessions.length}
           active={!expanded}
-          className="max-w-full"
+          className="min-w-0 max-w-full"
+          triggerClassName="max-sm:gap-1.5 max-sm:px-2"
         />
         {active ? (
-          <span hidden={expanded}>
+          <span hidden={expanded} className="shrink-0">
             <IconButton
               label={`关闭 ${sessionTabLabel(active, sessions)}`}
               variant="ghost"
               tone="danger-hover"
-              className={MEMBER_SIZE}
+              className={TAB_CLOSE_SIZE}
+              tooltipSide="bottom"
               onPress={() => onClose(active.id)}
             >
-              <X aria-hidden size={15} />
+              <X aria-hidden size={14} />
             </IconButton>
           </span>
         ) : null}
       </div>
 
-      <div ref={trailingRef} className={`${CTL_TOOLBAR} flex shrink-0 items-center gap-2 [--ctl-height:var(--message-button-size)]`}>
+      <div ref={trailingRef} className="flex shrink-0 items-center gap-2">
         {isDockerRuntime() ? null : (
           <span className="hidden rounded bg-warning/15 px-1.5 py-0.5 text-xs font-medium text-warning sm:inline">
             {hostTerminalBanner()}
           </span>
         )}
-        {/* 缩放是一对反向动作，包进同一枚胶囊里才读得出它们管同一件事。 */}
-        <div className={CTL_GROUP}>
-          <IconButton
-            label="缩小终端字体"
-            variant="ghost"
-            className={MEMBER_SIZE}
-            disabled={fontSize <= TERMINAL_FONT_SIZE_MIN}
-            onPress={() => onFontZoom(-TERMINAL_FONT_SIZE_STEP)}
-          >
-            <ZoomOut aria-hidden size={15} />
+        <div role="group" aria-label="终端字号" className="flex shrink-0 items-center gap-1">
+          <IconButton asChild label="缩小终端字体" tooltipSide="bottom">
+            <Button type="button" variant="outline" size="sm" className={FONT_BUTTON_SIZE}
+              aria-label="缩小终端字体" disabled={fontSize <= TERMINAL_FONT_SIZE_MIN}
+              onClick={() => onFontZoom(-TERMINAL_FONT_SIZE_STEP)}>
+              <AArrowDown aria-hidden size={16} />
+            </Button>
           </IconButton>
-          <IconButton
-            label="放大终端字体"
-            variant="ghost"
-            className={MEMBER_SIZE}
-            disabled={fontSize >= TERMINAL_FONT_SIZE_MAX}
-            onPress={() => onFontZoom(TERMINAL_FONT_SIZE_STEP)}
-          >
-            <ZoomIn aria-hidden size={15} />
+          <IconButton asChild label="放大终端字体" tooltipSide="bottom">
+            <Button type="button" variant="outline" size="sm" className={FONT_BUTTON_SIZE}
+              aria-label="放大终端字体" disabled={fontSize >= TERMINAL_FONT_SIZE_MAX}
+              onClick={() => onFontZoom(TERMINAL_FONT_SIZE_STEP)}>
+              <AArrowUp aria-hidden size={16} />
+            </Button>
           </IconButton>
         </div>
-        <Button variant="primary" type="button" onClick={onCreate} disabled={opening} className={CTL_PRIMARY}>
-          新建终端
-        </Button>
+        <IconButton asChild label="新建终端" tooltipSide="bottom">
+          <Button variant="primary" type="button" onClick={onCreate} disabled={opening}
+            className={`${CTL_PRIMARY} max-[359px]:w-[var(--message-button-size)] max-[359px]:px-0`}>
+            <Plus aria-hidden size={16} className="hidden max-[359px]:block" />
+            <span className="max-[359px]:sr-only">新建终端</span>
+          </Button>
+        </IconButton>
       </div>
     </div>
   )
@@ -194,14 +194,15 @@ function TabItems({
   activeId,
   onSelect,
   onClose,
-  labelled = false,
+  indicatorId,
 }: {
   sessions: readonly HostTerminalSession[]
   activeId?: string
-  onSelect: (id: string) => void
-  onClose: (id: string) => void
-  labelled?: boolean
+  onSelect?: (id: string) => void
+  onClose?: (id: string) => void
+  indicatorId?: string
 }) {
+  const reducedMotion = useReducedMotion()
   return sessions.map((session) => {
     const label = sessionTabLabel(session, sessions)
     const selected = session.id === activeId
@@ -210,27 +211,36 @@ function TabItems({
     return (
       <div
         key={session.id}
-        className={[
-          'flex h-[var(--message-button-size)] shrink-0 items-center rounded-full pr-1 transition-colors',
-          selected ? 'bg-nav-selected' : 'hover:bg-nav-hover',
-        ].join(' ')}
+        className={`relative isolate flex h-[var(--message-button-size)] shrink-0 items-center rounded-lg pr-1 motion-safe:transition-colors ${selected ? '' : 'hover:bg-nav-hover'}`}
       >
+        {/* EasyUI Animated Tabs 的共享选中底板只用于页签，终端内容由会话自身持有。 */}
+        {selected && indicatorId && (
+          <motion.span
+            aria-hidden="true"
+            layoutId={reducedMotion ? undefined : indicatorId}
+            transition={motionTransitions.springMorph}
+            className="pointer-events-none absolute inset-0 -z-10 rounded-lg border border-line bg-surface-raised"
+          />
+        )}
         <Button unstyled
+          pressFeedback={false}
           type="button"
-          role="tab"
-          aria-selected={selected}
-          id={labelled ? `terminal-tab-${session.id}` : undefined}
-          aria-controls={labelled && selected ? `terminal-panel-${session.id}` : undefined}
-          onClick={() => onSelect(session.id)}
-          className={`max-w-[14rem] truncate rounded-full pl-3 text-sm font-medium transition-colors ${
+          role={indicatorId ? 'tab' : undefined}
+          aria-selected={indicatorId ? selected : undefined}
+          id={indicatorId ? `terminal-tab-${session.id}` : undefined}
+          aria-controls={indicatorId && selected ? `terminal-panel-${session.id}` : undefined}
+          title={indicatorId ? label : undefined}
+          onClick={() => onSelect?.(session.id)}
+          className={`focus-ring flex h-full max-w-[19rem] items-center gap-2 rounded-lg pl-2.5 pr-1.5 text-[13px] font-medium ${
             selected ? 'text-fg' : 'text-fg-muted hover:text-fg'
           }`}
         >
-          <span>{label}</span>
+          <Terminal aria-hidden size={15} className="shrink-0" />
+          <span className="truncate">{label}</span>
           {status ? (
             <span
               className={[
-                'ml-2 text-xs font-medium',
+                'shrink-0 text-xs font-medium',
                 danger ? 'text-danger' : 'text-fg-muted',
               ].join(' ')}
             >
@@ -242,10 +252,12 @@ function TabItems({
           label={`关闭 ${label}`}
           variant="ghost"
           tone="danger-hover"
-          className={MEMBER_SIZE}
-          onPress={() => onClose(session.id)}
+          className={TAB_CLOSE_SIZE}
+          tooltip={Boolean(indicatorId)}
+          tooltipSide="bottom"
+          onPress={() => onClose?.(session.id)}
         >
-          <X aria-hidden size={15} />
+          <X aria-hidden size={14} />
         </IconButton>
       </div>
     )
