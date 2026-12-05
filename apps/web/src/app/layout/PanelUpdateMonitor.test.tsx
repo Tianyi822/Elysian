@@ -106,10 +106,20 @@ describe('常驻维护监控', () => {
   })
   it('旧构建加载到外部已完成的新版时，仍核对实际提交', async () => {
     vi.stubEnv('ELYSIAN_BUILD_COMMIT', info.commit)
-    mount(gateway(finished)); await advance(0)
+    const g = gateway(finished)
+    g.panel.info = vi.fn(async () => ({ ...info, commit: finished.targetCommit, lastTask: finished }))
+    mount(g); await advance(0)
     expect(fetch).toHaveBeenCalledWith('/api/health', expect.objectContaining({ cache: 'no-store' }))
     expect(reloadPanelPage).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('dialog', { name: '更新完成' })).not.toBeInTheDocument()
+  })
+  it('外部安装后保留较早的成功任务，当前页面不显示版本不一致', async () => {
+    vi.stubEnv('ELYSIAN_BUILD_COMMIT', info.commit)
+    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ ok: true, commit: info.commit })))
+    mount(gateway(finished)); await advance(30_000)
+    expect(usePanelStore.getState()).toMatchObject({ task: finished, verificationError: null, needsManualReload: false })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(reloadPanelPage).not.toHaveBeenCalled()
   })
   it('版本不一致保留错误和手动入口状态；五秒后重新核对', async () => {
     const g = gateway(task)

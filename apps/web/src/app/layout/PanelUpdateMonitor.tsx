@@ -111,16 +111,19 @@ export function PanelUpdateMonitor() {
         if (finished.kind === 'update' && finished.state === 'succeeded') {
           const saved = store().reload ?? readPanelReload()
           const built = frontendCommit()
-          const eligible = store().trackedTaskId === finished.id || saved?.taskId === finished.id || (built !== '' && built !== finished.targetCommit)
+          const savedForTask = saved?.taskId === finished.id && saved.targetCommit === finished.targetCommit ? saved : undefined
+          const tracked = store().trackedTaskId === finished.id || savedForTask !== undefined
+          // 外部安装可能已越过账本中的最后一次更新。历史任务只在当前服务报告同一目标时参与刷新。
+          const currentTarget = built !== '' && store().info?.commit === finished.targetCommit
           if (built !== '' && built === finished.targetCommit) {
             usePanelStore.setState({ verifiedUpdate: finished.id, verificationError: null, needsManualReload: false })
-          } else if (eligible && store().verifiedUpdate !== finished.id && !(saved?.taskId === finished.id && saved.executed)) {
+          } else if ((tracked || currentTarget) && store().verifiedUpdate !== finished.id && !savedForTask?.executed) {
             next = Math.min(next, 5000)
             const health = await probeSameOriginHealth(abort.signal)
             if (!current() || store().task?.id !== finished.id) return
             if (health?.commit && health.commit === finished.targetCommit) {
               store().requestReload(finished, store().submittedUpdateId === finished.id ? 'countdown' : 'immediate')
-            } else usePanelStore.setState({ needsManualReload: true, verificationError: health?.commit
+            } else if (tracked) usePanelStore.setState({ needsManualReload: true, verificationError: health?.commit
               ? '面板已恢复，但运行版本与更新目标不一致。请查看维护进程日志或在服务器核实。'
               : '面板已恢复，但暂无法确认运行版本，未自动刷新页面；可手动重新加载后查看当前版本。' })
           }
