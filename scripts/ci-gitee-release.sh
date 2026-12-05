@@ -68,9 +68,13 @@ unzip -q "$tools_dir/bun.zip" -d "$tools_dir"
 export PATH="$tools_dir/bun-linux-x64:$PATH"
 export ELYSIAN_BUN_REGISTRY=https://registry.npmmirror.com
 bash scripts/fetch-verified.sh 02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239 "$tools_dir/zig.tar.xz" \
+  https://fs.liujiacai.net/zigbuilds/zig-x86_64-linux-0.15.2.tar.xz \
+  https://ziglang.freetls.fastly.net/zig-x86_64-linux-0.15.2.tar.xz \
+  https://zig.bcr.ist/zig-x86_64-linux-0.15.2.tar.xz \
+  https://zig.chainsafe.dev/zig-x86_64-linux-0.15.2.tar.xz \
+  https://zig.mirror.mschae23.de/zig/zig-x86_64-linux-0.15.2.tar.xz \
   https://mirror.bazel.build/ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz \
   https://zig.squirl.dev/zig-x86_64-linux-0.15.2.tar.xz \
-  https://fs.liujiacai.net/zigbuilds/zig-x86_64-linux-0.15.2.tar.xz \
   https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz
 tar -xJf "$tools_dir/zig.tar.xz" -C "$tools_dir"
 export PATH="$tools_dir/zig-x86_64-linux-0.15.2:$PATH"
