@@ -12,9 +12,9 @@ info = json.load(sys.stdin)
 commit, arch, runtime, tag = sys.argv[1:]
 if (info.get("commit"), info.get("os"), info.get("arch")) != (commit, "linux", arch):
     sys.exit("面板内嵌提交、平台或架构与发布清单不符")
-if runtime and info.get("runtime", "go") != runtime:
+if runtime and info.get("runtime") != runtime:
     sys.exit("面板运行时与发布目标不符")
-if runtime == "rust" and tag and info.get("releaseTag") != tag:
+if tag and info.get("releaseTag") != tag:
     sys.exit("面板内嵌发布标签与目标不符")
 ' "$commit" "$arch" "$runtime" "$tag"
 "$bundle/platform-helper" socket /run/caddy/admin.sock >/dev/null
@@ -138,9 +138,8 @@ session = json.loads(fetch(public + '/api/auth/session')[1])
 assert session['authenticated'] is True and session['username'] == 'admin', session
 memory = json.loads(fetch(public + '/api/platform/memory')[1])
 assert all(key in memory for key in ('rssMb', 'rssSource', 'systemTotalMb', 'sampledAt')), memory
-if runtime == 'rust':
-    assert memory['runtime'] == 'rust', memory
-    assert json.loads(fetch(public + '/api/agent/execution-runtimes')[1]) == []
+if runtime == 'go':
+    assert all(key in memory for key in ('heapUsedMb', 'heapLiveMb', 'gcCount')), memory
 print('已安装面板的双入口、Web 资源、登录与运行时接口通过')
 PY
     then

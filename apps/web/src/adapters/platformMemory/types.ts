@@ -37,7 +37,6 @@ export function parsePlatformMemoryResponse(body: unknown): PlatformMemorySample
     systemTotalMb: systemTotalMb as number | null,
     sampledAt: row.sampledAt,
   } as const
-  if (row.runtime === 'rust') return { ...resident, runtime: 'rust' }
   if (row.runtime !== undefined) throw new Error('平台内存响应格式无效')
   const numberField = (key: string): number => {
     const value = row[key]

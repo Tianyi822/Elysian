@@ -8,14 +8,8 @@ describe('parsePlatformMemoryResponse', () => {
     expect(parsePlatformMemoryResponse(sample)).toEqual(sample)
   })
 
-  it('解析 Rust RSS 回执并拒绝未知运行时', () => {
-    const sample = {
-      runtime: 'rust', rssSource: 'statm', rssMb: 62.125,
-      systemTotalMb: 1024, sampledAt: '2026-10-02T06:00:00.000Z',
-    }
-    expect(parsePlatformMemoryResponse(sample)).toEqual(sample)
-    expect(() => parsePlatformMemoryResponse({ ...sample, rssMb: null })).toThrow('平台内存响应格式无效')
-    expect(() => parsePlatformMemoryResponse({ ...sample, runtime: 'unknown' })).toThrow('平台内存响应格式无效')
+  it('拒绝未知运行时', () => {
+    expect(() => parsePlatformMemoryResponse({ ...platformMemorySample(), runtime: 'unknown' })).toThrow('平台内存响应格式无效')
   })
 
   it('不是对象或缺字段时抛中文错误', () => {

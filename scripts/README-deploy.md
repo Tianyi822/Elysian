@@ -28,19 +28,21 @@ sudo env ELYSIAN_RELEASE_SOURCE=github bash install-release.sh
 
 **旧版首次迁移必须使用上述入口**：运行中的旧更新程序仍含源码构建门槛，从旧设置页直接点更新无法绕过它。确认没有活动维护或未完成恢复后运行入口；下载校验期间旧服务继续运行，切换前备份，启动或健康检查失败恢复原程序、数据、单元与本次涉及的面板规则。环境文件 `/etc/default/elysian` 保留。源码克隆内执行 `scripts/install.sh` 同样下载安装包，不执行源码构建。
 
+从曾发布的 Rust 版本原地切回 Go 时，使用上述安装入口并以 `ELYSIAN_COMMIT` 固定新 Go 正式版本的完整提交。该安装事务会同时切换面板程序和 systemd 启动前的独立维护恢复程序，保留一致性数据备份。安装后核对活动 Docker 防火墙 watcher 的程序身份与当前面板一致。切换期间原 Web 终端会话随面板退出结束。
+
 ## GitHub 发布
 
-[release.yml](../.github/workflows/release.yml) 仅在推送新的 `v*` 版本标签时运行，在原生 Linux amd64／arm64 runner 上构建 Rust `elysian` 与 `platform-helper`，并将前后端绑定到该标签对应的完整 SHA。两个 Rust 架构包、SHA256 与双架构就绪索引直接发布到正式标签，不生成 Go 回退包，也不提供手动构建入口。重跑会复用并核对已上传字节。
+[release.yml](../.github/workflows/release.yml) 仅在推送新的 `v*` 版本标签时运行，在原生 Linux amd64／arm64 runner 上使用 Go 1.27.4 构建 `elysian` 与 `platform-helper`，并将前后端绑定到该标签对应的完整 SHA。两个架构的 Go 安装包、SHA256 与双架构就绪索引直接发布到正式标签，正式包只由标签推送触发。重跑会复用并核对已上传字节。
 
 仓库 Actions 需要可用的 Ubuntu amd64／arm64 runner，发布 job 使用 `contents:write` 权限；工作流未完成或构建失败时目标提交不可安装。`scripts/build-release.sh` 仅供 CI 或开发者构建，服务器安装和在线维护不调用。
 
 ## Gitee 发布与双端推送
 
-[.workflow/release.yml](../.workflow/release.yml) 使用 Gitee Go 的 `version: 1.0`、`triggers.push.tags.prefix: [v]` 与 `stages/steps`。x64 Ubuntu runner 使用工作区锁定的 Rust 工具链和校验过 SHA256 的 Zig 0.15.2，生成 Linux amd64／arm64 的 `elysian` 与 `platform-helper` 静态程序。amd64 执行安装准备冒烟，arm64 通过 QEMU 执行两个程序。两种架构都用 `release-info` 核对 Rust 运行时和内嵌标签。Bun 1.4.2 用于前端构建和打包。
+[.workflow/release.yml](../.workflow/release.yml) 使用 Gitee Go 的 `version: 1.0`、`triggers.push.tags.prefix: [v]` 与 `stages/steps`。x64 Ubuntu runner 使用按 SHA256 核验的 Go 1.27.4 工具链并以 `CGO_ENABLED=0` 交叉编译，生成 Linux amd64／arm64 的 `elysian` 与 `platform-helper` 静态程序。amd64 执行安装准备冒烟，arm64 通过 QEMU 执行两个程序。两种架构都用 `release-info` 核对 Go 运行时和内嵌标签。Bun 1.4.2 用于前端构建和打包。
 
 首次设置：在 [Gitee 仓库](https://gitee.com/Chentyit/Elysian) 开通 Gitee Go（账号需已绑定手机号），从仓库现有 `.workflow/release.yml` 导入流水线，启用自动触发并设置串行执行，避免同一提交并发发布。将具有本仓库发布权限的 Gitee `projects` Token 保存为密文通用变量 `ELYSIAN_GITEE_TOKEN`，并保留 YAML 中 `ref_variable` 对该变量名的关联；不得将值填入 YAML、Git URL、命令行或提交记录。若账号配置只支持会入库的普通明文参数，应先配置平台安全凭据注入，不能把 Token 当普通参数保存。手机号验证和凭据录入由账号持有人在 Gitee 完成。导入优先复用已有 YAML；若平台生成初始化提交，先将该提交合并回本地及 GitHub，避免推送冲突。
 
-两站均从标签对应的提交读取发布脚本。启用 Rust 正式包需要在包含 Rust 工作流的提交上创建新的 `v*` 标签。
+两站均从标签对应的提交读取发布脚本。新版本使用未占用的 `v*` 标签。
 
 构建、程序校验和双架构打包全部成功后，流水线只创建一个正式 `v*` Release，直接上传两个安装包与 SHA256 文件，最后上传 `release-index.json`；不创建 `build-<SHA>` 标签或预览发行版。索引 schema 为 `elysian-release-index/v1`，包含统一项目身份 `Tianyi822/Elysian`、完整提交、`linux` 和两个架构包的名称、大小与 SHA256。没有有效索引或缺少任一架构的版本不可安装。上传期间正式条目可能已可见，安装器和在线更新都只接受附件完整且索引有效的版本。下载仅允许 HTTPS 的 `gitee.com` 与其官方附件域名 `foruda.gitee.com`。
 
@@ -102,7 +104,7 @@ systemctl restart elysian
 
 任务轮询网络断连累计两分钟后转入每五秒健康探测，每次请求及响应体读取限时三秒，并响应页面取消。活动更新结束后独立核对同源健康端点的实际提交，只有与目标 SHA 一致才提示成功并刷新；版本不一致保留错误和手动重载入口。历史成功任务不会自动刷新页面，迟到响应不能跨任务或登录代次更新展示。
 
-面板更新默认使用 [GitHub：Tianyi822/Elysian](https://github.com/Tianyi822/Elysian)，可在设置页显式选择 [Gitee：Chentyit/Elysian](https://gitee.com/Chentyit/Elysian)。CLI 对应 `ely upgrade --source gitee`，非交互可用 `ely upgrade --source gitee --yes`。检查、更新日志、预检、任务与下载固定同一来源，网络失败不自动回退。两站包内使用统一项目身份，实际下载仓库固定映射，不接受任意仓库地址。两站均选择正式 `v*` Release，指定完整 SHA 时须匹配正式标签。Rust 更新器验证两站正式版的双架构索引，也能读取历史 GitHub 固定提交包。切换来源后重新检查，原 requestId 不能改投；旧提交策略任务仍可对账，新的更新请求须重新检查正式版。新任务固定 `precompiled/v1`；历史 Gitee 源码任务只对账与恢复，不重新派发，旧版首次迁移继续使用安装入口。
+面板更新默认使用 [GitHub：Tianyi822/Elysian](https://github.com/Tianyi822/Elysian)，可在设置页显式选择 [Gitee：Chentyit/Elysian](https://gitee.com/Chentyit/Elysian)。CLI 对应 `ely upgrade --source gitee`，非交互可用 `ely upgrade --source gitee --yes`。检查、更新日志、预检、任务与下载固定同一来源，网络失败不自动回退。两站包内使用统一项目身份，实际下载仓库固定映射，不接受任意仓库地址。两站均选择正式 `v*` Release，指定完整 SHA 时须匹配正式标签。更新器验证两站正式版的双架构索引，也能读取历史 GitHub 固定提交包。切换来源后重新检查，原 requestId 不能改投；旧提交策略任务仍可对账，新的更新请求须重新检查正式版。新任务固定 `precompiled/v1`；历史 Gitee 源码任务只对账与恢复，不重新派发，旧版首次迁移继续使用安装入口。
 
 资源预检有效五分钟，展示实测内存、swap、磁盘、负载和 Agent 数量，要求至少 128 MiB 可用内存及 1 GiB 可用磁盘，swap 不计入；不足时保留业务并阻止更新。新任务固定 `precompiled/v1`，不接受旧构建停机清单，不提前停止业务。下载安装包总上限三十分钟，连续两分钟没有收到新数据则中止；下载超时、中断、大小不符与 SHA256 不符分别报告，并保留已接收字节。校验准备上限两分钟；全部通过后进入既有备份和版本切换事务，短暂停面板。切换后健康等待 60 秒，检查两个入口、静态资源和完整提交。失败恢复旧版本与数据，成功保留当前和上一成功版本；旧任务的资源恢复账本及独立收尾保持可恢复。
 
@@ -188,9 +190,9 @@ sudo ufw status numbered
 
 Docker 包与服务移除后核对 `/run/docker.sock`：拒绝符号链接、非 socket、非 root 所有、多硬链接和仍有监听的端点，仅在连接明确返回 `ECONNREFUSED` 且设备号／inode 未变时删除失效 socket，防止下次安装被遗留路径误判阻塞；无法确认时保留并非零退出。
 
-本地开发通过 `bash scripts/dev.sh up` 启动 Web 和 Rust API。后端重建用 `bash scripts/dev.sh restart-backend`，关闭用 `bash scripts/dev.sh down`。现有开发数据卷和 SSH 主机密钥沿用原 Compose 服务身份。后端镜像使用临时 Cargo 目录完成编译，运行镜像只包含后端可执行文件和系统依赖。Web 的 API、指标历史和 SSE 都经过同源代理。
+本地开发通过 `bash scripts/dev.sh up` 启动 Web 和 Go API。后端重建用 `bash scripts/dev.sh restart-backend`，关闭用 `bash scripts/dev.sh down`。现有开发数据卷和 SSH 主机密钥沿用原 Compose 服务身份。Go API 使用开发镜像内的固定 Go 工具链，并复用独立模块与编译缓存卷。Web 的 API、指标历史和 SSE 都经过同源代理。
 
-前端验证为 `bun run typecheck`、`bun run test`、`bun run build`。Rust 验证为 `bash apps/server-rust/compat/verify-rust.sh`，开发栈冒烟为 `bash apps/server-rust/compat/verify-dev.sh`，后者使用独立 Docker 项目、构建器和临时卷，退出时清理。Go 基线门禁 `bash apps/server-go/dev-check.sh ./...` 使用独立容器和数据卷。安装脚本测试通过专用 Docker 镜像运行，源码只读挂载，不挂 Docker socket、不发布宿主端口、运行期断网；工具安装、临时文件、Unix/TCP fixture 和真实 Caddy 进程全部在容器内，容器退出后自动删除。纯逻辑自测覆盖 TUI 与依赖辅助函数，事务故障测试覆盖动态路由保留、零重启复用、服务缺失、校验和 API 失败、显式隐藏规则变化、环境持久化失败、跨进程恢复与恢复失败保留记录；真实 Caddy 测试覆盖静态站点自动隐藏配置文件、嵌套路由、热迁移到 Unix 管理端点及原运行配置恢复。
+前端验证为 `bun run typecheck`、`bun run test`、`bun run build`。Go 门禁 `bash apps/server-go/dev-check.sh ./...` 使用独立容器和数据卷。安装脚本测试通过专用 Docker 镜像运行，源码只读挂载，不挂 Docker socket、不发布宿主端口、运行期断网；工具安装、临时文件、Unix/TCP fixture 和真实 Caddy 进程全部在容器内，容器退出后自动删除。纯逻辑自测覆盖 TUI 与依赖辅助函数，事务故障测试覆盖动态路由保留、零重启复用、服务缺失、校验和 API 失败、显式隐藏规则变化、环境持久化失败、跨进程恢复与恢复失败保留记录；真实 Caddy 测试覆盖静态站点自动隐藏配置文件、嵌套路由、热迁移到 Unix 管理端点及原运行配置恢复。
 
 ```bash
 docker build -f scripts/Dockerfile.install-test -t elysian-install-test:local scripts

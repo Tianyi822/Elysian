@@ -3,7 +3,7 @@ import * as Popover from '@radix-ui/react-popover'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { useId, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { GoPlatformMemorySample, PlatformMemorySample } from '@elysian/contracts'
+import type { PlatformMemorySample } from '@elysian/contracts'
 import type { SystemLoad } from '../contracts/adapters'
 import type { PlatformMemoryView } from '../stores/systemLoadStore'
 import { formatFromMiB } from '../utils/formatBytes'
@@ -200,7 +200,7 @@ export function SystemLoadBadge({ memory: view, load, navigation = false, collap
                 )}
               </Section>
 
-              {sample.runtime === undefined && <RuntimeDetails sample={sample} />}
+              <RuntimeDetails sample={sample} />
             </>
           ) : (
             <Section title="面板内存">
@@ -221,7 +221,7 @@ export function SystemLoadBadge({ memory: view, load, navigation = false, collap
   )
 }
 
-function RuntimeDetails({ sample }: { sample: GoPlatformMemorySample }) {
+function RuntimeDetails({ sample }: { sample: PlatformMemorySample }) {
   const [expanded, setExpanded] = useState(false)
   const contentId = useId()
   return (

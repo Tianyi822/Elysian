@@ -50,6 +50,11 @@ func TestAgentAssemblyIsBehindSessionGuard(t *testing.T) {
 			t.Fatalf("%s 必须鉴权：%d", target, rec.Code)
 		}
 	}
+	rec := httptest.NewRecorder()
+	runtime.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/agent/sessions/s/authorizations/a", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("旧授权撤回路径必须鉴权：%d", rec.Code)
+	}
 	if requests.Load() != 0 {
 		t.Fatal("未登录请求进入了 Agent 路由")
 	}

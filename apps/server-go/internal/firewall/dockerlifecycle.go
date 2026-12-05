@@ -166,15 +166,16 @@ func stageDockerFirewall() error {
 }
 
 func copyDockerFirewallHelper(dir string) error {
-	binary, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	source, err := os.Open(binary)
+	source, err := os.Open("/proc/self/exe")
 	if err != nil {
 		return err
 	}
 	defer source.Close()
+	return writeDockerFirewallHelper(filepath.Join(dir, dockerHelperName), source)
+}
+
+func writeDockerFirewallHelper(path string, source io.Reader) error {
+	dir := filepath.Dir(path)
 	target, err := os.CreateTemp(dir, ".elysian-helper-")
 	if err != nil {
 		return err
@@ -188,7 +189,7 @@ func copyDockerFirewallHelper(dir string) error {
 	if err := errors.Join(copyErr, target.Sync(), target.Close()); err != nil {
 		return err
 	}
-	if err := os.Rename(target.Name(), filepath.Join(dir, "elysian")); err != nil {
+	if err := os.Rename(target.Name(), path); err != nil {
 		return err
 	}
 	return atomicfile.SyncDirectory(dir)

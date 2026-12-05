@@ -1,5 +1,5 @@
 # 开发用镜像：宿主机编辑源码，容器内跑 Bun + Vite（与容器内 sshd 联调环境）。
-# Rust API 和宿主功能的开发依赖在 apps/server-rust/Dockerfile.dev。
+# Go API 和宿主功能的开发依赖在 apps/server-go/Dockerfile.go-dev。
 FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive

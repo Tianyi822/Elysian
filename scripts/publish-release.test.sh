@@ -71,13 +71,13 @@ PY
 
 git() {
   case "$1" in
-    check-ref-format) [ "$2" = refs/tags/v2-rust ] ;;
+    check-ref-format) [ "$2" = refs/tags/v2-go ] ;;
     rev-parse) printf '%s\n' "$FORMAL_COMMIT" ;;
     *) return 1 ;;
   esac
 }
 gh() {
-  [ "$1" = release ] && [ "$3" = v2-rust ] || return 1
+  [ "$1" = release ] && [ "$3" = v2-go ] || return 1
   printf '%s\n' "$2 ${4:-}" >>"$FORMAL_FIXTURE/calls"
   local remote="$FORMAL_FIXTURE/remote" state="$FORMAL_FIXTURE/state"
   case "$2" in
@@ -85,7 +85,7 @@ gh() {
       [ -f "$state" ] || return 1
       find "$remote" -type f -exec basename {} \; |
         jq -Rn --argjson draft "$(cat "$state")" \
-          '{isDraft:$draft,isPrerelease:false,tagName:"v2-rust",assets:[inputs|{name:.}]}' ;;
+          '{isDraft:$draft,isPrerelease:false,tagName:"v2-go",assets:[inputs|{name:.}]}' ;;
     create) printf true >"$state" ;;
     upload)
       local name="${4##*/}"
@@ -97,17 +97,17 @@ gh() {
   esac
 }
 export -f git gh
-if bash scripts/publish-release.sh --formal-only "$FORMAL_FIXTURE/local" "$commit" v2-rust >/dev/null; then exit 1; fi
+if bash scripts/publish-release.sh --formal-only "$FORMAL_FIXTURE/local" "$commit" v2-go >/dev/null; then exit 1; fi
 [ "$(cat "$FORMAL_FIXTURE/state")" = true ]
 [ -f "$FORMAL_FIXTURE/remote/elysian-linux-amd64.tar.gz" ]
 [ ! -e "$FORMAL_FIXTURE/remote/release-index.json" ]
 FORMAL_FAIL_NAME=
-bash scripts/publish-release.sh --formal-only "$FORMAL_FIXTURE/local" "$commit" v2-rust >/dev/null
+bash scripts/publish-release.sh --formal-only "$FORMAL_FIXTURE/local" "$commit" v2-go >/dev/null
 [ "$(cat "$FORMAL_FIXTURE/state")" = false ]
 [ "$(grep -c '^upload /.*amd64.tar.gz$' "$FORMAL_FIXTURE/calls")" = 1 ]
 jq -e --arg commit "$commit" '.commit == $commit and (.artifacts | keys == ["amd64","arm64"])' \
   "$FORMAL_FIXTURE/remote/release-index.json" >/dev/null
 before="$(grep -c '^upload ' "$FORMAL_FIXTURE/calls")"
-bash scripts/publish-release.sh --formal-only "$FORMAL_FIXTURE/local" "$commit" v2-rust >/dev/null
+bash scripts/publish-release.sh --formal-only "$FORMAL_FIXTURE/local" "$commit" v2-go >/dev/null
 [ "$(grep -c '^upload ' "$FORMAL_FIXTURE/calls")" = "$before" ]
 printf '\n正式标签发布的中断重跑和双架构索引校验通过\n'

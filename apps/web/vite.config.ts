@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import { elysianEventsVitePlugin } from './src/adapters/sse/mockEventsPlugin.vite.ts'
 
-/** 后端 API 服务的契约端口，与 Rust 的 default_ports 一致。 */
+/** 后端 API 服务的契约端口，与 Go 的默认配置 一致。 */
 export const API_PORT = 48101
 
 /** 宿主机直跑后端时的回环代理目标。 */

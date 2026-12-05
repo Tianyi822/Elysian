@@ -1,5 +1,5 @@
-name: 构建与发布 Rust Linux 安装包
-# 仅推送新的 v* 版本标签时构建并发布 Rust 安装包。
+name: 构建与发布 Go Linux 安装包
+# 仅推送新的 v* 版本标签时构建并发布 Go 安装包。
 on:
   push:
     tags: ['v*']
@@ -54,40 +54,28 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.4.2'
-      - name: 准备 Rust 和 musl
-        working-directory: apps/server-rust
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends musl-tools
-          rustup show
-          case "$ARCH" in amd64) platform=x86_64 ;; arm64) platform=aarch64 ;; *) exit 1 ;; esac
-          target="$platform-unknown-linux-musl"
-          rustup component add clippy
-          rustup target add "$target"
-          echo "CC_${target//-/_}=musl-gcc" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: apps/server-go/go.mod
+          cache-dependency-path: apps/server-go/go.sum
       - name: 构建前端与单二进制
         env:
           COMMIT: ${{ needs.version.outputs.commit }}
           ELYSIAN_RELEASE_TAG: ${{ needs.version.outputs.tag }}
-          ELYSIAN_RELEASE_ARCH: ${{ matrix.arch }}
           ELYSIAN_BUN_REGISTRY: https://registry.npmjs.org
-        run: |
-          bash scripts/build-release.sh --web-only "$GITHUB_WORKSPACE" "$RUNNER_TEMP/release" "$COMMIT"
-          ELYSIAN_WEB_DIST="$GITHUB_WORKSPACE/apps/web/dist" ELYSIAN_TEST_NATIVE_FIREWALL_WATCHER=1 \
-            bash apps/server-rust/compat/verify-rust.sh
-          bash scripts/build-release.sh --rust-only "$GITHUB_WORKSPACE" "$RUNNER_TEMP/release" "$COMMIT"
+        run: bash scripts/build-release.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/release" "$COMMIT"
       - name: 验证与打包
         env:
           COMMIT: ${{ needs.version.outputs.commit }}
           ARCH: ${{ matrix.arch }}
           VERSION_TAG: ${{ needs.version.outputs.tag }}
         run: |
+          (cd apps/server-go && go test ./internal/platformhelper ./internal/panel ./internal/cli/...)
+          (cd apps/server-go && go test ./internal/agent/harness/sessionstore/... -run 'Test(SessionStore|SQLiteCancelled|StoreRead|StoreWrite)')
           python3 -B scripts/release-download.test.py
           "$RUNNER_TEMP/release/elysian" release-info
           bun scripts/package-release.mjs "$GITHUB_WORKSPACE" "$RUNNER_TEMP/release" "$COMMIT" "$ARCH"
-          bash scripts/test-release-package.sh "$RUNNER_TEMP/release/elysian-linux-$ARCH" "$ARCH" rust "$VERSION_TAG"
+          bash scripts/test-release-package.sh "$RUNNER_TEMP/release/elysian-linux-$ARCH" "$ARCH" go "$VERSION_TAG"
       - uses: actions/upload-artifact@v6
         with:
           name: linux-${{ matrix.arch }}

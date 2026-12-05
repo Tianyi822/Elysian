@@ -147,12 +147,7 @@ func (d *dockerFirewall) installSystemd(ctx context.Context, upgradeHelper bool)
 	}
 	var added []dockerUnitFile
 	watchLink := filepath.Join(systemdConfigDir, "multi-user.target.wants", dockerWatchService)
-	if upgradeHelper && len(missing) > 0 {
-		// Update the standalone helper before publishing any new entry point.
-		if err := copyDockerFirewallHelper(dockerFirewallRoot); err != nil {
-			return err
-		}
-	}
+	watchWasInstalled := !slices.Contains(missing, dockerUnitFile{dockerWatchFile, dockerWatchUnit})
 	handoff := false
 	defer func() {
 		if result == nil || handoff || len(added) == 0 {
@@ -162,7 +157,7 @@ func (d *dockerFirewall) installSystemd(ctx context.Context, upgradeHelper bool)
 		defer cancel()
 		// Keep the old unit and its recovery drop-in until the new watchdog
 		// and the Docker startup hook have both been verified.
-		if slices.Contains(missing, dockerUnitFile{dockerWatchFile, dockerWatchUnit}) {
+		if !watchWasInstalled {
 			_, disableErr := d.systemctl(recovery, "disable", "--now", dockerWatchService)
 			// A failure before enable can leave no link or running service.
 			if linked, linkErr := dockerSystemdLink(watchLink, dockerWatchFile); linked || linkErr != nil {
@@ -175,6 +170,36 @@ func (d *dockerFirewall) installSystemd(ctx context.Context, upgradeHelper bool)
 		_, reloadErr := d.systemctl(recovery, "daemon-reload")
 		result = errors.Join(result, reloadErr)
 	}()
+	helper := filepath.Join(dockerFirewallRoot, dockerHelperName)
+	pendingHelper := false
+	if upgradeHelper {
+		source, err := os.Open("/proc/self/exe")
+		if err != nil {
+			return err
+		}
+		defer source.Close()
+		pendingHelper, err = stageDockerHelper(dockerFirewallRoot, source, 0)
+		defer func() {
+			if result == nil || !pendingHelper {
+				return
+			}
+			recovery, cancel := context.WithTimeout(context.Background(), dockerFirewallTimeout)
+			defer cancel()
+			restoreErr := restoreDockerHelper(dockerFirewallRoot, 0)
+			if restoreErr == nil && (watchWasInstalled || handoff) {
+				restoreErr = d.ensureDockerWatcher(recovery, helper)
+			}
+			if restoreErr == nil {
+				restoreErr = finishDockerHelper(dockerFirewallRoot)
+			}
+			if restoreErr != nil {
+				result = errors.Join(result, fmt.Errorf("恢复原 Docker 防火墙程序：%w", restoreErr))
+			}
+		}()
+		if err != nil {
+			return err
+		}
+	}
 	for _, file := range missing {
 		if err := writeDockerUnit(file); err != nil {
 			// An fsync error may follow a successful atomic replace.
@@ -194,14 +219,20 @@ func (d *dockerFirewall) installSystemd(ctx context.Context, upgradeHelper bool)
 	if _, err := d.systemctl(ctx, "enable", "--now", dockerWatchService); err != nil {
 		return err
 	}
-	if _, err := d.systemctl(ctx, "is-active", "--quiet", dockerWatchService); err != nil {
+	if err := d.ensureDockerWatcher(ctx, helper); err != nil {
 		return err
 	}
 	if err := withDockerFirewallLock(ctx, func() error { return d.reconcile(ctx, false) }); err != nil {
 		return err
 	}
 	handoff = true
-	return d.retireLegacyDockerDependency(ctx)
+	if err := d.retireLegacyDockerDependency(ctx); err != nil {
+		return err
+	}
+	if pendingHelper {
+		return finishDockerHelper(dockerFirewallRoot)
+	}
+	return nil
 }
 
 func (d *dockerFirewall) verifyDockerBootHook(ctx context.Context) error {

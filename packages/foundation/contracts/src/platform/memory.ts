@@ -2,16 +2,12 @@
 export type PlatformMemorySource = 'smaps-rollup' | 'smaps' | 'statm' | 'unavailable'
 
 /** 单进程常驻内存，Mb 字段沿用 MiB（1,048,576 字节）。 */
-type ResidentMemorySample = {
+export type PlatformMemorySample = {
   rssMb: number | null
   rssSource: PlatformMemorySource
   /** 后端运行环境的系统总内存；Linux 容器内取宿主内核 MemTotal，不表示容器限额。 */
   systemTotalMb: number | null
   sampledAt: string
-}
-
-export type GoPlatformMemorySample = ResidentMemorySample & {
-  runtime?: never
   /** 已分配堆对象，含尚未回收的垃圾。 */
   heapUsedMb: number
   /** 堆预留地址空间，包含未触及和已归还系统的页面。 */
@@ -27,9 +23,3 @@ export type GoPlatformMemorySample = ResidentMemorySample & {
   heapLiveMb: number
   gcCount: number
 }
-
-export type RustPlatformMemorySample = ResidentMemorySample & {
-  runtime: 'rust'
-}
-
-export type PlatformMemorySample = GoPlatformMemorySample | RustPlatformMemorySample

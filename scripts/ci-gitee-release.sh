@@ -30,8 +30,7 @@ tools_started=$SECONDS
 ci_apt=(apt-get)
 if [ "$(id -u)" != 0 ]; then ci_apt=(sudo apt-get); fi
 apt_missing=()
-# The suite runs as root here, so the bare-metal startup smoke test reads /etc/ufw/ufw.conf before serving.
-for package in ca-certificates curl unzip xz-utils python3 jq qemu-user-static ufw; do
+for package in ca-certificates curl unzip python3 jq qemu-user-static ufw; do
   if [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" != installed ]; then
     apt_missing+=("$package")
   fi
@@ -68,74 +67,22 @@ bash scripts/fetch-verified.sh 36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8
 unzip -q "$tools_dir/bun.zip" -d "$tools_dir"
 export PATH="$tools_dir/bun-linux-x64:$PATH"
 export ELYSIAN_BUN_REGISTRY=https://registry.npmmirror.com
-bash scripts/ci-install-zig.sh "$tools_dir"
-export PATH="$tools_dir/zig:$PATH"
-export RUSTUP_HOME="$tools_dir/rustup" CARGO_HOME="$tools_dir/cargo"
-export ELYSIAN_RUST_USE_ZIG=1
-rustup_path=rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init
-rust_official=https://static.rust-lang.org
-rust_sources=()
-for rust_mirror in "${ELYSIAN_CI_RUST_MIRROR:-}" "${ELYSIAN_CI_RUST_FALLBACK_MIRROR:-}" "$rust_official"; do
-  if [ -n "$rust_mirror" ]; then rust_sources+=("$rust_mirror"); fi
-done
-rustup_sources=()
-for rust_mirror in "${rust_sources[@]}"; do
-  rustup_sources+=("$rust_mirror/$rustup_path")
-done
-bash scripts/fetch-verified.sh dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71 "$tools_dir/rustup-init" \
-  "${rustup_sources[@]}"
-chmod +x "$tools_dir/rustup-init"
-"$tools_dir/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
-export PATH="$CARGO_HOME/bin:$PATH"
-rust_channel="$(sed -nE 's/^[[:blank:]]*channel[[:blank:]]*=[[:blank:]]*"([^"]+)"[[:blank:]]*(#.*)?$/\1/p' apps/server-rust/rust-toolchain.toml)"
-: "${rust_channel:?rust-toolchain.toml 缺少 Rust 工具链版本}"
-mkdir "$tools_dir/rust-downloads"
-for rust_mirror in "${rust_sources[@]}"; do
-  # Keep incomplete installations isolated and reuse archives keyed by SHA256.
-  RUSTUP_HOME="$(mktemp -d "$tools_dir/rustup-attempt.XXXXXX")"
-  ln -s "$tools_dir/rust-downloads" "$RUSTUP_HOME/downloads"
-  rust_install_timeout=180
-  if [ "$rust_mirror" = "$rust_official" ]; then rust_install_timeout=300; fi
-  printf '安装 Rust %s：%s（读取等待 25 秒，单源最多 %s 秒）\n' "$rust_channel" "$rust_mirror" "$rust_install_timeout"
-  if RUSTUP_DIST_SERVER="$rust_mirror" RUSTUP_DOWNLOAD_TIMEOUT=25 RUSTUP_MAX_RETRIES=0 \
-      timeout --kill-after=15s "$rust_install_timeout" rustup toolchain install \
-        --no-self-update --profile minimal --component clippy \
-        --target x86_64-unknown-linux-musl,aarch64-unknown-linux-musl -- "$rust_channel"; then
-    break
-  else
-    rust_exit=$?
-  fi
-  printf 'Rust 工具链安装失败：%s（退出码 %s）\n' "$rust_mirror" "$rust_exit" >&2
-  if [ "$rust_mirror" = "$rust_official" ]; then exit "$rust_exit"; fi
-done
+go_archive=go1.27.4.linux-amd64.tar.gz
+bash scripts/fetch-verified.sh 7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840 "$tools_dir/$go_archive" \
+  "https://golang.google.cn/dl/$go_archive" "https://go.dev/dl/$go_archive" "https://dl.google.com/go/$go_archive"
+tar -xzf "$tools_dir/$go_archive" -C "$tools_dir"
+export PATH="$tools_dir/go/bin:$PATH"
+export GOTOOLCHAIN=local
+export ELYSIAN_GOPROXY='https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|direct'
+export GOPROXY="$ELYSIAN_GOPROXY"
 printf '系统依赖与构建工具准备耗时：%s 秒\n' "$((SECONDS - tools_started))"
+
 output="$source_dir/out/gitee-release"
 mkdir -p "$output"
 bash scripts/build-release.sh --web-only "$source_dir" "$output" "$commit" &
 web_pid=$!
-cargo_started=$SECONDS
-fetch_rust_crates() (
-  cd apps/server-rust && cargo fetch --locked \
-    --target x86_64-unknown-linux-gnu --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
-)
-if [ -n "${ELYSIAN_CI_CARGO_MIRROR:-}" ]; then
-  cat >"$CARGO_HOME/config.toml" <<EOF
-[source.crates-io]
-replace-with = "gitee-ci-mirror"
-
-[source.gitee-ci-mirror]
-registry = "$ELYSIAN_CI_CARGO_MIRROR"
-EOF
-  if ! CARGO_HTTP_TIMEOUT=20 CARGO_NET_RETRY=1 fetch_rust_crates; then
-    printf '%s\n' 'Cargo 镜像下载失败，切回 crates.io' >&2
-    rm "$CARGO_HOME/config.toml"
-    fetch_rust_crates
-  fi
-else
-  fetch_rust_crates
-fi
-printf 'Cargo 锁定依赖下载耗时：%s 秒\n' "$((SECONDS - cargo_started))"
-bash apps/server-rust/compat/verify-rust.sh
+(cd apps/server-go && go test ./internal/platformhelper ./internal/panel ./internal/cli/...)
+(cd apps/server-go && go test ./internal/agent/harness/sessionstore/... -run 'Test(SessionStore|SQLiteCancelled|StoreRead|StoreWrite)')
 python3 -B scripts/release-download.test.py
 python3 -B scripts/publish-gitee.test.py
 # Both architectures embed the same completed Web build.
@@ -143,17 +90,17 @@ wait "$web_pid" || { echo '前端构建失败，停止打包' >&2; exit 1; }
 web_pid=
 for arch in amd64 arm64; do
   artifacts="$tools_dir/packages/$arch"
-  ELYSIAN_RELEASE_ARCH="$arch" ELYSIAN_RELEASE_TAG="$tag" bash scripts/build-release.sh --rust-only "$source_dir" "$artifacts" "$commit"
+  GOOS=linux GOARCH="$arch" ELYSIAN_RELEASE_TAG="$tag" bash scripts/build-release.sh --go-only "$source_dir" "$artifacts" "$commit"
   bun scripts/package-release.mjs "$source_dir" "$artifacts" "$commit" "$arch"
   if [ "$arch" = amd64 ]; then
-    bash scripts/test-release-package.sh "$artifacts/elysian-linux-$arch" "$arch" rust "$tag"
+    bash scripts/test-release-package.sh "$artifacts/elysian-linux-$arch" "$arch" go "$tag"
   else
     # Both binaries are static. QEMU needs no ARM libc or privileged binfmt.
     python3 -B scripts/release-download.py verify "$artifacts/elysian-linux-$arch" "$arch" "$commit"
-    qemu-aarch64-static "$artifacts/elysian-linux-$arch/elysian" release-info \
+    qemu-aarch64-static -E GODEBUG=madvdontneed=0 "$artifacts/elysian-linux-$arch/elysian" release-info \
       | jq -e --arg commit "$commit" --arg arch "$arch" --arg tag "$tag" \
-        '.commit == $commit and .arch == $arch and .os == "linux" and .runtime == "rust" and .releaseTag == $tag'
-    [ "$(qemu-aarch64-static "$artifacts/elysian-linux-$arch/platform-helper" socket /run/caddy/admin.sock)" = /run/caddy/admin.sock ]
+        '.commit == $commit and .arch == $arch and .os == "linux" and .runtime == "go" and .releaseTag == $tag'
+    [ "$(qemu-aarch64-static -E GODEBUG=madvdontneed=0 "$artifacts/elysian-linux-$arch/platform-helper" socket /run/caddy/admin.sock)" = /run/caddy/admin.sock ]
   fi
   cp "$artifacts/elysian-linux-$arch.tar.gz" "$artifacts/elysian-linux-$arch.tar.gz.sha256" "$output/"
 done

@@ -18,20 +18,20 @@ if [ -f "$ROOT/.env" ]; then
 fi
 
 web_compose() { docker compose "${ENVARGS[@]}" -f "$ROOT/docker-compose.yml" "$@"; }
-backend_compose() { docker compose "${ENVARGS[@]}" -p elysian-go-dev -f "$ROOT/apps/server-rust/docker-compose.dev.yml" "$@"; }
+backend_compose() { docker compose "${ENVARGS[@]}" -p elysian-go-dev -f "$ROOT/apps/server-go/docker-compose.go-dev.yml" "$@"; }
 
 wait_ready() {
   local deadline=$((SECONDS + 180))
-  echo "等待前端与 Rust API 就绪…"
+  echo "等待前端与 Go API 就绪…"
   until web_compose exec -T web curl -fsS --max-time 2 http://127.0.0.1:48100/api/health 2>/dev/null | grep -q '"ok":true'; do
     if [ "$SECONDS" -ge "$deadline" ]; then
       web_compose logs --tail 20 web >&2 || true
       backend_compose logs --tail 20 go >&2 || true
-      die "前端或 Rust API 在 180 秒内未就绪，请检查上述容器日志后重试。"
+      die "前端或 Go API 在 180 秒内未就绪，请检查上述容器日志后重试。"
     fi
     sleep 1
   done
-  backend_compose exec -T go elysian release-info | grep -q '"runtime":"rust"' || die "运行中的开发后端未通过 Rust 构建身份核对。"
+  backend_compose exec -T go elysian release-info | grep -q '"runtime":"go"' || die "运行中的开发后端未通过 Go 构建身份核对。"
 }
 
 case "${1:-}" in
@@ -43,7 +43,7 @@ case "${1:-}" in
     echo
     echo "开发环境已就绪："
     echo "  面板    http://127.0.0.1:48100"
-    echo "  Rust API  http://127.0.0.1:48102（容器内 48101）"
+    echo "  Go API  http://127.0.0.1:48102（容器内 48101）"
     ;;
   down)
     backend_compose down
@@ -52,6 +52,6 @@ case "${1:-}" in
   restart-backend|restart-go)
     backend_compose up -d --build --force-recreate go
     wait_ready
-    echo "Rust API 已重启，面板入口 http://127.0.0.1:48100"
+    echo "Go API 已重启，面板入口 http://127.0.0.1:48100"
     ;;
 esac

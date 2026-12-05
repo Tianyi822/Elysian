@@ -1,4 +1,4 @@
-# Web 源码由宿主机挂载，Vite 把 API 请求转发到共享网络上的 Rust 后端。
+# Web 源码由宿主机挂载，Vite 把 API 请求转发到共享网络上的 Go 后端。
 services:
   web:
     build:
@@ -39,7 +39,7 @@ services:
     # 先备好 ~/.Elysian 的分类目录与符号链接、种主机密钥并落到默认路径，再起容器内
     # sshd：日志写 ~/.Elysian/logs/sshd.log，启动失败只影响 SSH 联调、不阻断 dev；
     # 最后安装依赖并启动 vite dev。API 不在本容器：/api/* 由 vite 同源代理转发到
-    # ELYSIAN_API_ORIGIN 指向的 Rust 后端。
+    # ELYSIAN_API_ORIGIN 指向的 Go 后端。
     command: sh -c "mkdir -p /var/lib/elysian/data /var/lib/elysian/logs /var/lib/elysian/state /var/lib/elysian/backups /var/lib/elysian/tmp /var/lib/elysian/config && ln -sfn /var/lib/elysian /root/.Elysian && if [ ! -e /root/.Elysian/ssh/host-keys/ssh_host_ed25519_key ]; then cp -a /etc/ssh/ssh_host_* /root/.Elysian/ssh/host-keys/; fi && ln -sfn /root/.Elysian/ssh/host-keys/* /etc/ssh/ && mkdir -p /run/sshd && (/usr/sbin/sshd -E /root/.Elysian/logs/sshd.log || true) && bun install && bun run dev"
 
 volumes:

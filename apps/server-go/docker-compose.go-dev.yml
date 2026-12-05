@@ -19,10 +19,11 @@ services:
     cap_add:
       - NET_ADMIN
     networks:
-      - default
-      - elysian-db-local      # 服务级挂载：不写则服务只落 default，两张 external 网会被
-      - elysian-db-shared     # compose 整个丢弃，面板与数据库容器不在同一网桥、DB 容器
-                              # IP 不可达（database 域 address 走容器 IP）
+      default: {}
+      elysian-db-local:
+        aliases: [backend]
+      elysian-db-shared:
+        aliases: [backend]
     volumes:
       - ../..:/app                          # 仓库根源码绑定
       - elysian_go_state:/var/lib/elysian   # 面板数据卷（与现有栈 elysian_metrics 隔离）
@@ -38,7 +39,7 @@ services:
     # 最后预热模块缓存并启动 Go 后端（监听容器内 0.0.0.0:48101，宿主只发布回环 48102）。
     # 注意写成单物理行（与根 docker-compose.yml 的 command 同样式）：YAML 折叠标量对
     # 更深缩进续行会保留字面换行，sh -c 内出现换行即碎裂。
-    command: sh -c "mkdir -p /var/lib/elysian/data /var/lib/elysian/logs /var/lib/elysian/state /var/lib/elysian/backups /var/lib/elysian/tmp /var/lib/elysian/config && ln -sfn /var/lib/elysian /root/.Elysian && if [ ! -e /root/.Elysian/ssh/host-keys/ssh_host_ed25519_key ]; then cp -a /etc/ssh/ssh_host_* /root/.Elysian/ssh/host-keys/; fi && ln -sfn /root/.Elysian/ssh/host-keys/* /etc/ssh/ && mkdir -p /run/sshd && (/usr/sbin/sshd -E /root/.Elysian/logs/sshd.log || true) && go mod download && go run ./cmd/elysian"
+    command: sh -c "mkdir -p /var/lib/elysian/data /var/lib/elysian/logs /var/lib/elysian/state /var/lib/elysian/backups /var/lib/elysian/tmp /var/lib/elysian/config && ln -sfn /var/lib/elysian /root/.Elysian && if [ ! -e /root/.Elysian/ssh/host-keys/ssh_host_ed25519_key ]; then cp -a /etc/ssh/ssh_host_* /root/.Elysian/ssh/host-keys/; fi && ln -sfn /root/.Elysian/ssh/host-keys/* /etc/ssh/ && mkdir -p /run/sshd && (/usr/sbin/sshd -E /root/.Elysian/logs/sshd.log || true) && go mod download && go build -o /usr/local/bin/elysian ./cmd/elysian && exec /usr/local/bin/elysian"
 volumes:
   elysian_go_state:
     name: "${ELYSIAN_GO_STATE_VOLUME:-elysian-go-dev_elysian_go_state}"

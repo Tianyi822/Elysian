@@ -109,7 +109,7 @@ func run() (runErr error) {
 		if len(os.Args) != 2 {
 			return errors.New("发布信息命令不接受参数")
 		}
-		return json.NewEncoder(os.Stdout).Encode(map[string]string{"commit": panel.Commit, "buildTime": panel.BuildTime, "os": runtime.GOOS, "arch": runtime.GOARCH, "dockerFirewall": "v1"})
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{"commit": panel.Commit, "buildTime": panel.BuildTime, "os": runtime.GOOS, "arch": runtime.GOARCH, "runtime": "go", "releaseTag": panel.ReleaseTag, "dockerFirewall": "v1"})
 	}
 
 	// 安装链接 ely 仅分发用户命令。面板 Worker 和 supervisor 从各自的二进制路径启动。
