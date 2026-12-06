@@ -89,7 +89,7 @@ export function ChatAttachButton({ disabled, onPress }: { disabled: boolean; onP
     {!disabled && <Liquid className="chat-attach-liquid" style={{ position: 'absolute', inset: 0 }}
       aria-hidden="true" fill="var(--t-surface-raised)" blur={4}>
       <Liquid.Item radius={12}><span className="chat-attach-disc" /></Liquid.Item>
-      <Liquid.Item x={engaged ? 10 : 0} y={engaged ? -8 : 0} transition="snappy" radius={5}>
+      <Liquid.Item x={engaged ? 10 : 0} y={engaged ? -8 : 0} transition={{ duration: 160, ease: 'ease-out' }} radius={5}>
         <span className="chat-attach-drop" />
       </Liquid.Item>
     </Liquid>}

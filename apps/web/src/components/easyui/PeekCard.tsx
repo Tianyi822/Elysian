@@ -7,7 +7,8 @@
  */
 import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'framer-motion'
-import type { ComponentProps, ReactNode } from 'react'
+import { useContext, type ComponentProps, type ReactNode } from 'react'
+import { ButtonPressFeedback } from '../Button'
 import { motionTransitions } from './motion-tokens'
 import './peekCard.css'
 
@@ -29,6 +30,7 @@ export function PeekCard({ open, ...props }: PeekCardProps) {
 function PeekCardContent({ ariaLabel, placement, align, appearance = 'upstream', onOpenAutoFocus, renderContent }: Omit<PeekCardProps, 'open'>) {
   const present = useIsPresent()
   const reducedMotion = useReducedMotion()
+  const pressFeedback = useContext(ButtonPressFeedback)
 
   return (
     <Popover.Portal forceMount>
@@ -42,7 +44,7 @@ function PeekCardContent({ ariaLabel, placement, align, appearance = 'upstream',
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } }
             : { opacity: 0, y: 4, scale: 0.96, transition: { duration: 0.12 } }}
-          transition={reducedMotion ? { duration: 0 } : motionTransitions.springSnappy}
+          transition={reducedMotion ? { duration: 0 } : pressFeedback ? motionTransitions.springSnappy : motionTransitions.controlEase}
           // Radix sets data-side after collision detection. Keep the official motion toward/from the trigger even after a flip.
           transformTemplate={({ y = '0px', scale = 1 }) => `translateY(calc(${y} * var(--peek-card-direction, 1))) scale(${scale})`}
           className={`easyui-peek-card z-50 w-72 sm:w-80 cursor-default rounded-[19.6px] border p-4 text-left ${

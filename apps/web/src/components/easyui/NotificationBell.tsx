@@ -6,12 +6,12 @@
  */
 'use client';
 
-import { forwardRef, useEffect, useRef, useState } from 'react';
+import { forwardRef, useContext, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion, type HTMLMotionProps } from 'framer-motion';
 import { Bell } from 'lucide-react';
 import { cn } from './utils';
 import { motionTransitions } from './motion-tokens';
-import { Button } from '../Button'
+import { Button, ButtonPressFeedback } from '../Button'
 
 export interface NotificationBellProps extends Omit<HTMLMotionProps<'button'>, 'children'> {
   unread: boolean;
@@ -25,6 +25,7 @@ export const NotificationBell = forwardRef<HTMLButtonElement, NotificationBellPr
     const [isShaking, setIsShaking] = useState(false);
     const previousArrival = useRef(arrivalKey);
     const reduced = useReducedMotion();
+    const pressFeedback = useContext(ButtonPressFeedback);
 
     useEffect(() => {
       const arrived = previousArrival.current !== arrivalKey;
@@ -63,7 +64,7 @@ export const NotificationBell = forwardRef<HTMLButtonElement, NotificationBellPr
               initial={reduced ? false : { scale: 0, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0, opacity: 0 }}
-              transition={reduced ? { duration: 0 } : motionTransitions.springSnappy}
+              transition={reduced ? { duration: 0 } : pressFeedback ? motionTransitions.springSnappy : motionTransitions.controlEase}
               className="absolute -right-1 -top-1 size-2.5 rounded-full border-2 border-surface bg-danger"
               aria-hidden="true"
             />

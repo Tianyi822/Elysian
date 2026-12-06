@@ -12,7 +12,8 @@ import * as Dialog from "@radix-ui/react-dialog";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { AnimatePresence, motion, useDragControls, useIsPresent, useReducedMotion, type PanInfo } from "framer-motion";
 import { ChevronRight, PanelLeft } from "lucide-react";
-import { Button, type ButtonProps } from "../Button";
+import { Button, ButtonPressFeedback, type ButtonProps } from "../Button";
+import { motionTransitions } from "./motion-tokens";
 import { mediaQuery, observeMediaQuery } from "../../utils/mediaQuery";
 import { observeElementSize } from "../../utils/observeElementSize";
 import { cn } from "./utils";
@@ -47,6 +48,7 @@ export function Sidebar({ collapsed, expandedWidth, onExpandedWidthChange, child
   collapsed: boolean; expandedWidth: number; onExpandedWidthChange(width: number): void; children: React.ReactNode;
 }) {
   const reduced = useReducedMotion();
+  const pressFeedback = React.useContext(ButtonPressFeedback);
   const id = React.useId();
   const [wide, setWide] = React.useState(() => mediaQuery(RESIZE_VIEWPORT)?.matches ?? false);
   const [previewWidth, setPreviewWidth] = React.useState<number | null>(null);
@@ -110,7 +112,7 @@ export function Sidebar({ collapsed, expandedWidth, onExpandedWidthChange, child
 
   return <motion.aside id={id} aria-label="桌面主导航" data-easyui="sidebar" data-collapsed={collapsed || undefined}
     initial={false} animate={{ width: collapsed ? COLLAPSED : wide ? currentWidth : SIDEBAR_MIN_WIDTH }}
-    transition={reduced || previewWidth !== null ? { duration: 0 } : spring}
+    transition={reduced || previewWidth !== null ? { duration: 0 } : pressFeedback ? spring : motionTransitions.controlEase}
     className="desktop-navigation relative hidden h-full shrink-0 overflow-hidden border-r border-sidebar-line bg-sidebar md:block">
     {children}
     {resizable && <div role="separator" aria-label="主导航宽度" aria-controls={id} aria-orientation="vertical"
@@ -141,6 +143,7 @@ function Drawer({ children, onClose, onCloseAutoFocus }: {
   children: React.ReactNode; onClose(): void; onCloseAutoFocus(event: Event): void;
 }) {
   const reduced = useReducedMotion();
+  const pressFeedback = React.useContext(ButtonPressFeedback);
   const present = useIsPresent();
   const controls = useDragControls();
   return <Dialog.Portal forceMount>
@@ -154,7 +157,7 @@ function Drawer({ children, onClose, onCloseAutoFocus }: {
         data-easyui="sidebar-drawer"
         className="fixed inset-y-0 left-0 z-50 w-[17rem] max-w-[85vw] overflow-hidden border-r border-sidebar-line bg-sidebar shadow-2xl outline-none md:hidden"
         initial={{ x: reduced ? 0 : "-100%" }} animate={{ x: 0 }} exit={{ x: reduced ? 0 : "-100%" }}
-        transition={reduced ? { duration: 0 } : spring}
+        transition={reduced ? { duration: 0 } : pressFeedback ? spring : motionTransitions.controlEase}
         drag="x" dragControls={controls} dragListener={false}
         dragConstraints={{ left: 0, right: 0 }} dragElastic={{ left: 0.5, right: 0 }} dragMomentum={false}
         style={{ touchAction: 'pan-y' }}
@@ -201,7 +204,8 @@ export function SidebarPanel({
   navRef, dragging = false, renderLink, itemAttributes, itemAction,
 }: SidebarPanelProps) {
   const reduced = useReducedMotion();
-  const transition = reduced ? { duration: 0 } : spring;
+  const pressFeedback = React.useContext(ButtonPressFeedback);
+  const transition = reduced ? { duration: 0 } : pressFeedback ? spring : motionTransitions.controlEase;
   const listRef = React.useRef<HTMLElement>(null);
   const hoveredRef = React.useRef<HTMLElement | null>(null);
   const uid = React.useId();

@@ -1,7 +1,9 @@
-import { useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import { cn } from './easyui/utils'
 import { motion, useReducedMotion } from 'framer-motion'
+import { ButtonPressFeedback } from './Button'
 import { GooeyMenu } from './easyui/GooeyMenu'
+import { motionTransitions } from './easyui/motion-tokens'
 
 /** 适配 EasyUI GooeyMenu，用于紧凑的视图收纳和工具栏筛选；表单候选用 SelectDropdown。 */
 export function GooeySelect<T extends string>({
@@ -27,6 +29,7 @@ export function GooeySelect<T extends string>({
 }) {
   const [open, setOpen] = useState(false)
   const reducedMotion = useReducedMotion()
+  const pressFeedback = useContext(ButtonPressFeedback)
   const label = items.find(item => item.value === value)?.label ?? fallbackLabel
 
   return <GooeyMenu
@@ -55,7 +58,8 @@ export function GooeySelect<T extends string>({
         stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
         className="shrink-0 text-[var(--t-gooey-muted)]"
         animate={{ rotate: open && active && !disabled ? 180 : 0 }}
-        transition={reducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 300, damping: 20 }}>
+        transition={reducedMotion ? { duration: 0 } : pressFeedback
+          ? { type: 'spring', stiffness: 300, damping: 20 } : motionTransitions.controlEase}>
         <path d="m6 9 6 6 6-6" />
       </motion.svg>
     </>}

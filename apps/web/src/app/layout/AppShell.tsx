@@ -3,6 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { Outlet, useLocation, useMatches } from 'react-router'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { subscribeWhileVisible } from '../../adapters/subscribeWhileVisible'
+import { ButtonPressFeedback } from '../../components/Button'
 import { MessageCenter } from '../../components/MessageCenter'
 import { PanelUpdateMonitor } from './PanelUpdateMonitor'
 import { useEventStreamStore } from '../../stores/eventStreamStore'
@@ -116,7 +117,7 @@ export function AppShell() {
     }
   }), [gateway, connectEventStream])
 
-  return (
+  return <ButtonPressFeedback value={!isAgentChat}>
     <ShellLayoutContext.Provider value={layout}>
       <Dialog.Root open={layout.navigationOpen} onOpenChange={setNavigationOpen}>
         <PanelUpdateMonitor />
@@ -179,5 +180,5 @@ export function AppShell() {
         </div>
       </Dialog.Root>
     </ShellLayoutContext.Provider>
-  )
+  </ButtonPressFeedback>
 }

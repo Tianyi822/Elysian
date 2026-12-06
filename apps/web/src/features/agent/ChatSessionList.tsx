@@ -4,6 +4,7 @@ import * as Tooltip from '@radix-ui/react-tooltip'
 import { motion, useReducedMotion } from 'framer-motion'
 import { useShallow } from 'zustand/react/shallow'
 import { Button, ButtonPressFeedback } from '../../components/Button'
+import { motionTransitions } from '../../components/easyui/motion-tokens'
 import { Badge } from '../../components/easyui/Badge'
 import { IconButton } from '../../components/IconButton'
 import { MessageSquare, Pencil, Plus, Trash2, X } from '../../components/icons'
@@ -118,7 +119,7 @@ export function ChatSessionList({ onSelect, onNew, onRetry, onMore, onClose }: {
                     aria-current={current ? 'page' : undefined} onClick={() => onSelect(row.id)}>
                     {current && <motion.span aria-hidden className="chat-session-selection"
                       layoutId={reduceMotion ? undefined : selectionId}
-                      transition={{ type: 'spring', stiffness: 420, damping: 36, mass: 0.8 }} />}
+                      transition={motionTransitions.controlEase} />}
                     <MessageSquare aria-hidden size={16} className="chat-session-row-icon" />
                     <span className="chat-session-copy">
                       <span className="truncate">{row.title}</span>

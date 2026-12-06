@@ -45,7 +45,7 @@ export function ChatUserInput({ request, answers, submitting, pending, onAnswer,
     <div className="chat-question-heading"><span>{question.header}</span><span className="tabular-nums">第 {index + 1}/{request.questions.length} 题</span></div>
     <p id={`${prefix}-question`} ref={heading} tabIndex={-1} className="chat-question-title">{question.question}</p>
     <div role="radiogroup" aria-labelledby={`${prefix}-question`} className="chat-question-options">
-      {[...question.options, { id: '__custom', label: '自定义回答', description: '用自己的话补充你的选择。' }].map((option, position) => <Button unstyled
+      {[...question.options, { id: '__custom', label: '自定义回答', description: '用自己的话补充你的选择。' }].map((option, position) => <Button unstyled pressFeedback={false}
         key={`${question.id}:${position}`} type="button" role="radio" aria-checked={selected === position} disabled={locked}
         tabIndex={selected === position || selected < 0 && position === 0 ? 0 : -1}
         ref={element => { radios.current[position] = element }} className="chat-question-option"

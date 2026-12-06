@@ -30,7 +30,7 @@ const tones = {
 // Their old CSS shell must not override PressButton's shape or press transform.
 const legacyShells = new Set(['ctl', 'ctl-default', 'ctl-quiet', 'ctl-danger', 'ctl-sm', 'action-button'])
 
-/** Sets the default press feedback for a group of buttons, including portal content. */
+/** Controls button compression and spring feedback in compound controls, including portals. */
 export const ButtonPressFeedback = createContext(true)
 
 /** All panel actions share EasyUI PressButton. Compound controls opt out of its

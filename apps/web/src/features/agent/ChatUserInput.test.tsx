@@ -16,7 +16,10 @@ describe('用户选择卡片', () => {
   it('推荐项不自动选中，多题返回保留答案，完整回答后统一提交', async () => {
     const user = userEvent.setup(); const submit = vi.fn()
     render(<Interactive submit={submit} />)
-    expect(screen.getAllByRole('radio').every(radio => radio.getAttribute('aria-checked') === 'false')).toBe(true)
+    for (const radio of screen.getAllByRole('radio')) {
+      expect(radio).toHaveAttribute('aria-checked', 'false')
+      expect(radio).not.toHaveAttribute('data-press-button')
+    }
     expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled()
     await user.click(screen.getByRole('radio', { name: /面板自身/ }))
     expect(screen.getByText('第 2/2 题')).toBeInTheDocument()

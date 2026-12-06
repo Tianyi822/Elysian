@@ -11,6 +11,7 @@ import { useAgentChatStore } from '../../stores/agentChatStore'
 import { useMessageStore } from '../../stores/messageStore'
 import { agentChatLocalAdapter } from '../../adapters/local/agentChatLocalAdapter'
 import { agentChatSessionKey } from '../../contracts/agentChat'
+import { ButtonPressFeedback } from '../../components/Button'
 import { MessageCenter } from '../../components/MessageCenter'
 import { chatTestApi, chatTestUserInput, chatTestCacheHitUsage, chatTestContextUsage, chatTestModel, chatTestUsage, chatVisionTestModel } from '../../test/agentChatFixtures'
 import type { AgentRunPlan, AgentChatOutput } from '@elysian/contracts'
@@ -28,7 +29,7 @@ function TestShell({ children }: { children: ReactNode }) {
     <div data-sidebar-collapsed={sidebarCollapsed ? 'true' : 'false'}>
       {/* 模拟主导航自身的收展入口与状态回显，验证聊天页不与会话栏互相联动。 */}
       <button type="button" hidden data-testid="test-nav-toggle" onClick={() => setSidebarCollapsed(value => !value)}>切换主导航收展</button>
-      {children}
+      <ButtonPressFeedback value={false}>{children}</ButtonPressFeedback>
     </div>
   </ShellLayoutContext.Provider>
 }
@@ -865,7 +866,7 @@ describe('基本聊天界面', () => {
     expect(log.getByRole('region', { name: 'docker_container_list 详情' })).toBeVisible()
     expect(log.getByRole('button', { name: '复制代码' })).toBeInTheDocument()
     for (const button of log.getAllByRole('button')) expect(button).not.toHaveAttribute('data-press-button')
-    expect(screen.getByRole('button', { name: '添加文件' })).toHaveAttribute('data-press-button')
+    expect(screen.getByRole('button', { name: '添加文件' })).not.toHaveAttribute('data-press-button')
   })
 
   it('输入法确认和 Shift+Enter 不发送，Enter 发送并显示模型答复，追问保留上下文', async () => {
@@ -1462,7 +1463,9 @@ it('实时计划更新保持展开，等待回答时进度留在选择卡片上�
   await act(async () => { await useAgentChatStore.getState().refresh(backend.api) })
   expect(within(panel).getByRole('status')).toHaveTextContent('等待回答')
   expect(screen.queryByRole('textbox', { name: '发送给 Ely 的消息' })).not.toBeInTheDocument()
-  expect(within(screen.getByRole('region', { name: '回答 Ely 的问题' })).getByText('需要查看哪个范围？')).toBeInTheDocument()
+  const question = within(screen.getByRole('region', { name: '回答 Ely 的问题' }))
+  expect(question.getByText('需要查看哪个范围？')).toBeInTheDocument()
+  for (const button of question.getAllByRole('button')) expect(button).not.toHaveAttribute('data-press-button')
   expect(panel.closest('.chat-compose-area')).not.toBeNull()
   fireEvent.click(within(screen.getByRole('region', { name: 'Ely 会话' })).getByRole('button', { name: '新会话' }))
   await waitFor(() => expect(screen.queryByRole('region', { name: '任务进度' })).not.toBeInTheDocument())

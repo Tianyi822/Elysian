@@ -7,12 +7,13 @@
  */
 'use client';
 
-import React, { useState, useRef, useEffect, useLayoutEffect, useId, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useId, useCallback, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, useReducedMotion } from 'framer-motion';
-import { Button } from '../Button';
+import { Button, ButtonPressFeedback } from '../Button';
 import { revealMenuItem } from '../dropdownScroll';
 import { observeElementSize } from '../../utils/observeElementSize';
+import { motionTransitions } from './motion-tokens';
 import { cn } from './utils';
 
 export interface GooeyMenuProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'onSelect'> {
@@ -153,6 +154,7 @@ export const GooeyMenu: React.FC<GooeyMenuProps> = ({
 }) => {
   const hasCustomTrigger = trigger !== undefined;
   const reducedMotion = useReducedMotion();
+  const pressFeedback = useContext(ButtonPressFeedback);
   const id = useId().replace(/:/g, '');
   const filterId = `easyui-goo-drop-${id}`;
   const listId = `easyui-goo-list-${id}`;
@@ -485,7 +487,7 @@ export const GooeyMenu: React.FC<GooeyMenuProps> = ({
             }
             onAnimationComplete={() => { if (!open) setSettling(false); }}
             transition={
-              reducedMotion || !surfaceVisible ? { duration: 0 } : open
+              reducedMotion || !surfaceVisible ? { duration: 0 } : !pressFeedback ? motionTransitions.controlEase : open
                 ? { ...GOOEY_SPRINGS.drop, scaleX: { ...GOOEY_SPRINGS.grow, delay: 0.05 }, scaleY: { ...GOOEY_SPRINGS.grow, delay: 0.05 } }
                 : GOOEY_SPRINGS.snap
             }
@@ -529,7 +531,8 @@ export const GooeyMenu: React.FC<GooeyMenuProps> = ({
             strokeLinecap="round"
             strokeLinejoin="round"
             animate={{ rotate: open ? 180 : 0 }}
-            transition={reducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 300, damping: 20 }}
+            transition={reducedMotion ? { duration: 0 } : pressFeedback
+              ? { type: 'spring', stiffness: 300, damping: 20 } : motionTransitions.controlEase}
           >
             <path d="m6 9 6 6 6-6" />
           </motion.svg>
@@ -578,8 +581,8 @@ export const GooeyMenu: React.FC<GooeyMenuProps> = ({
                     onMouseEnter={() => { if (!optionDisabled) setActiveIndex(i); }}
                     onClick={() => choose(i)}
                     variants={{
-                      open: { opacity: 1, y: 0, transition: reducedMotion ? { duration: 0 } : GOOEY_SPRINGS.row },
-                      closed: { opacity: 0, y: reducedMotion ? 0 : -10, transition: reducedMotion ? { duration: 0 } : GOOEY_SPRINGS.snap },
+                      open: { opacity: 1, y: 0, transition: reducedMotion ? { duration: 0 } : pressFeedback ? GOOEY_SPRINGS.row : motionTransitions.controlEase },
+                      closed: { opacity: 0, y: reducedMotion ? 0 : -10, transition: reducedMotion ? { duration: 0 } : pressFeedback ? GOOEY_SPRINGS.snap : motionTransitions.controlEase },
                     }}
                     className={cn(
                       'mx-[10px] flex shrink-0 cursor-pointer items-center justify-between gap-3 rounded-[14px] px-[12px] text-[15.5px] transition-colors duration-150 ease-out select-none motion-reduce:transition-none',

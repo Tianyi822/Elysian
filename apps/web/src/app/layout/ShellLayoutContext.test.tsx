@@ -4,6 +4,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GatewayProvider } from '../../adapters/GatewayProvider'
 import { createMockGateway } from '../../adapters/mock/gateway'
+import { Button } from '../../components/Button'
 import { useEventStreamStore } from '../../stores/eventStreamStore'
 import { platformMemorySample } from '../../test/platformMemorySample'
 import { ThemeProvider } from '../theme/ThemeProvider'
@@ -13,7 +14,7 @@ import { ShellPageFallback, useShellLayout, type ShellLayout } from './ShellLayo
 let currentLayout: ShellLayout
 function Probe() {
   currentLayout = useShellLayout()
-  return <ShellPageFallback><div role="status">测试页面状态</div></ShellPageFallback>
+  return <ShellPageFallback><div role="status">测试页面状态</div><Button type="button">测试页面操作</Button></ShellPageFallback>
 }
 
 function renderShell(path = '/', gateway = createMockGateway({ eventIntervalMs: 60_000, eventStream: 'memory' })) {
@@ -37,6 +38,22 @@ afterEach(() => {
 })
 
 describe('业务页与外壳布局接缝', () => {
+  it('Agent 页面、主导航和 Portal 中的按钮停用按压回弹，离开后恢复默认反馈', async () => {
+    const router = renderShell('/agent')
+    expect(screen.getByRole('button', { name: '测试页面操作' })).not.toHaveAttribute('data-press-button')
+    expect(screen.getByRole('button', { name: '收起侧边栏' })).not.toHaveAttribute('data-press-button')
+    const messages = screen.getByRole('button', { name: '消息' })
+    expect(messages).not.toHaveAttribute('data-press-button')
+    fireEvent.click(messages)
+    const close = within(screen.getByRole('dialog', { name: '消息' })).getByRole('button', { name: '关闭消息' })
+    expect(close).not.toHaveAttribute('data-press-button')
+    fireEvent.click(close)
+
+    await act(() => router.navigate('/'))
+    expect(screen.getByRole('button', { name: '测试页面操作' })).toHaveAttribute('data-press-button')
+    expect(messages).toHaveAttribute('data-press-button')
+  })
+
   it('桌面与窄屏抽屉共享进程内存快照，失败后由同一个采样器恢复', async () => {
     vi.useFakeTimers()
     const gateway = createMockGateway({ eventIntervalMs: 60_000, eventStream: 'memory' })

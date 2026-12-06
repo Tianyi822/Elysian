@@ -18,6 +18,8 @@ import type { Transition } from "framer-motion";
  */
 
 export const motionTransitions = {
+  controlEase: { type: "tween", duration: 0.2, ease: "easeOut" } as const,
+
   // Gentle fluid transitions (for tabs, smooth accordion, dialog fades)
   // ~400ms to settle, near-critical damping — no overshoot, no oscillation.
   springGentle: {
