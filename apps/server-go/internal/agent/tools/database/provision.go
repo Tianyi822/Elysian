@@ -44,7 +44,7 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 				"hostPort":     {Type: tools.SchemaInteger, Description: "仅 any-host 必填：1–65535 的宿主端口，并联动防火墙"},
 				"requestId":    requestID,
 			}},
-			Metadata: tools.Metadata{Domain: "database", Backend: "domain", Action: "instance_create", Effect: "write", Exposure: "agent", ResourceType: "database-instance", ResourceKeyArgument: "instanceName", Version: "1", Async: true, TaskDomain: domain.ProvisionTaskDomain, TaskRequestArgument: "requestId"},
+			Metadata: tools.Metadata{Domain: "database", Backend: "domain", Action: "instance_create", Effect: "write", Exposure: "agent", ResourceType: "database", ResourceKeyArgument: "instanceName", Version: "1", Async: true, TaskDomain: domain.ProvisionTaskDomain, TaskRequestArgument: "requestId"},
 			Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
 				input, err := DecodeInstanceCreateInput(args)
 				if err != nil {

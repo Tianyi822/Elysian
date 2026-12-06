@@ -82,8 +82,9 @@ func TestAgentDatabaseToolsRegisterOnlyWithAFacade(t *testing.T) {
 	}
 	create := schemaByName(t, schemas, "database_instance_create")
 	if create.Metadata.ReadOnly || create.Metadata.Effect != "write" || !create.Metadata.Async ||
-		create.Metadata.TaskDomain != domain.ProvisionTaskDomain || create.Metadata.ResourceKeyArgument != "instanceName" {
-		t.Fatalf("实例创建应绑定审批中的容器名称：%+v", create.Metadata)
+		create.Metadata.TaskDomain != domain.ProvisionTaskDomain || create.Metadata.ResourceType != "database" ||
+		create.Metadata.Domain != "database" || create.Metadata.ResourceKeyArgument != "instanceName" {
+		t.Fatalf("实例创建应为 database 域的异步写工具并绑定审批中的容器名称：%+v", create.Metadata)
 	}
 	properties := create.Parameters["properties"].(map[string]any)
 	for _, name := range []string{"database", "username", "instance", "newInstance", "password", "env"} {

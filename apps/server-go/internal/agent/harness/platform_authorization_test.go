@@ -1,12 +1,99 @@
 package harness
 
 import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 
 	execconfig "elysian/server/internal/agent/execution/config"
+	"elysian/server/internal/agent/harness/model"
 	hstate "elysian/server/internal/agent/harness/state"
+	"elysian/server/internal/agent/harness/toolbridge"
 	"elysian/server/internal/agent/tools"
+	databasetools "elysian/server/internal/agent/tools/database"
+	domaindatabase "elysian/server/internal/database"
 )
+
+// 数据库域的写工具按真实登记走一遍运行时授权：登记的 ResourceType 就是授权校验的资源领域，
+// 不在白名单内时每次调用都会在审批前以「平台资源授权的领域无效」终止运行。
+func TestDatabaseWriteToolsBindGrantResourceInAcceptedDomain(t *testing.T) {
+	bridge, err := toolbridge.NewWithPlugins(&dockerCatalogViews{}, databasetools.Plugin(databasetools.Deps{Facade: &domaindatabase.AgentFacade{}}, databasetools.Config{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bridge.Close(context.Background()) })
+	e := &Extensions{MountRoot: "/srv"}
+	checked, created := 0, false
+	for _, schema := range bridge.Schemas() {
+		if schema.Metadata.ReadOnly || schema.Metadata.Exposure != "agent" || schema.Metadata.ResourceKeyArgument == "" {
+			continue
+		}
+		checked++
+		if schema.Name == "database_instance_create" {
+			created = true
+		}
+		args, _ := json.Marshal(map[string]string{schema.Metadata.ResourceKeyArgument: "mysql-8"})
+		operation := Operation{ID: "op-" + schema.Name, ArgumentsJSON: string(args), Capability: Capability{Name: schema.Name, Source: "builtin", ReadOnly: false, Metadata: schema.Metadata}}
+		prepared, err := e.prepareDemandOperation(context.Background(), CapabilitySnapshot{AuthorizationMode: AuthorizationOnDemand}, operation)
+		if err != nil {
+			t.Errorf("%s 的运行时授权未通过：%v", schema.Name, err)
+			continue
+		}
+		if schema.Name != "database_instance_create" {
+			continue
+		}
+		if want := []execconfig.Resource{{Domain: "database", ID: "mysql-8", Access: "write"}}; !reflect.DeepEqual(prepared.Access.Resources, want) {
+			t.Errorf("仅建实例应把审批绑定到 database 域的容器名：got %+v want %+v", prepared.Access.Resources, want)
+		}
+	}
+	if checked == 0 || !created {
+		t.Fatalf("未遍历到数据库写工具或缺少仅建实例工具：checked=%d created=%v", checked, created)
+	}
+}
+
+// 模型提出仅建实例后，运行必须停在人工审批并绑定容器名，而不是在授权准备阶段终止。
+func TestDatabaseInstanceCreateProposalWaitsForHumanApproval(t *testing.T) {
+	ctx := context.Background()
+	bridge, err := toolbridge.NewWithPlugins(&dockerCatalogViews{}, databasetools.Plugin(databasetools.Deps{Facade: &domaindatabase.AgentFacade{}}, databasetools.Config{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bridge.Close(ctx) })
+	client := func(_ context.Context, _ model.Profile, r model.Request) (model.Response, error) {
+		if r.ToolChoice == "store_working_memory" {
+			return memoryReply(r), nil
+		}
+		if missingOperationTools(r, "database_instance_create") {
+			return searchReply("database_instance_create"), nil
+		}
+		reply := toolReply("database_instance_create")
+		reply.ToolCalls[0].Arguments = json.RawMessage(`{"engine":"MySQL","version":"8.0","instanceName":"mysql-8","resourceTier":"small","networkScope":"container-network","requestId":"` + strings.Repeat("a", 64) + `"}`)
+		return reply, nil
+	}
+	m, session, _ := agentManager(t, client, func(d *Deps) { d.Tools, d.Catalog = bridge, &Extensions{MountRoot: "/srv"} })
+	run, _, err := m.CreateTask(ctx, session.ID, AgentInput{RequestID: "database-instance-approval", Content: "创建 MySQL 容器", AuthorizationMode: AuthorizationOnDemand, PermissionMode: PermissionAsk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var current Run
+	runtimeEventually(t, func() bool {
+		current, err = m.Get(ctx, run.ID)
+		return err == nil && (current.Status == StateWaitingApproval || hstate.Terminal(current.Status))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Status != StateWaitingApproval {
+		t.Fatalf("仅建实例应停在人工审批，而不是终止运行：status=%s reason=%s error=%+v", current.Status, current.EndReason, current.Error)
+	}
+	approval := waitingApproval(t, m, run.ID)
+	want := []execconfig.Resource{{Domain: "database", ID: "mysql-8", Access: "write"}}
+	if approval.Operation.Capability.Name != "database_instance_create" || !reflect.DeepEqual(approval.Access.Resources, want) {
+		t.Fatalf("审批未绑定仅建实例与容器名：tool=%s resources=%+v", approval.Operation.Capability.Name, approval.Access.Resources)
+	}
+}
 
 func TestPlatformWriteGrantIsIndependentOfPermissionMode(t *testing.T) {
 	operation := Operation{Capability: Capability{Name: "database_remove", Source: "builtin", Metadata: tools.Metadata{Exposure: "agent", ResourceType: "database", ResourceKeyArgument: "id"}}, ArgumentsJSON: `{"id":"db-1"}`}
