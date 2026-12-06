@@ -74,11 +74,12 @@ func provisionFailureOf(effect, message string) error {
 
 // provisionSpec 是受理后的执行计划。
 type provisionSpec struct {
-	plan       ProvisionPlan
-	logical    logicalPlan
-	create     *provisionInstance
-	target     string
-	instanceID string
+	plan         ProvisionPlan
+	logical      logicalPlan
+	create       *provisionInstance
+	target       string
+	instanceID   string
+	instanceOnly bool
 }
 
 // provisionInstance 描述要新建的受管实例。
@@ -175,7 +176,11 @@ func (s *databaseService) prepareProvision(ctx context.Context, input ProvisionI
 			return spec, err
 		}
 	case planCreate:
-		instance, err := s.prepareInstance(ctx, input)
+		name := input.InstanceName
+		if name == "" {
+			name = strings.ToLower(input.Engine) + "-" + strings.ReplaceAll(input.Version, ".", "-") + "-" + input.RequestID[:6]
+		}
+		instance, err := s.prepareInstance(ctx, provisionInstance{name: name, tier: input.ResourceTier, networkScope: input.NetworkScope, hostPort: input.HostPort})
 		if err != nil {
 			return spec, err
 		}
@@ -191,37 +196,33 @@ func (s *databaseService) prepareProvision(ctx context.Context, input ProvisionI
 }
 
 // prepareInstance 核对新建实例需要的档位、网络范围、宿主端口与容量。
-func (s *databaseService) prepareInstance(ctx context.Context, input ProvisionInput) (*provisionInstance, error) {
-	tier, ok := shared.ResourceTierByName(input.ResourceTier)
+func (s *databaseService) prepareInstance(ctx context.Context, instance provisionInstance) (*provisionInstance, error) {
+	tier, ok := shared.ResourceTierByName(instance.tier)
 	if !ok {
 		return nil, shared.InvalidRequest("资源档位必须是 small、medium 或 large；新建实例需要用户选定 resourceTier 与 networkScope")
 	}
-	switch input.NetworkScope {
+	switch instance.networkScope {
 	case scopeContainerNet, scopeLocalhost, scopeAnyHost:
 	default:
 		return nil, shared.InvalidRequest("网络范围必须是 container-network、localhost 或 any-host；新建实例需要用户选定 networkScope")
 	}
-	instance := &provisionInstance{name: input.InstanceName, tier: tier.Name, networkScope: input.NetworkScope, hostPort: input.HostPort}
-	if instance.name == "" {
-		instance.name = strings.ToLower(input.Engine) + "-" + strings.ReplaceAll(input.Version, ".", "-") + "-" + input.RequestID[:6]
-	}
 	if !containerNamePattern.MatchString(instance.name) {
 		return nil, shared.InvalidRequest("实例名称只能使用字母、数字、下划线、点和短横线，且不超过 64 个字符")
 	}
-	if input.NetworkScope != scopeAnyHost {
-		if input.HostPort != 0 {
+	if instance.networkScope != scopeAnyHost {
+		if instance.hostPort != 0 {
 			return nil, shared.InvalidRequest("只有 any-host 网络范围需要宿主端口")
 		}
-	} else if input.HostPort < 1 || input.HostPort > 65535 {
+	} else if instance.hostPort < 1 || instance.hostPort > 65535 {
 		return nil, shared.InvalidRequest("任意主机访问必须指定 1–65535 的宿主端口")
 	}
 	for _, reserved := range s.deps.reservedPorts {
-		if input.HostPort == reserved && input.HostPort != 0 {
+		if instance.hostPort == reserved && instance.hostPort != 0 {
 			return nil, shared.InvalidRequest("宿主端口被面板保留，请换一个端口")
 		}
 	}
-	if input.HostPort != 0 {
-		if err := s.deps.docker.assertHostPortFree(ctx, input.HostPort); err != nil {
+	if instance.hostPort != 0 {
+		if err := s.deps.docker.assertHostPortFree(ctx, instance.hostPort); err != nil {
 			var invalid *shared.InvalidRequestError
 			if errors.As(err, &invalid) {
 				return nil, err
@@ -233,7 +234,8 @@ func (s *databaseService) prepareInstance(ctx context.Context, input ProvisionIn
 	if message := shared.CapacityRejection(memory, reason, " "+tier.Name+" 档", tier.MemoryBytes); message != "" {
 		return nil, shared.InvalidRequest(message)
 	}
-	return instance, nil
+	instance.tier = tier.Name
+	return &instance, nil
 }
 
 // assertLogicalNamesFree 在目标实例内拒绝与已生效登记重名的库，以及被别的登记占用的用户名
@@ -352,11 +354,17 @@ func (f *AgentFacade) SubmitProvision(ctx context.Context, input ProvisionInput)
 	if err != nil {
 		return ProvisionTask{}, err
 	}
-	id := provisionID(input.RequestID)
+	return f.submitProvision(ctx, input.RequestID, digest, func(ctx context.Context) (provisionSpec, error) {
+		return f.service.prepareProvision(ctx, input)
+	})
+}
+
+func (f *AgentFacade) submitProvision(ctx context.Context, requestID, digest string, prepare func(context.Context) (provisionSpec, error)) (ProvisionTask, error) {
+	id := provisionID(requestID)
 	if task, found, err := f.existingProvision(id, digest); found || err != nil {
 		return task, err
 	}
-	spec, err := f.service.prepareProvision(ctx, input)
+	spec, err := prepare(ctx)
 	if err != nil {
 		if task, found, lookupErr := f.existingProvision(id, digest); found || lookupErr != nil {
 			return task, lookupErr
@@ -374,7 +382,7 @@ func (f *AgentFacade) SubmitProvision(ctx context.Context, input ProvisionInput)
 	}
 
 	// Resolve and inspect again while container-level operations are excluded.
-	spec, err = f.service.prepareProvision(ctx, input)
+	spec, err = prepare(ctx)
 	if err != nil {
 		if task, found, lookupErr := f.existingProvision(id, digest); found || lookupErr != nil {
 			return task, lookupErr
@@ -401,7 +409,7 @@ func (f *AgentFacade) SubmitProvision(ctx context.Context, input ProvisionInput)
 	if err := f.checkProvisionConflictLocked(instanceID, instanceName); err != nil {
 		return ProvisionTask{}, provisionRejected(err)
 	}
-	task := ProvisionTask{ID: id, RequestID: input.RequestID, Target: spec.target, InstanceID: instanceID, InstanceName: instanceName, Digest: digest, State: ProvisionRunning, Stage: "accepted", UpdatedAt: f.stamp()}
+	task := ProvisionTask{ID: id, RequestID: requestID, Target: spec.target, InstanceID: instanceID, InstanceName: instanceName, Digest: digest, State: ProvisionRunning, Stage: "accepted", UpdatedAt: f.stamp()}
 	if err := f.publishProvisionLocked(id, task); err != nil {
 		return ProvisionTask{}, err
 	}
@@ -416,7 +424,7 @@ func (f *AgentFacade) SubmitProvision(ctx context.Context, input ProvisionInput)
 			delete(f.operationCancel, id)
 			f.operationMu.Unlock()
 		}()
-		var result ProvisionReceipt
+		var result any
 		var runErr error
 		func() {
 			defer func() {
@@ -429,14 +437,18 @@ func (f *AgentFacade) SubmitProvision(ctx context.Context, input ProvisionInput)
 				return f.recordProvisionWrite(id, write)
 			})
 			if runErr = f.updateProvision(id, func(t *ProvisionTask) { t.Stage = "dispatched" }); runErr == nil {
-				result, runErr = f.service.executeProvision(runCtx, spec, input.RequestID,
-					func(stage string) {
-						_ = f.updateProvision(id, func(t *ProvisionTask) { t.Stage = stage })
-					},
-					// 实例一旦产生就记到任务上：此后针对它的部署与本任务互斥，结果未知时也保留这层保护。
-					func(containerID string) error {
-						return f.updateProvision(id, func(t *ProvisionTask) { t.InstanceID = containerID })
-					})
+				stage := func(stage string) {
+					_ = f.updateProvision(id, func(t *ProvisionTask) { t.Stage = stage })
+				}
+				// 实例一旦产生就记到任务上，在途及未知结果都保留容器级保护。
+				recordInstance := func(containerID string) error {
+					return f.updateProvision(id, func(t *ProvisionTask) { t.InstanceID = containerID })
+				}
+				if spec.instanceOnly {
+					result, runErr = f.service.executeInstanceCreate(runCtx, spec, stage, recordInstance)
+				} else {
+					result, runErr = f.service.executeProvision(runCtx, spec, requestID, stage, recordInstance)
+				}
 			}
 		}()
 		_ = f.updateProvision(id, func(t *ProvisionTask) {
@@ -465,18 +477,14 @@ func (f *AgentFacade) SubmitProvision(ctx context.Context, input ProvisionInput)
 // executeProvision 执行一次已受理的部署：必要时新建实例，等实例可登录，再在其中
 // 建库建专属用户。登记先于执行，重试因此幂等。
 func (s *databaseService) executeProvision(ctx context.Context, spec provisionSpec, requestID string, stage func(string), recordInstance func(string) error) (ProvisionReceipt, error) {
-	engine, version, instanceID := spec.plan.Engine, spec.plan.Version, spec.instanceID
+	engine, instanceID := spec.plan.Engine, spec.instanceID
 	effect := ProvisionEffectNotDispatched
 	var admin databaseSecret
 	var created *databaseRecord
 	var firewallPort *contract.FirewallPortSync
 	if spec.create != nil {
 		stage("creating-instance")
-		row, err := func() (databaseRecord, error) {
-			s.mutationMu.Lock()
-			defer s.mutationMu.Unlock()
-			return s.createProvisionInstance(ctx, *spec.create, engine, version, recordInstance)
-		}()
+		row, err := s.createProvisionInstance(ctx, spec, recordInstance)
 		if err != nil {
 			return ProvisionReceipt{}, err
 		}
@@ -563,7 +571,15 @@ func (s *databaseService) executeProvision(ctx context.Context, spec provisionSp
 // createProvisionInstance 新建带资源档位的受管实例。实例产生之前的失败是未派发；启动失败
 // 则回滚删除本次创建的容器与卷，回滚确认后才是「无业务变更」，回滚失败保持结果未知。
 // 容器登记之后立刻经 recordInstance 把容器 ID 记到任务上；记不下来时结果按未知处理。
-func (s *databaseService) createProvisionInstance(ctx context.Context, spec provisionInstance, engine, version string, recordInstance func(string) error) (databaseRecord, error) {
+func (s *databaseService) createProvisionInstance(ctx context.Context, plan provisionSpec, recordInstance func(string) error) (databaseRecord, error) {
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
+	spec, engine, version := *plan.create, plan.plan.Engine, plan.plan.Version
+	if plan.instanceOnly {
+		if err := s.assertInstanceContainerNameFree(ctx, spec.name); err != nil {
+			return databaseRecord{}, provisionFailureOf(ProvisionEffectNotDispatched, err.Error())
+		}
+	}
 	images, err := s.deps.listImages(ctx)
 	if err != nil {
 		return databaseRecord{}, provisionFailureOf(ProvisionEffectNotDispatched, "读取本机镜像清单失败，未创建实例；请稍后重试")
@@ -649,6 +665,9 @@ func (s *databaseService) createProvisionInstance(ctx context.Context, spec prov
 			return row, err
 		}
 		return row, provisionFailureOf(ProvisionEffectNoChange, "数据库实例启动失败（常见原因是宿主端口被占用），已回滚并删除本次创建的容器与卷")
+	}
+	if plan.instanceOnly {
+		return row, nil
 	}
 	row.State = stateActive
 	if err := s.deps.registry.put(row); err != nil {

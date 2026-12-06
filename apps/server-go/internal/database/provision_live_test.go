@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"elysian/server/internal/contract"
 	"elysian/server/internal/seam"
 )
 
@@ -172,6 +174,96 @@ func liveDatabaseAPI(t *testing.T) *dockerAPI {
 		t.Skip("需要显式开启真实数据库镜像联调（ELYSIAN_TEST_DATABASE_LIVE=1）")
 	}
 	return newDockerAPI(newLiveSocketTransport(liveSocketPath()), nil)
+}
+
+func TestLiveInstanceCreateLeavesOnlyEngineObjects(t *testing.T) {
+	for _, tc := range []struct{ engine, image string }{
+		{engineMySQL, liveMySQLImage}, {engineMariaDB, liveMariaDBImage}, {engineRedis, liveRedisImage},
+	} {
+		t.Run(tc.engine, func(t *testing.T) {
+			docker := liveDatabaseAPI(t)
+			if !liveImagePresent(t, tc.image) {
+				t.Skipf("本机没有 %s 镜像", tc.image)
+			}
+			repo, tag := splitImageRef(tc.image)
+			image, err := docker.request(t.Context(), http.MethodGet, "/images/"+url.PathEscape(tc.image)+"/json", nil, nil)
+			var imageInfo struct {
+				ID string `json:"Id"`
+			}
+			if err != nil || image.Status != http.StatusOK || json.Unmarshal(image.Body, &imageInfo) != nil || imageInfo.ID == "" {
+				t.Fatalf("读取测试镜像身份失败：%d %v", image.Status, err)
+			}
+			listImages := func(context.Context) ([]contract.ContainerImage, error) {
+				return []contract.ContainerImage{{ID: imageInfo.ID, Name: repo, Tag: tag}}, nil
+			}
+			docker.listImages = listImages
+			root := t.TempDir()
+			registry := newFileDatabaseRegistry(filepath.Join(root, "databases.json"))
+			input := InstanceCreateInput{Engine: tc.engine, Version: tag, InstanceName: "elysian-db-live-" + randomAdminPassword()[:12],
+				ResourceTier: "small", NetworkScope: scopeContainerNet, RequestID: generateLogicalPassword() + "aaaaaaaaaaaaaaaa"}
+			facade := &AgentFacade{authorize: func(context.Context) error { return nil }, operationRoot: filepath.Join(root, "tasks"),
+				service: newDatabaseService(serviceDeps{registry: registry, docker: docker, admin: docker, listImages: listImages, hostCapacity: ampleMemory(),
+					listContainers: func(ctx context.Context) ([]contract.Container, error) {
+						rows, err := registry.list()
+						containers := make([]contract.Container, 0, len(rows))
+						for _, row := range rows {
+							containers = append(containers, contract.Container{ID: row.ContainerID, Name: row.ContainerName, ImageRef: tc.image})
+						}
+						return containers, err
+					}})}
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+				defer cancel()
+				if err := facade.Close(ctx); err != nil {
+					t.Error(err)
+				}
+				rows, err := registry.list()
+				if err != nil {
+					t.Error(err)
+				}
+				for _, row := range rows {
+					if err := docker.removeManaged(ctx, row.ContainerID, row.VolumeName, tc.engine, tag); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			task, err := facade.SubmitInstanceCreate(t.Context(), input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(150 * time.Second)
+			for task.State == ProvisionRunning && time.Now().Before(deadline) {
+				time.Sleep(200 * time.Millisecond)
+				task, err = facade.InspectProvision(t.Context(), task.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			var receipt instanceCreateReceipt
+			if task.State != ProvisionSucceeded || json.Unmarshal(task.Result, &receipt) != nil ||
+				!receipt.Instance.Reusable || len(receipt.Instance.Databases) != 0 {
+				t.Fatalf("仅建实例任务未确认就绪：%+v %s", task, task.Result)
+			}
+			admin, err := facade.service.Reveal(t.Context(), receipt.Instance.ID)
+			if err != nil || admin.Password == "" || strings.Contains(string(task.Result), admin.Password) {
+				t.Fatal("管理员凭据须经单独的面板入口读取")
+			}
+			if tc.engine == engineRedis {
+				users := liveExec(t, docker, receipt.Instance.ID, redisClientArgs("--raw", "ACL", "USERS"), []string{"REDISCLI_AUTH=" + admin.Password})
+				if users.exitCode != 0 || strings.TrimSpace(users.stdout) != "default" {
+					t.Fatalf("Redis 实例只能有引擎默认管理员：%q", users.stdout)
+				}
+				return
+			}
+			readback := liveExec(t, docker, receipt.Instance.ID,
+				[]string{"mysql", "--protocol=TCP", "-h127.0.0.1", "-uroot", "--batch", "--skip-column-names", "-e",
+					"SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ('mysql','sys','information_schema','performance_schema'); SELECT COUNT(*) FROM mysql.user WHERE User NOT IN ('root','mysql','mysql.infoschema','mysql.session','mysql.sys','mariadb.sys','healthcheck');"},
+				mysqlAdminEnv(admin))
+			if readback.exitCode != 0 || strings.TrimSpace(readback.stdout) != "0\n0" {
+				t.Fatalf("实例不得含非系统库或应用专属用户：exit=%d result=%q", readback.exitCode, readback.stdout)
+			}
+		})
+	}
 }
 
 func TestLiveMySQLProvisioningAgainstOfficialImage(t *testing.T) {
