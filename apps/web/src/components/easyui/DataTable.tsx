@@ -101,8 +101,8 @@ export interface DataTableProps<T> {
   pageSize?: number;
   /** Desktop scroll height in px, or the remaining main/window height (default "viewport"). */
   maxHeight?: number | "viewport";
-  /** Minimum desktop table width in px; overflow scrolls inside the table. Cards stay fluid. */
-  minWidth?: number;
+  /** Minimum desktop table width in px or as a CSS length; cards stay fluid. */
+  minWidth?: number | string;
   density?: "comfortable" | "compact";
   /** Width below which rows become cards (default 640) */
   cardBreakpoint?: number;
