@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react'
+import * as Tooltip from '@radix-ui/react-tooltip'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ContainerImage } from '@elysian/contracts'
@@ -28,12 +29,15 @@ beforeEach(() => {
   useContainersStore.setState({ pullingImage: undefined, imagePullError: undefined })
 })
 
-describe('ImageTable 引用与拉取状态', () => {
-  function renderTable(images: ContainerImage[] = []) {
-    return render(<GatewayProvider gateway={createMockGateway({ eventStream: 'memory' })}>
+function renderTable(images: ContainerImage[] = []) {
+  return render(<Tooltip.Provider delayDuration={0}>
+    <GatewayProvider gateway={createMockGateway({ eventStream: 'memory' })}>
       <ImageTable images={images} containers={[]} />
-    </GatewayProvider>)
-  }
+    </GatewayProvider>
+  </Tooltip.Provider>)
+}
+
+describe('ImageTable 引用与拉取状态', () => {
 
   it('名称隐藏仓库域名，聚焦可查看完整组织引用并用 Escape 关闭', async () => {
     const user = userEvent.setup()
@@ -78,16 +82,27 @@ describe('ImageTable 引用与拉取状态', () => {
 })
 
 describe('ImageTable 删除确认', () => {
+  it('表体最小宽度与表头、行共用操作列轨道，图标有具体镜像名称', async () => {
+    const user = userEvent.setup()
+    renderTable([SAMPLE_IMAGE])
+    const table = screen.getByRole('table', { name: '镜像列表' })
+    const [header, row] = within(table).getAllByRole('row')
+    const tracks = '44px minmax(240px,2fr) 110px 130px 120px var(--image-table-action-track)'
+    expect(table.style.minWidth).toBe('calc(644px + var(--image-table-action-track))')
+    expect(header?.style.gridTemplateColumns).toBe(tracks)
+    expect(row?.style.gridTemplateColumns).toBe(tracks)
+
+    const button = within(table).getByRole('button', { name: '删除 myapp:1.0' })
+    expect(button.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    await user.hover(button)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('删除 myapp:1.0')
+  })
+
   it('Docker 运行时说明真实后果并列出全部标签', async () => {
     vi.mocked(isDockerRuntime).mockReturnValue(true)
     const user = userEvent.setup()
-    const gateway = createMockGateway({ eventStream: 'memory' })
-    render(
-      <GatewayProvider gateway={gateway}>
-        <ImageTable images={[SAMPLE_IMAGE]} containers={[]} />
-      </GatewayProvider>,
-    )
-    await user.click(screen.getByRole('button', { name: '删除' }))
+    renderTable([SAMPLE_IMAGE])
+    await user.click(screen.getByRole('button', { name: '删除 myapp:1.0' }))
     const dialog = await screen.findByRole('dialog', { name: /确认删除镜像/ })
     expect(dialog.textContent).toContain('将移除该镜像的全部标签')
     expect(dialog.textContent).toContain('正在使用它的容器会阻止删除')
@@ -98,13 +113,8 @@ describe('ImageTable 删除确认', () => {
 
   it('mock 运行时保留演示数据集说明', async () => {
     const user = userEvent.setup()
-    const gateway = createMockGateway({ eventStream: 'memory' })
-    render(
-      <GatewayProvider gateway={gateway}>
-        <ImageTable images={[SAMPLE_IMAGE]} containers={[]} />
-      </GatewayProvider>,
-    )
-    await user.click(screen.getByRole('button', { name: '删除' }))
+    renderTable([SAMPLE_IMAGE])
+    await user.click(screen.getByRole('button', { name: '删除 myapp:1.0' }))
     const dialog = await screen.findByRole('dialog', { name: /确认删除镜像/ })
     expect(dialog.textContent).toContain('演示数据集')
     expect(dialog.textContent).not.toContain('将移除该镜像的全部标签')

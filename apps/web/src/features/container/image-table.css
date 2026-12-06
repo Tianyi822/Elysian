@@ -1,0 +1,19 @@
+.image-data-table {
+  container-name: image-table;
+  --image-table-action-track: 96px;
+}
+
+@container image-table (width < 48rem) {
+  .image-data-table [role="table"] {
+    --image-table-action-track: 56px;
+  }
+
+  .image-data-table .image-table-delete {
+    width: 2rem;
+    padding-inline: 0;
+  }
+
+  .image-data-table .image-table-delete-label {
+    display: none;
+  }
+}

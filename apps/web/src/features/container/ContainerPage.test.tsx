@@ -380,18 +380,18 @@ describe('镜像视图', () => {
     await user.click(screen.getByRole('button', { name: '镜像' }))
     const table = await screen.findByRole('table', { name: '镜像列表' })
 
-    const buttons = within(table).getAllByRole('button', { name: '删除' })
+    const buttons = within(table).getAllByRole('button', { name: /^删除 / })
     expect(buttons).toHaveLength(8)
-    for (const button of buttons) expect(button).toHaveAttribute('title')
 
     const rows = within(table).getAllByRole('row')
     const nodeRow = rows.find((row) => row.textContent?.includes('node:22-alpine'))!
-    const nodeDelete = within(nodeRow).getByRole('button', { name: '删除' })
+    const nodeDelete = within(nodeRow).getByRole('button', { name: '删除 node:22-alpine' })
     expect(nodeDelete).toBeDisabled()
     expect(nodeDelete).toHaveAttribute('title', expect.stringContaining('4 个容器'))
+    expect(nodeDelete).toHaveAccessibleDescription('被 4 个容器引用，无法删除')
 
     const grafanaRow = rows.find((row) => row.textContent?.includes('grafana/grafana'))!
-    expect(within(grafanaRow).getByRole('button', { name: '删除' })).toBeEnabled()
+    expect(within(grafanaRow).getByRole('button', { name: '删除 grafana/grafana:11.3.0' })).toBeEnabled()
   })
 
   it('删除落实到 mock：确认后行消失、通知带 mock 标注、数据集不再返回该镜像', async () => {
@@ -404,7 +404,8 @@ describe('镜像视图', () => {
 
     const rows = within(table).getAllByRole('row')
     const grafanaRow = rows.find((row) => row.textContent?.includes('grafana/grafana'))!
-    await user.click(within(grafanaRow).getByRole('button', { name: '删除' }))
+    const remove = within(grafanaRow).getByRole('button', { name: '删除 grafana/grafana:11.3.0' })
+    await user.click(remove)
 
     const confirm = await screen.findByRole('dialog', { name: /确认删除镜像/ })
     expect(confirm.textContent).toContain('grafana/grafana:11.3.0')
@@ -412,7 +413,7 @@ describe('镜像视图', () => {
     expect(screen.queryByRole('dialog', { name: /确认删除镜像/ })).not.toBeInTheDocument()
     expect(table.textContent).toContain('grafana/grafana')
 
-    await user.click(within(grafanaRow).getByRole('button', { name: '删除' }))
+    await user.click(remove)
     await user.click(
       within(await screen.findByRole('dialog', { name: /确认删除镜像/ })).getByRole('button', {
         name: '确认删除',

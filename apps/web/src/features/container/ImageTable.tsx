@@ -12,6 +12,13 @@ import { ImageReferenceLabel } from './ImageReferenceLabel'
 import { DataTable, type Id } from '../../components/DataTable'
 import { TableBatchActions } from '../../components/TableBatchActions'
 import { Button } from '../../components/Button'
+import { IconButton } from '../../components/IconButton'
+import './image-table.css'
+
+const IMAGE_DATA_WIDTHS = { name: 240, size: 110, pulledAt: 130, usage: 120 }
+// EasyUI puts the 44px selection track before the data columns.
+const IMAGE_TABLE_DATA_WIDTH = 44 + Object.values(IMAGE_DATA_WIDTHS).reduce((sum, width) => sum + width, 0)
+const IMAGE_ACTION_TRACK = 'var(--image-table-action-track)'
 
 const PULL_PHASE_TEXT = {
   preparing: '正在准备镜像层',
@@ -25,7 +32,7 @@ function formatPullBytes(bytes: number): string {
 }
 
 /**
- * 镜像视图：固定列宽表格，行内两行布局撑起可读高度。
+ * 镜像视图：表体最小宽度覆盖各列轨道，行内两行布局保留镜像引用。
  * 删除镜像只允许未被引用的镜像，经确认对话框后交给当前运行时（Docker 或演示数据集）。
  */
 export function ImageTable({
@@ -60,20 +67,32 @@ export function ImageTable({
         <DataTable rows={images} ariaLabel="镜像列表" selected={selected} onSelectionChange={setSelected} busy={busy}
           getRowLabel={image => `${image.name}:${image.tag}`}
           searchPlaceholder="搜索镜像"
-          className="dt-toolbar-inline-actions"
+          className="dt-toolbar-inline-actions image-data-table"
+          minWidth={`calc(${IMAGE_TABLE_DATA_WIDTH}px + ${IMAGE_ACTION_TRACK})`}
           searchAction={searchAction}
           toolbar={toolbar}
           columns={[
-            { key: 'name', header: '名称:标签', primary: true, width: 'minmax(240px,2fr)', accessor: image => `${image.name}:${image.tag}`, cell: image => <>
+            { key: 'name', header: '名称:标签', primary: true, width: `minmax(${IMAGE_DATA_WIDTHS.name}px,2fr)`, accessor: image => `${image.name}:${image.tag}`, cell: image => <>
               <div className="truncate"><ImageReferenceLabel name={image.name} tag={image.tag} />{image.otherTags?.length ? <span className="ml-2 text-xs text-fg-muted" title={image.otherTags.join('、')}>另有 {image.otherTags.length} 个标签</span> : null}</div>
               <div className="truncate font-mono text-xs text-fg-subtle" title={image.digest}>{image.digest}</div>
             </> },
-            { key: 'sizeMb', header: '大小', align: 'right', width: '110px', accessor: image => image.sizeMb, cell: image => <span className="tabular-nums">{image.sizeMb} MB</span> },
-            { key: 'pulledAt', header: '拉取时间', width: '130px', accessor: image => image.pulledAt ? new Date(image.pulledAt) : null, cell: image => <span className="tabular-nums text-fg-muted">{image.pulledAt ? image.pulledAt.slice(0, 10) : '—'}</span> },
-            { key: 'usage', header: '引用数', align: 'right', width: '120px', accessor: image => imageUsageCount(containers, image.id), cell: image => imageUsageCount(containers, image.id) > 0 ? <span className="inline-flex items-center gap-1 rounded-full border border-control-line bg-surface-raised px-2 py-0.5 text-xs text-fg" title={`${image.name}:${image.tag} 被 ${imageUsageCount(containers, image.id)} 个容器引用`}><span className="font-medium tabular-nums">{imageUsageCount(containers, image.id)}</span><span className="text-fg-muted">个容器</span></span> : <span className="text-xs text-fg-subtle">未使用</span> },
-            { key: 'actions', header: '操作', sortable: false, width: '110px', cell: image => {
-              const usage = imageUsageCount(containers, image.id), removing = removingImageIds.includes(image.id)
-              return <Button variant="destructive" type="button" disabled={usage > 0 || removing} title={usage > 0 ? `被 ${usage} 个容器引用，无法删除` : removing ? '删除中…' : `删除 ${image.name}:${image.tag}`} onClick={() => setPendingDelete(image)} className="gap-1 px-2 text-xs"><Trash2 aria-hidden size={13} />删除</Button>
+            { key: 'sizeMb', header: '大小', align: 'right', width: `${IMAGE_DATA_WIDTHS.size}px`, accessor: image => image.sizeMb, cell: image => <span className="tabular-nums">{image.sizeMb} MB</span> },
+            { key: 'pulledAt', header: '拉取时间', width: `${IMAGE_DATA_WIDTHS.pulledAt}px`, accessor: image => image.pulledAt ? new Date(image.pulledAt) : null, cell: image => <span className="tabular-nums text-fg-muted">{image.pulledAt ? image.pulledAt.slice(0, 10) : '—'}</span> },
+            { key: 'usage', header: '引用数', align: 'right', width: `${IMAGE_DATA_WIDTHS.usage}px`, accessor: image => imageUsageCount(containers, image.id), cell: image => imageUsageCount(containers, image.id) > 0 ? <span className="inline-flex items-center gap-1 rounded-full border border-control-line bg-surface-raised px-2 py-0.5 text-xs text-fg" title={`${image.name}:${image.tag} 被 ${imageUsageCount(containers, image.id)} 个容器引用`}><span className="font-medium tabular-nums">{imageUsageCount(containers, image.id)}</span><span className="text-fg-muted">个容器</span></span> : <span className="text-xs text-fg-subtle">未使用</span> },
+            { key: 'actions', header: '操作', align: 'center', sortable: false, width: IMAGE_ACTION_TRACK, cell: image => {
+              const usage = imageUsageCount(containers, image.id)
+              const removing = removingImageIds.includes(image.id)
+              const label = `删除 ${image.name}:${image.tag}`
+              const disabledReason = usage > 0 ? `被 ${usage} 个容器引用，无法删除` : removing ? '删除中…' : undefined
+              return <IconButton asChild label={label} tooltip={!disabledReason}>
+                <Button variant="destructive" type="button" aria-label={label} disabled={!!disabledReason}
+                  title={disabledReason} aria-description={disabledReason} aria-busy={removing || undefined}
+                  onClick={() => setPendingDelete(image)}
+                  className="image-table-delete whitespace-nowrap gap-1 px-2 text-xs"
+                  leftIcon={<Trash2 aria-hidden size={14} className="shrink-0" />}>
+                  <span className="image-table-delete-label">删除</span>
+                </Button>
+              </IconButton>
             } },
           ]}
           bulkActions={ids => <TableBatchActions selectedRows={images.filter(image => ids.includes(image.id))} getRowId={image => image.id}
