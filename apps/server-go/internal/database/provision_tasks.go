@@ -284,6 +284,21 @@ func (f *AgentFacade) SealUnacceptedProvision(ctx context.Context, input Provisi
 	if err != nil {
 		return ProvisionTask{}, err
 	}
+	return f.sealUnacceptedProvision(ctx, requestID, input.Engine+"/"+input.Version+"/"+input.Database, digest, input.Instance, input.InstanceName)
+}
+
+func (f *AgentFacade) SealUnacceptedInstanceCreate(ctx context.Context, input InstanceCreateInput) (ProvisionTask, error) {
+	target, digest, err := input.Identity()
+	if err != nil {
+		return ProvisionTask{}, err
+	}
+	return f.sealUnacceptedProvision(ctx, input.RequestID, target, digest, "", input.InstanceName)
+}
+
+func (f *AgentFacade) sealUnacceptedProvision(ctx context.Context, requestID, target, digest, instanceID, instanceName string) (ProvisionTask, error) {
+	if err := ctx.Err(); err != nil {
+		return ProvisionTask{}, err
+	}
 	f.operationMu.Lock()
 	defer f.operationMu.Unlock()
 	if err := f.loadProvisions(); err != nil {
@@ -299,7 +314,7 @@ func (f *AgentFacade) SealUnacceptedProvision(ctx context.Context, input Provisi
 		}
 		return task, nil
 	}
-	task := ProvisionTask{ID: id, RequestID: requestID, Target: input.Engine + "/" + input.Version + "/" + input.Database, InstanceID: input.Instance, InstanceName: input.InstanceName,
+	task := ProvisionTask{ID: id, RequestID: requestID, Target: target, InstanceID: instanceID, InstanceName: instanceName,
 		Digest: digest, State: ProvisionFailed, Stage: "not-accepted", Effect: ProvisionEffectNotDispatched, UpdatedAt: f.stamp(),
 		ErrorCode: "database-provision-not-accepted", Message: "已核实原提交未被受理、业务变更未执行；原请求已封存，请修正参数后使用新的请求编号"}
 	if err := f.publishProvisionLocked(id, task); err != nil {

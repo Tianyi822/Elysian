@@ -129,6 +129,9 @@ func (f *AgentFacade) verifyProvisionResolution(ctx context.Context, task Provis
 		}
 	}
 
+	if target, ok := strings.CutPrefix(task.Target, instanceCreateTargetPrefix); ok {
+		return f.verifyInstanceCreateResolution(ctx, task, target, decision)
+	}
 	engine, rest, ok := strings.Cut(task.Target, "/")
 	version, name, valid := strings.Cut(rest, "/")
 	if !ok || !valid || validateLogicalDatabase(name) != nil || !validDatabaseVersion(version) {
@@ -153,6 +156,76 @@ func (f *AgentFacade) verifyProvisionResolution(ctx context.Context, task Provis
 		return ProvisionEffectNoChange, nil
 	}
 	return "", shared.Conflict("没有可核实的部署结束记录")
+}
+
+func (f *AgentFacade) verifyInstanceCreateResolution(ctx context.Context, task ProvisionTask, target, decision string) (string, error) {
+	engine, rest, ok := strings.Cut(target, "/")
+	version, name, more := strings.Cut(rest, "/")
+	if !ok || !more || engineRepository[engine] == "" || !validDatabaseVersion(version) ||
+		!containerNamePattern.MatchString(name) || name != task.InstanceName || !containerIDPattern.MatchString(task.InstanceID) {
+		return "", shared.Conflict("数据库实例创建身份无法核实")
+	}
+	var volume string
+	firewallSynced := false
+	for _, write := range task.Writes {
+		if write.Stage == "create-container" {
+			volume = write.Volume
+		}
+		if write.InstanceID != task.InstanceID {
+			continue
+		}
+		switch write.Stage {
+		case "start-container":
+			volume = write.Volume
+		case "sync-firewall-port":
+			firewallSynced = write.Finished
+		}
+	}
+	if !managedVolumeNamePattern.MatchString(volume) {
+		return "", shared.Conflict("没有与本次实例匹配的持久卷记录")
+	}
+
+	s := f.service
+	rows, err := s.deps.registry.list()
+	if err != nil {
+		return "", err
+	}
+	for _, row := range rows {
+		if row.ContainerID != task.InstanceID {
+			continue
+		}
+		if row.ContainerName != name || row.Engine != engine || row.VersionTag != version ||
+			row.VolumeName != volume || row.Admin.Password == "" {
+			return "", shared.Conflict("数据库实例登记与原任务不匹配")
+		}
+		info, err := s.deps.docker.inspect(ctx, task.InstanceID)
+		if err != nil || !matchesCreatedInstance(info, row) {
+			return "", shared.Conflict("数据库实例的容器或专属卷无法核实")
+		}
+		if decision == "confirmed-stopped" && (!inspectRunning(info) || row.AccessScope == scopeAnyHost && !firewallSynced) {
+			return ProvisionEffectPartial, nil
+		}
+		if decision != "confirmed-completed" || row.AccessScope == scopeAnyHost && !firewallSynced || s.deps.admin == nil {
+			return "", shared.Conflict("实例或端口同步尚无与核实决定一致的证据")
+		}
+		if _, err := s.inspectCreatedInstance(ctx, row); err != nil {
+			return "", err
+		}
+		if err := s.deps.admin.verify(ctx, adminTarget{containerID: row.ContainerID, engine: row.Engine, admin: row.Admin}); err != nil {
+			return "", shared.Conflict("数据库实例尚未核实就绪")
+		}
+		if row.State != stateActive {
+			row.State = stateActive
+			if err := s.deps.registry.put(row); err != nil {
+				return "", err
+			}
+		}
+		return "", nil
+	}
+	if decision == "confirmed-stopped" && !firewallSynced && s.deps.docker.verifyRemoved(ctx, task.InstanceID, volume) == nil {
+		return ProvisionEffectNoChange, nil
+	}
+	return "", shared.Conflict("没有可核实的数据库实例创建回执")
 }
 
 func (f *AgentFacade) verifyRegisteredProvision(ctx context.Context, task ProvisionTask, row databaseRecord, logical logicalDatabaseRecord, decision string, created, redisPersisted bool) (string, error) {

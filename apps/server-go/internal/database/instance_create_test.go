@@ -124,6 +124,69 @@ func TestProvisionWithExplicitNewInstanceCreatesBothResources(t *testing.T) {
 	}
 }
 
+func TestInstanceCreateSealsMissingTaskByOriginalIdentity(t *testing.T) {
+	fixture := newProvisionFixture(t, nil, nil, mysqlImages("8.0"), ampleMemory())
+	input := testInstanceCreateInput()
+	sealed, err := fixture.facade.SealUnacceptedInstanceCreate(t.Context(), input)
+	if err != nil || sealed.Effect != ProvisionEffectNotDispatched || !sealed.IsInstanceCreate() {
+		t.Fatalf("应封存未受理请求：%+v %v", sealed, err)
+	}
+	task, err := fixture.facade.SubmitInstanceCreate(t.Context(), input)
+	if err != nil || task.ID != sealed.ID || len(fixture.docker.createCalls) != 0 {
+		t.Fatalf("迟到的提交应复用封存回执：%+v %v", task, err)
+	}
+	input.InstanceName = "different"
+	if _, err := fixture.facade.SubmitInstanceCreate(t.Context(), input); err == nil {
+		t.Fatal("同一请求号不得改目标")
+	}
+}
+
+func TestInstanceCreateReconcilesAfterRestart(t *testing.T) {
+	ctx := t.Context()
+	input := testInstanceCreateInput()
+	id := hexID("7")
+	row := registeredRow("instance", input.Engine, input.Version, id)
+	row.ContainerName, row.VolumeName, row.State = input.InstanceName, instanceTestVolume, stateNeedsAttention
+	fixture := newProvisionFixture(t, nil, []databaseRecord{row}, mysqlImages("8.0"), ampleMemory())
+	target, digest, err := input.Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := ProvisionTask{ID: provisionID(input.RequestID), RequestID: input.RequestID, Target: target, Digest: digest,
+		InstanceID: id, InstanceName: input.InstanceName, State: ProvisionRunning, Stage: "waiting-ready",
+		Writes: []provisionWrite{{Stage: "start-container", InstanceID: id, Volume: row.VolumeName, Finished: true}}}
+	if err := fixture.facade.loadProvisions(); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.facade.publishProvisionLocked(task.ID, task); err != nil {
+		t.Fatal(err)
+	}
+	reopened := &AgentFacade{service: fixture.facade.service, operationRoot: fixture.facade.operationRoot}
+	if _, err := reopened.BeginContainerMutation(ctx, id, input.InstanceName); err == nil {
+		t.Fatal("重启后未知任务应继续保护实例")
+	}
+	decision := ProvisionResolution{ID: "barrier", TaskID: task.ID, RequestID: input.RequestID,
+		Target: target, Digest: digest, Decision: "confirmed-completed", Evidence: "容器和引擎已核实"}
+	fixture.docker.inspectFn = func(context.Context, string) (map[string]any, error) {
+		return createdInstanceBody(hexID("8"), input), nil
+	}
+	if err := reopened.ReconcileProvision(ctx, decision); err == nil {
+		t.Fatal("不得将另一个实例核实为成功")
+	}
+	fixture.docker.inspectFn = func(context.Context, string) (map[string]any, error) {
+		return createdInstanceBody(id, input), nil
+	}
+	if err := reopened.ReconcileProvision(ctx, decision); err != nil {
+		t.Fatal(err)
+	}
+	after, err := reopened.InspectProvision(ctx, task.ID)
+	rows, _ := fixture.registry.list()
+	if err != nil || after.State != ProvisionUnknown || after.Resolution == nil || provisionBlocks(after) ||
+		rows[0].State != stateActive || fixture.admin.verifyCalls != 1 || len(fixture.admin.logicalPlan) != 0 {
+		t.Fatalf("核实应解除保护并保留原回执，只激活实例登记：%+v %v", after, err)
+	}
+}
+
 func TestInstanceCreateReportsVerifiedRollbackAndPreservesUnknown(t *testing.T) {
 	for _, confirmed := range []bool{true, false} {
 		fixture := newProvisionFixture(t, nil, nil, mysqlImages("8.0"), ampleMemory())
