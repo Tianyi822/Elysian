@@ -23,15 +23,11 @@ export const DATABASE_ENGINES = [
   'SQLite',
 ] as const satisfies readonly DatabaseEngine[]
 
-/** 数据库容器行承载的三种服务引擎；SQLite 是文件行标记，不进容器页签。 */
+/** 数据库容器行承载的三种服务引擎；SQLite 使用独立的文件行。 */
 export type DatabaseContainerEngine = Exclude<DatabaseEngine, 'SQLite'>
 
-/** 容器页签词表：数据库页上部容器分区只按这三种引擎切换。 */
-export const DATABASE_TAB_ENGINES = [
-  'MariaDB',
-  'MySQL',
-  'Redis',
-] as const satisfies readonly DatabaseContainerEngine[]
+/** 数据库页按三种容器引擎与 SQLite 文件切换。 */
+export const DATABASE_TAB_ENGINES = DATABASE_ENGINES
 
 /**
  * SQLite 文件行的三值状态投影：非 active 行输出 warning。

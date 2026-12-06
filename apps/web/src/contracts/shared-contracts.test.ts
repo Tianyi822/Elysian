@@ -332,9 +332,8 @@ describe('数据库域词典', () => {
     expect(DATABASE_ENGINES).not.toContain('SQLServer')
   })
 
-  it('容器页签词表只有三个服务引擎，SQLite 不占页签', () => {
-    expect([...DATABASE_TAB_ENGINES]).toEqual(['MariaDB', 'MySQL', 'Redis'])
-    expect(DATABASE_TAB_ENGINES).not.toContain('SQLite')
+  it('数据库页签覆盖容器引擎和 SQLite 文件', () => {
+    expect([...DATABASE_TAB_ENGINES]).toEqual(['MariaDB', 'MySQL', 'Redis', 'SQLite'])
   })
 
   it('文件与容器使用各自的状态词典，缺失容器可标示待清理登记', () => {
