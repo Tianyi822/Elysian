@@ -9,7 +9,7 @@ import (
 	"elysian/server/internal/shared"
 )
 
-// 当前聊天使用的两个数据库工具：只读的实例发现与写效应的部署。13 个退役的 database_*
+// 当前聊天使用实例发现、实例创建与逻辑库部署。13 个退役的 database_*
 // 仍留在 database.go 里供旧 Run 派发。
 
 func (s *Service) agentDescriptors() []tools.Descriptor {
@@ -29,6 +29,32 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 				version, _ := tools.StringArg(args, "version")
 				value, err := s.deps.Facade.Instances(tools.Lifetime(c), engine, version)
 				return value, agentBusinessError(err)
+			},
+		},
+		{
+			Name:        "database_instance_create",
+			Description: "审批后创建并启动一个新的受管 MySQL、MariaDB 或 Redis 容器，创建专属持久卷与面板管理员登记，等引擎就绪后回读确认。用于明确要求新建容器或实例，即使已有同版本实例也新建。同名拒绝。本工具只建实例，逻辑库及应用专属用户须另有用户要求。先用 docker_images_list 与 docker_host_capacity 核对官方镜像与宿主容量，缺镜像时先经审批拉取明确版本。新建前确认用户所需的档位与网络范围；仅 any-host 指定 hostPort 并联动防火墙。管理员凭据到数据库页复制，参数和回执不含密码。相同参数重试复用原 requestId",
+			SearchNames: []string{"创建 MySQL 容器", "新建 MySQL 容器", "创建 MariaDB 容器", "创建 Redis 容器", "新建数据库实例", "创建数据库容器", "仅建实例", "database instance create"},
+			Parameters: tools.Schema{Type: tools.SchemaObject, Required: []string{"engine", "version", "instanceName", "resourceTier", "networkScope", "requestId"}, Properties: map[string]tools.Schema{
+				"engine":       {Type: tools.SchemaString, Enum: tools.EnumOf("MySQL", "MariaDB", "Redis")},
+				"version":      {Type: tools.SchemaString, Description: "本机官方镜像的明确版本标签，如 8.0；不能是 latest"},
+				"instanceName": {Type: tools.SchemaString, Description: "新容器名；用户未指定时，用引擎、版本和请求号前六位建议一个名称，纳入本次审批"},
+				"resourceTier": {Type: tools.SchemaString, Enum: tools.EnumOf("small", "medium", "large"), Description: "经宿主容量预检并由用户选定的档位"},
+				"networkScope": {Type: tools.SchemaString, Enum: tools.EnumOf("container-network", "localhost", "any-host"), Description: "仅容器网络／本机回环／任意主机"},
+				"hostPort":     {Type: tools.SchemaInteger, Description: "仅 any-host 必填：1–65535 的宿主端口，并联动防火墙"},
+				"requestId":    requestID,
+			}},
+			Metadata: tools.Metadata{Domain: "database", Backend: "domain", Action: "instance_create", Effect: "write", Exposure: "agent", ResourceType: "database-instance", ResourceKeyArgument: "instanceName", Version: "1", Async: true, TaskDomain: domain.ProvisionTaskDomain, TaskRequestArgument: "requestId"},
+			Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
+				input, err := DecodeInstanceCreateInput(args)
+				if err != nil {
+					return nil, &tools.BusinessError{Code: "tool-arguments-rejected", Message: err.Error() + "；未创建任何资源", NotDispatched: true}
+				}
+				task, err := s.deps.Facade.SubmitInstanceCreate(tools.Lifetime(c), input)
+				if err != nil {
+					return nil, agentBusinessError(err)
+				}
+				return tools.Submission{Value: task, Task: tools.TaskReference{Domain: domain.ProvisionTaskDomain, ID: task.ID, RequestID: task.RequestID, Target: task.Target, Digest: task.Digest}}, nil
 			},
 		},
 		{
@@ -62,6 +88,34 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 			},
 		},
 	}
+}
+
+// DecodeInstanceCreateInput is shared with app-level recovery so the original
+// submission and reconciliation interpret the approved parameters identically.
+func DecodeInstanceCreateInput(args map[string]any) (domain.InstanceCreateInput, error) {
+	var input domain.InstanceCreateInput
+	fields := map[string]*string{"engine": &input.Engine, "version": &input.Version, "instanceName": &input.InstanceName,
+		"resourceTier": &input.ResourceTier, "networkScope": &input.NetworkScope, "requestId": &input.RequestID}
+	for name, target := range fields {
+		value, ok := tools.StringArg(args, name)
+		if !ok {
+			return domain.InstanceCreateInput{}, shared.InvalidRequest("实例创建缺少必要的容器配置")
+		}
+		*target = value
+	}
+	for name := range args {
+		if name != "hostPort" && fields[name] == nil {
+			return domain.InstanceCreateInput{}, shared.InvalidRequest("仅创建实例工具只接受容器配置参数")
+		}
+	}
+	if _, exists := args["hostPort"]; exists {
+		port, ok := tools.IntArg(args, "hostPort")
+		if !ok || input.NetworkScope != "any-host" {
+			return domain.InstanceCreateInput{}, shared.InvalidRequest("仅 any-host 网络范围可指定整数宿主端口")
+		}
+		input.HostPort = port
+	}
+	return input, nil
 }
 
 // agentBusinessError 把域入口的拒绝映射为可交回模型的业务错误；其余错误原样上抛。

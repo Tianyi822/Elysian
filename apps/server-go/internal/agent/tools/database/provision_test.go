@@ -22,7 +22,7 @@ func schemaByName(t *testing.T, schemas []tools.PublicSchema, name string) tools
 	return tools.PublicSchema{}
 }
 
-// 注入了域入口时，新聊天获得两个数据库工具：只读的实例发现与写效应的部署。
+// 新聊天只在数据库域入口注入后获得发现、建实例与建库的工具。
 func TestAgentDatabaseToolsRegisterOnlyWithAFacade(t *testing.T) {
 	bare, err := tools.NewRuntime(context.Background(), Plugin(Deps{}, Config{}))
 	if err != nil {
@@ -30,7 +30,7 @@ func TestAgentDatabaseToolsRegisterOnlyWithAFacade(t *testing.T) {
 	}
 	defer bare.Close(context.Background())
 	for _, schema := range bare.Schemas() {
-		if schema.Name == "database_instances" || schema.Name == "database_provision" {
+		if schema.Name == "database_instances" || schema.Name == "database_instance_create" || schema.Name == "database_provision" {
 			t.Fatalf("没有域入口时不得登记 %s", schema.Name)
 		}
 	}
@@ -80,7 +80,18 @@ func TestAgentDatabaseToolsRegisterOnlyWithAFacade(t *testing.T) {
 			t.Errorf("部署必须要求 %s：%s", need, raw)
 		}
 	}
-	for name, wants := range map[string][]string{"database_provision": {"部署数据库", "建库"}, "database_instances": {"数据库实例"}} {
+	create := schemaByName(t, schemas, "database_instance_create")
+	if create.Metadata.ReadOnly || create.Metadata.Effect != "write" || !create.Metadata.Async ||
+		create.Metadata.TaskDomain != domain.ProvisionTaskDomain || create.Metadata.ResourceKeyArgument != "instanceName" {
+		t.Fatalf("实例创建应绑定审批中的容器名称：%+v", create.Metadata)
+	}
+	properties := create.Parameters["properties"].(map[string]any)
+	for _, name := range []string{"database", "username", "instance", "newInstance", "password", "env"} {
+		if _, exists := properties[name]; exists {
+			t.Errorf("仅建实例不应接受 %s", name)
+		}
+	}
+	for name, wants := range map[string][]string{"database_provision": {"部署数据库", "建库"}, "database_instances": {"数据库实例"}, "database_instance_create": {"创建 MySQL 容器", "仅建实例"}} {
 		schema := schemaByName(t, schemas, name)
 		joined := strings.Join(schema.SearchNames, " ")
 		for _, want := range wants {
