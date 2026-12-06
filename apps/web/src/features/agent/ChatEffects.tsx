@@ -66,8 +66,9 @@ export function ChatSendButton({ label, disabled, onPress }: { label: string; di
   const visible = useSyncExternalStore(observeVisibility, pageVisible)
   const reducedMotion = useReducedMotion()
   return <div className="chat-send-slot">
+    {/* MetalFx 的内容层会重新启用指针事件，整棵装饰层应跳过点击命中。 */}
     {!disabled && !reducedMotion && typeof WebGL2RenderingContext !== 'undefined' && (
-      <MetalFx className="chat-send-metal" aria-hidden="true" variant="circle" preset="chromatic"
+      <MetalFx className="chat-send-metal" inert aria-hidden="true" variant="circle" preset="chromatic"
         theme={theme} strength={1} glowGain={0.55} innerShadow normalizeHostStyles={false}
         style={{ background: 'transparent' }} paused={!visible}>
         <span className="chat-send-silhouette" />
