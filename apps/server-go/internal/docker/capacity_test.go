@@ -369,8 +369,7 @@ func TestServiceStartFailureWithUnverifiedRollbackStaysUnknown(t *testing.T) {
 	}
 }
 
-// 官方数据库镜像不走通用服务容器：这类部署必须经 database_provision 才能复用现有实例、
-// 让面板持有凭据。提交前拒绝并指路，不建任务。
+// 官方数据库镜像由数据库域按容器与逻辑库意图处理。
 func TestSubmitServiceRedirectsOfficialDatabaseImages(t *testing.T) {
 	imageID := strings.Repeat("b", 64)
 	facade := capacityFacade(t, ampleHostCapacity(), func(call engineCall) (int, string, bool) {
@@ -387,8 +386,9 @@ func TestSubmitServiceRedirectsOfficialDatabaseImages(t *testing.T) {
 	input.Credentials, input.Volumes = []string{"MYSQL_ROOT_PASSWORD"}, []string{"/var/lib/mysql"}
 	_, err := facade.SubmitService(context.Background(), input)
 	var rejected *AgentError
-	if !errors.As(err, &rejected) || !rejected.NotDispatched || !strings.Contains(rejected.Message, "database_provision") {
-		t.Fatalf("官方数据库镜像应在提交前被引导到 database_provision：%v", err)
+	if !errors.As(err, &rejected) || !rejected.NotDispatched || !strings.Contains(rejected.Message, "database_provision") ||
+		!strings.Contains(rejected.Message, "database_instance_create") {
+		t.Fatalf("官方数据库镜像应在提交前拒绝并区分建容器与建库：%v", err)
 	}
 	assertNoTaskLedger(t, facade)
 }

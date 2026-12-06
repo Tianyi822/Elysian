@@ -278,10 +278,9 @@ func (a *AgentFacade) SubmitService(ctx context.Context, input AgentServiceCreat
 	if err != nil {
 		return ContainerOperationTask{}, agentSubmitRejected(err)
 	}
-	// 官方数据库镜像不走通用服务容器模板：经 database_provision 才会复用现有实例或
-	// 新建受管实例并登记凭据。
+	// 官方数据库镜像由数据库域持有实例、凭据与逻辑库的边界。
 	if repository, ok := officialDatabaseRepository(image); ok {
-		return ContainerOperationTask{}, agentSubmitRejected(shared.InvalidRequest("官方数据库镜像 " + repository + " 的部署请使用 database_provision：它优先复用版本匹配的现有实例，没有时新建受管实例并登记凭据；不要用服务容器模板部署数据库"))
+		return ContainerOperationTask{}, agentSubmitRejected(shared.InvalidRequest("官方数据库镜像 " + repository + " 由数据库域处理：明确新建容器请使用 database_instance_create；明确建逻辑库请使用 database_provision。通用服务容器模板未创建任何资源"))
 	}
 	release, err := a.service.beginDatabaseMutation(ctx, "", input.Name)
 	if err != nil {

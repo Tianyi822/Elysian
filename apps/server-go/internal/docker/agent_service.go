@@ -204,7 +204,7 @@ func (a *AgentFacade) agentImageRecord(ctx context.Context, ref string) (contrac
 	return matched, pinned, nil
 }
 
-// officialDatabaseRepository 判断镜像是否是官方数据库镜像；这类部署必须经 database_provision
+// officialDatabaseRepository 判断镜像是否是官方数据库镜像；这类创建由数据库域处理
 // 才能复用现有实例并让面板持有凭据。
 func officialDatabaseRepository(image contract.ContainerImage) (string, bool) {
 	for _, ref := range append([]string{image.Name + ":" + image.Tag}, image.OtherTags...) {
