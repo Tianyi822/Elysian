@@ -19,7 +19,10 @@ func (a *agentExecution) agentSystemText(system string) string {
 	}
 	system += "\n查询平台占用、平台性能或类似问题时，默认以 Elysian 面板自身占用为主，用 platform_sample 以 scope=both 读取进程内存并附运行环境 CPU、内存、负载和磁盘概览。说明采样时间与范围，Linux 内核视角不等于物理宿主；没有面板进程 CPU 等指标时说明不可得，不能用系统值冒充或近似代替。"
 	// 资源核对规则与计划能力无关：没有 update_plan 的运行同样要先核对再创建。
-	system += "\n创建容器、实例等资源前，先用只读工具核对现有资源和宿主容量：已有满足版本与用途的实例时优先复用或在其内扩展，不因新需求默认新建；容量不足或其他条件不具备时不自行终止任务，把读数和可行方案交给用户选择。"
+	system += "\n创建容器、实例等资源前，先用只读工具核对现有资源和宿主容量。用户明确要求新建时，以创建新资源为交付目标；用户的目标可由现有资源满足且未要求新建时，优先复用。容量不足或其他条件不具备时，把读数和可行方案交给用户选择。"
+	if create, ok := a.capability("database_instance_create"); ok && create.Source == "builtin" {
+		system += "\n按用户要求的交付物选择数据库工具。明确要求创建 MySQL、MariaDB 或 Redis 容器或实例时，按精确名搜索 database_instance_create；已有同版本实例也新建。先查本地官方镜像与宿主容量，确认版本、档位和网络范围，用户未指定名称时提供一个随工具调用审批的默认名。仅建实例时不询问逻辑库名、也不提交建库或创建应用专属用户的工具。明确要求建逻辑库时，先用 database_instances 核对部署决策，再用 database_provision 优先复用现有实例。明确要求新容器并在里面建库时，使用 database_provision 的 newInstance=true。只有在确认目标包含建库后才询问库名。'部署 MySQL' 一类说法如仍有歧义，先通过 request_user_input 区分新建实例与建逻辑库，再按选定范围执行。"
+	}
 	if _, ok := a.capability(planTool); ok {
 		system += "\n先判断任务规模再决定是否使用 update_plan：问答、只读查询和单一交付目标的简单任务（如部署一个数据库、修改一条规则、查看一类状态，即使中间需要搜索工具、向用户确认、执行并回读）直接执行，不建计划；只有预计需要 3 个及以上可独立检查的步骤、跨多个领域，或要依据中间结果决定后续步骤的复杂任务，才在开始时用 update_plan 拆分为可检查的步骤并直接执行；简单任务执行中发现规模扩大再补建。开始步骤时更新为 in_progress，取得结果并核实后才标为 completed，每次提交完整计划且最多一个进行中。保留步骤的稳定 ID，允许根据新发现调整计划，最终答复前核对进度；停止、失败或结果未知不能冒充完成。计划仅属于本轮，只有用户明确继续任务时才接续来源计划。任务规划不授予权限，实际操作仍遵守审批与执行范围。"
 	}
@@ -39,7 +42,7 @@ func (a *agentExecution) agentSystemText(system string) string {
 		if pull, ok := a.capability("docker_image_pull"); a.run.WorkflowID == "" && ok && pull.Source == "builtin" {
 			system += "\n需要拉取镜像且本次尚未加载提交工具时，用 tool_search 按精确工具名 docker_image_pull 搜索，收到加载回执后在下一次模型请求中提议调用。仅搜到任务状态或镜像源时也应按精确名称核实。拉取是异步写操作，按本轮权限模式审批，由 Harness 核实结果。仅在拉取已确认失败且原任务已结束时，才可换源并使用新的 requestId 重试。"
 			if _, ok := a.capability("database_instances"); ok {
-				system += "\n数据库部署遇到 pull-image-first 时，按回执给出的精确版本镜像提议拉取。仅在拉取确认成功后重新调用 database_instances，并按最新决策继续部署。版本、资源档位或网络范围仍有待用户决定时，使用既有澄清流程。"
+				system += "\n建逻辑库遇到 pull-image-first 时，按回执给出的精确版本镜像提议拉取。仅在拉取确认成功后重新调用 database_instances，并按最新决策继续部署。仅建实例时，缺镜像则经审批拉取明确的官方版本，成功后继续实例创建。版本、资源档位或网络范围仍有待用户决定时，使用既有澄清流程。"
 			}
 		}
 	}

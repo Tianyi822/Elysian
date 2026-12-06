@@ -138,3 +138,23 @@ func TestContextToolSearchDisciplineAndDomainBoundaries(t *testing.T) {
 		t.Error("tool_search 描述缺少搜索纪律")
 	}
 }
+
+func TestDatabaseIntentInstructionsRespectTheRunCatalog(t *testing.T) {
+	snapshot := CapabilitySnapshot{ToolLoading: onDemandTools, Tools: []Capability{
+		toolSearchCapability(),
+		{Name: "database_instances", Source: "builtin", Metadata: tools.Metadata{Domain: "database"}},
+		{Name: "database_provision", Source: "builtin", Metadata: tools.Metadata{Domain: "database"}},
+	}}
+	a := &agentExecution{run: Run{DriverVersion: "v2", Snapshot: &snapshot, Task: &Task{}}}
+	if strings.Contains(a.agentSystemText(agentSystem), "database_instance_create") {
+		t.Fatal("旧快照不能提示使用未授予的实例创建能力")
+	}
+	snapshot.Tools = append(snapshot.Tools, Capability{Name: "database_instance_create", Source: "builtin", Metadata: tools.Metadata{Domain: "database"}})
+	system := a.agentSystemText(agentSystem)
+	for _, want := range []string{"database_instance_create", "已有同版本实例也新建", "仅建实例时不询问逻辑库名",
+		"database_provision 优先复用", "newInstance=true", "request_user_input 区分新建实例与建逻辑库"} {
+		if !strings.Contains(system, want) {
+			t.Errorf("系统提示缺少意图分流约束 %q", want)
+		}
+	}
+}
