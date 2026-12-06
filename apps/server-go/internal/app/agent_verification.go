@@ -7,6 +7,7 @@ import (
 
 	"elysian/server/internal/agent/jsonvalue"
 	"elysian/server/internal/agent/tools"
+	tooldatabase "elysian/server/internal/agent/tools/database"
 	tooldocker "elysian/server/internal/agent/tools/docker"
 	"elysian/server/internal/database"
 	"elysian/server/internal/docker"
@@ -40,18 +41,27 @@ func verifyUnacceptedProvision(ctx context.Context, v tools.TaskVerification, pr
 	if err := provisioningReady(provisioning); err != nil {
 		return v.Task, err
 	}
-	if v.Tool != "database_provision" || v.ToolVersion != "1" {
+	if v.ToolVersion != "1" || v.Tool != "database_provision" && v.Tool != "database_instance_create" {
 		return v.Task, errors.New("该工具没有经过审核的数据库部署核实契约")
 	}
 	args, err := jsonvalue.Object([]byte(v.ArgumentsJSON))
 	if err != nil {
 		return v.Task, err
 	}
-	input, err := database.DecodeProvisionInput(args)
-	if err != nil || input.RequestID != v.Task.RequestID {
-		return v.Task, errors.New("数据库部署原始请求身份不匹配")
+	var task database.ProvisionTask
+	if v.Tool == "database_instance_create" {
+		input, decodeErr := tooldatabase.DecodeInstanceCreateInput(args)
+		if decodeErr != nil || input.RequestID != v.Task.RequestID {
+			return v.Task, errors.New("数据库实例创建原始请求身份不匹配")
+		}
+		task, err = provisioning.SealUnacceptedInstanceCreate(ctx, input)
+	} else {
+		input, decodeErr := database.DecodeProvisionInput(args)
+		if decodeErr != nil || input.RequestID != v.Task.RequestID {
+			return v.Task, errors.New("数据库部署原始请求身份不匹配")
+		}
+		task, err = provisioning.SealUnacceptedProvision(ctx, input)
 	}
-	task, err := provisioning.SealUnacceptedProvision(ctx, input)
 	if err != nil {
 		return v.Task, err
 	}

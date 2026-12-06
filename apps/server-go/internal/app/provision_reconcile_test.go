@@ -48,3 +48,27 @@ func TestProvisionStatusDoesNotExposeAdministrativeEvidence(t *testing.T) {
 		t.Fatalf("管理员证据不得进入模型回执：%s %v", raw, err)
 	}
 }
+
+func TestInstanceReconciliationBindsToolAndExactContainerName(t *testing.T) {
+	input := database.InstanceCreateInput{Engine: "MySQL", Version: "8.0", InstanceName: "db-test",
+		NetworkScope: "any-host", HostPort: 33060, ResourceTier: "small", RequestID: strings.Repeat("b", 64)}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, digest, err := input.Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := tools.TaskReconciliation{ID: "barrier", Tool: "database_instance_create", ArgumentsJSON: strings.Replace(string(raw), "33060", "33060.0", 1),
+		Task:     tools.TaskReference{Domain: database.ProvisionTaskDomain, ID: strings.Repeat("a", 64), RequestID: input.RequestID, Target: target, Digest: digest},
+		Decision: "confirmed-completed", Evidence: "只读验证"}
+	resolution, err := provisionResolutionFromIntent(intent)
+	if err != nil || resolution.Target != "instance/MySQL/8.0/db-test" || resolution.Digest != digest {
+		t.Fatalf("实例核实必须绑定实例工具身份：%+v %v", resolution, err)
+	}
+	intent.ArgumentsJSON = strings.Replace(intent.ArgumentsJSON, "db-test", "other", 1)
+	if _, err := provisionResolutionFromIntent(intent); err == nil {
+		t.Fatal("改换容器名不得沿用核实身份")
+	}
+}

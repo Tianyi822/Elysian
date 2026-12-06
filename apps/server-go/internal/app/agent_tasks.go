@@ -10,6 +10,7 @@ import (
 
 	"elysian/server/internal/agent/jsonvalue"
 	"elysian/server/internal/agent/tools"
+	tooldatabase "elysian/server/internal/agent/tools/database"
 	"elysian/server/internal/containerapps"
 	"elysian/server/internal/database"
 	"elysian/server/internal/docker"
@@ -93,22 +94,39 @@ func agentTaskReconciler(inspect func(context.Context, tools.TaskReference) (too
 
 func provisionResolutionFromIntent(intent tools.TaskReconciliation) (database.ProvisionResolution, error) {
 	args, err := jsonvalue.Object([]byte(intent.ArgumentsJSON))
-	if err != nil || intent.Tool != "database_provision" {
+	if err != nil {
 		return database.ProvisionResolution{}, errors.New("数据库部署核实工具或原参数无效")
 	}
-	input, err := database.DecodeProvisionInput(args)
-	if err != nil || input.RequestID == "" || input.RequestID != intent.Task.RequestID {
+	var requestID, target, digest string
+	switch intent.Tool {
+	case "database_provision":
+		input, decodeErr := database.DecodeProvisionInput(args)
+		if decodeErr != nil {
+			return database.ProvisionResolution{}, decodeErr
+		}
+		requestID = input.RequestID
+		target = input.Engine + "/" + input.Version + "/" + input.Database
+		digest, err = database.ProvisionInputDigest(input)
+	case "database_instance_create":
+		input, decodeErr := tooldatabase.DecodeInstanceCreateInput(args)
+		if decodeErr != nil {
+			return database.ProvisionResolution{}, decodeErr
+		}
+		requestID = input.RequestID
+		target, digest, err = input.Identity()
+	default:
+		return database.ProvisionResolution{}, errors.New("数据库部署核实工具无效")
+	}
+	if requestID == "" || requestID != intent.Task.RequestID {
 		return database.ProvisionResolution{}, errors.New("数据库部署核实请求身份不匹配")
 	}
-	digest, err := database.ProvisionInputDigest(input)
-	target := input.Engine + "/" + input.Version + "/" + input.Database
 	if err != nil || intent.Task.Digest != "" && intent.Task.Digest != digest || intent.Task.Target != "" && intent.Task.Target != target {
 		return database.ProvisionResolution{}, errors.New("数据库部署核实摘要不匹配")
 	}
 	// Older recovered references can omit target or digest. The domain rechecks
 	// both reconstructed values against its immutable acceptance record.
 	return database.ProvisionResolution{
-		ID: intent.ID, TaskID: intent.Task.ID, RequestID: input.RequestID, Target: target, Digest: digest,
+		ID: intent.ID, TaskID: intent.Task.ID, RequestID: requestID, Target: target, Digest: digest,
 		Decision: intent.Decision, Evidence: intent.Evidence,
 	}, nil
 }
@@ -118,7 +136,11 @@ func provisionResolutionFromIntent(intent tools.TaskReconciliation) (database.Pr
 func provisionTaskStatus(task database.ProvisionTask) tools.TaskStatus {
 	terminal := task.State == database.ProvisionSucceeded || task.State == database.ProvisionFailed
 	outcome := taskOutcome(terminal, task.State == database.ProvisionFailed, task.State == database.ProvisionRunning)
-	status := normalizedTaskStatus(outcome, task.State, database.ProvisionAgentReceipt(task), task.ErrorCode, task.Message, agentTaskProgress(task.State, terminal, task.Message, task.UpdatedAt, "正在部署数据库"))
+	message := "正在部署数据库"
+	if task.IsInstanceCreate() {
+		message = "正在创建数据库实例"
+	}
+	status := normalizedTaskStatus(outcome, task.State, database.ProvisionAgentReceipt(task), task.ErrorCode, task.Message, agentTaskProgress(task.State, terminal, task.Message, task.UpdatedAt, message))
 	switch {
 	case task.State != database.ProvisionFailed:
 	case task.Effect == database.ProvisionEffectNotDispatched:
