@@ -2,6 +2,7 @@ package harness
 
 import (
 	"encoding/json"
+	"strings"
 
 	hstate "elysian/server/internal/agent/harness/state"
 	"elysian/server/internal/agent/mcp"
@@ -11,6 +12,12 @@ import (
 // 只接受 Docker 数据库接缝启用前后约定的精确元数据差异。
 // 冻结元数据使旧处理器仍执行原路径，不把新语义施加给旧审批。
 func legacyDockerContainerCatalogCompatible(operation Operation, current tools.PublicSchema) bool {
+	if previous, ok := previousServiceInstanceRoutingSchema(current); ok {
+		if serviceCatalogMatches(operation, previous) {
+			return true
+		}
+		current = previous
+	}
 	if previous, ok := restoreHostScopeSchema(current); ok {
 		frozen := operation.Capability
 		var parameters map[string]any
@@ -31,6 +38,17 @@ const (
 	servicePreviousDescription = "审批后用 service-v1 模板创建并启动服务容器：本机已存在摘要镜像、可写根、专属卷与声明式凭据（只传变量名，值由后端生成且不出现在参数与回执）。resourceTier(small/medium/large) 与 networkScope(container-net/localhost/any-host) 先经 request_user_input 由用户选定再提交；any-host 必填 hostPort 并联动防火墙，localhost/any-host 必填容器端口 port。相同参数重试复用原 requestId"
 )
 
+func previousServiceInstanceRoutingSchema(current tools.PublicSchema) (tools.PublicSchema, bool) {
+	description := strings.Replace(serviceCapacityDescription,
+		"部署 MySQL/MariaDB/Redis 请改用 database_provision，它会优先复用现有实例。",
+		"官方 MySQL/MariaDB/Redis 镜像由数据库域处理：明确新建容器使用 database_instance_create；明确建逻辑库使用 database_provision。", 1)
+	if current.Name != "docker_container_create_service" || current.Metadata.Version != "5" || current.Description != description {
+		return current, false
+	}
+	current.Description, current.Metadata.Version = serviceCapacityDescription, "4"
+	return current, true
+}
+
 // previousServiceCapacitySchema 把当前的 create_service v4 精确还原为 v3；形状不符
 // （未来再演化）时返回 false，绝不错配历史快照。
 func previousServiceCapacitySchema(current tools.PublicSchema) (tools.PublicSchema, bool) {
@@ -45,9 +63,16 @@ func previousServiceCapacitySchema(current tools.PublicSchema) (tools.PublicSche
 // legacyServiceCapacityCatalogCompatible 把当前目录还原为容量核对说明加入前的 v3 形状，
 // 再按既有版本链核对。只还原已审核的描述文字，不放宽参数校验、元数据与审批约束。
 func legacyServiceCapacityCatalogCompatible(operation Operation, current tools.PublicSchema) bool {
-	c := operation.Capability
 	restored, ok := previousServiceCapacitySchema(current)
-	if !ok || c.Source != "builtin" || current.Name != c.Name {
+	if !ok {
+		return false
+	}
+	return serviceCatalogMatches(operation, restored) || legacyDockerContainerCatalogCore(operation, restored) || legacyDockerRetiredDatabaseCatalogCompatible(operation, restored)
+}
+
+func serviceCatalogMatches(operation Operation, restored tools.PublicSchema) bool {
+	c := operation.Capability
+	if c.Source != "builtin" || restored.Name != c.Name || c.ReadOnly != restored.Metadata.ReadOnly {
 		return false
 	}
 	var parameters map[string]any
@@ -58,10 +83,7 @@ func legacyServiceCapacityCatalogCompatible(operation Operation, current tools.P
 	if hstate.DigestJSON(frozen) != c.CatalogDigest {
 		return false
 	}
-	if hstate.DigestJSON(restored) == c.CatalogDigest {
-		return true
-	}
-	return legacyDockerContainerCatalogCore(operation, restored) || legacyDockerRetiredDatabaseCatalogCompatible(operation, restored)
+	return hstate.DigestJSON(restored) == c.CatalogDigest
 }
 
 // 逻辑库退役前的冻结文案（升 v3／v4 与 env 说明回退之前的目录）。

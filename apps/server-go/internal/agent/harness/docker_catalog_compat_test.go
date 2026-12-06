@@ -10,6 +10,10 @@ import (
 )
 
 func dockerLegacyOperation(schema tools.PublicSchema) Operation {
+	if schema.Name == "docker_container_create_service" && schema.Metadata.Version == "5" {
+		// Start with the published v4 description before deriving earlier fixtures.
+		schema.Metadata.Version, schema.Description = "4", serviceCapacityDescription
+	}
 	if previous, ok := previousServiceCapacitySchema(schema); ok {
 		schema = previous
 	}
@@ -218,25 +222,31 @@ func TestRetiredDatabaseEraDockerCatalogsStayCompatible(t *testing.T) {
 	}
 }
 
-// create_service 升 v4（容量核对与数据库引导说明）后，v3 及更早的冻结目录仍须可派发；
-// 还原只认已审核的那一段描述文字。
+// 实例创建分流只变更 v5 的描述，已发布的冻结目录继续通过原校验。
 func TestServiceCapacityEraCatalogStaysCompatible(t *testing.T) {
 	current := currentSchemaByName(t, "docker_container_create_service")
-	if current.Metadata.Version != "4" {
-		t.Fatalf("create_service 当前版本应为 v4：%s", current.Metadata.Version)
+	if current.Metadata.Version != "5" {
+		t.Fatalf("create_service 当前版本应为 v5：%s", current.Metadata.Version)
 	}
 	arguments := `{"name":"web","image":"nginx:1.27@sha256:` + strings.Repeat("a", 64) + `","requestId":"` + strings.Repeat("b", 64) + `","resourceTier":"small","networkScope":"container-net"}`
-	for name, frozen := range map[string]tools.PublicSchema{"v3": retiredServiceV3Schema(), "v3 长环境变量说明": retiredServiceLongEnvSchema()} {
-		if !legacyDockerContainerCatalogCompatible(frozenOperation(frozen, arguments), current) {
-			t.Fatalf("create_service %s 冻结目录在升 v4 后应仍可派发", name)
+	v4 := current
+	v4.Metadata.Version, v4.Description = "4", serviceCapacityDescription
+	for name, frozen := range map[string]tools.PublicSchema{"v4": v4, "v3": retiredServiceV3Schema(), "v3 长环境变量说明": retiredServiceLongEnvSchema()} {
+		op := frozenOperation(frozen, arguments)
+		if !legacyDockerContainerCatalogCompatible(op, current) {
+			t.Fatalf("create_service %s 冻结目录在升 v5 后应仍可派发", name)
+		}
+		op.ArgumentsJSON = `{"name":"web","unapproved":true}`
+		if legacyDockerContainerCatalogCompatible(op, current) {
+			t.Fatalf("create_service %s 不得放行越权参数", name)
 		}
 	}
 	var changed tools.PublicSchema
 	raw, _ := json.Marshal(current)
 	_ = json.Unmarshal(raw, &changed)
 	changed.Description += "异动"
-	if legacyDockerContainerCatalogCompatible(frozenOperation(retiredServiceV3Schema(), arguments), changed) {
-		t.Fatal("与已审核 v4 文字不符的当前描述不得经还原放行")
+	if legacyDockerContainerCatalogCompatible(frozenOperation(v4, arguments), changed) {
+		t.Fatal("与已审核 v5 文字不符的当前描述不得经还原放行")
 	}
 }
 

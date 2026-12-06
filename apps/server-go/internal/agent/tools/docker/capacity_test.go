@@ -49,8 +49,7 @@ func TestHostCapacityDescriptorIsReadOnlyAndNeedsNoArguments(t *testing.T) {
 	}
 }
 
-// create_service 升 v4：描述要求先核对容量再向用户确认档位，并把数据库引导到 database_provision。
-func TestServiceCreateV4RequiresCapacityCheckAndRedirectsDatabases(t *testing.T) {
+func TestServiceCreateV5RequiresCapacityCheckAndSeparatesDatabaseIntents(t *testing.T) {
 	root, _ := install(t, Deps{Views: &fakeViews{}, Agent: &domaindocker.AgentFacade{}}, Config{})
 	service, err := From(root)
 	if err != nil {
@@ -60,10 +59,10 @@ func TestServiceCreateV4RequiresCapacityCheckAndRedirectsDatabases(t *testing.T)
 		if descriptor.Name != "docker_container_create_service" {
 			continue
 		}
-		if descriptor.Metadata.Version != "4" {
-			t.Fatalf("create_service 版本应为 v4：%s", descriptor.Metadata.Version)
+		if descriptor.Metadata.Version != "5" {
+			t.Fatalf("create_service 版本应为 v5：%s", descriptor.Metadata.Version)
 		}
-		for _, want := range []string{"docker_host_capacity", "request_user_input", "database_provision", "凭据"} {
+		for _, want := range []string{"docker_host_capacity", "request_user_input", "database_instance_create", "database_provision", "凭据"} {
 			if !strings.Contains(descriptor.Description, want) {
 				t.Errorf("create_service 描述缺少 %q：%s", want, descriptor.Description)
 			}

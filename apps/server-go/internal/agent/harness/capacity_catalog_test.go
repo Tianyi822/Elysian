@@ -20,20 +20,22 @@ func TestCapacityAndDatabaseInstanceDiscoveryAreConfirmedPlatformReads(t *testin
 			t.Fatalf("%s 应是免审批的已审核平台读取", name)
 		}
 	}
-	if confirmedPlatformRead(Capability{Name: "database_provision", Source: "builtin", ReadOnly: true, Metadata: tools.Metadata{Domain: "database", Exposure: "agent", ReadOnly: true}}) {
-		t.Fatal("数据库部署是写效应，不得按只读工具放行")
+	for _, name := range []string{"database_provision", "database_instance_create"} {
+		if confirmedPlatformRead(Capability{Name: name, Source: "builtin", ReadOnly: true, Metadata: tools.Metadata{Domain: "database", Exposure: "agent", ReadOnly: true}}) {
+			t.Fatalf("%s 不得按只读工具放行", name)
+		}
 	}
 }
 
-// 缺任务 ID 的核实契约按已审核的精确版本放行：create_service v3 与 v4。
+// 缺任务 ID 的核实契约按已审核的精确版本放行。
 func TestMissingTaskVerificationAcceptsReviewedCreateServiceVersions(t *testing.T) {
-	for _, version := range []string{"3", "4"} {
+	for _, version := range []string{"3", "4", "5"} {
 		capability := Capability{Name: "docker_container_create_service", Source: "builtin", Metadata: tools.Metadata{Async: true, Version: version}}
 		if !supportsMissingTaskVerification(capability) {
 			t.Fatalf("create_service v%s 应支持缺任务 ID 的核实", version)
 		}
 	}
-	future := Capability{Name: "docker_container_create_service", Source: "builtin", Metadata: tools.Metadata{Async: true, Version: "5"}}
+	future := Capability{Name: "docker_container_create_service", Source: "builtin", Metadata: tools.Metadata{Async: true, Version: "6"}}
 	if supportsMissingTaskVerification(future) {
 		t.Fatal("未经审核的版本不得放行缺任务 ID 的核实")
 	}
@@ -46,7 +48,7 @@ func TestNewDatabaseToolsAreNotRetiredAndDiscoverable(t *testing.T) {
 			t.Errorf("已退役的 %s 必须继续对新聊天隐藏", name)
 		}
 	}
-	for _, name := range []string{"database_instances", "database_provision"} {
+	for _, name := range []string{"database_instances", "database_instance_create", "database_provision"} {
 		if retiredDatabaseTool(name) {
 			t.Errorf("新工具 %s 不得被前缀匹配误伤", name)
 		}
@@ -60,19 +62,19 @@ func TestNewDatabaseToolsAreNotRetiredAndDiscoverable(t *testing.T) {
 	if keywords := discoveryDomainKeywords("database", "builtin"); !strings.Contains(keywords, "数据库") {
 		t.Fatalf("数据库领域缺少搜索别名：%s", keywords)
 	}
-	for _, version := range []string{"1"} {
-		capability := Capability{Name: "database_provision", Source: "builtin", Metadata: tools.Metadata{Async: true, Version: version}}
+	for _, name := range []string{"database_provision", "database_instance_create"} {
+		capability := Capability{Name: name, Source: "builtin", Metadata: tools.Metadata{Async: true, Version: "1"}}
 		if !supportsMissingTaskVerification(capability) {
-			t.Fatalf("database_provision v%s 应支持缺任务 ID 的核实", version)
+			t.Fatalf("%s v1 应支持缺任务 ID 的核实", name)
 		}
 	}
 }
 
-// 已有会话保存的工具清单里没有这两个工具：续聊与编辑重发必须补齐，否则模型会被
-// create_service 的指引引向一个搜不到的工具。只补已审核的两个名字，不回写会话环境。
+// 续聊与编辑重发补齐已审核的数据库工具，保持原会话环境。
 func TestAuditedDatabaseToolsReachContinuedChats(t *testing.T) {
 	m := &Manager{deps: Deps{Tools: &dockerSelectionTools{schemas: []tools.PublicSchema{
 		{Name: "database_instances", Metadata: tools.Metadata{Domain: "database", Exposure: "agent", ReadOnly: true}},
+		{Name: "database_instance_create", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
 		{Name: "database_provision", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
 		{Name: "database_create", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
 		{Name: "database_unreviewed", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
@@ -81,7 +83,7 @@ func TestAuditedDatabaseToolsReachContinuedChats(t *testing.T) {
 	}}}}
 	before := Environment{Tools: []string{"already_selected", "database_create"}, TrustedReadOnly: []string{"database_create"}}
 	got := m.withCurrentAgentTools(before)
-	want := []string{"already_selected", "database_instances", "database_provision", "docker_images_list"}
+	want := []string{"already_selected", "database_instance_create", "database_instances", "database_provision", "docker_images_list"}
 	if !reflect.DeepEqual(got.Tools, want) {
 		t.Fatalf("续聊应补齐已审核的数据库工具并去掉退役名：%v", got.Tools)
 	}

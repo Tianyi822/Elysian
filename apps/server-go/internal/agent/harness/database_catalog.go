@@ -6,7 +6,7 @@ import (
 	"elysian/server/internal/agent/tools"
 )
 
-// ordinaryDatabaseTool 是当前聊天可用的数据库工具精确名单（实例发现与部署）。新建会话默认
+// ordinaryDatabaseTool 是当前聊天可用的数据库工具精确名单。新建会话默认
 // 带入；续聊与编辑重发经 withDatabaseTools 补齐，否则模型会被 create_service 的指引引向一个
 // 搜不到的部署工具。与 Docker 工具同法：只补已审核的名字，不回写会话环境。
 func ordinaryDatabaseTool(s tools.PublicSchema) bool {
@@ -14,7 +14,7 @@ func ordinaryDatabaseTool(s tools.PublicSchema) bool {
 		return false
 	}
 	switch s.Name {
-	case "database_instances", "database_provision":
+	case "database_instances", "database_instance_create", "database_provision":
 		return true
 	}
 	return false
