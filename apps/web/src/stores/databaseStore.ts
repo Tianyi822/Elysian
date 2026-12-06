@@ -2,7 +2,7 @@ import { captureAuthGeneration } from '../utils/authGeneration'
 import { create } from 'zustand'
 import {
   DATABASE_TAB_ENGINES,
-  type DatabaseContainerEngine,
+  type DatabaseEngine,
   type DatabaseContainerInstance,
   type DatabaseInstance,
 } from '@elysian/contracts'
@@ -18,7 +18,7 @@ import { createTabMemorySlice, type TabMemoryState } from './tabMemoryStore'
 type DatabaseKind = 'container' | 'file'
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 
-export type DatabaseState = TabMemoryState<DatabaseContainerEngine> & {
+export type DatabaseState = TabMemoryState<DatabaseEngine> & {
   status: LoadStatus
   sqliteStatus: LoadStatus
   /** 数据库容器行（GET /api/databases）。 */
@@ -27,8 +27,9 @@ export type DatabaseState = TabMemoryState<DatabaseContainerEngine> & {
   sqliteFiles: readonly DatabaseInstance[]
   errorMessage?: string
   sqliteErrorMessage?: string
-  /** 列表手动刷新在途：仅驱动对应刷新按钮。 */
+  /** 各列表的手动刷新状态，仅驱动对应界面。 */
   refreshing: boolean
+  sqliteRefreshing: boolean
   /** 创建弹窗的开关与目标（容器行或 SQLite 文件）。 */
   createOpen: boolean
   createKind: 'container' | 'file'
@@ -40,7 +41,7 @@ export type DatabaseState = TabMemoryState<DatabaseContainerEngine> & {
   /** 正在删除的 SQLite 文件行 id。 */
   removingSqliteIds: readonly string[]
   clearDisplay(): void
-  load(gateway: ElysianGateway, options?: { silent?: boolean }): Promise<void>
+  load(gateway: ElysianGateway, options?: { silent?: boolean; kind?: DatabaseKind }): Promise<void>
   refreshAfterMutation(gateway: ElysianGateway, kind: DatabaseKind): Promise<void>
   openCreate(kind: 'container' | 'file'): void
   closeCreate(): void
@@ -66,6 +67,7 @@ const initialDisplay = {
   errorMessage: undefined,
   sqliteErrorMessage: undefined,
   refreshing: false,
+  sqliteRefreshing: false,
   createOpen: false,
   createKind: 'file',
   creating: false,
@@ -80,12 +82,13 @@ function loadDataset(gateway: ElysianGateway, kind: DatabaseKind, { silent, afte
   const container = kind === 'container'
   const status = container ? 'status' : 'sqliteStatus'
   const errorMessage = container ? 'errorMessage' : 'sqliteErrorMessage'
+  const refreshing = container ? 'refreshing' : 'sqliteRefreshing'
   const label = container ? '数据库容器' : 'SQLite 文件'
   const { getState, setState } = useDatabaseStore
   const pending = pendingLoads[kind]
   const sameRequestContext = pending?.gateway === gateway && pending.auth === auth
   if (sameRequestContext && !afterMutation) {
-    if (!silent && container) setState({ refreshing: true })
+    if (!silent) setState({ [refreshing]: true })
     return pending.promise
   }
   const state = getState()
@@ -96,7 +99,7 @@ function loadDataset(gateway: ElysianGateway, kind: DatabaseKind, { silent, afte
   setState({
     [status]: hadData ? 'ready' : 'loading',
     ...(!hadData ? { [errorMessage]: undefined } : {}),
-    ...(container ? { refreshing: !silent || (sameRequestContext && state.refreshing) } : {}),
+    [refreshing]: !silent || (sameRequestContext && state[refreshing]),
   })
   operation.promise = (async () => {
     try {
@@ -119,7 +122,7 @@ function loadDataset(gateway: ElysianGateway, kind: DatabaseKind, { silent, afte
     } finally {
       if (pendingLoads[kind] === operation) {
         delete pendingLoads[kind]
-        if (container && auth === captureAuthGeneration()) setState({ refreshing: false })
+        if (auth === captureAuthGeneration()) setState({ [refreshing]: false })
       }
     }
   })()
@@ -127,7 +130,7 @@ function loadDataset(gateway: ElysianGateway, kind: DatabaseKind, { silent, afte
 }
 
 export const useDatabaseStore = create<DatabaseState>((set, get) => ({
-  ...createTabMemorySlice<DatabaseContainerEngine>(DATABASE_TAB_ENGINES[0], set),
+  ...createTabMemorySlice<DatabaseEngine>(DATABASE_TAB_ENGINES[0], set),
   ...initialDisplay,
   clearDisplay() {
     delete pendingLoads.container
@@ -135,7 +138,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     mutations.invalidate()
     set(initialDisplay)
   },
-  async load(gateway, { silent = false } = {}) {
+  async load(gateway, { silent = false, kind } = {}) {
+    if (kind) return loadDataset(gateway, kind, { silent })
     await Promise.all([loadDataset(gateway, 'container', { silent }), loadDataset(gateway, 'file', { silent })])
   },
   refreshAfterMutation(gateway, kind) {

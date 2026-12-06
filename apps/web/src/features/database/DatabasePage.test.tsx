@@ -12,7 +12,7 @@ import { advancePoll } from '../../test/agentTestUtils'
 import { renderApp } from '../../test/renderApp'
 
 /**
- * 数据库页 = 容器管理（按数据库镜像筛选）+ 常驻 SQLite 文件分区。
+ * 数据库页在容器引擎与 SQLite 文件之间切换。
  * 服务端列表响应的内联基准行：容器行主键是容器 ID，凭据只给状态与用户名，明文只在 reveal 时读取。
  */
 const MARIADB_ROW: DatabaseContainerInstance = {
@@ -536,7 +536,7 @@ describe('数据库页面', () => {
     expect(within(detail).getByText('已停止')).toBeInTheDocument()
   })
 
-  it('容器读取失败时仍显示 SQLite 文件，重试后恢复容器卡片', async () => {
+  it('容器读取失败时可切换到 SQLite，切回重试后恢复容器卡片', async () => {
     const user = userEvent.setup()
     let failed = true
     const { gateway } = pageGateway({
@@ -549,10 +549,13 @@ describe('数据库页面', () => {
 
     const alert = await screen.findByRole('region', { name: '数据库数据加载失败' })
     expect(alert).toHaveTextContent('演示数据库连接失败')
+    await user.click(within(screen.getByRole('group', { name: '数据库类型' })).getByRole('button', { name: 'SQLite' }))
     expect(await screen.findByRole('article', { name: `SQLite 数据库 ${NOTES_FILE.name}` })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '添加 SQLite 文件' })).toBeEnabled()
+    expect(alert).not.toBeInTheDocument()
     failed = false
-    await user.click(within(alert).getByRole('button', { name: '重试' }))
+    await user.click(within(screen.getByRole('group', { name: '数据库类型' })).getByRole('button', { name: 'MariaDB' }))
+    await user.click(within(screen.getByRole('region', { name: '数据库数据加载失败' })).getByRole('button', { name: '重试' }))
     expect(await screen.findByRole('article', { name: 'MariaDB 数据库容器 mariadb-primary' })).toBeInTheDocument()
   })
 
@@ -575,9 +578,13 @@ describe('数据库页面', () => {
   })
 
   it('adapter 返回空数据时显示空态', async () => {
+    const user = userEvent.setup()
     renderApp('/databases', { gateway: pageGateway({ list: async () => [], listSqlite: async () => [] }).gateway })
     expect(await screen.findByText('没有 MariaDB 数据库容器')).toBeInTheDocument()
+    expect(screen.queryByText('没有 SQLite 文件')).not.toBeInTheDocument()
+    await user.click(within(screen.getByRole('group', { name: '数据库类型' })).getByRole('button', { name: 'SQLite' }))
     expect(await screen.findByText('没有 SQLite 文件')).toBeInTheDocument()
+    expect(screen.queryByText('没有 MariaDB 数据库容器')).not.toBeInTheDocument()
   })
 
   it('添加数据库：弹窗填版本创建容器，新卡片入列且通知不带 mock 标注', async () => {
@@ -604,14 +611,26 @@ describe('数据库页面', () => {
     ).toBeInTheDocument()
   })
 
-  it('SQLite 文件分区常驻：不切页签即可管理文件，下载快照仅对运行中的受管文件出现', async () => {
+  it('SQLite 只在自己的页签显示，两个视图都先添加再刷新', async () => {
     const user = userEvent.setup()
     const downloadSqlite = vi.fn()
     const { gateway } = pageGateway({ downloadSqlite })
     renderApp('/databases', { gateway })
+    await screen.findByRole('list', { name: 'MariaDB 数据库容器列表' })
+    const containers = screen.getByRole('region', { name: '数据库实例' })
+    const [addDatabase, refreshContainers] = within(containers).getAllByRole('button')
+    expect(addDatabase).toHaveAccessibleName('添加数据库')
+    expect(refreshContainers).toHaveAccessibleName('刷新')
+    expect(within(containers).queryByRole('heading', { name: 'MariaDB 数据库容器' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'SQLite 文件' })).not.toBeInTheDocument()
 
+    await user.click(within(screen.getByRole('group', { name: '数据库类型' })).getByRole('button', { name: 'SQLite' }))
     const section = await screen.findByRole('region', { name: 'SQLite 文件' })
-    const notes = within(section).getByRole('article', { name: 'SQLite 数据库 elysian-notes' })
+    expect(screen.queryByRole('region', { name: '数据库实例' })).not.toBeInTheDocument()
+    const notes = await within(section).findByRole('article', { name: 'SQLite 数据库 elysian-notes' })
+    const [addFile, refreshFiles] = within(section).getAllByRole('button')
+    expect(addFile).toHaveAccessibleName('添加 SQLite 文件')
+    expect(refreshFiles).toHaveAccessibleName('刷新')
     expect(notes).toHaveTextContent('数据库文件')
     expect(notes).toHaveTextContent('/root/.Elysian/data/sqlite/elysian-notes.db')
     expect(notes).toHaveTextContent('4.2 MB')
@@ -623,13 +642,37 @@ describe('数据库页面', () => {
     expect(useMessageStore.getState().messages).toContainEqual(expect.objectContaining({ tone: 'success', message: '已发起数据库 elysian-notes 的快照下载' }))
   })
 
+  it('SQLite 手动刷新只读文件数据，保留现有卡片并显示忙碌状态', async () => {
+    const user = userEvent.setup()
+    const { gateway } = pageGateway()
+    const list = vi.spyOn(gateway.databases, 'list')
+    const listSqlite = vi.spyOn(gateway.databases, 'listSqlite')
+    useDatabaseStore.setState({ tab: 'SQLite' })
+    renderApp('/databases', { gateway })
+    const notes = await screen.findByRole('article', { name: 'SQLite 数据库 elysian-notes' })
+    const rows = await listSqlite.mock.results[0]!.value
+    let finish!: (value: typeof rows) => void
+    listSqlite.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+
+    const refresh = screen.getByRole('button', { name: '刷新' })
+    await user.click(refresh)
+    expect(refresh).toBeDisabled()
+    expect(notes).toBeInTheDocument()
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(listSqlite).toHaveBeenCalledTimes(2)
+
+    await act(async () => { finish(rows) })
+    expect(refresh).toBeEnabled()
+  })
+
   it('pending 行按三值状态渲染「需要处理」覆盖标签，并可核对与清理', async () => {
     const user = userEvent.setup()
     const { gateway } = pageGateway()
+    useDatabaseStore.setState({ tab: 'SQLite' })
     renderApp('/databases', { gateway })
 
     const section = await screen.findByRole('region', { name: 'SQLite 文件' })
-    const pending = within(section).getByRole('article', { name: 'SQLite 数据库 orders-import' })
+    const pending = await within(section).findByRole('article', { name: 'SQLite 数据库 orders-import' })
     expect(within(pending).getByText('需要处理')).toBeInTheDocument()
     expect(within(pending).queryByRole('button', { name: '下载快照' })).not.toBeInTheDocument()
 
@@ -641,8 +684,9 @@ describe('数据库页面', () => {
   it('添加 SQLite：表单没有账号与容器，拖拽文件后按文件名建库并入列', async () => {
     const user = userEvent.setup()
     const { gateway } = pageGateway()
+    useDatabaseStore.setState({ tab: 'SQLite' })
     renderApp('/databases', { gateway })
-    await screen.findByRole('region', { name: 'SQLite 文件' })
+    await screen.findByRole('list', { name: 'SQLite 文件列表' })
 
     await user.click(screen.getByRole('button', { name: /添加 SQLite 文件/ }))
     const dialog = await screen.findByRole('dialog', { name: '添加 SQLite 数据库' })
@@ -671,9 +715,10 @@ describe('数据库页面', () => {
   it('删除 SQLite 文件需要确认：确认后文件卡消失', async () => {
     const user = userEvent.setup()
     const { gateway } = pageGateway()
+    useDatabaseStore.setState({ tab: 'SQLite' })
     renderApp('/databases', { gateway })
     const section = await screen.findByRole('region', { name: 'SQLite 文件' })
-    const card = within(section).getByRole('article', { name: 'SQLite 数据库 elysian-notes' })
+    const card = await within(section).findByRole('article', { name: 'SQLite 数据库 elysian-notes' })
 
     await user.click(within(card).getByRole('button', { name: '删除文件' }))
     const confirm = await screen.findByRole('dialog', { name: '确认删除 SQLite 文件「elysian-notes」？' })
@@ -689,10 +734,11 @@ describe('数据库页面', () => {
   it('点击文件路径行把路径复制到剪贴板，并给出已复制反馈', async () => {
     const user = userEvent.setup()
     const { gateway } = pageGateway()
+    useDatabaseStore.setState({ tab: 'SQLite' })
     renderApp('/databases', { gateway })
 
     const section = await screen.findByRole('region', { name: 'SQLite 文件' })
-    const card = within(section).getByRole('article', { name: 'SQLite 数据库 elysian-notes' })
+    const card = await within(section).findByRole('article', { name: 'SQLite 数据库 elysian-notes' })
     const row = within(card).getByRole('button', { name: /复制数据库文件路径/ })
 
     await user.click(row)

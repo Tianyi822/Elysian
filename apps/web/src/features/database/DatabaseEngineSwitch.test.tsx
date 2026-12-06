@@ -50,7 +50,7 @@ afterEach(() => {
 })
 
 describe('数据库类型切换', () => {
-  it('平铺三个容器引擎页签，SQLite 是固定分区不占页签', () => {
+  it('平铺三种容器引擎与 SQLite 页签', () => {
     renderApp('/databases', { gateway: switchGateway() })
 
     const items = within(segmentGroup()).getAllByRole('button')
@@ -58,8 +58,8 @@ describe('数据库类型切换', () => {
       'MariaDB',
       'MySQL',
       'Redis',
+      'SQLite',
     ])
-    expect(DATABASE_TAB_ENGINES).not.toContain('SQLite')
     expect(items[0]).toHaveAttribute('aria-pressed', 'true')
   })
 
@@ -118,17 +118,17 @@ describe('数据库类型切换', () => {
       'true',
     )
 
-    await user.click(screen.getByRole('option', { name: 'MySQL' }))
+    await user.click(screen.getByRole('option', { name: 'SQLite' }))
 
     expect(screen.queryByRole('option')).not.toBeInTheDocument()
-    expect(gooeyControl()).toHaveTextContent('MySQL')
-    expect(within(segmentGroup()).getByRole('button', { name: 'MySQL' })).toHaveAttribute(
+    expect(gooeyControl()).toHaveTextContent('SQLite')
+    expect(within(segmentGroup()).getByRole('button', { name: 'SQLite' })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
   })
 
-  it('内容区放得下三个引擎时保持平铺，只藏胶囊菜单', () => {
+  it('内容区放得下四个页签时保持平铺，只藏胶囊菜单', () => {
     // jsdom 量不出任何宽度、也没有媒体查询，按「宽屏且放得下」处理：平铺参与布局，下拉只在收起时出场。
     renderApp('/databases', { gateway: switchGateway() })
 
@@ -136,7 +136,7 @@ describe('数据库类型切换', () => {
     expect(gooeyControl()).toHaveClass('hidden')
   })
 
-  it('三个引擎超出可用宽度时收起，改显胶囊菜单', () => {
+  it('页签超出可用宽度时收起，改显胶囊菜单', () => {
     // 判断依据是真实宽度，jsdom 里一切尺寸都是 0（视口按宽屏算）：把窄屏导航触发器量成工具行装不下的宽度，
     // 引擎切换的可用宽度不足时应收成下拉。
     const original = Element.prototype.getBoundingClientRect

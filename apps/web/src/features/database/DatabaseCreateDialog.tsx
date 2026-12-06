@@ -100,7 +100,7 @@ export function DatabaseCreateDialog() {
 
   if (!open) return null
   // 创建目标由 openCreate(kind) 决定：容器行走 RealDatabaseCreateDialog，这里只承载 SQLite 文件表单。
-  if (createKind !== 'file') return <RealDatabaseCreateDialog engine={engine} />
+  if (createKind === 'container') return engine === 'SQLite' ? null : <RealDatabaseCreateDialog engine={engine} />
   const errors = {
     ...validateDatabaseCreateDraft(draft, sqliteFiles),
     ...(selectedFile && selectedFile.size > 256 * 1024 ** 2 ? { file: 'SQLite 文件超过 256 MiB 上传上限' } : {}),
