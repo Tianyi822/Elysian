@@ -60,10 +60,10 @@ function RecoveryActions({ timeline, api, sessionId }: Props & { sessionId?: str
     if (api.verifyRecovery) void act(() => api.verifyRecovery!(runId), '核实暂不可用，操作保护保留。', runId)
   }
   return <div className="chat-recovery break-words text-sm text-fg-muted" aria-label="操作恢复">
-    {wait && <div role="status"><p>{wait.kind === 'waiting-model' ? '模型通道暂时不可用' : '记录同步暂时不可用'}，任务进度已保存。</p><p>{wait.reason?.message}</p><p>将在 {new Date(wait.nextAt).toLocaleTimeString('zh-CN')} 自动检查并继续，无需点击继续任务。等待期间不重复执行已提交操作。</p></div>}
+    {wait && <div role="status"><p>{wait.kind === 'waiting-model' ? '模型通道暂时不可用' : '记录同步暂时不可用'}，任务进度已保存。</p><p>{wait.reason?.message}</p><p>将在 {new Date(wait.nextAt).toLocaleTimeString('zh-CN')} 自动检查并继续。等待期间不重复执行已提交操作。</p></div>}
     {recovery && <p role="status">{recovery.status === 'correcting' ? '正在修正' : recovery.status === 'verifying' ? '正在核实' : recovery.status === 'recovered' ? '恢复完成' : recovery.status === 'exhausted' ? '本轮修正已结束' : '核实尚未完成'} · {recovery.tool}：{recovery.message}</p>}
     {!!blockers.length && <div className="space-y-2">
-      <p>此前操作的结果尚未确认，本次操作未执行。请先核实阻塞来源，再继续任务。</p>
+      <p>此前操作的结果尚未确认，本次操作未执行。请先核实阻塞来源，再发送后续消息。</p>
       {blockers.map(blocker => <div key={blocker.runId} className="space-y-1">
         {blocker.operations.map(operation => <p key={operation.leaseId ?? operation.operationId}>{operation.tool || '此前操作'}：{operation.message}</p>)}
         {blockers.length > 1 && blocker.runId && <p className="break-all text-xs">来源运行：{blocker.runId}</p>}

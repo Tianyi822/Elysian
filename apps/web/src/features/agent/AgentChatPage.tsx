@@ -44,7 +44,6 @@ export function AgentChatPage() {
     watchOutput: state.watchOutput,
     send: state.send,
     stop: state.stop,
-    continueTask: state.continueTask,
     setDraft: state.setDraft,
     editMessage: state.editMessage,
     setEditText: state.setEditText,
@@ -129,7 +128,7 @@ export function AgentChatPage() {
   }, [chat.messages.length, chat.outgoingMessage, chat.reasoning[chat.run?.id ?? ''], session?.id])
 
   const canSubmit = Boolean(api.available && (model || session?.pending) && !busy && !chat.uploadingAttachments && !chat.restoringAttachments && !restoring && (status === 'ready' || session?.pending))
-  const canSend = Boolean(canSubmit && !session?.editing && !session?.pending?.input.replaceMessageId && !session?.pending?.input.continueFromRunId && session?.draft.trim())
+  const canSend = Boolean(canSubmit && !session?.editing && !session?.pending?.input.replaceMessageId && session?.draft.trim())
   const canResend = Boolean(canSubmit && (session?.pending?.input.replaceMessageId || session?.editing?.text.trim()))
   const resend = () => {
     if (!canResend) return
@@ -196,12 +195,12 @@ export function AgentChatPage() {
       </header>
       <ChatMessageList api={api} chat={chat} model={model} history={history} following={following}
         followContent={followContent} liveRunId={liveRunId} waitingForMessage={waitingForMessage} waitingInput={waitingInput}
-        busy={busy} restoring={restoring} finalizing={finalizing} stopping={stopping} canSubmit={canSubmit}
+        busy={busy} restoring={restoring} finalizing={finalizing} stopping={stopping}
         editor={{ ...ime, editInput, dragFiles, dropFiles, pasteFiles, canResend, resend }} />
       <ChatComposer api={api} chat={chat} input={input} model={model} models={models} status={status}
         reasoningLevels={reasoningLevels} reasoningLevel={reasoningLevel} readError={readError} retryReadLabel={retryReadLabel}
         retryReads={retryReads} liveRunId={liveRunId} waitingInput={waitingInput} stopping={stopping} finalizing={finalizing}
-        restoring={restoring} attachmentsLocked={attachmentsLocked} canSubmit={canSubmit}
+        restoring={restoring} attachmentsLocked={attachmentsLocked}
         controls={{ ...ime, preferencesLocked, canSend, send, dragFiles, dropFiles, pasteFiles, addFiles, followContent }} />
     </section>}
   </ChatSessionPane>

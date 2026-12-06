@@ -61,6 +61,8 @@ const storedAttachment = ({ id, name, size, type, lastModified, serverId, width,
 })
 const storedSession = (session: AgentChatSession): AgentChatSession => ({
   ...session,
+  // 退役的快捷续接不再重试，已受理的轮次通过服务端历史恢复。
+  ...(session.pending?.input.continueFromRunId ? { pending: undefined } : {}),
   attachments: session.attachments.map(storedAttachment),
   messages: session.messages.map(message => ({ ...message, attachments: message.attachments.map(storedAttachment) })),
   ...(session.editing ? { editing: { ...session.editing,

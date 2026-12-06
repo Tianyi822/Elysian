@@ -11,7 +11,7 @@ import { Provider as TooltipProvider } from '@radix-ui/react-tooltip'
 it.each(['waiting-model', 'waiting-storage'] as const)('展示自动恢复并保持 %s 为活动任务', kind => {
   const timeline: AgentChatTimelineSnapshot = { runId: 'run', status: kind, done: false, entries: [], wait: { kind, attempts: 2, nextAt: '2026-11-17T10:00:00Z', reason: { code: 'temporary', message: '原进度已经保存' } } }
   render(<ChatRecovery timeline={timeline} api={createUnavailableAgentConversationAdapter()} />)
-  expect(screen.getByRole('status')).toHaveTextContent('无需点击继续任务')
+  expect(screen.getByRole('status')).toHaveTextContent('自动检查并继续')
   expect(screen.getByRole('status')).toHaveTextContent('不重复执行已提交操作')
   expect(isChatRunActive({ id: 'run', taskId: 'task', status: kind })).toBe(true)
   expect(screen.queryByRole('button', { name: '继续任务' })).not.toBeInTheDocument()

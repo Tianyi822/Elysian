@@ -1,5 +1,5 @@
 import { Fragment, type ClipboardEvent, type DragEvent, type RefObject } from 'react'
-import { Button, ButtonPressFeedback } from '../../components/Button'
+import { ButtonPressFeedback } from '../../components/Button'
 import { IconButton } from '../../components/IconButton'
 import { Bot, Image as ImageIcon, Pencil, X } from '../../components/icons'
 import type { useImeEnterGuard } from '../../components/useImeEnterGuard'
@@ -18,7 +18,7 @@ type Props = {
   api: AgentConversationAdapter
   chat: Pick<ReturnType<typeof useAgentChatStore.getState>,
     'session' | 'messages' | 'outgoingMessage' | 'syncErrorMessage' | 'restoringAttachments' | 'run' | 'timelines' |
-    'liveOutput' | 'sending' | 'cancelEdit' | 'setEditText' | 'editMessage' | 'reasoning' | 'continueTask'>
+    'liveOutput' | 'sending' | 'cancelEdit' | 'setEditText' | 'editMessage' | 'reasoning'>
   model?: ChatModelOption
   history: RefObject<HTMLDivElement | null>
   following: RefObject<boolean>
@@ -30,7 +30,6 @@ type Props = {
   restoring: boolean
   finalizing: boolean
   stopping: boolean
-  canSubmit: boolean
   editor: ReturnType<typeof useImeEnterGuard> & {
     editInput: RefObject<HTMLTextAreaElement | null>
     dragFiles: (event: DragEvent<HTMLElement>) => void
@@ -42,7 +41,7 @@ type Props = {
 }
 
 export function ChatMessageList({ api, chat, model, history, following, followContent, liveRunId,
-  waitingForMessage, waitingInput, busy, restoring, finalizing, stopping, canSubmit, editor }: Props) {
+  waitingForMessage, waitingInput, busy, restoring, finalizing, stopping, editor }: Props) {
   const { guardProps, isImeKey, editInput, dragFiles, dropFiles, pasteFiles, canResend, resend } = editor
   const session = chat.session
   const lastUserMessage = chat.messages.filter(message => message.role === 'user').at(-1)
@@ -117,13 +116,6 @@ export function ChatMessageList({ api, chat, model, history, following, followCo
             active={active && !finalizing && !waitingInput} stopped={stopped} stopping={active && stopping} api={api} onProgress={followContent} />
             : answer?.origin === 'runtime' && !stopped ? <ChatRuntimeResult key={message.runId} content={answer.content} /> : <ChatResponse key={message.runId} content={(chat.timelines[message.runId] || chat.syncErrorMessage ? answer?.content : undefined) ?? live?.content ?? ''} reasoning={chat.reasoning[message.runId] ?? ''}
               active={active && !finalizing} stopped={stopped} stopping={active && stopping} copyable={!!answer} quarantined={answer?.quarantined} onProgress={followContent} />}
-          {message.runId === chat.run?.id && message.runId === session?.remote?.runId && chat.run.continuation && !session.pending?.input.continueFromRunId && <div className="flex flex-wrap items-center gap-3 text-xs text-fg-muted">
-            <Button variant="outline" type="button" className="chat-new" disabled={!canSubmit || !!session.editing || (!session.pending?.input.continueFromRunId && !chat.run.continuation.allowed) || (!!session.pending && !session.pending.input.continueFromRunId)}
-              onClick={() => { following.current = true; void chat.continueTask(api, model?.profile) }}>
-              继续任务
-            </Button>
-            {chat.run.continuation.blockedReason && <p role="status">{chat.run.continuation.blockedReason}</p>}
-          </div>}
         </Fragment>
       })}
       {chat.outgoingMessage && <article className="chat-message" aria-label="你的消息">

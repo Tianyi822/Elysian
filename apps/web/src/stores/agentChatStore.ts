@@ -37,9 +37,7 @@ type AgentChatState = AgentChatDirectoryState & AgentChatAttachmentState & Agent
   setPermissionMode(permissionMode: AgentChatPermissionMode): void
   setModel(modelId: string | null): void
   setReasoningLevel(reasoningLevel: string | null): void
-  send(api: AgentConversationAdapter, model?: AgentModelProfile, continueFromRunId?: string): Promise<boolean>
-  continueTask(api: AgentConversationAdapter, model?: AgentModelProfile): Promise<boolean>
-
+  send(api: AgentConversationAdapter, model?: AgentModelProfile): Promise<boolean>
 }
 
 const persistenceNotice = '浏览器暂时无法保存会话，刷新后可能丢失本页内容。'
@@ -350,30 +348,16 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
       setPermissionMode: permissionMode => { if (!preferencesLocked()) update({ permissionMode, permissionVersion: 1 }) },
       setModel: modelId => { if (!preferencesLocked()) { set({ inputError: null }); update({ modelId, reasoningLevel: null }) } },
       setReasoningLevel: reasoningLevel => { if (!preferencesLocked()) { set({ inputError: null }); update({ reasoningLevel }) } },
-      async continueTask(api, model) {
-        const session = current()
-        if (session.pending) {
-          if (!session.pending.input.continueFromRunId) return false
-          return get().send(api, model)
-        }
-        const source = get().run
-        if (!source?.continuation?.allowed || source.id !== session.remote?.runId || source.taskId !== session.remote.taskId || session.editing) {
-          reportInput(source?.continuation?.blockedReason ?? '原轮次不再支持继续，请刷新会话。')
-          return false
-        }
-        return get().send(api, model, source.id)
-      },
-      async send(api, model, continueFromRunId) {
+      async send(api, model) {
         const session = current()
         const lifetime = lifecycle
-        const continuing = session.pending?.input.continueFromRunId ?? continueFromRunId
-        const text = session.pending?.input.content ?? (continuing ? '继续完成上轮未完成的任务。' : (session.editing?.text ?? session.draft).trim())
+        const text = session.pending?.input.content ?? (session.editing?.text ?? session.draft).trim()
         if (!api.available || !text || get().restoringAttachments || get().sending || get().uploadingAttachments || get().stopping || hasActiveChatRun(get())) return false
         const version = ++submissionVersion
         const valid = () => lifetime === lifecycle && version === submissionVersion && stillCurrent(session.id)
         if (!session.pending) {
           // 新建发送：无 serverId 的旧版存量附件显式拦截并逐个点名，绝不静默丢弃或产出空引用。
-          const stale = session.editing || continuing ? [] : session.attachments.filter(attachment => !attachment.serverId)
+          const stale = session.editing ? [] : session.attachments.filter(attachment => !attachment.serverId)
           if (stale.length) {
             reportInput(`存在未上传的附件（旧版本添加），请移除后重新添加再发送：${stale.map(attachment => attachment.name).join('、')}。`)
             return false
@@ -383,7 +367,7 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
             reportInput('当前模型不支持图片输入，无法重发带图消息，请切换支持图片的模型。')
             return false
           }
-          if (!continuing && !session.editing && session.attachments.length && !model?.capabilities.image) {
+          if (!session.editing && session.attachments.length && !model?.capabilities.image) {
             reportInput('当前模型不支持图片输入，请移除附件或切换支持图片的模型。')
             return false
           }
@@ -396,14 +380,14 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
           reportInput('当前模型不支持已选思考等级，请重新选择。'); return false
         }
         set({ sending: true, inputError: null, outgoingMessage: session.editing || session.pending?.input.replaceMessageId ? null
-          : outgoingMessageFor(session, text, session.pending ? session.pending.input.attachments ?? [] : continuing ? [] : undefined) })
+          : outgoingMessageFor(session, text, session.pending ? session.pending.input.attachments ?? [] : undefined) })
         runtime.invalidateReads()
         const controller = attachmentFlow.beginPreparation()
         try {
           if (session.pending) return await dispatchPending(api, session.id, lifetime, version)
           if (!model) return false
           const preparationValid = () => valid() && (!session.editing || (current().editing?.messageId === session.editing.messageId && current().editing?.taskId === session.editing.taskId))
-          if (!continuing) await attachmentFlow.prepareExistingAttachments(api, session, preparationValid, controller.signal)
+          await attachmentFlow.prepareExistingAttachments(api, session, preparationValid, controller.signal)
           if (!valid()) return false
           if (!preparationValid()) throw new Error('原消息已变化，请重新选择需要编辑的消息。')
           let remote: AgentSession
@@ -425,12 +409,11 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
           set({ remoteSession: remote })
           // 编辑仅替换超限旧图的引用，绝不携带底部草稿中的附件。
           const preparedSession = current()
-          const attachments = continuing ? undefined : preparedSession.editing ? preparedSession.editing.attachments?.map(ref => ({
+          const attachments = preparedSession.editing ? preparedSession.editing.attachments?.map(ref => ({
             id: preparedSession.editing!.preparedAttachments?.find(item => item.sourceId === ref.id)?.attachment.serverId ?? ref.id,
           })) : preparedSession.attachments.length ? preparedSession.attachments.map(attachment => ({ id: attachment.serverId! })) : undefined
           const saved = update({ remote: { ...current().remote, sessionId: remote.id }, pending: { input: { requestId: id(), content: text, permissionMode: session.permissionMode, extensionMode: 'enabled', authorizationMode: 'on-demand',
             ...(session.editing ? { replaceMessageId: session.editing.messageId } : {}),
-            ...(continuing ? { continueFromRunId: continuing } : {}),
             ...(session.reasoningLevel ? { reasoningLevel: session.reasoningLevel } : {}),
             ...(attachments?.length ? { attachments } : {}) }, taskId: session.editing?.taskId ?? current().remote?.taskId } })
           if (!saved) { update({ pending: undefined }); notify('无法保存发送标识，请恢复浏览器存储后再发送。'); return false }

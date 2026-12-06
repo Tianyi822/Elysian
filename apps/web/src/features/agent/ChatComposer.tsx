@@ -1,7 +1,6 @@
 import { useRef, type ClipboardEvent, type DragEvent, type RefObject } from 'react'
 import { Link } from 'react-router'
 import { AGENT_COMPOSER_FILE_ACCEPT } from '../../adapters/local/agentTextFiles'
-import { Button } from '../../components/Button'
 import { GooeySelect } from '../../components/GooeySelect'
 import { IconButton } from '../../components/IconButton'
 import { Brain, Hand, ShieldAlert, ShieldCheck, Square, type IconComponent } from '../../components/icons'
@@ -28,7 +27,7 @@ type Props = {
   api: AgentConversationAdapter
   chat: Pick<ReturnType<typeof useAgentChatStore.getState>,
     'session' | 'timelines' | 'run' | 'inputError' | 'uploadingAttachments' | 'refreshing' | 'sending' | 'restoringAttachments' |
-    'remoteSession' | 'continueTask' | 'refresh' | 'stop' | 'setUserInputAnswer' | 'answerUserInput' | 'removeAttachment' |
+    'remoteSession' | 'refresh' | 'stop' | 'setUserInputAnswer' | 'answerUserInput' | 'removeAttachment' |
     'setDraft' | 'setPermissionMode' | 'setModel' | 'setReasoningLevel'>
   input: RefObject<HTMLTextAreaElement | null>
   model?: ChatModelOption
@@ -45,7 +44,6 @@ type Props = {
   finalizing: boolean
   restoring: boolean
   attachmentsLocked: boolean
-  canSubmit: boolean
   controls: ReturnType<typeof useImeEnterGuard> & {
     preferencesLocked: boolean
     canSend: boolean
@@ -59,7 +57,7 @@ type Props = {
 }
 
 export function ChatComposer({ api, chat, input, model, models, status, reasoningLevels, reasoningLevel, readError, retryReadLabel,
-  retryReads, liveRunId, waitingInput, stopping, finalizing, restoring, attachmentsLocked, canSubmit, controls }: Props) {
+  retryReads, liveRunId, waitingInput, stopping, finalizing, restoring, attachmentsLocked, controls }: Props) {
   const session = chat.session
   const run = chat.run
   const fileInput = useRef<HTMLInputElement>(null)
@@ -85,10 +83,6 @@ export function ChatComposer({ api, chat, input, model, models, status, reasonin
     session?.attachments.some(attachment => !attachment.serverId) ? '存在旧版本添加、尚未上传的附件，请移除后重新添加。' : null,
   ].filter(Boolean)
   return <div className="chat-compose-area">
-    {session?.pending?.input.continueFromRunId && <div className="mb-3 flex flex-wrap items-center gap-3 text-xs text-fg-muted">
-      <Button variant="outline" type="button" className="chat-new" disabled={!canSubmit || !!session.editing} onClick={() => void chat.continueTask(api, model?.profile)}>重试继续任务</Button>
-      <p role="status">继续请求尚未确认，可重试确认原请求。</p>
-    </div>}
     {chat.inputError && <p role="alert" className="mb-3 text-xs text-danger">{chat.inputError}</p>}
     {inputHints.length > 0 && <div role="status" className="mb-3 space-y-1 text-xs text-fg-muted">{[...new Set(inputHints)].map(hint => <p key={hint}>{hint}</p>)}</div>}
     {stopping && <p role="status" className="mb-3 text-xs text-fg-muted">正在停止…</p>}
