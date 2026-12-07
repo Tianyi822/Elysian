@@ -531,10 +531,12 @@ func (h *eventsHub) startDockerStreamLocked() {
 	eventsQuery := url.Values{"filters": {`{"type":["container","image"]}`}}
 	splitter := newLineSplitter(func(line string) { h.onDockerLine(line) })
 	go func() {
+		// 返回体无人读、流又没有总量上限：丢弃响应体，否则整条事件流会一直聚合在内存里。
 		_, _ = h.cfg.transport.Stream(ctx, seam.EngineRequest{
-			Method: http.MethodGet,
-			Path:   "/events",
-			Query:  eventsQuery,
+			Method:      http.MethodGet,
+			Path:        "/events",
+			Query:       eventsQuery,
+			DiscardBody: true,
 		}, splitter.feed)
 		splitter.flush()
 		h.mu.Lock()

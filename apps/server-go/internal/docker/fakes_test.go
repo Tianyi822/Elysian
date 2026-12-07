@@ -12,10 +12,11 @@ import (
 
 // engineCall 一次被录制的 Engine 调用。
 type engineCall struct {
-	Method string
-	Path   string
-	Query  url.Values
-	Body   string
+	Method      string
+	Path        string
+	Query       url.Values
+	Body        string
+	DiscardBody bool
 }
 
 // engineScript 按方法+路径应答（返回状态码与 JSON 正文；ok=false 表示未录制）。
@@ -43,7 +44,7 @@ func (f *fakeEngine) Requests() []engineCall {
 
 // Request 按脚本应答。
 func (f *fakeEngine) Request(_ context.Context, req seam.EngineRequest) (seam.EngineResponse, error) {
-	call := engineCall{Method: req.Method, Path: req.Path, Query: req.Query, Body: string(req.Body)}
+	call := engineCall{Method: req.Method, Path: req.Path, Query: req.Query, Body: string(req.Body), DiscardBody: req.DiscardBody}
 	f.mu.Lock()
 	f.calls = append(f.calls, call)
 	script := f.script
@@ -57,7 +58,7 @@ func (f *fakeEngine) Request(_ context.Context, req seam.EngineRequest) (seam.En
 
 // Stream 默认阻塞到 ctx 取消；可注入 streamFn 定制（events 流测试用）。
 func (f *fakeEngine) Stream(ctx context.Context, req seam.EngineRequest, onChunk func([]byte)) (seam.EngineResponse, error) {
-	call := engineCall{Method: req.Method, Path: req.Path, Query: req.Query, Body: string(req.Body)}
+	call := engineCall{Method: req.Method, Path: req.Path, Query: req.Query, Body: string(req.Body), DiscardBody: req.DiscardBody}
 	f.mu.Lock()
 	f.calls = append(f.calls, call)
 	streamFn := f.streamFn

@@ -46,6 +46,12 @@ func TestHubFirstSubscribeStartsStreamAndResampleStopsOnUnsubscribe(t *testing.T
 	if calls := streamCalls.Load(); calls != 1 {
 		t.Fatalf("首订阅开流：%d", calls)
 	}
+	// 事件长流不设总量上限，返回体也没人读；不丢弃就会在内存里聚合整条流。
+	for _, call := range engine.Requests() {
+		if call.Path == "/events" && !call.DiscardBody {
+			t.Fatal("事件长流必须丢弃响应体")
+		}
+	}
 	events := subscriber.snapshot()
 	if len(events) < 3 || events[0] != "status:connecting" || !strings.HasPrefix(events[1], "event:container/resync:") || events[2] != "status:live" {
 		t.Fatalf("connecting → resync → live 次序：%v", events)
