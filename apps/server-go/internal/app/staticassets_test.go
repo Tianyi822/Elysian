@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -184,5 +186,107 @@ func TestStaticPlaceholder404(t *testing.T) {
 	rec := staticRequest(t, spaHandler(fstest.MapFS{}), http.MethodGet, "/dashboard", nil)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("占位 dist 应 404，得 %d", rec.Code)
+	}
+}
+
+// openCountingFS 记录每个路径被 Open 的次数。
+type openCountingFS struct {
+	fs.FS
+	opens map[string]int
+}
+
+func (c *openCountingFS) Open(name string) (fs.File, error) {
+	c.opens[name]++
+	return c.FS.Open(name)
+}
+
+// 原文不留副本：冷请求读一遍生成元数据，之后只有需要正文的原文 GET 才重开文件。
+func TestStaticReopenCountsAfterWarm(t *testing.T) {
+	files := &openCountingFS{FS: staticTestFS(), opens: map[string]int{}}
+	h := spaHandler(files)
+	const target = "/assets/app-abc123.js"
+	raw := string(staticTestFS()["dist/assets/app-abc123.js"].Data)
+
+	staticRequest(t, h, http.MethodGet, target, map[string]string{"Accept-Encoding": "gzip"})
+	if got := files.opens["dist/assets/app-abc123.js"]; got != 1 {
+		t.Fatalf("冷请求应恰好读一遍原文生成元数据，得 %d 次 Open", got)
+	}
+	etagGz := staticRequest(t, h, http.MethodHead, target, map[string]string{"Accept-Encoding": "gzip"}).Header().Get("ETag")
+	etagRaw := staticRequest(t, h, http.MethodHead, target, nil).Header().Get("ETag")
+
+	for _, tc := range []struct {
+		label   string
+		method  string
+		headers map[string]string
+	}{
+		{"gzip GET", http.MethodGet, map[string]string{"Accept-Encoding": "gzip"}},
+		{"身份 HEAD", http.MethodHead, nil},
+		{"gzip HEAD", http.MethodHead, map[string]string{"Accept-Encoding": "gzip"}},
+		{"身份 304", http.MethodGet, map[string]string{"If-None-Match": etagRaw}},
+		{"gzip 304", http.MethodGet, map[string]string{"Accept-Encoding": "gzip", "If-None-Match": etagGz}},
+	} {
+		before := files.opens["dist/assets/app-abc123.js"]
+		staticRequest(t, h, tc.method, target, tc.headers)
+		if got := files.opens["dist/assets/app-abc123.js"] - before; got != 0 {
+			t.Fatalf("预热后的%s不应再开文件，得 %d 次 Open", tc.label, got)
+		}
+	}
+
+	before := files.opens["dist/assets/app-abc123.js"]
+	rec := staticRequest(t, h, http.MethodGet, target, nil)
+	if got := files.opens["dist/assets/app-abc123.js"] - before; got != 1 {
+		t.Fatalf("预热后的原文 GET 应恰好重开一次，得 %d 次 Open", got)
+	}
+	if rec.Body.String() != raw {
+		t.Fatal("重开后发送的原文与源字节不符")
+	}
+}
+
+// failingOpenFS 让指定路径的 Open 失败，模拟缓存命中后原文重不开。
+type failingOpenFS struct {
+	fs.FS
+	fails map[string]bool
+}
+
+func (f *failingOpenFS) Open(name string) (fs.File, error) {
+	if f.fails[name] {
+		return nil, fs.ErrNotExist
+	}
+	return f.FS.Open(name)
+}
+
+// 原文重开失败时回落入口文件或 404：此前不写响应头，旧资源的头不得残留。
+func TestStaticReopenFailureKeepsFallbackHeadersClean(t *testing.T) {
+	files := &failingOpenFS{FS: staticTestFS()}
+	h := spaHandler(files)
+	const target = "/assets/app-abc123.js"
+
+	asset := staticRequest(t, h, http.MethodGet, target, nil)
+	directIndex := staticRequest(t, h, http.MethodGet, "/index.html", nil)
+
+	files.fails = map[string]bool{"dist/assets/app-abc123.js": true}
+	fallback := staticRequest(t, h, http.MethodGet, target, nil)
+	if fallback.Code != http.StatusOK || fallback.Body.String() != directIndex.Body.String() {
+		t.Fatalf("原文重开失败应回落入口文件：code=%d len=%d", fallback.Code, fallback.Body.Len())
+	}
+	if !reflect.DeepEqual(fallback.Header(), directIndex.Header()) {
+		t.Fatalf("回落响应只能带入口文件的头：\n回落 %v\n入口 %v", fallback.Header(), directIndex.Header())
+	}
+	if asset.Header().Get("ETag") == fallback.Header().Get("ETag") {
+		t.Fatal("回落响应不得沿用旧资源的 ETag")
+	}
+
+	files.fails = map[string]bool{"dist/assets/app-abc123.js": true, "dist/index.html": true}
+	missing := staticRequest(t, h, http.MethodGet, target, nil)
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("入口文件也重不开时应 404，得 %d", missing.Code)
+	}
+	for _, header := range []string{"ETag", "Vary", "Cache-Control", "Content-Length", "Content-Encoding"} {
+		if got := missing.Header().Get(header); got != "" {
+			t.Fatalf("404 不应带旧资源的 %s，得 %q", header, got)
+		}
+	}
+	if got := missing.Header().Get("Content-Type"); got == asset.Header().Get("Content-Type") || strings.HasPrefix(got, "text/javascript") {
+		t.Fatalf("404 不应带旧资源的 Content-Type，得 %q", got)
 	}
 }

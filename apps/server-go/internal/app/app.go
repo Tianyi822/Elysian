@@ -519,8 +519,8 @@ type healthBody struct {
 	OK bool `json:"ok"`
 }
 
-// spaHandler 服务嵌入的前端静态资源：命中文件经压缩/缓存层直出，未命中回落
-// index.html（no-cache；占位 dist 无 index.html 时如实 404）；仅 GET/HEAD。
+// spaHandler 服务嵌入的前端静态资源：命中文件经压缩/缓存层直出，未命中或原文重开
+// 失败时回落 index.html（no-cache；占位 dist 无 index.html 时如实 404）；仅 GET/HEAD。
 func spaHandler(dist fs.FS) http.HandlerFunc {
 	store := newStaticStore(dist)
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -532,8 +532,7 @@ func spaHandler(dist fs.FS) http.HandlerFunc {
 		if name == "" {
 			name = "index.html"
 		}
-		if a, err := store.load(name); err == nil {
-			writeAsset(w, r, a, staticCacheControl(name))
+		if a, err := store.load(name); err == nil && store.serve(w, r, name, a, staticCacheControl(name)) {
 			return
 		}
 		index, err := store.load("index.html")
@@ -542,6 +541,9 @@ func spaHandler(dist fs.FS) http.HandlerFunc {
 			http.Error(w, "404 Not Found", http.StatusNotFound)
 			return
 		}
-		writeAsset(w, r, index, "no-cache")
+		// 入口文件已缓存却重不开：响应头一字未写，如实 404。
+		if !store.serve(w, r, "index.html", index, "no-cache") {
+			http.Error(w, "404 Not Found", http.StatusNotFound)
+		}
 	}
 }
