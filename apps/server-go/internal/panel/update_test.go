@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -39,6 +40,8 @@ func TestReleaseResolvesTagAndPinsDownloadAndHistory(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"type": kind, "sha": target}})
 				case "/repos/" + panelRepository + "/git/tags/" + tagSHA:
 					_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"type": "commit", "sha": sha}})
+				case "/repos/" + panelRepository + "/releases/tags/build-" + sha:
+					writeTestGitHubLegacyAsset(w, sha)
 				case "/repos/" + panelRepository + "/commits":
 					historyRef = r.URL.Query().Get("sha")
 					_, _ = w.Write([]byte(`[]`))
@@ -88,6 +91,8 @@ func TestReleaseEmptyAndUpstreamErrorsNeverFallBackToBranch(t *testing.T) {
 				case "/repos/" + panelRepository:
 					w.WriteHeader(tc.repoStatus)
 					_, _ = w.Write([]byte(`{"default_branch":"main"}`))
+				case "/repos/" + panelRepository + "/releases":
+					_, _ = w.Write([]byte(`[]`))
 				default:
 					t.Errorf("不应回落提交或读取标签：%s", r.URL.Path)
 					http.NotFound(w, r)
@@ -134,6 +139,10 @@ func TestReleaseRejectsInvalidTagTargetsAndRecognizesCurrentVersion(t *testing.T
 					_, _ = w.Write([]byte(`{"tag_name":"v1","draft":false,"prerelease":false}`))
 					return
 				}
+				if r.URL.Path == "/repos/"+panelRepository+"/releases/tags/build-"+tc.sha {
+					writeTestGitHubLegacyAsset(w, tc.sha)
+					return
+				}
 				w.WriteHeader(tc.status)
 				_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"type": tc.kind, "sha": tc.sha}})
 			}))
@@ -147,6 +156,11 @@ func TestReleaseRejectsInvalidTagTargetsAndRecognizesCurrentVersion(t *testing.T
 			}
 		})
 	}
+}
+
+func writeTestGitHubLegacyAsset(w http.ResponseWriter, sha string) {
+	asset := githubAttachment("build-"+sha, "elysian-linux-"+runtime.GOARCH+".tar.gz", []byte("archive"))
+	writeGitHubLegacyRelease(w, sha, asset)
 }
 
 type channelSource struct {

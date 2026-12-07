@@ -331,8 +331,15 @@ func TestExtractSourceRejectsNonGzipBody(t *testing.T) {
 func TestGitHubDownloadRejectsHTMLBody(t *testing.T) {
 	sha := strings.Repeat("b", 40)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte("<!DOCTYPE html><html>rate limited</html>"))
+		switch r.URL.Path {
+		case "/repos/" + panelRepository + "/releases/latest":
+			writeGitHubRelease(w, "v1", nil)
+		case "/repos/" + panelRepository + "/git/ref/tags/v1":
+			writeGitHubCommit(w, sha)
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte("<!DOCTYPE html><html>rate limited</html>"))
+		}
 	}))
 	defer srv.Close()
 	s := GitHubSource{Client: srv.Client(), API: srv.URL}
@@ -350,6 +357,8 @@ func TestGitHubLegacyCommitChannelFollowsFormalRelease(t *testing.T) {
 			_, _ = w.Write([]byte(`{"tag_name":"v1.0.0","name":"正式版","draft":false,"prerelease":false}`))
 		case "/repos/" + panelRepository + "/git/ref/tags/v1.0.0":
 			_, _ = w.Write([]byte(`{"object":{"type":"commit","sha":"` + sha + `"}}`))
+		case "/repos/" + panelRepository + "/releases/tags/build-" + sha:
+			writeTestGitHubLegacyAsset(w, sha)
 		default:
 			t.Errorf("不应查询预发布：%s", r.URL.Path)
 			http.NotFound(w, r)
@@ -370,6 +379,8 @@ func TestGitHubHistoryListsDefaultBranchCommits(t *testing.T) {
 			_, _ = w.Write([]byte(`{"tag_name":"v1","draft":false,"prerelease":false}`))
 		case "/repos/" + panelRepository + "/git/ref/tags/v1":
 			_, _ = w.Write([]byte(`{"object":{"type":"commit","sha":"` + sha + `"}}`))
+		case "/repos/" + panelRepository + "/releases/tags/build-" + sha:
+			writeTestGitHubLegacyAsset(w, sha)
 		case "/repos/" + panelRepository + "/commits":
 			gotSha, gotLimit = r.URL.Query().Get("sha"), r.URL.Query().Get("per_page")
 			_, _ = w.Write([]byte(`[{"sha":"` + sha + `","commit":{"message":"标题\n正文不展示","author":{"date":"2026-10-04T08:00:00Z"}}}]`))

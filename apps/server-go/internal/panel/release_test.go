@@ -32,6 +32,29 @@ func (r releaseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	return http.DefaultTransport.RoundTrip(copy)
 }
+
+func writeGitHubRelease(w http.ResponseWriter, tag string, assets []releaseAsset) {
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"tag_name": tag, "draft": false, "prerelease": false, "assets": assets,
+	})
+}
+
+func writeGitHubCommit(w http.ResponseWriter, sha string) {
+	_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"type": "commit", "sha": sha}})
+}
+
+func writeGitHubLegacyRelease(w http.ResponseWriter, sha string, asset releaseAsset) {
+	writeGitHubRelease(w, "build-"+sha, []releaseAsset{asset})
+}
+
+func githubAttachment(tag, name string, body []byte) releaseAsset {
+	sum := sha256.Sum256(body)
+	return releaseAsset{
+		Name: name, URL: "https://github.com/" + panelRepository + "/releases/download/" + tag + "/" + name,
+		Digest: "sha256:" + hex.EncodeToString(sum[:]), Size: int64(len(body)), State: "uploaded",
+	}
+}
+
 func releaseArchive(t *testing.T, sha, arch string, change func(map[string][]byte)) []byte {
 	t.Helper()
 	executable, err := os.Executable()
@@ -79,16 +102,21 @@ func releaseArchive(t *testing.T, sha, arch string, change func(map[string][]byt
 func releaseSourceFixture(t *testing.T, sha string, body []byte, change func(*releaseAsset)) (GitHubSource, *[]string) {
 	t.Helper()
 	requests := []string{}
-	sum := sha256.Sum256(body)
-	asset := releaseAsset{Name: "elysian-linux-" + runtime.GOARCH + ".tar.gz", URL: "https://github.com/" + panelRepository + "/releases/download/build-" + sha + "/elysian-linux-" + runtime.GOARCH + ".tar.gz", Digest: "sha256:" + hex.EncodeToString(sum[:]), Size: int64(len(body)), State: "uploaded"}
+	asset := githubAttachment("build-"+sha, "elysian-linux-"+runtime.GOARCH+".tar.gz", body)
 	if change != nil {
 		change(&asset)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests = append(requests, r.URL.Path)
-		if strings.HasPrefix(r.URL.Path, "/repos/") {
-			json.NewEncoder(w).Encode(map[string]any{"tag_name": "build-" + sha, "draft": false, "assets": []releaseAsset{asset}})
-		} else {
+		repo := "/repos/" + panelRepository
+		switch r.URL.Path {
+		case repo + "/releases/latest":
+			writeGitHubRelease(w, "v1.2.0", nil)
+		case repo + "/git/ref/tags/v1.2.0":
+			writeGitHubCommit(w, sha)
+		case repo + "/releases/tags/build-" + sha:
+			writeGitHubLegacyRelease(w, sha, asset)
+		default:
 			w.Write(body)
 		}
 	}))
@@ -96,6 +124,114 @@ func releaseSourceFixture(t *testing.T, sha string, body []byte, change func(*re
 	address, _ := url.Parse(server.URL)
 	return GitHubSource{API: server.URL, Client: &http.Client{Transport: releaseTransport{address}}}, &requests
 }
+
+func TestGitHubFormalReleaseChecksAndDownloadsWithoutBuildRelease(t *testing.T) {
+	const tag = "v1.2.0"
+	sha := strings.Repeat("a", 40)
+	newerSHA := strings.Repeat("b", 40)
+	archive := releaseArchive(t, sha, runtime.GOARCH, nil)
+	index := releaseIndex{
+		Schema: releaseIndexSchema, Repository: panelRepository, Commit: sha, OS: "linux",
+		Artifacts: make(map[string]indexedArtifact),
+	}
+	var assets []releaseAsset
+	for _, arch := range []string{"amd64", "arm64"} {
+		name := "elysian-linux-" + arch + ".tar.gz"
+		asset := githubAttachment(tag, name, archive)
+		hash := strings.TrimPrefix(asset.Digest, "sha256:")
+		index.Artifacts[arch] = indexedArtifact{Name: name, Size: asset.Size, SHA256: hash}
+		assets = append(assets, asset, githubAttachment(tag, name+".sha256", []byte(hash+"  "+name+"\n")))
+	}
+	indexBody, err := json.Marshal(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assets = append(assets, githubAttachment(tag, "release-index.json", indexBody))
+	for _, scenario := range []string{"正式版", "更高版本尚未就绪", "下载仍锁定此前提交", "缺少另一架构", "索引摘要不符", "标签被移动"} {
+		t.Run(scenario, func(t *testing.T) {
+			formal := append([]releaseAsset(nil), assets...)
+			body := indexBody
+			switch scenario {
+			case "缺少另一架构":
+				remove := 0
+				if runtime.GOARCH == "amd64" {
+					remove = 2
+				}
+				formal = append(formal[:remove], formal[remove+1:]...)
+			case "索引摘要不符":
+				body = append(append([]byte(nil), indexBody...), '\n')
+			}
+			repo := "/repos/" + panelRepository
+			base := "/" + panelRepository + "/releases/download/" + tag + "/"
+			tagReads := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case repo + "/releases/latest":
+					if scenario == "更高版本尚未就绪" || scenario == "下载仍锁定此前提交" {
+						writeGitHubRelease(w, "v1.3.0", nil)
+						return
+					}
+					writeGitHubRelease(w, tag, formal)
+				case repo + "/releases":
+					if r.URL.Query().Get("page") != "1" || r.URL.Query().Get("per_page") != "100" {
+						t.Errorf("意外的分页参数：%s", r.URL.RawQuery)
+					}
+					isDraft := false
+					_ = json.NewEncoder(w).Encode([]githubRelease{{Tag: tag, Draft: &isDraft, Prerelease: &isDraft, Assets: formal}})
+				case repo + "/git/ref/tags/" + tag:
+					tagReads++
+					if scenario == "标签被移动" && tagReads == 2 {
+						writeGitHubCommit(w, newerSHA)
+						return
+					}
+					writeGitHubCommit(w, sha)
+				case repo + "/git/ref/tags/v1.3.0":
+					writeGitHubCommit(w, newerSHA)
+				case repo + "/releases/tags/build-" + newerSHA:
+					http.NotFound(w, r)
+				case base + "release-index.json":
+					_, _ = w.Write(body)
+				case base + "elysian-linux-" + runtime.GOARCH + ".tar.gz":
+					_, _ = w.Write(archive)
+				default:
+					t.Errorf("意外的 GitHub 请求：%s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			address, _ := url.Parse(server.URL)
+			source := GitHubSource{API: server.URL, Client: &http.Client{Transport: releaseTransport{address}}}
+			ctx := context.Background()
+			var wantError string
+			switch scenario {
+			case "缺少另一架构":
+				wantError = "尚未就绪"
+			case "索引摘要不符":
+				wantError = "发布索引大小或 SHA256 校验失败"
+			case "标签被移动":
+				wantError = "发版标签与提交不一致"
+			}
+			if scenario != "下载仍锁定此前提交" {
+				manager := Manager{Source: source, Store: Store{Root: t.TempDir()}}
+				update, err := manager.CheckFrom(ctx, ChannelRelease, SourceGitHub)
+				if wantError != "" {
+					if err == nil || !strings.Contains(err.Error(), wantError) {
+						t.Fatalf("错误未透传：%+v %v", update, err)
+					}
+					return
+				}
+				if err != nil || update.TargetCommit != sha || update.ReleaseTag != tag || !update.Available {
+					t.Fatalf("正式版未通过更新检查：%+v %v", update, err)
+				}
+			}
+			destination := filepath.Join(t.TempDir(), "download")
+			if err := source.Download(ctx, sha, destination); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestPrecompiledDownloadVerifiesAndStagesPinnedRelease(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	source, requests := releaseSourceFixture(t, sha, releaseArchive(t, sha, runtime.GOARCH, nil), nil)
@@ -125,7 +261,7 @@ func TestPrecompiledDownloadVerifiesAndStagesPinnedRelease(t *testing.T) {
 	if info, err := os.Stat(binary); err != nil || info.Mode().Perm() != 0755 {
 		t.Fatalf("未准备可执行版本：%v %v", info, err)
 	}
-	if len(*requests) != 2 || !strings.Contains((*requests)[0], "/releases/tags/build-"+sha) || !strings.Contains((*requests)[1], "/releases/download/build-"+sha+"/") {
+	if len(*requests) != 4 || !strings.Contains((*requests)[2], "/releases/tags/build-"+sha) || !strings.Contains((*requests)[3], "/releases/download/build-"+sha+"/") {
 		t.Fatalf("下载未锁定完整 SHA：%v", *requests)
 	}
 }
@@ -193,7 +329,7 @@ func TestPrecompiledDownloadRejectsDigestPlatformCommitAndFiles(t *testing.T) {
 			if err := source.Download(context.Background(), sha, filepath.Join(t.TempDir(), "download")); err == nil {
 				t.Fatal("无效发布包被接受")
 			}
-			if name == "foreign-url" && len(*requests) != 1 {
+			if name == "foreign-url" && len(*requests) != 3 {
 				t.Fatal("下载了非 GitHub 文件")
 			}
 		})

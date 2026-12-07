@@ -95,22 +95,22 @@ func (s GitHubSource) Check(ctx context.Context, channel UpdateChannel) (Update,
 	if !validChannel(channel) {
 		return u, fmt.Errorf("更新策略无效")
 	}
-	release, err := s.latestRelease(ctx)
+	target, err := s.findArtifact(ctx, "")
 	if err != nil {
 		return u, err
 	}
-	if release.Tag == "" {
+	if target.commit == "" {
 		u.Message = "上游仓库暂无正式发版"
 		return u, nil
 	}
 	if channel == ChannelRelease {
-		u.ReleaseTag = release.Tag
+		u.ReleaseTag = target.release.Tag
 	}
-	u.Message = release.Name
-	u.TargetCommit, err = s.tagCommit(ctx, release.Tag)
-	if err != nil {
-		return u, err
+	u.Message = target.release.Name
+	if u.Message == "" {
+		u.Message = target.release.Tag
 	}
+	u.TargetCommit = target.commit
 	u.Available = u.TargetCommit != Commit
 	return u, nil
 }
@@ -162,10 +162,16 @@ func (s GitHubSource) History(ctx context.Context, channel UpdateChannel, limit 
 }
 
 type githubRelease struct {
-	Tag        string `json:"tag_name"`
-	Name       string `json:"name"`
-	Draft      *bool  `json:"draft"`
-	Prerelease *bool  `json:"prerelease"`
+	Tag        string         `json:"tag_name"`
+	Name       string         `json:"name"`
+	Draft      *bool          `json:"draft"`
+	Prerelease *bool          `json:"prerelease"`
+	Assets     []releaseAsset `json:"assets"`
+}
+
+func (r githubRelease) formal() bool {
+	return strings.HasPrefix(r.Tag, "v") && len(r.Tag) <= 1024 &&
+		r.Draft != nil && !*r.Draft && r.Prerelease != nil && !*r.Prerelease
 }
 
 // 使用 GitHub 标记的 latest 正式发版，不按标签字典序排序，也不把 target_commitish 当作版本。
@@ -183,13 +189,24 @@ func (s GitHubSource) latestRelease(ctx context.Context) (githubRelease, error) 
 		return release, err
 	}
 	defer r.Body.Close()
-	if err = json.NewDecoder(io.LimitReader(r.Body, 1024*1024)).Decode(&release); err != nil || !strings.HasPrefix(release.Tag, "v") || len(release.Tag) > 1024 || release.Draft == nil || release.Prerelease == nil || *release.Draft || *release.Prerelease {
+	if err = json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&release); err != nil || !release.formal() {
 		return githubRelease{}, fmt.Errorf("GitHub 正式发版信息无效")
 	}
-	if release.Name == "" {
-		release.Name = release.Tag
-	}
 	return release, nil
+}
+
+func (s GitHubSource) listReleases(ctx context.Context, page int) ([]githubRelease, error) {
+	endpoint := s.api() + "/repos/" + panelRepository + "/releases?per_page=100&page=" + strconv.Itoa(page)
+	r, err := s.get(ctx, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Body.Close()
+	var releases []githubRelease
+	if err = json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&releases); err != nil || releases == nil {
+		return nil, errors.New("GitHub 发布列表无效")
+	}
+	return releases, nil
 }
 
 // 精确读取 tags 引用，兼容轻量标签和附注标签，最终只接受完整 commit SHA。

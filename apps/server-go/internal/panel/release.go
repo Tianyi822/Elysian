@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -25,6 +26,7 @@ const releaseDownloadTimeout = 30 * time.Minute
 const releaseDownloadIdleTimeout = 2 * time.Minute
 
 var errReleaseDownloadIdle = errors.New("安装包下载长时间未收到数据")
+var errGitHubNotReady = errors.New("GitHub 双架构预编译安装包尚未就绪，请等待 Actions 完成后重新检查")
 
 // 固定清单同时用于摘要验证和版本目录安装，卸载工具随 current 一起更新。
 var releaseScripts = []string{"install.sh", "install-release.sh", "uninstall.sh", "tui.sh", "platform-lifecycle.sh", "docker-apt.sh", "install-platform.mjs", "release-download.py", "README-deploy.md"}
@@ -68,13 +70,138 @@ type releaseIndex struct {
 	Artifacts  map[string]indexedArtifact `json:"artifacts"`
 }
 
-func (s GitHubSource) artifact(ctx context.Context, sha string) (releaseAsset, error) {
-	var empty releaseAsset
-	if !commitPattern.MatchString(sha) || runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
-		return empty, fmt.Errorf("预编译更新仅支持 Linux amd64／arm64 和完整提交")
+type githubArtifact struct {
+	release githubRelease
+	commit  string
+	asset   releaseAsset
+}
+
+// 空提交用于检查最新就绪版本，下载时只接受任务记录的完整提交。
+func (s GitHubSource) findArtifact(ctx context.Context, sha string) (githubArtifact, error) {
+	var empty githubArtifact
+	latest, err := s.latestRelease(ctx)
+	if err != nil {
+		return empty, err
 	}
+	seen := make(map[string]bool)
+	matched := false
+	for page := 0; page <= 100; page++ {
+		releases := []githubRelease{latest}
+		if page > 0 {
+			releases, err = s.listReleases(ctx, page)
+			if err != nil {
+				return empty, err
+			}
+		}
+		for _, release := range releases {
+			if !release.formal() || seen[release.Tag] {
+				continue
+			}
+			seen[release.Tag] = true
+			commit, err := s.tagCommit(ctx, release.Tag)
+			if err != nil {
+				return empty, err
+			}
+			if sha != "" && commit != sha {
+				continue
+			}
+			matched = true
+			asset, err := s.releaseArtifact(ctx, release, commit)
+			if errors.Is(err, errGitHubNotReady) {
+				continue
+			}
+			if err != nil {
+				return empty, err
+			}
+			return githubArtifact{release: release, commit: commit, asset: asset}, nil
+		}
+		if page > 0 && len(releases) < 100 {
+			break
+		}
+	}
+	if sha != "" && !matched {
+		// 旧提交策略任务可能早于正式标签的要求，继续读取固定提交的历史安装包。
+		asset, err := s.legacyArtifact(ctx, sha)
+		return githubArtifact{commit: sha, asset: asset}, err
+	}
+	if matched {
+		return empty, errGitHubNotReady
+	}
+	return empty, nil
+}
+
+func (s GitHubSource) releaseArtifact(ctx context.Context, release githubRelease, sha string) (releaseAsset, error) {
+	var empty releaseAsset
+	assets := make(map[string]releaseAsset, len(release.Assets))
+	for _, asset := range release.Assets {
+		if _, exists := assets[asset.Name]; asset.Name == "" || exists {
+			return empty, errors.New("GitHub 安装包附件名称无效或重名")
+		}
+		assets[asset.Name] = asset
+	}
+	marker, ok := assets["release-index.json"]
+	if !ok {
+		return s.legacyArtifact(ctx, sha)
+	}
+	base := "https://github.com/" + panelRepository + "/releases/download/" + url.PathEscape(release.Tag) + "/"
+	const maxIndexSize = 64 << 10
+	if !marker.validGitHubAsset(base+marker.Name, maxIndexSize) {
+		return empty, errors.New("GitHub 发布索引地址、大小或 SHA256 摘要无效")
+	}
+	response, err := s.get(ctx, marker.URL)
+	if errors.Is(err, errGitHubNotFound) {
+		return empty, errGitHubNotReady
+	}
+	if err != nil {
+		return empty, err
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxIndexSize+1))
+	if err != nil {
+		return empty, err
+	}
+	digest := sha256.Sum256(body)
+	if int64(len(body)) != marker.Size || marker.Digest != "sha256:"+hex.EncodeToString(digest[:]) {
+		return empty, errors.New("GitHub 发布索引大小或 SHA256 校验失败")
+	}
+	var index releaseIndex
+	if json.Unmarshal(body, &index) != nil || index.Schema != releaseIndexSchema || index.Repository != panelRepository ||
+		index.Commit != sha || index.OS != "linux" || len(index.Artifacts) != 2 {
+		return empty, errors.New("GitHub 发布索引身份无效")
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		item := index.Artifacts[arch]
+		name := "elysian-linux-" + arch + ".tar.gz"
+		asset, hasAsset := assets[name]
+		checksum, hasChecksum := assets[name+".sha256"]
+		if !hasAsset || !hasChecksum {
+			return empty, errGitHubNotReady
+		}
+		checksumBody := item.SHA256 + "  " + name + "\n"
+		checksumDigest := sha256.Sum256([]byte(checksumBody))
+		if item.Name != name || !asset.validGitHubAsset(base+name, maxReleaseArchive) || item.Size != asset.Size ||
+			asset.Digest != "sha256:"+item.SHA256 || !checksum.validGitHubAsset(base+checksum.Name, 1024) ||
+			checksum.Size != int64(len(checksumBody)) || checksum.Digest != "sha256:"+hex.EncodeToString(checksumDigest[:]) {
+			return empty, errors.New("GitHub 安装包或校验文件与发布索引不一致")
+		}
+	}
+	resolved, err := s.tagCommit(ctx, release.Tag)
+	if err != nil {
+		return empty, err
+	}
+	if resolved != sha {
+		return empty, errors.New("GitHub 发版标签与提交不一致")
+	}
+	return assets[index.Artifacts[runtime.GOARCH].Name], nil
+}
+
+func (s GitHubSource) legacyArtifact(ctx context.Context, sha string) (releaseAsset, error) {
+	var empty releaseAsset
 	tag := "build-" + sha
 	response, err := s.get(ctx, s.api()+"/repos/"+panelRepository+"/releases/tags/"+tag)
+	if errors.Is(err, errGitHubNotFound) {
+		return empty, errGitHubNotReady
+	}
 	if err != nil {
 		return empty, fmt.Errorf("目标提交的 GitHub 预编译安装包尚未就绪或不可达，请稍后重新检查：%w", err)
 	}
@@ -93,13 +220,18 @@ func (s GitHubSource) artifact(ctx context.Context, sha string) (releaseAsset, e
 			continue
 		}
 		expected := "https://github.com/" + panelRepository + "/releases/download/" + tag + "/" + name
-		if asset.URL != expected || asset.State != "uploaded" || asset.Size <= 0 || asset.Size > maxReleaseArchive || !validReleaseDigest(asset.Digest) {
+		if !asset.validGitHubAsset(expected, maxReleaseArchive) {
 			return empty, fmt.Errorf("GitHub 安装包地址、大小或 SHA256 摘要无效")
 		}
 		return asset, nil
 	}
 	return empty, fmt.Errorf("目标提交尚未发布 %s 安装包，请等待 GitHub Actions 完成后重新检查", runtime.GOARCH)
 }
+
+func (a releaseAsset) validGitHubAsset(address string, sizeLimit int64) bool {
+	return a.URL == address && a.State == "uploaded" && a.Size > 0 && a.Size <= sizeLimit && validReleaseDigest(a.Digest)
+}
+
 func validReleaseDigest(value string) bool {
 	if !strings.HasPrefix(value, "sha256:") {
 		return false
@@ -107,18 +239,17 @@ func validReleaseDigest(value string) bool {
 	digest, err := hex.DecodeString(strings.TrimPrefix(value, "sha256:"))
 	return err == nil && len(digest) == sha256.Size && value == strings.ToLower(value)
 }
-func (s GitHubSource) VerifyArtifact(ctx context.Context, sha string) error {
-	_, err := s.artifact(ctx, sha)
-	return err
-}
 
 // Download 只下载固定 SHA 的预编译包，不回退为服务器源码构建。
 func (s GitHubSource) Download(ctx context.Context, sha, destination string) error {
-	asset, err := s.artifact(ctx, sha)
+	if !commitPattern.MatchString(sha) || runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
+		return errors.New("预编译更新仅支持 Linux amd64／arm64 和完整提交")
+	}
+	target, err := s.findArtifact(ctx, sha)
 	if err != nil {
 		return err
 	}
-	return downloadRelease(ctx, s.client(), "GitHub", asset, sha, destination)
+	return downloadRelease(ctx, s.client(), "GitHub", target.asset, sha, destination)
 }
 
 func downloadRelease(ctx context.Context, client *http.Client, source string, asset releaseAsset, sha, destination string) error {
