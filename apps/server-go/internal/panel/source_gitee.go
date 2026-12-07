@@ -15,7 +15,6 @@ import (
 )
 
 const GiteeRepository = "Chentyit/Elysian"
-const releaseIndexSchema = "elysian-release-index/v1"
 
 var errGiteeNotFound = errors.New("Gitee 版本或附件不存在")
 var errGiteeNotReady = errors.New("Gitee 双架构预编译安装包尚未就绪，请等待流水线完成后重试")
@@ -89,18 +88,6 @@ type giteeRelease struct {
 	Tag        string `json:"tag_name"`
 	Name       string `json:"name"`
 	Prerelease *bool  `json:"prerelease"`
-}
-type indexedArtifact struct {
-	Name   string `json:"name"`
-	Size   int64  `json:"size"`
-	SHA256 string `json:"sha256"`
-}
-type releaseIndex struct {
-	Schema     string                     `json:"schema"`
-	Repository string                     `json:"repository"`
-	Commit     string                     `json:"commit"`
-	OS         string                     `json:"os"`
-	Artifacts  map[string]indexedArtifact `json:"artifacts"`
 }
 
 func (s GiteeSource) release(ctx context.Context, tag string) (giteeRelease, error) {

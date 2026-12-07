@@ -19,6 +19,7 @@ import (
 
 const PrecompiledDelivery = "precompiled/v1"
 const maxReleaseArchive = int64(256 << 20)
+const releaseIndexSchema = "elysian-release-index/v1"
 
 const releaseDownloadTimeout = 30 * time.Minute
 const releaseDownloadIdleTimeout = 2 * time.Minute
@@ -51,6 +52,20 @@ type releaseAsset struct {
 	Digest string `json:"digest"`
 	Size   int64  `json:"size"`
 	State  string `json:"state"`
+}
+
+type indexedArtifact struct {
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+type releaseIndex struct {
+	Schema     string                     `json:"schema"`
+	Repository string                     `json:"repository"`
+	Commit     string                     `json:"commit"`
+	OS         string                     `json:"os"`
+	Artifacts  map[string]indexedArtifact `json:"artifacts"`
 }
 
 func (s GitHubSource) artifact(ctx context.Context, sha string) (releaseAsset, error) {
