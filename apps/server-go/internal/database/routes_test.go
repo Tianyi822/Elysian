@@ -106,6 +106,8 @@ type fakeSqlite struct {
 
 func (f *fakeSqlite) List(context.Context) ([]sqliteInstance, error) { return f.listed, nil }
 
+func (f *fakeSqlite) FileCount(context.Context) (int, error) { return len(f.listed), nil }
+
 func (f *fakeSqlite) Create(_ context.Context, name any) (sqliteInstance, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

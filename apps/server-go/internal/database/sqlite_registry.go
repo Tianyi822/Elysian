@@ -227,6 +227,45 @@ func (s *sqliteService) dropFromRegistry(id string) error {
 	return s.save(kept)
 }
 
+// FileCount 只核对登记与 .db 文件，不初始化目录或启动 SQLite worker。
+func (s *sqliteService) FileCount(ctx context.Context) (int, error) {
+	rows, err := s.records()
+	if err != nil || len(rows) == 0 {
+		return 0, err
+	}
+	files, err := os.ReadDir(s.options.DataDir)
+	if isNoEntry(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, rewrapFsError(err)
+	}
+	registered := make(map[string]struct{}, len(rows))
+	for _, row := range rows {
+		registered[row.ID+".db"] = struct{}{}
+	}
+	count := 0
+	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		if _, ok := registered[file.Name()]; !ok {
+			continue
+		}
+		info, err := file.Info()
+		if isNoEntry(err) {
+			continue
+		}
+		if err != nil {
+			return 0, rewrapFsError(err)
+		}
+		if info.Mode().IsRegular() {
+			count++
+		}
+	}
+	return count, nil
+}
+
 // List 全部托管库投影。
 func (s *sqliteService) List(ctx context.Context) ([]sqliteInstance, error) {
 	rows, err := s.records()

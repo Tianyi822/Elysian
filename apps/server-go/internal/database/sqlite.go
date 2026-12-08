@@ -29,6 +29,7 @@ const (
 // SqliteService 托管操作集。
 type SqliteService interface {
 	List(ctx context.Context) ([]sqliteInstance, error)
+	FileCount(ctx context.Context) (int, error)
 	Create(ctx context.Context, name any) (sqliteInstance, error)
 	ImportFile(ctx context.Context, name string, body io.Reader, declaredLength int64, contentType string) (sqliteInstance, error)
 	Download(ctx context.Context, id string) (sqliteSnapshot, error)

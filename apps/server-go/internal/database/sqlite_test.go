@@ -54,6 +54,45 @@ func newTestSqliteService(t *testing.T, mutate func(*sqliteOptions)) *sqliteServ
 	return newSqliteService(options)
 }
 
+func TestSqliteFileCountChecksRegisteredFilesWithoutLaunchingWorker(t *testing.T) {
+	s := newTestSqliteService(t, func(options *sqliteOptions) {
+		options.Launcher = func() sqliteWorkerCommand {
+			t.Fatal("file count launched the SQLite worker")
+			return sqliteWorkerCommand{}
+		}
+	})
+	ctx := context.Background()
+	if count, err := s.FileCount(ctx); count != 0 || err != nil {
+		t.Fatalf("empty registry = %d, %v", count, err)
+	}
+	if _, err := os.Stat(s.options.DataDir); !os.IsNotExist(err) {
+		t.Fatalf("file count created its data directory: %v", err)
+	}
+	dir, err := s.directory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	present := sqliteRecord{ID: newUUID(), Name: "present", State: sqliteStateActive}
+	missing := sqliteRecord{ID: newUUID(), Name: "missing", State: sqliteStateActive}
+	linked := sqliteRecord{ID: newUUID(), Name: "linked", State: sqliteStateActive}
+	if err := s.save([]sqliteRecord{present, missing, linked}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, present.ID+".db")
+	if err := os.WriteFile(path, []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "unregistered.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, filepath.Join(dir, linked.ID+".db")); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := s.FileCount(ctx); count != 1 || err != nil {
+		t.Fatalf("registered file count = %d, %v; want 1", count, err)
+	}
+}
+
 // makeValidSqliteBytes 用测试进程内 modernc 驱动生成一份合法 SQLite 字节流，
 // 供上传回灌测试（SQL 会话退役后不再经终端建表）。
 func makeValidSqliteBytes(t *testing.T) []byte {

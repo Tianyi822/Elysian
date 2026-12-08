@@ -104,6 +104,7 @@ func newRouter(deps routerDeps) chi.Router {
 	r.Get("/{id}/logical-database-tasks", middleware.HandleError(rt.logicalTasks))
 	r.Post("/{id}/logical-database-tasks/{taskId}/reconcile", middleware.HandleError(rt.reconcileLogical))
 	r.Get("/sqlite", middleware.HandleError(rt.sqliteList))
+	r.Get("/sqlite/file-count", middleware.HandleError(rt.sqliteFileCount))
 	r.Post("/sqlite", middleware.HandleError(rt.sqliteCreate))
 	r.Post("/sqlite/import", middleware.HandleError(rt.sqliteImport))
 	r.Get("/sqlite/{id}/download", middleware.HandleError(rt.sqliteDownload))
@@ -265,6 +266,22 @@ func (rt *router) sqliteList(w http.ResponseWriter, r *http.Request) error {
 		rows = []sqliteInstance{}
 	}
 	shared.SendJSON(w, http.StatusOK, rows)
+	return nil
+}
+
+func (rt *router) sqliteFileCount(w http.ResponseWriter, r *http.Request) error {
+	files, err := rt.requireSqlite()
+	if err != nil {
+		return err
+	}
+	count, err := files.FileCount(r.Context())
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	shared.SendJSON(w, http.StatusOK, struct {
+		Count int `json:"count"`
+	}{count})
 	return nil
 }
 
