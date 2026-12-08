@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { LoadingOrb } from '../../components/LoadingOrb'
+import { Badge } from '../../components/easyui/Badge'
 import { DonutUsage } from '../../components/easyui/DonutChart'
 import { StatCardSurface, statCardHeadingClass, statCardValueClass } from '../../components/easyui/StatCard'
 import { Bot, ChevronRight, Container, Database, Gauge, Globe, ShieldCheck, type IconComponent } from '../../components/icons'
@@ -10,11 +11,6 @@ import { formatBytes } from '../../utils/formatBytes'
 const counts = new Intl.NumberFormat('zh-CN')
 const percentFormat = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 })
 const engines = ['MySQL', 'MariaDB', 'Redis', 'SQLite'] as const
-const countStyles = {
-  large: statCardValueClass,
-  medium: 'text-xl font-semibold tabular-nums sm:text-2xl',
-  small: 'text-base font-semibold tabular-nums',
-}
 
 function OverviewCard({ title, icon: Icon, href, describedBy, centerBody = false, children }: {
   title: string
@@ -48,19 +44,27 @@ function ReadingStatus({ label }: { label?: string }) {
   </span>
 }
 
-function Count({ id, value, unit, size = 'large', className = '' }: {
+function Count({ id, value, unit, className = '' }: {
   id?: string
   value?: number
   unit?: string
-  size?: keyof typeof countStyles
   className?: string
 }) {
   return <span id={id} className={`flex flex-wrap items-baseline gap-x-1.5 ${className}`}>
-    <span className={countStyles[size]}>
+    <span className={statCardValueClass}>
       {value === undefined ? '—' : counts.format(value)}
     </span>
     {unit && value !== undefined && <span className="text-xs text-fg-subtle">{unit}</span>}
   </span>
+}
+
+function CountBadge({ id, value, unit }: { id?: string; value?: number; unit?: string }) {
+  return (
+    <Badge id={id} animateChanges={false} className="gap-1 px-1.5 text-sm text-fg tabular-nums">
+      <span>{value === undefined ? '—' : counts.format(value)}</span>
+      {unit && value !== undefined && <span className="font-normal text-fg-muted">{unit}</span>}
+    </Badge>
+  )
 }
 
 function DockerReading({ label, href, value, loading }: {
@@ -72,11 +76,12 @@ function DockerReading({ label, href, value, loading }: {
   const countId = useId()
   return <div className="min-w-0">
     <Link to={href} aria-label={label} aria-describedby={countId}
-      className="group/reading flex min-h-8 min-w-0 flex-wrap content-center items-baseline justify-between gap-x-2 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-focus">
-      <span className="text-sm text-fg-muted underline-offset-4 group-hover/reading:text-fg group-hover/reading:underline">
+      className="group/reading flex min-h-8 flex-wrap content-center items-center gap-x-1.5 gap-y-1 rounded-lg text-sm text-fg-muted outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-focus">
+      <span className="whitespace-nowrap underline-offset-4 group-hover/reading:underline">
         {label}
       </span>
-      <Count id={countId} value={value} size="medium" />
+      <CountBadge id={countId} value={value} />
+      <ChevronRight size={14} className="shrink-0" aria-hidden />
     </Link>
     {loading && <ReadingStatus />}
   </div>
@@ -117,11 +122,11 @@ export function DashboardOverview() {
         </OverviewCard>
 
         <OverviewCard title="数据库" icon={Database}>
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-2">
-            {engines.map(engine => <div key={engine} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2">
-              <dt className="text-xs text-fg-muted">{engine}</dt>
-              <dd><Count value={engine === 'SQLite' ? metrics.sqlite?.value : metrics.databases?.value?.[engine]}
-                unit={engine === 'SQLite' ? '文件' : '实例'} size="small" /></dd>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+            {engines.map(engine => <div key={engine} className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+              <dt className="text-fg-muted">{engine}</dt>
+              <dd><CountBadge value={engine === 'SQLite' ? metrics.sqlite?.value : metrics.databases?.value?.[engine]}
+                unit={engine === 'SQLite' ? '文件' : '实例'} /></dd>
             </div>)}
           </dl>
           {(!metrics.databases || !metrics.sqlite) && (
