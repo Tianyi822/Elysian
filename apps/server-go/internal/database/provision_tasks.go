@@ -96,6 +96,7 @@ type ProvisionTask struct {
 	CancelRequested bool                 `json:"cancelRequested,omitempty"`
 	Writes          []provisionWrite     `json:"writes,omitempty"`
 	Resolution      *ProvisionResolution `json:"resolution,omitempty"`
+	WebLogical      bool                 `json:"webLogical,omitempty"`
 }
 
 // ProvisionInputDigest preserves the original domain request identity.

@@ -473,7 +473,12 @@ func TestSubmitProvisionRecordsCreatedInstanceForOverlapProtection(t *testing.T)
 		return fixture.docker.createResult, nil
 	}
 	release := make(chan struct{})
-	fixture.admin.readyFn = func(context.Context, adminTarget) error { <-release; return nil }
+	ready := make(chan struct{})
+	fixture.admin.readyFn = func(context.Context, adminTarget) error {
+		close(ready)
+		<-release
+		return nil
+	}
 	input := provisionInput("shop")
 	input.ResourceTier, input.NetworkScope = "small", scopeContainerNet
 	first, err := fixture.facade.SubmitProvision(context.Background(), input)
@@ -495,6 +500,14 @@ func TestSubmitProvisionRecordsCreatedInstanceForOverlapProtection(t *testing.T)
 			t.Fatalf("实例产生后应把容器 ID 回填到任务：%+v", task)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	// The container ID is journaled before the registration is written. Wait
+	// for the readiness probe so the second request sees a registered instance.
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("新实例未进入登记后的就绪核对")
 	}
 	second := ProvisionInput{Engine: engineMySQL, Version: "8.0", Database: "orders", Instance: hexID("7"), RequestID: strings.Repeat("2", 64)}
 	secondTask, err := fixture.facade.SubmitProvision(context.Background(), second)

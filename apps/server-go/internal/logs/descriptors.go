@@ -492,6 +492,13 @@ var operationDescriptors = map[string]*opDescriptor{
 	"DELETE /api/docker/containers/:id/database-data": {
 		category: "database", action: "删除数据库容器及专属卷", targetFn: targetOfID,
 	},
+	"POST /api/databases/:id/logical-databases": {
+		category: "database", action: "提交逻辑库创建", targetFn: targetOfID,
+		summarize: func(input *opInput) *string { return bodyText(input.body, "database") },
+	},
+	"POST /api/databases/:id/logical-database-tasks/:taskId/reconcile": {
+		category: "database", action: "核实逻辑库创建", targetFn: targetOfID,
+	},
 	"POST /api/databases/:id/reconcile": {
 		category: "database", action: "重新核对数据库", targetFn: targetOfID,
 	},

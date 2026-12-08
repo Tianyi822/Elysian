@@ -64,14 +64,15 @@ func NewRouter(deps Deps) chi.Router {
 		gid := uint32(sqliteWorkerUID)
 		sqliteSvc = newSqliteService(sqliteOptions{UID: &uid, GID: &gid})
 	}
-	return newRouter(routerDeps{available: deps.SqliteAvailable, service: svc, sqlite: sqliteSvc})
+	return newRouter(routerDeps{available: deps.SqliteAvailable, service: svc, sqlite: sqliteSvc, provisioning: deps.AgentFacade})
 }
 
 // routerDeps 路由器内部依赖（测试注入假服务用）。
 type routerDeps struct {
-	available bool
-	service   Service
-	sqlite    SqliteService
+	available    bool
+	service      Service
+	sqlite       SqliteService
+	provisioning *AgentFacade
 }
 
 // router 域路由器状态。
@@ -96,6 +97,9 @@ func newRouter(deps routerDeps) chi.Router {
 	rt := &router{deps: deps}
 
 	r.Get("/", middleware.HandleError(rt.list))
+	r.Post("/{id}/logical-databases", middleware.HandleError(rt.createLogical))
+	r.Get("/{id}/logical-database-tasks", middleware.HandleError(rt.logicalTasks))
+	r.Post("/{id}/logical-database-tasks/{taskId}/reconcile", middleware.HandleError(rt.reconcileLogical))
 	r.Get("/sqlite", middleware.HandleError(rt.sqliteList))
 	r.Post("/sqlite", middleware.HandleError(rt.sqliteCreate))
 	r.Post("/sqlite/import", middleware.HandleError(rt.sqliteImport))

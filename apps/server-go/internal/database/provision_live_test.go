@@ -262,6 +262,24 @@ func TestLiveInstanceCreateLeavesOnlyEngineObjects(t *testing.T) {
 			if readback.exitCode != 0 || strings.TrimSpace(readback.stdout) != "0\n0" {
 				t.Fatalf("实例不得含非系统库或应用专属用户：exit=%d result=%q", readback.exitCode, readback.stdout)
 			}
+			logical, err := facade.submitWebLogical(t.Context(), webLogicalInput{
+				InstanceID: receipt.Instance.ID, Database: "web_shop", RequestID: generateLogicalPassword() + "bbbbbbbbbbbbbbbb",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			logical = waitProvision(t, &provisionFixture{facade: facade}, logical.ID)
+			if logical.State != ProvisionSucceeded || logical.InstanceID != receipt.Instance.ID {
+				t.Fatalf("面板建库未在指定实例完成：%+v", logical)
+			}
+			secret, err := facade.service.RevealUser(t.Context(), receipt.Instance.ID, "web_shop", "web_shop_user")
+			if err != nil || secret.Password == "" || secret.Password == admin.Password {
+				t.Fatal("应登记独立的专属用户凭据")
+			}
+			facts, err := docker.inspectLogical(t.Context(), adminTarget{containerID: receipt.Instance.ID, engine: tc.engine, admin: admin}, logicalPlan{database: "web_shop", username: secret.Username, password: secret.Password})
+			if err != nil || !facts.Database || !facts.User || !facts.PasswordMatches || !facts.PermissionsMatch {
+				t.Fatalf("未核实面板建库与专属授权：%+v %v", facts, err)
+			}
 		})
 	}
 }

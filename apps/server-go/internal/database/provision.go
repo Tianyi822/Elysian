@@ -80,6 +80,7 @@ type provisionSpec struct {
 	target       string
 	instanceID   string
 	instanceOnly bool
+	webLogical   bool
 }
 
 // provisionInstance 描述要新建的受管实例。
@@ -409,7 +410,7 @@ func (f *AgentFacade) submitProvision(ctx context.Context, requestID, digest str
 	if err := f.checkProvisionConflictLocked(instanceID, instanceName); err != nil {
 		return ProvisionTask{}, provisionRejected(err)
 	}
-	task := ProvisionTask{ID: id, RequestID: requestID, Target: spec.target, InstanceID: instanceID, InstanceName: instanceName, Digest: digest, State: ProvisionRunning, Stage: "accepted", UpdatedAt: f.stamp()}
+	task := ProvisionTask{ID: id, RequestID: requestID, Target: spec.target, InstanceID: instanceID, InstanceName: instanceName, Digest: digest, State: ProvisionRunning, Stage: "accepted", UpdatedAt: f.stamp(), WebLogical: spec.webLogical}
 	if err := f.publishProvisionLocked(id, task); err != nil {
 		return ProvisionTask{}, err
 	}
