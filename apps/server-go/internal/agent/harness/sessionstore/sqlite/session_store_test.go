@@ -101,6 +101,34 @@ func TestSessionStoreMigratesV1WithoutLosingIdempotency(t *testing.T) {
 	}
 }
 
+func TestActiveSessionCount(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openRuntimeTestStore(t)
+	active := &view{store: s}
+	for i := range 54 {
+		suffix := fmt.Sprint(i)
+		session, task, run := sessionStoreFixture(t, s, suffix, runtimeStoreTestTime)
+		switch i {
+		case 0:
+			acceptSessionTestRun(t, s, task, run, true) // 排队中的普通会话。
+		case 1:
+			acceptSessionTestRun(t, s, task, run, true)
+			finishSessionTestRun(t, s, run.ID, "done", nil)
+		case 2, 3:
+			session.ActiveWorkflowID = "workflow-" + suffix
+			if i == 3 {
+				session.ActiveRunID = run.ID
+			}
+			if err := s.createSession(ctx, session); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if count, err := active.ActiveSessionCount(ctx); count != 3 || err != nil {
+		t.Fatalf("active session count = %d, %v; want 3", count, err)
+	}
+}
+
 func TestSessionStoreConcurrentDedupAndBusyAreAtomic(t *testing.T) {
 	s, _ := openRuntimeTestStore(t)
 	session, task, run := sessionStoreFixture(t, s, "one", runtimeStoreTestTime)

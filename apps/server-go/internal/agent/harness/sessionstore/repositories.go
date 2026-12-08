@@ -124,6 +124,7 @@ type RunWriter interface {
 }
 
 type SessionReader interface {
+	ActiveSessionCount(ctx context.Context) (int, error)
 	SessionsByActivity(ctx context.Context, cursorRaw string, n int) (Page[Session], error)
 	ModelRequests(ctx context.Context, id string, cursorRaw string, n int) (Page[ModelRequestRecord], error)
 	Memory(ctx context.Context, taskID string, revision int) (WorkingMemory, error)

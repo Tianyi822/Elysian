@@ -209,6 +209,14 @@ func (v *view) ReadWorkflowScope(ctx context.Context, id string) (WorkflowScope,
 	return viewValue(ctx, v, "ReadWorkflowScope", func(ctx context.Context) (WorkflowScope, error) { return readWorkflowScope(ctx, v.query(ctx), id) })
 }
 
+func (v *view) ActiveSessionCount(ctx context.Context) (int, error) {
+	return viewValue(ctx, v, "ActiveSessionCount", func(ctx context.Context) (int, error) {
+		var count int
+		err := v.query(ctx).QueryRowContext(ctx, "SELECT COUNT(*) FROM sessions WHERE active_run_id <> '' OR active_workflow_id <> ''").Scan(&count)
+		return count, err
+	})
+}
+
 func (v *view) SessionsByActivity(ctx context.Context, cursorRaw string, n int) (Page[Session], error) {
 	return viewValue(ctx, v, "SessionsByActivity", func(ctx context.Context) (Page[Session], error) { return v.store.sessionsByActivity(ctx, cursorRaw, n) })
 }

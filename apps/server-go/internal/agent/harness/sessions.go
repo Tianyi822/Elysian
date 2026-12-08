@@ -260,6 +260,18 @@ func (m *Manager) GetSession(ctx context.Context, id string) (Session, error) {
 	})
 	return value, storageFailure(readErr)
 }
+func (m *Manager) ActiveSessionCount(ctx context.Context) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return 0, closedError()
+	}
+	count, err := storeRead(ctx, m.store, "ActiveSessionCount", func(ctx context.Context) (int, error) {
+		return readView(ctx, m.store).ActiveSessionCount(ctx)
+	})
+	return count, storageFailure(err)
+}
+
 func (m *Manager) ListSessions(ctx context.Context, cursor string, limit int) (Page[Session], error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

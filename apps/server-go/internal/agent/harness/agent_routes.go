@@ -32,6 +32,7 @@ type agentRuntimeService interface {
 	DeleteSession(context.Context, string) error
 	SwitchSessionModel(context.Context, string, SwitchModelInput) (Session, error)
 	GetSession(context.Context, string) (Session, error)
+	ActiveSessionCount(context.Context) (int, error)
 	ListSessions(context.Context, string, int) (Page[Session], error)
 	ListSessionsByActivity(context.Context, string, int) (Page[Session], error)
 	GetTask(context.Context, string) (Task, error)
@@ -236,6 +237,21 @@ func registerAgentRoutes(r chi.Router, service runtimeService) {
 		}
 		w.Header().Set("Location", "/api/agent/sessions/"+url.PathEscape(session.ID))
 		shared.SendJSON(w, 201, session)
+	}))
+	r.Get("/sessions/active-count", wrap(func(s agentRuntimeService, w http.ResponseWriter, req *http.Request) {
+		if _, err := runtimeQuery(req, 50); err != nil {
+			writeRuntimeError(w, err)
+			return
+		}
+		count, err := s.ActiveSessionCount(req.Context())
+		if err != nil {
+			writeRuntimeError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		shared.SendJSON(w, http.StatusOK, struct {
+			Count int `json:"count"`
+		}{count})
 	}))
 	r.Get("/sessions", wrap(func(s agentRuntimeService, w http.ResponseWriter, req *http.Request) {
 		q, err := runtimeQuery(req, 50, "cursor", "limit", "sort")
