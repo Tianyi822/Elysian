@@ -4,10 +4,9 @@ import type { AgentChatGovernance } from '../../contracts/agentChat'
 import { Check, ShieldAlert, Square, X } from '../../components/icons'
 import { useFeedbackMessage } from '../../components/useFeedbackMessage'
 import { RuntimeAccessCard } from '../../components/RuntimeAccessCard'
+import { ApprovalCard, ApprovalDetails } from '../../components/ApprovalCard'
 import { Button } from '../../components/Button'
 import { createChatApprovalsStore } from '../../stores/chatApprovalsStore'
-
-const BUTTON = 'inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md border border-control-line px-3 text-xs hover:bg-surface-hover disabled:opacity-50'
 
 export function ChatApprovals({ api, runId, onChanged, onCancel }: { api?: AgentChatGovernance; runId: string; onChanged(): void; onCancel(): void }) {
   const store = useMemo(() => createChatApprovalsStore(api, runId), [api, runId])
@@ -15,10 +14,10 @@ export function ChatApprovals({ api, runId, onChanged, onCancel }: { api?: Agent
   const loading = status === 'loading'
   useEffect(() => store.getState().observe(), [store])
   useFeedbackMessage(errorMessage)
-  return <section aria-label="待审批操作" className="mb-3 max-h-[50dvh] overflow-y-auto border-y border-line py-3 text-xs">
-    <div className="mb-2 flex items-center gap-2 font-medium"><ShieldAlert size={15} aria-hidden />待审批操作</div>
+  return <section aria-label="待审批操作" className="hover-scrollbar mb-3 max-h-[min(65dvh,36rem)] min-w-0 space-y-2 overflow-y-auto py-1 text-xs">
+    <h2 className="flex items-center gap-2 px-1 text-sm font-medium text-fg-muted"><ShieldAlert size={16} aria-hidden />待审批操作</h2>
     {loading && <p role="status" className="text-fg-muted">正在读取审批…</p>}
-    {errorMessage && <Button variant="link" type="submit" className="mb-2 underline" disabled={acting} onClick={load}>重新读取审批</Button>}
+    {errorMessage && <Button variant="link" type="button" className="underline" disabled={acting} onClick={load}>重新读取审批</Button>}
     {!loading && !errorMessage && !approvals.length && <p className="text-fg-muted">暂无待审批操作。</p>}
     {approvals.map(approval => {
       if (approval.kind === 'workflow-gate') return null
@@ -27,11 +26,20 @@ export function ChatApprovals({ api, runId, onChanged, onCancel }: { api?: Agent
       const targetLabel = approval.target && [approval.target.label, ...approval.target.notes].join(' · ')
       if (approval.access) return <RuntimeAccessCard key={approval.id} title={operation.capability.source === 'mcp' ? operation.capability.originalName ?? operation.capability.name : operation.capability.name} access={approval.access} operation={operation} targetLabel={targetLabel}
         busy={acting || loading || !!errorMessage} confirmed={approval.status === 'approved'} pending={pending[approval.id]} onDecision={decision => void decideAccess(approval, decision, onChanged)} onCancel={onCancel} />
-      return <div key={approval.id} className="border-b border-line py-2 last:border-0">
-        <div className="break-all font-medium">{operation.capability.name}</div>
-        {targetLabel && <p className="mt-1 break-words text-fg-muted">目标：{targetLabel}</p>}
-        <pre aria-label="完整操作参数" className="hover-scrollbar my-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-surface-raised p-2 font-mono text-xs">{operation.argumentsJson}</pre>
-        {operation.fileChanges?.map(change => <div key={change.path} aria-label={`文件变更 ${change.path}`} className="my-2 min-w-0 border-y border-line py-2">
+      return <ApprovalCard key={approval.id} title={operation.capability.name} operation={operation} targetLabel={targetLabel}>
+        {!!operation.resourceClaims?.length && <ul aria-label="操作目标" className="space-y-1 font-mono">{operation.resourceClaims.map((claim, index) => <li key={index} className="wrap-anywhere">{claim.kind} / {claim.authority} / {claim.key} · {claim.access}{claim.subtree && ' · 含子项'}</li>)}</ul>}
+        {grant && !!(grant.directories.length || grant.network.length) && <div className="space-y-1 text-sm leading-5 wrap-anywhere">
+          <h4 className="font-medium">授权范围</h4>
+          {grant.directories.map((directory, index) => <code key={directory.path} className="block text-xs">{directory.path} → /grants/{index} · {directory.access}</code>)}
+          {grant.network.map(endpoint => <code key={`${endpoint.host}:${endpoint.port}`} className="block text-xs">{endpoint.scheme}://{endpoint.host}:{endpoint.port}</code>)}
+        </div>}
+        {(!operation.capability.readOnly && (operation.capability.source === 'builtin' || grant?.directories.some(d => d.access === 'rw'))) && <p className="text-xs text-danger">可能产生不可回滚的外部修改或删除。</p>}
+        <ApprovalDetails operation={operation} runtimeDetails={
+          <div className="space-y-2">
+            <p>任务工作区 v{operation.workspaceRevision}</p>
+            {operation.execution && <code className="block">{operation.execution.profile.image}</code>}
+          </div>} />
+        {operation.fileChanges?.map(change => <div key={change.path} aria-label={`文件变更 ${change.path}`} className="min-w-0 border-t border-line pt-2">
           <code className="block break-all font-medium">{change.path}</code>
           <div className="mt-2 grid min-w-0 gap-2 sm:grid-cols-2">{(['before', 'after'] as const).map(side => {
             const content = change[side]
@@ -41,14 +49,12 @@ export function ChatApprovals({ api, runId, onChanged, onCancel }: { api?: Agent
             </>}</div>
           })}</div>
         </div>)}
-        {!!operation.resourceClaims?.length && <ul aria-label="操作目标" className="mb-2 space-y-1 font-mono">{operation.resourceClaims.map((claim, index) => <li key={index} className="break-all">{claim.kind} / {claim.authority} / {claim.key} · {claim.access}{claim.subtree && ' · 含子项'}</li>)}</ul>}
-        <p className="text-fg-muted">任务工作区 v{operation.workspaceRevision}</p>
-        {operation.execution && <code className="mt-1 block break-all text-fg-muted">{operation.execution.profile.image}</code>}
-        {grant?.directories.map((directory, index) => <code key={directory.path} className="mt-1 block break-all">{directory.path} → /grants/{index} · {directory.access}</code>)}
-        {grant?.network.map(endpoint => <code key={`${endpoint.host}:${endpoint.port}`} className="mt-1 block break-all">{endpoint.scheme}://{endpoint.host}:{endpoint.port}</code>)}
-        {(!operation.capability.readOnly && (operation.capability.source === 'builtin' || grant?.directories.some(d => d.access === 'rw'))) && <p className="mt-2 text-danger">可能产生不可回滚的外部修改或删除。</p>}
-        <div className="mt-3 flex flex-wrap gap-2"><Button variant="outline" type="submit" className={BUTTON} disabled={acting || approval.status !== 'pending'} onClick={() => void decide(approval.id, 'approved', onChanged)}><Check size={14} aria-hidden />{approval.status === 'approved' ? '已批准，等待执行' : '批准'}</Button><Button variant="destructive" type="submit" className={`${BUTTON} text-danger`} disabled={acting || approval.status !== 'pending'} onClick={() => void decide(approval.id, 'denied', onChanged)}><X size={14} aria-hidden />拒绝</Button><Button variant="outline" type="submit" className={BUTTON} disabled={acting} onClick={onCancel}><Square size={12} aria-hidden />取消本轮</Button></div>
-      </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+          <Button variant="primary" type="button" disabled={acting || approval.status !== 'pending'} onClick={() => void decide(approval.id, 'approved', onChanged)} leftIcon={<Check size={14} aria-hidden />}>{approval.status === 'approved' ? '已批准，等待执行' : '批准'}</Button>
+          <Button variant="destructive" type="button" disabled={acting || approval.status !== 'pending'} onClick={() => void decide(approval.id, 'denied', onChanged)} leftIcon={<X size={14} aria-hidden />}>拒绝</Button>
+          <Button variant="outline" type="button" disabled={acting} onClick={onCancel} leftIcon={<Square size={12} aria-hidden />} className="sm:ml-auto">取消本轮</Button>
+        </div>
+      </ApprovalCard>
     })}
   </section>
 }

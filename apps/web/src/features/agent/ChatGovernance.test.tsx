@@ -28,8 +28,70 @@ describe('聊天审批和执行范围', () => {
     }])
     render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
     const target = await screen.findByText('目标：frp · 非面板创建的用户容器 · 特权')
+    const parameters = screen.getByRole('region', { name: '操作参数' })
+    expect(target.compareDocumentPosition(parameters) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByLabelText('完整操作参数')).not.toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: '原始 JSON' }))
     const args = screen.getByLabelText('完整操作参数')
     expect(target.compareDocumentPosition(args) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it.each([false, true])('默认显示数据库审批的关键参数并可逐字复制原文，按需授权为 %s', async onDemand => {
+    const api = governance(), user = userEvent.setup()
+    const requestId = '69'.repeat(32)
+    const raw = ` { "requestId": "${requestId}", "engine": "MySQL", "instanceName": "mysql-8-0-9662e2", "version": "8.0", "resourceTier": "small", "networkScope": "any-host", "hostPort": 3306 }\n`
+    const operation = { ...approval.operation!, execution: undefined, argumentsJson: raw, capability: {
+      ...approval.operation!.capability, name: 'database_instance_create', source: 'builtin', description: '审批后创建并启动新的受管数据库实例。',
+    } }
+    vi.mocked(api.approvals).mockResolvedValue([{ ...approval, operation, ...(onDemand ? { access: { ...access, kind: 'platform' } } : {}) }])
+    render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
+    expect(await screen.findByRole('heading', { name: '创建数据库实例' })).toBeInTheDocument()
+    const parameters = screen.getByRole('region', { name: '操作参数' })
+    for (const value of ['实例名称', 'mysql-8-0-9662e2', 'MySQL', '8.0', '小型', '任意主机', '宿主机端口', '3306']) expect(parameters).toHaveTextContent(value)
+    expect(parameters).not.toHaveTextContent(requestId)
+    expect(screen.queryByLabelText('完整操作参数')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '原始 JSON' }))
+    expect(screen.getByLabelText('完整操作参数').textContent).toBe(raw)
+    await user.click(screen.getByRole('button', { name: '复制原始 JSON' }))
+    expect(await navigator.clipboard.readText()).toBe(raw)
+    expect(screen.getByRole('button', { name: '已复制原始 JSON' })).toBeInTheDocument()
+  })
+
+  it('结构化参数保留原始数字、空值和 argv 顺序，并可展开嵌套字段', async () => {
+    const api = governance(), user = userEvent.setup()
+    const argumentsJson = '{"options":{"enabled":false,"port":0,"label":null,"objects":["first",{"text":"last"}]},"large":9007199254740993,"fraction":4.2000e-500,"argv":["echo","","a b"]}'
+    vi.mocked(api.approvals).mockResolvedValue([{ ...approval, operation: { ...approval.operation!, argumentsJson } }])
+    render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
+    const parameters = await screen.findByRole('region', { name: '操作参数' })
+    expect(parameters).toHaveTextContent('9007199254740993')
+    expect(parameters).toHaveTextContent('4.2000e-500')
+    expect(Array.from(parameters.querySelectorAll('ol li'), item => item.textContent)).toEqual(['"echo"', '""', '"a b"'])
+    await user.click(screen.getByText('对象 · 4 项'))
+    for (const value of ['enabled', 'false', 'port', '0', 'label', 'null']) expect(await screen.findByText(value)).toBeInTheDocument()
+    await user.click(screen.getByText('数组 · 2 项'))
+    expect(await screen.findByText('"first"')).toBeVisible()
+  })
+
+  it('逻辑库审批只展示已提交的选项', async () => {
+    const api = governance()
+    const argumentsJson = '{"engine":"Redis","version":"7","database":"shop","newInstance":false}'
+    const capability = { ...approval.operation!.capability, name: 'database_provision', source: 'builtin' }
+    vi.mocked(api.approvals).mockResolvedValue([{ ...approval, operation: { ...approval.operation!, capability, argumentsJson } }])
+    render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
+    expect(await screen.findByRole('heading', { name: '部署数据库' })).toBeInTheDocument()
+    const parameters = screen.getByRole('region', { name: '操作参数' })
+    expect(parameters).toHaveTextContent('逻辑库名shop')
+    expect(parameters).toHaveTextContent('强制新建实例否')
+    expect(parameters).not.toHaveTextContent(/实例名称|资源档位|访问范围|宿主机端口|专属用户名/)
+  })
+
+  it('审批参数无效时直接展示原文', async () => {
+    const api = governance()
+    const argumentsJson = '{"broken":'
+    vi.mocked(api.approvals).mockResolvedValue([{ ...approval, operation: { ...approval.operation!, argumentsJson } }])
+    render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
+    expect((await screen.findByLabelText('完整操作参数')).textContent).toBe(argumentsJson)
+    expect(screen.queryByRole('region', { name: '操作参数' })).not.toBeInTheDocument()
   })
 
   it('读取失败显示重试，重试过程中不误显示空列表', async () => {
@@ -58,7 +120,8 @@ describe('聊天审批和执行范围', () => {
     const changed = vi.fn()
     const cancel = vi.fn()
     render(<ChatApprovals api={api} runId="run" onChanged={changed} onCancel={cancel} />)
-    expect(await screen.findByText(approval.operation!.argumentsJson)).toBeInTheDocument()
+    expect(await screen.findByText('rm -f old.txt; mv new.txt live.txt')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '操作详情' }))
     expect(screen.getByText('任务工作区 v7')).toBeInTheDocument()
     expect(screen.getByText('/srv/projects/shop → /grants/0 · rw')).toBeInTheDocument()
     expect(screen.getByText('可能产生不可回滚的外部修改或删除。')).toBeInTheDocument()
@@ -182,7 +245,7 @@ describe('聊天审批和执行范围', () => {
     render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
     expect(await screen.findByRole('heading', { name: 'read_config' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'mcp_53e2b4_read' })).not.toBeInTheDocument()
-    await user.click(screen.getByText('命令、镜像、挂载与限额'))
+    await user.click(screen.getByRole('button', { name: '操作详情' }))
     expect(screen.getByLabelText('运行环境启动命令')).toHaveTextContent('["node","/app/mcp.js","--project","/grants/0"]')
     expect(screen.getByText('工具别名：mcp_53e2b4_read')).toBeInTheDocument()
   })
@@ -191,8 +254,8 @@ describe('聊天审批和执行范围', () => {
     const api = governance(), user = userEvent.setup()
     vi.mocked(api.approvals).mockResolvedValue([{ ...approval, access: { ...access, kind: 'file', runtime: undefined }, operation: { ...approval.operation!, execution: undefined, capability: { ...approval.operation!.capability, source: 'builtin', name: 'files_remove', description: '删除指定业务目录中的文件。' } } }])
     render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
-    expect(await screen.findByLabelText('操作说明')).toHaveTextContent('删除指定业务目录中的文件。')
-    await user.click(screen.getByText('命令、镜像、挂载与限额'))
+    await user.click(await screen.findByRole('button', { name: '操作详情' }))
+    expect(screen.getByText('删除指定业务目录中的文件。')).toBeInTheDocument()
     expect(screen.getByText('/srv/projects/shop（宿主业务目录） · rw')).toBeInTheDocument()
     expect(screen.queryByText(/→ \/grants/)).not.toBeInTheDocument()
   })
