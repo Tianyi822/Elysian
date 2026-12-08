@@ -519,6 +519,14 @@ func redisACLCommand(bootstrapPassword string) []string {
 
 // removeManaged 停止并删除面板受管容器与专属卷；容器与卷都已消失时幂等返回。
 func (d *dockerAPI) removeManaged(ctx context.Context, containerID, volumeName, engine, versionTag string) error {
+	return d.removeManagedContainer(ctx, containerID, volumeName, engine, versionTag, false)
+}
+
+func (d *dockerAPI) removeManagedStopped(ctx context.Context, containerID, volumeName, engine, versionTag string) error {
+	return d.removeManagedContainer(ctx, containerID, volumeName, engine, versionTag, true)
+}
+
+func (d *dockerAPI) removeManagedContainer(ctx context.Context, containerID, volumeName, engine, versionTag string, stoppedOnly bool) error {
 	var info map[string]any
 	info, inspectErr := d.inspect(ctx, containerID)
 	if inspectErr != nil {
@@ -527,6 +535,14 @@ func (d *dockerAPI) removeManaged(ctx context.Context, containerID, volumeName, 
 			return inspectErr
 		}
 		info = nil
+	}
+	if stoppedOnly && info != nil {
+		state := obj(field(info, "State"))
+		status, _ := state["Status"].(string)
+		if inspectRunning(info) || state["Paused"] == true || state["Restarting"] == true ||
+			(status != "created" && status != "exited" && status != "dead") {
+			return shared.Conflict("请先在 Docker 页停止数据库容器")
+		}
 	}
 	if !managedVolumeNamePattern.MatchString(volumeName) {
 		return shared.Conflict("数据库持久卷名称无效")
@@ -618,6 +634,9 @@ func (d *dockerAPI) removeManaged(ctx context.Context, containerID, volumeName, 
 		return err
 	}
 	if removed.Status != 204 {
+		if stoppedOnly && removed.Status == 409 {
+			return shared.Conflict("容器状态已变化，请刷新 Docker 页后核对")
+		}
 		return errors.New("删除数据库容器失败")
 	}
 	removedVolume, err := d.provisionRequest(ctx, provisionWrite{Stage: "rollback-remove-volume", InstanceID: containerID, Volume: volumeName}, "DELETE", "/volumes/"+url.PathEscape(volumeName), nil, nil)

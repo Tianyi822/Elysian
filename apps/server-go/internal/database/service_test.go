@@ -75,6 +75,10 @@ func (f *fakeDocker) removeManaged(_ context.Context, containerID, volumeName, e
 	return f.removeErr
 }
 
+func (f *fakeDocker) removeManagedStopped(ctx context.Context, containerID, volumeName, engine, versionTag string) error {
+	return f.removeManaged(ctx, containerID, volumeName, engine, versionTag)
+}
+
 func (f *fakeDocker) assertHostPortFree(_ context.Context, port int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

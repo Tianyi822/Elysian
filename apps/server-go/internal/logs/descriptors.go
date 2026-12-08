@@ -471,9 +471,9 @@ var operationDescriptors = map[string]*opDescriptor{
 	},
 
 	// 数据库（/api/databases）
-	"POST /api/databases": {
-		category: "database", action: "创建或接管数据库",
-		targetFn: func(input *opInput) *string { return bodyText(input.body, "name") },
+	"POST /api/docker/database-instances": {
+		category: "database", action: "创建数据库容器",
+		targetFn: func(input *opInput) *string { return bodyText(input.body, "containerName") },
 		summarize: func(input *opInput) *string {
 			engine := bodyText(input.body, "engine")
 			version := bodyText(input.body, "versionTag")
@@ -489,7 +489,7 @@ var operationDescriptors = map[string]*opDescriptor{
 	"DELETE /api/databases/:id": {
 		category: "database", action: "删除逻辑库或清空 Redis DB 0", targetFn: targetOfID,
 	},
-	"DELETE /api/databases/:id/container": {
+	"DELETE /api/docker/containers/:id/database-data": {
 		category: "database", action: "删除数据库容器及专属卷", targetFn: targetOfID,
 	},
 	"POST /api/databases/:id/reconcile": {

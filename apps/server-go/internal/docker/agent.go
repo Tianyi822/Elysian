@@ -47,6 +47,10 @@ func (a *AgentFacade) SetDatabaseMutationLease(lease seam.ContainerMutationLease
 	a.service.databaseMutation = lease
 }
 
+func (a *AgentFacade) SetWebDatabaseContainers(bridge seam.WebDatabaseContainers) {
+	a.service.webDatabases = bridge
+}
+
 func (a *AgentFacade) Authorize(ctx context.Context) error { return a.check(ctx) }
 
 type AgentCreateInput struct {

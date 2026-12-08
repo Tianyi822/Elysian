@@ -157,6 +157,37 @@ func newRouter(deps routerDeps) chi.Router {
 		}
 		shared.SendJSON(w, http.StatusCreated, container)
 	})
+	r.Post("/database-instances", middleware.HandleError(func(w http.ResponseWriter, req *http.Request) error {
+		if service.webDatabases == nil {
+			return shared.Unavailable("数据库容器管理不可用")
+		}
+		body, err := middleware.ReadJSONBody(w, req, 0)
+		if err != nil {
+			return err
+		}
+		result, err := service.webDatabases.CreateInstance(req.Context(), body)
+		if err != nil {
+			return err
+		}
+		shared.SendJSON(w, http.StatusCreated, result)
+		return nil
+	}))
+	r.Delete("/containers/{id}/database-data", middleware.HandleError(func(w http.ResponseWriter, req *http.Request) error {
+		body, err := middleware.ReadJSONBody(w, req, 0)
+		if err != nil {
+			return err
+		}
+		fields, _ := body.(map[string]any)
+		if fields["confirm"] != "DELETE_CONTAINER_AND_DATA" {
+			return shared.InvalidRequest("必须确认删除容器及全部数据")
+		}
+		volumeName, _ := fields["volumeName"].(string)
+		if err := service.removeDatabaseData(req.Context(), chi.URLParam(req, "id"), volumeName); err != nil {
+			return err
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}))
 	r.Post("/containers/{id}/start", func(w http.ResponseWriter, req *http.Request) {
 		postContainerAction(w, req, "start")
 	})

@@ -134,7 +134,7 @@ func (s *databaseService) ReleaseAdoption(ctx context.Context, containerID strin
 	}
 	defer release()
 	if managedContainerRegistration(rows) != nil {
-		return shared.InvalidRequest("该实例由面板受管，不能解除接管；不再需要时请在数据库页删除容器及数据")
+		return shared.InvalidRequest("该实例由面板受管；请在 Docker 页管理容器及数据")
 	}
 	for _, row := range rows {
 		if row.Source != sourceAdopted {

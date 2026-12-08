@@ -19,6 +19,7 @@ type databaseRegistry interface {
 	list() ([]databaseRecord, error)
 	put(record databaseRecord) error
 	remove(id string) error
+	removeByContainer(id string) error
 }
 
 // registrySizeLimit 登记文件 1 MiB 上限。
@@ -116,6 +117,22 @@ func (r *fileDatabaseRegistry) remove(id string) error {
 	})
 }
 
+func (r *fileDatabaseRegistry) removeByContainer(id string) error {
+	return r.update(func(rows []databaseRecord) ([]databaseRecord, error) {
+		return withoutContainer(rows, id), nil
+	})
+}
+
+func withoutContainer(rows []databaseRecord, id string) []databaseRecord {
+	next := make([]databaseRecord, 0, len(rows))
+	for _, row := range rows {
+		if row.ContainerID != id {
+			next = append(next, row)
+		}
+	}
+	return next
+}
+
 // registryRows 暴露内存行切片（测试专用）。
 func (r *memoryDatabaseRegistry) registryRows() *[]databaseRecord { return &r.rows }
 
@@ -166,5 +183,15 @@ func (r *memoryDatabaseRegistry) remove(id string) error {
 		}
 	}
 	r.rows = next
+	return nil
+}
+
+func (r *memoryDatabaseRegistry) removeByContainer(id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.broken != nil {
+		return r.broken
+	}
+	r.rows = withoutContainer(r.rows, id)
 	return nil
 }

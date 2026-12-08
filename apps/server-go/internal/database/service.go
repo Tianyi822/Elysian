@@ -56,6 +56,7 @@ type dockerBackend interface {
 	assertEngine(ctx context.Context, id, engine, versionTag string) (map[string]any, error)
 	create(ctx context.Context, input createInput) (createResult, error)
 	removeManaged(ctx context.Context, containerID, volumeName, engine, versionTag string) error
+	removeManagedStopped(ctx context.Context, containerID, volumeName, engine, versionTag string) error
 	// verifyRemoved 回读确认容器与卷都已消失；已消失返回 nil。
 	verifyRemoved(ctx context.Context, containerID, volumeName string) error
 	// assertHostPortFree 核对宿主 TCP 端口没有被运行中的容器占用。
@@ -724,6 +725,10 @@ func (s *databaseService) RemoveContainer(ctx context.Context, id string) error 
 
 // removeContainer 删容器主体；调用方必须已持有 mutationMu（容器接缝 Lifecycle 复用）。
 func (s *databaseService) removeContainer(ctx context.Context, id string) error {
+	return s.removeRegisteredContainer(ctx, id, "")
+}
+
+func (s *databaseService) removeRegisteredContainer(ctx context.Context, id, expectedVolume string) error {
 	rows, err := s.rowsByContainer(id)
 	if err != nil {
 		return err
@@ -740,10 +745,24 @@ func (s *databaseService) removeContainer(ctx context.Context, id string) error 
 	if managed == nil {
 		return &shared.InvalidRequestError{Status: 403, Message: "只能删除面板创建的数据库容器和专属卷"}
 	}
+	stoppedOnly := expectedVolume != ""
+	if stoppedOnly && managed.VolumeName != expectedVolume {
+		return shared.Conflict("数据库专属卷已变化，请刷新 Docker 页后重新确认")
+	}
 	// 容器与卷的身份由 removeManaged 硬核对（五元标签 + 镜像身份 + 挂载）；
 	// 容器已被外部删除时允许清理登记的专属孤儿卷。
-	if err := s.deps.docker.removeManaged(ctx, managed.ContainerID, managed.VolumeName, managed.Engine, managed.VersionTag); err != nil {
+	remove := s.deps.docker.removeManaged
+	if stoppedOnly {
+		remove = s.deps.docker.removeManagedStopped
+	}
+	if err := remove(ctx, managed.ContainerID, managed.VolumeName, managed.Engine, managed.VersionTag); err != nil {
 		return err
+	}
+	if stoppedOnly {
+		if err := s.deps.docker.verifyRemoved(ctx, managed.ContainerID, managed.VolumeName); err != nil {
+			return err
+		}
+		return s.deps.registry.removeByContainer(id)
 	}
 	for _, row := range rows {
 		if err := s.deps.registry.remove(row.ID); err != nil {

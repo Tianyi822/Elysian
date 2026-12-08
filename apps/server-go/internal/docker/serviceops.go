@@ -147,7 +147,7 @@ func containerRemovalProtection(inspect any, selfID string) (int, string) {
 			if labels, ok := asRecord(mustGet(config, "Labels")); ok {
 				switch {
 				case mustGet(labels, labelDatabase) == labelTrueValue:
-					return http.StatusConflict, "数据库容器须在数据库页使用“删除容器及数据”操作"
+					return http.StatusConflict, "受管数据库请在 Docker 页使用“删除容器及数据”"
 				case mustGet(labels, "elysian.website") == labelTrueValue:
 					return http.StatusConflict, "网站容器须在网站页处理"
 				}
@@ -208,6 +208,11 @@ func (s *dockerService) removeWithGuard(ctx context.Context, id string, guard se
 	if err != nil {
 		return err
 	}
+	if s.webDatabases != nil {
+		if err := s.webDatabases.CheckGenericRemoval(ctx, targetID); err != nil {
+			return err
+		}
+	}
 	status, value, err := s.engineJSON(ctx, http.MethodDelete, "/containers/"+encodeEngineID(targetID), nil, nil, actionTimeout)
 	if err != nil {
 		return err
@@ -221,12 +226,35 @@ func (s *dockerService) removeWithGuard(ctx context.Context, id string, guard se
 	if status != http.StatusOK && status != http.StatusNoContent {
 		return fmt.Errorf("容器删除失败（HTTP %d）：%s", status, engineErrorMessage(value, "未知错误"))
 	}
+	s.reconcileFirewallAfterRemoval(ctx)
+	return nil
+}
+
+func (s *dockerService) reconcileFirewallAfterRemoval(ctx context.Context) {
 	if s.deps.containerFirewall != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		// The runtime also reconciles after external deletions and transient failures.
 		_ = s.deps.containerFirewall.Reconcile(cleanupCtx)
 	}
+}
+
+func (s *dockerService) removeDatabaseData(ctx context.Context, id, volumeName string) error {
+	if !agentOperationIDPattern.MatchString(id) || id == s.deps.selfContainerID {
+		return shared.InvalidRequest("数据库数据清理需要有效的完整容器 ID")
+	}
+	if s.webDatabases == nil {
+		return shared.Unavailable("数据库容器管理不可用")
+	}
+	release, err := s.tryLockAction(id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := s.webDatabases.RemoveStoppedInstance(ctx, id, volumeName); err != nil {
+		return err
+	}
+	s.reconcileFirewallAfterRemoval(ctx)
 	return nil
 }
 

@@ -25,6 +25,14 @@ type AgentDatabaseContainers interface {
 	Registered(context.Context, string) (bool, error)
 }
 
+// WebDatabaseContainers serves the authenticated Docker routes. The database
+// domain retains ownership of registration, provision reservations and volumes.
+type WebDatabaseContainers interface {
+	CreateInstance(context.Context, any) (any, error)
+	RemoveStoppedInstance(context.Context, string, string) error
+	CheckGenericRemoval(context.Context, string) error
+}
+
 // AgentWebsiteContainers is injected by app. The websites package owns registry
 // verification and in-progress mutual exclusion; Lifecycle reports whether the
 // container belongs to a registered website project and runs the action.

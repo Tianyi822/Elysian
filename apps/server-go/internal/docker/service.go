@@ -142,6 +142,7 @@ func defaultRegistryResolver(ctx context.Context, hostname string) ([]string, er
 type dockerService struct {
 	deps             serviceDeps
 	databaseMutation seam.ContainerMutationLease
+	webDatabases     seam.WebDatabaseContainers
 
 	actionMu    sync.Mutex
 	actionLocks map[string]struct{}

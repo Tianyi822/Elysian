@@ -15,6 +15,45 @@ import (
 	"elysian/server/internal/testutil"
 )
 
+type webDatabaseRouteFixture struct {
+	created    bool
+	id, volume string
+}
+
+func (f *webDatabaseRouteFixture) CreateInstance(_ context.Context, body any) (any, error) {
+	f.created = body.(map[string]any)["engine"] == "MySQL"
+	return map[string]any{"instance": map[string]any{"engine": "MySQL"}}, nil
+}
+
+func (f *webDatabaseRouteFixture) RemoveStoppedInstance(_ context.Context, id, volume string) error {
+	f.id, f.volume = id, volume
+	return nil
+}
+
+func (*webDatabaseRouteFixture) CheckGenericRemoval(context.Context, string) error { return nil }
+
+func TestWebDatabaseContainerRoutesRequireConfirmation(t *testing.T) {
+	bridge := &webDatabaseRouteFixture{}
+	service := newService(newFakeEngine(nil), nil)
+	service.webDatabases = bridge
+	router := newRouter(routerDeps{available: true, socketReady: true, service: service})
+	call := func(method, path, body string) int {
+		return doWrite(router, method, path, body, sameOriginCTHeaders()).Code
+	}
+	if status := call("POST", "/database-instances", `{"engine":"MySQL"}`); status != 201 || !bridge.created {
+		t.Fatalf("Docker 路由须转交数据库实例创建：%d", status)
+	}
+	id := strings.Repeat("c", 64)
+	volume := "elysian-db-00000000-0000-0000-0000-000000000000"
+	path := "/containers/" + id + "/database-data"
+	if status := call("DELETE", path, `{"confirm":false}`); status != 400 || bridge.id != "" {
+		t.Fatalf("不得派发未经确认的删除：%d", status)
+	}
+	if status := call("DELETE", path, `{"confirm":"DELETE_CONTAINER_AND_DATA","volumeName":"`+volume+`"}`); status != 204 || bridge.id != id || bridge.volume != volume {
+		t.Fatalf("Docker 删除须绑定容器和专属卷：%d", status)
+	}
+}
+
 // routes 对等测试（dockerRoutes.test.ts 锚点：两段 503、透传、同源、404 剥前缀、
 // NDJSON 三帧、终端升级守卫链、SSE 次序）。
 

@@ -235,6 +235,7 @@ func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, fact
 	if stack.Agent != nil {
 		stack.Agent.SetDatabaseContainers(databaseDeps.AgentFacade.ContainerBridge(tools.Revalidate))
 		stack.Agent.SetDatabaseMutationLease(databaseDeps.AgentFacade.BeginContainerMutation)
+		stack.Agent.SetWebDatabaseContainers(databaseDeps.AgentFacade)
 		databaseDeps.AgentFacade.SetContainerOperationGuard(stack.Agent.CheckContainerMutation)
 		if websiteDeps.AgentFacade != nil {
 			stack.Agent.SetWebsiteContainers(websiteDeps.AgentFacade.WebsiteContainerBridge(tools.Revalidate))

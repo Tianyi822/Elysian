@@ -276,20 +276,17 @@ func TestRevealGuardsAndNoStore(t *testing.T) {
 	}
 }
 
-func TestRemoveContainerConfirmGuard(t *testing.T) {
+func TestDatabaseContainerLifecycleRoutesRetired(t *testing.T) {
 	service := &fakeService{}
 	router := newRouterFixture(service, nil)
-	headers := sameOriginHeaders()
-	denied := doRequest(t, router, "DELETE", "/container-id/container", headers, []byte(`{"confirm":false}`))
-	if denied.Code != 400 || !strings.Contains(denied.Body.String(), "必须确认删除容器及全部数据") {
-		t.Fatalf("错 confirm 应 400，实际 %d %s", denied.Code, denied.Body.String())
-	}
-	if len(service.removedContainers) != 0 {
-		t.Fatal("错 confirm 不应调用 service")
-	}
-	accepted := doRequest(t, router, "DELETE", "/container-id/container", headers, []byte(`{"confirm":"DELETE_CONTAINER_AND_DATA"}`))
-	if accepted.Code != 200 || len(service.removedContainers) != 1 || service.removedContainers[0] != "container-id" {
-		t.Fatalf("正确 confirm 应 200 并按容器 ID 调用 service：%d", accepted.Code)
+	for _, target := range []struct{ method, path, body string }{
+		{"POST", "/", "{}"},
+		{"DELETE", "/container-id/container", `{"confirm":"DELETE_CONTAINER_AND_DATA"}`},
+	} {
+		got := doRequest(t, router, target.method, target.path, sameOriginHeaders(), []byte(target.body))
+		if got.Code != 404 {
+			t.Fatalf("%s %s: expected 404, got %d", target.method, target.path, got.Code)
+		}
 	}
 }
 

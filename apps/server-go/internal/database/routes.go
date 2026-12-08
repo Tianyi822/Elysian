@@ -96,7 +96,6 @@ func newRouter(deps routerDeps) chi.Router {
 	rt := &router{deps: deps}
 
 	r.Get("/", middleware.HandleError(rt.list))
-	r.Post("/", middleware.HandleError(rt.create))
 	r.Get("/sqlite", middleware.HandleError(rt.sqliteList))
 	r.Post("/sqlite", middleware.HandleError(rt.sqliteCreate))
 	r.Post("/sqlite/import", middleware.HandleError(rt.sqliteImport))
@@ -107,7 +106,6 @@ func newRouter(deps routerDeps) chi.Router {
 	r.Post("/{id}/reveal", middleware.HandleError(rt.reveal))
 	r.Post("/{id}/adopt", middleware.HandleError(rt.adopt))
 	r.Delete("/{id}/adoption", middleware.HandleError(rt.releaseAdoption))
-	r.Delete("/{id}/container", middleware.HandleError(rt.removeContainer))
 	r.Post("/{id}/reconcile", middleware.HandleError(rt.reconcile))
 	r.Delete("/{id}/registration", middleware.HandleError(rt.forget))
 
@@ -156,28 +154,6 @@ func (rt *router) list(w http.ResponseWriter, r *http.Request) error {
 		rows = []containerInstance{}
 	}
 	shared.SendJSON(w, http.StatusOK, rows)
-	return nil
-}
-
-// create POST /：新建数据库容器。
-func (rt *router) create(w http.ResponseWriter, r *http.Request) error {
-	body, err := middleware.ReadJSONBody(w, r, 0)
-	if err != nil {
-		return err
-	}
-	request, err := validateCreateRequest(body)
-	if err != nil {
-		return err
-	}
-	service, err := rt.requireService()
-	if err != nil {
-		return err
-	}
-	result, err := service.Create(r.Context(), request)
-	if err != nil {
-		return err
-	}
-	shared.SendJSON(w, http.StatusCreated, result)
 	return nil
 }
 
@@ -235,26 +211,6 @@ func (rt *router) releaseAdoption(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	if err := service.ReleaseAdoption(r.Context(), chi.URLParam(r, "id")); err != nil {
-		return err
-	}
-	shared.SendJSON(w, http.StatusOK, okBody{OK: true})
-	return nil
-}
-
-// removeContainer DELETE /{id}/container：删除容器及专属卷（需确认正文）。
-func (rt *router) removeContainer(w http.ResponseWriter, r *http.Request) error {
-	body, err := middleware.ReadJSONBody(w, r, 0)
-	if err != nil {
-		return err
-	}
-	if obj(body)["confirm"] != "DELETE_CONTAINER_AND_DATA" {
-		return shared.InvalidRequest("必须确认删除容器及全部数据")
-	}
-	service, err := rt.requireService()
-	if err != nil {
-		return err
-	}
-	if err := service.RemoveContainer(r.Context(), chi.URLParam(r, "id")); err != nil {
 		return err
 	}
 	shared.SendJSON(w, http.StatusOK, okBody{OK: true})

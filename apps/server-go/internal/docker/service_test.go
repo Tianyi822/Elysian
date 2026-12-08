@@ -870,7 +870,7 @@ func TestRemoveContainerDatabaseLabel(t *testing.T) {
 	})
 	service := newService(engine, nil)
 	err := service.RemoveContainer(context.Background(), strings.Repeat("c", 64))
-	wantInvalidRequest(t, err, 409, "数据库容器须在数据库页使用“删除容器及数据”操作")
+	wantInvalidRequest(t, err, 409, "受管数据库请在 Docker 页使用“删除容器及数据”")
 }
 
 // ---------- removeImage ----------
