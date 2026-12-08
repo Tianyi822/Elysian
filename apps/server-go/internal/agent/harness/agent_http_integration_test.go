@@ -79,12 +79,14 @@ func TestWebHTTPImagesEditsHistoryAndCancellation(t *testing.T) {
 	bridge, extensions, _ := httpFileIntegrationTools(t)
 	var sawImage atomic.Bool
 	var block atomic.Bool
+	var blockedInference atomic.Bool
 	var ask atomic.Bool
 	m, s, _ := agentManager(t, func(ctx context.Context, _ model.Profile, request model.Request) (model.Response, error) {
 		if request.ToolChoice == "store_working_memory" {
 			return usageReply(memoryReply(request), 20, 10), nil
 		}
 		if block.Load() {
+			blockedInference.Store(true)
 			<-ctx.Done()
 			return model.Response{}, ctx.Err()
 		}
@@ -178,6 +180,7 @@ func TestWebHTTPImagesEditsHistoryAndCancellation(t *testing.T) {
 	}
 	block.Store(true)
 	running := agentHTTPJSON[Run](t, router, "POST", continuePath, AgentInput{RequestID: "web-cancel", Content: "等待并取消"}, http.StatusAccepted)
+	runtimeEventually(t, blockedInference.Load)
 	agentHTTPJSON[Run](t, router, "POST", "/runs/"+running.ID+"/cancel", struct{}{}, http.StatusAccepted)
 	if done := runtimeFinished(t, m, running.ID); done.Status != StateCancelled {
 		t.Fatalf("取消未收敛：%+v", done)
