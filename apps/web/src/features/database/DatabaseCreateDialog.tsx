@@ -7,7 +7,6 @@ import { File, Upload, X } from '../../components/icons'
 import { LoadingOrb } from '../../components/LoadingOrb'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { useDatabaseStore } from '../../stores/databaseStore'
-import { RealDatabaseCreateDialog } from './RealDatabaseCreateDialog'
 import {
   SQLITE_FILE_SUFFIX,
   bytesToMb,
@@ -75,7 +74,6 @@ function SqliteFileField({
 
 export function DatabaseCreateDialog() {
   const gateway = useGateway()
-  const engine = useDatabaseStore((state) => state.tab)
   const open = useDatabaseStore((state) => state.createOpen)
   const createKind = useDatabaseStore((state) => state.createKind)
   const creating = useDatabaseStore((state) => state.creating)
@@ -98,9 +96,7 @@ export function DatabaseCreateDialog() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
-  if (!open) return null
-  // 创建目标由 openCreate(kind) 决定：容器行走 RealDatabaseCreateDialog，这里只承载 SQLite 文件表单。
-  if (createKind === 'container') return engine === 'SQLite' ? null : <RealDatabaseCreateDialog engine={engine} />
+  if (!open || createKind !== 'file') return null
   const errors = {
     ...validateDatabaseCreateDraft(draft, sqliteFiles),
     ...(selectedFile && selectedFile.size > 256 * 1024 ** 2 ? { file: 'SQLite 文件超过 256 MiB 上传上限' } : {}),

@@ -76,6 +76,7 @@ describe('模板外壳', () => {
       gateway: {
         ...base,
         databases: {
+          ...base.databases,
           async list() {
             return []
           },
@@ -112,7 +113,7 @@ describe('模板外壳', () => {
     expect(await screen.findByRole('group', { name: '数据库类型' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1, name: '数据库' })).toHaveClass('sr-only')
     expect(screen.getByRole('link', { name: '数据库' })).toHaveAttribute('aria-current', 'page')
-    expect(await screen.findByRole('region', { name: '数据库实例' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: '数据库' })).toBeInTheDocument()
   })
 
   it('外壳不渲染重复标题顶栏，系统负载放在导航底部', async () => {

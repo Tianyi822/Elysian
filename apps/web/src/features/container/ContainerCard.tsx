@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { Info, Play, RotateCw, Square, Terminal as TerminalIcon, Trash2 } from '../../components/icons'
 import { useId, useRef, useState } from 'react'
-import type { Container } from '@elysian/contracts'
+import type { Container, DatabaseContainerInstance } from '@elysian/contracts'
 import { CONTAINER_STATUS_LABELS, classifyPortBind } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { StatusTag } from '../../components/StatusTag'
@@ -15,6 +15,7 @@ import {
   containerStopConfirmDescription,
 } from '../../utils/containerCopy'
 import { useContainersStore } from '../../stores/containersStore'
+import { useDatabaseStore } from '../../stores/databaseStore'
 import { Button } from '../../components/Button'
 
 const STATUS_TONE: Record<Container['status'], StatusTone> = {
@@ -51,23 +52,36 @@ function confirmCopy(action: ConfirmAction, name: string) {
   }
 }
 
-export function ContainerCard({ container }: { container: Container }) {
+export function ContainerCard({ container, database }: { container: Container; database?: DatabaseContainerInstance }) {
   const gateway = useGateway()
   const sample = useContainersStore((s) => container.status === 'running' ? s.samples[container.id] : undefined)
   const image = useContainersStore((s) => s.images.find((i) => i.id === container.imageId))
-  const busy = useContainersStore((s) => s.busyActions.some((key) => key.startsWith(`${container.id}:`)))
-  const removing = useContainersStore((s) => s.busyActions.includes(`${container.id}:remove`))
+  const ordinaryBusy = useContainersStore((s) => s.busyActions.some((key) => key.startsWith(`${container.id}:`)))
+  const ordinaryRemoving = useContainersStore((s) => s.busyActions.includes(`${container.id}:remove`))
+  const databaseRemoving = useDatabaseStore(s => s.removingContainerIds.includes(container.id))
+  const removeDatabase = useDatabaseStore(s => s.removeContainer)
+  const busy = ordinaryBusy || databaseRemoving
+  const removing = ordinaryRemoving || databaseRemoving
   const openDetail = useContainersStore((s) => s.openDetail)
   const openTerminal = useContainersStore((s) => s.openTerminal)
   const runAction = useContainersStore((s) => s.runAction)
   const removeContainer = useContainersStore((s) => s.removeContainer)
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null)
+  const confirmVolume = useRef<string | undefined>(undefined)
   const confirmTrigger = useRef<HTMLButtonElement>(null)
   const cancelButton = useRef<HTMLButtonElement>(null)
   const detailButton = useRef<HTMLButtonElement>(null)
   const removeReasonId = useId()
-  const removeReason = removing ? '正在删除容器…' : containerRemoveBlockedReason(container, busy)
-  const copy = confirmAction && confirmCopy(confirmAction, container.name)
+  const managedData = database?.source === 'managed' ? database.volumeName : undefined
+  const removeReason = removing ? '正在删除容器…' : database?.source === 'adopted' ? '请先在数据库页解除接管，再删除容器'
+    : managedData ? containerRemoveBlockedReason({ ...container, removeBlockedReason: undefined }, busy) : containerRemoveBlockedReason(container, busy)
+  const confirmationBlock = confirmAction === 'remove' && confirmVolume.current !== managedData
+    ? '数据库登记已变化，请刷新后重新确认' : removeReason
+  const copy = confirmAction === 'remove' && confirmVolume.current ? {
+    title: `删除容器「${container.name}」及全部数据？`,
+    description: `容器 ID：${container.id}。将删除专属卷 ${confirmVolume.current}、其中的全部数据库及面板登记。此操作无法撤销。`,
+    confirmLabel: '确认删除容器及数据',
+  } : confirmAction && confirmCopy(confirmAction, container.name)
 
   const pausedBlocked = container.status === 'paused'
   const pausedTitle = '容器已暂停，面板暂不支持恢复'
@@ -216,9 +230,9 @@ export function ContainerCard({ container }: { container: Container }) {
             isLoading={removing}
             aria-describedby={removeReason ? removeReasonId : undefined}
             leftIcon={<Trash2 aria-hidden size={13} />}
-            onClick={(event) => { confirmTrigger.current = event.currentTarget; setConfirmAction('remove') }}
+            onClick={(event) => { confirmTrigger.current = event.currentTarget; confirmVolume.current = managedData; setConfirmAction('remove') }}
           >
-            删除
+            {managedData ? '删除容器及数据' : '删除'}
           </Button>
           {removeReason ? <span id={removeReasonId} className="sr-only">{removeReason}</span> : null}
         </span>
@@ -246,8 +260,8 @@ export function ContainerCard({ container }: { container: Container }) {
               <Dialog.Title className="break-all text-sm font-semibold">
                 {copy.title}
               </Dialog.Title>
-              <Dialog.Description className="mt-1.5 text-xs text-fg-muted">{copy.description}</Dialog.Description>
-              {confirmAction === 'remove' && removeReason ? <p role="status" className="mt-2 text-xs text-warning">{removeReason}</p> : null}
+              <Dialog.Description className="mt-1.5 text-xs text-fg-muted wrap-anywhere">{copy.description}</Dialog.Description>
+              {confirmAction === 'remove' && confirmationBlock ? <p role="status" className="mt-2 text-xs text-warning">{confirmationBlock}</p> : null}
               <div className="mt-4 flex justify-end gap-2">
                 <Button ref={cancelButton} variant="outline"
                   type="button"
@@ -258,11 +272,14 @@ export function ContainerCard({ container }: { container: Container }) {
                 </Button>
                 <Button variant={confirmAction === 'restart' ? 'warning' : 'destructive'}
                   type="button"
-                  disabled={confirmAction === 'remove' ? Boolean(removeReason) : actionsDisabled}
+                  disabled={confirmAction === 'remove' ? Boolean(confirmationBlock) : actionsDisabled}
                   onClick={() => {
                     const action = confirmAction
                     setConfirmAction(null)
-                    if (action === 'remove') void removeContainer(gateway, container.id)
+                    if (action === 'remove') {
+                      if (confirmVolume.current) void removeDatabase(gateway, container.id)
+                      else void removeContainer(gateway, container.id)
+                    }
                     else void runAction(gateway, container.id, action)
                   }}
                   className="px-3 text-xs"

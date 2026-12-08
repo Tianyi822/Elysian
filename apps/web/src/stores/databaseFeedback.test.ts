@@ -9,7 +9,8 @@ import { useSessionStore } from './sessionStore'
 const file: DatabaseInstance = { id: 'sqlite-notes', engine: 'SQLite', name: 'notes', status: 'running', version: '3.46.1', updatedAt: '2026-11-18T00:00:00Z' }
 const container: DatabaseContainerInstance = {
   id: 'mysql-1', containerId: 'mysql-1', name: 'mysql', engine: 'MySQL', version: '8.4', status: 'running',
-  image: 'mysql:8.4', versionTag: '8.4', ports: [], networks: [], credentialsVerified: false,
+  image: 'mysql:8.4', versionTag: '8.4', ports: [], networks: [], credentialsVerified: true,
+  source: 'managed', volumeName: 'elysian-db-00000000-0000-0000-0000-000000000000',
   needsAttention: false, updatedAt: file.updatedAt,
 }
 

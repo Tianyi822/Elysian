@@ -194,7 +194,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     try {
       const forget = row.status === 'missing' && (row.source !== 'managed' || !row.volumeName)
       if (forget) await gateway.databases.forget(containerId)
-      else await gateway.databases.removeContainer(containerId)
+      else if (row.volumeName) await gateway.databases.removeContainer(containerId, row.volumeName)
+      else throw new Error('当前登记没有可核对的专属卷')
       if (!current()) return
       useMessageStore
         .getState()

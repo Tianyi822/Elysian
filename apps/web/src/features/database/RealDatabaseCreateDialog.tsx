@@ -21,7 +21,7 @@ import { captureAuthGeneration } from '../../utils/authGeneration'
  * 添加数据库容器：镜像版本查询与拉取复用容器域既有接缝（imageTags / pullImage），
  * 镜像源走 imageRegistryPresets 与 imagePullPreferences 的共享出口，不自带独立的
  * 「自定义镜像源地址」输入。管理员凭据由服务端生成并存入登记，表单不收集任何账号；
- * 接管（adopt）与逻辑库概念已退役，这里只新建容器。
+ * Docker 页使用这个表单新建受管实例。
  */
 
 type Scope = 'localhost' | 'container-network' | 'any-host'
@@ -54,7 +54,7 @@ function pullPhase(progress?: ImagePullProgress): string {
   }
 }
 
-export function RealDatabaseCreateDialog({ engine }: { engine: DatabaseContainerEngine }) {
+export function RealDatabaseCreateDialog({ engine: initialEngine, chooseEngine = false }: { engine: DatabaseContainerEngine; chooseEngine?: boolean }) {
   const gateway = useGateway()
   const close = useDatabaseStore((state) => state.closeCreate)
   const create = useDatabaseStore((state) => state.createDatabase)
@@ -64,6 +64,7 @@ export function RealDatabaseCreateDialog({ engine }: { engine: DatabaseContainer
   const images = useContainersStore((state) => state.images)
   const activePull = useContainersStore((state) => state.pullingImage)
   const pullImage = useContainersStore((state) => state.pullImage)
+  const [engine, setEngine] = useState(initialEngine)
 
   const [presets, setPresets] = useState<readonly ImageRegistryPreset[]>([])
   const [presetsLoading, setPresetsLoading] = useState(true)
@@ -170,11 +171,17 @@ export function RealDatabaseCreateDialog({ engine }: { engine: DatabaseContainer
       <Dialog.Content aria-describedby={undefined} onPointerDownOutside={(event) => event.preventDefault()}
         className="fixed left-1/2 top-1/2 z-[55] flex max-h-[min(44rem,calc(100vh-2rem))] w-[min(42rem,calc(100vw-1.5rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden panel-surface shadow-2xl">
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-5 py-3">
-          <Dialog.Title className="truncate text-base font-semibold text-fg">添加 {engine} 数据库</Dialog.Title>
+          <Dialog.Title className="truncate text-base font-semibold text-fg">创建 {engine} 容器</Dialog.Title>
           <Button variant="ghost" size="icon" type="button" disabled={busy} onClick={close} aria-label="关闭弹窗" className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-raised disabled:opacity-50"><X aria-hidden size={16} /></Button>
         </div>
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5">
+          {chooseEngine && <div>
+            <label htmlFor="db-container-engine" className={DIALOG_FORM_LABEL_CLASS}>数据库引擎</label>
+            <SelectDropdown id="db-container-engine" ariaLabel="数据库引擎" fullWidth disabled={busy} value={engine}
+              items={(['MySQL', 'MariaDB', 'Redis'] as const).map(value => ({ value, label: value }))}
+              onSelect={value => { setEngine(value); setVersionTag(''); setPullComplete(false); setPullError('') }} />
+          </div>}
           <section aria-labelledby="db-image-title">
             <h3 id="db-image-title" className="mb-3 text-sm font-semibold text-fg">镜像与版本</h3>
             <div>

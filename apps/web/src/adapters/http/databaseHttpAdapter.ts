@@ -13,16 +13,17 @@ export function sqliteDownloadName(disposition: string | null, fallbackId: strin
   return match?.[1]?.trim() || `${fallbackId}.sqlite`
 }
 
-function request<T>(path: string, init?: RequestInit): Promise<T> {
-  return withRequestDeadline(init, (bounded) => readJson<T>(path, bounded), init?.method === 'POST' && path === '/' ? 30 * 60_000 : undefined)
+function request<T>(path: string, init?: RequestInit, base = BASE, timeout?: number): Promise<T> {
+  return withRequestDeadline(init, (bounded) => readJson<T>(base + path, bounded), timeout)
 }
 
 async function readJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetchWithSession(`${BASE}${path}`, {
+  const response = await fetchWithSession(path, {
     ...init,
     headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers },
     cache: 'no-store',
   })
+  if (response.status === 204) return undefined as T
   const body = await response.json() as T & { error?: string }
   if (!response.ok) {
     if (reportUnauthorized(response)) throw new Error('登录状态已失效，请重新登录')
@@ -61,10 +62,10 @@ export function createHttpDatabaseAdapter(): DatabaseAdapter {
         return { instance, firewallPort: null }
       }
       if (!input.versionTag || !input.imageId) throw new Error('请选择数据库镜像版本')
-      const body = await request<{ instance: DatabaseContainerInstance; firewallPort: unknown }>('/', { method: 'POST', body: JSON.stringify({
+      const body = await request<{ instance: DatabaseContainerInstance; firewallPort: unknown }>('/database-instances', { method: 'POST', body: JSON.stringify({
         engine: input.engine, versionTag: input.versionTag, containerName: input.containerName, imageId: input.imageId,
         accessScope: input.accessScope, hostPort: input.hostPort, confirmPublic: input.confirmPublic,
-      }) })
+      }) }, '/api/docker', 30 * 60_000)
       return { instance: body.instance, firewallPort: parseFirewallPortSync(body.firewallPort ?? null) }
     },
     async removeSqlite(id) {
@@ -74,9 +75,12 @@ export function createHttpDatabaseAdapter(): DatabaseAdapter {
     async releaseAdoption(id) {
       await request(`/${encodeURIComponent(id)}/adoption`, { method: 'DELETE' })
     },
-    async removeContainer(id) {
-      await request(`/${encodeURIComponent(id)}/container`, { method: 'DELETE', body: JSON.stringify({ confirm: 'DELETE_CONTAINER_AND_DATA' }) })
+    async removeContainer(id, volumeName) {
+      await request(`/containers/${encodeURIComponent(id)}/database-data`, { method: 'DELETE', body: JSON.stringify({ confirm: 'DELETE_CONTAINER_AND_DATA', volumeName }) }, '/api/docker')
     },
+    createLogical: (id, input) => request(`/${encodeURIComponent(id)}/logical-databases`, { method: 'POST', body: JSON.stringify(input) }, BASE, 120_000),
+    listLogicalTasks: (id, requestId, signal) => request(`/${encodeURIComponent(id)}/logical-database-tasks${requestId ? `?${new URLSearchParams({ requestId })}` : ''}`, { signal }),
+    reconcileLogical: (id, taskId) => request(`/${encodeURIComponent(id)}/logical-database-tasks/${encodeURIComponent(taskId)}/reconcile`, { method: 'POST' }, BASE, 120_000),
     reveal: (id, target) => {
       const query = target
         ? `?${new URLSearchParams({ database: target.database, username: target.username }).toString()}`

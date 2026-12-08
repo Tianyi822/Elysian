@@ -8,7 +8,7 @@ import type { DatabaseAdapter, ElysianGateway } from '../../contracts/adapters'
 import { useDatabaseStore } from '../../stores/databaseStore'
 import { useMessageStore } from '../../stores/messageStore'
 import { DatabaseContainerCard } from './DatabaseContainerCard'
-import { projectDatabaseCard } from './projectDatabaseCard'
+import { MemoryRouter } from 'react-router'
 
 const UNMANAGED: DatabaseContainerInstance = {
   id: 'ctr-mysql-external',
@@ -35,7 +35,7 @@ function renderCard(row: DatabaseContainerInstance, databases: Partial<DatabaseA
   const gateway: ElysianGateway = { ...base, databases: { ...base.databases, ...databases } }
   render(
     <GatewayProvider gateway={gateway}>
-      <DatabaseContainerCard row={row} view={projectDatabaseCard(row, new Map())} removing={false} onJump={() => {}} onRemove={() => {}} />
+      <MemoryRouter><DatabaseContainerCard row={row} /></MemoryRouter>
     </GatewayProvider>,
   )
 }

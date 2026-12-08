@@ -1,6 +1,7 @@
-import { DATABASE_CONTAINER_STATUS_LABELS, type DatabaseContainerInstance, type DatabaseContainerStatus, type DatabasePortMapping } from '@elysian/contracts'
-import { Cable, ChevronRight, Container, KeyRound, MemoryStick } from '../../components/icons'
+import { DATABASE_CONTAINER_STATUS_LABELS, type DatabaseContainerInstance, type DatabaseContainerStatus, type DatabaseLogicalDatabase, type DatabasePortMapping } from '@elysian/contracts'
+import { Cable, KeyRound, MemoryStick } from '../../components/icons'
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { Button } from '../../components/Button'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
@@ -14,7 +15,6 @@ import { captureAuthGeneration } from '../../utils/authGeneration'
 import { messageOf } from '../../utils/errorMessage'
 import { DatabaseAdoptDialog } from './DatabaseAdoptDialog'
 import { DatabaseMark, FileStat } from './databaseCardParts'
-import type { DatabaseCardView } from './projectDatabaseCard'
 
 const CONTAINER_STATUS_TONE: Record<DatabaseContainerStatus, StatusTone> = {
   running: 'success',
@@ -25,26 +25,17 @@ const CONTAINER_STATUS_TONE: Record<DatabaseContainerStatus, StatusTone> = {
 /** 数据库容器卡：连接地址、端口、网络、卷、凭据状态与容器内存全部来自 Docker 事实。 */
 export function DatabaseContainerCard({
   row,
-  view,
-  removing,
+  database,
   refreshing = false,
-  onJump,
-  onRemove,
 }: {
   row: DatabaseContainerInstance
-  view: DatabaseCardView
-  removing: boolean
-  /** 列表刷新在途：保留卡片内容并标记可访问的忙碌状态。 */
+  database?: DatabaseLogicalDatabase
   refreshing?: boolean
-  onJump(): void
-  onRemove(): void
 }) {
   const gateway = useGateway()
-  const [confirmRemove, setConfirmRemove] = useState(false)
   const [adopting, setAdopting] = useState(false)
   const [confirmRelease, setConfirmRelease] = useState(false)
   const [actionError, setActionError] = useState('')
-  const [powerBusy, setPowerBusy] = useState(false)
   useFeedbackMessage(actionError)
   const { copy: copyCredential } = useClipboardCopy()
 
@@ -86,26 +77,9 @@ export function DatabaseContainerCard({
     }
   }
 
-  const powerAction: 'start' | 'stop' = row.status === 'running' ? 'stop' : 'start'
-  const togglePower = async () => {
-    const auth = captureAuthGeneration()
-    setActionError('')
-    setPowerBusy(true)
-    try {
-      await gateway.containers.requestAction(row.containerId, powerAction)
-      if (auth !== captureAuthGeneration()) return
-      useMessageStore.getState().notify({ tone: 'success', message: powerAction === 'stop' ? `已停止容器 ${row.name}` : `已启动容器 ${row.name}` })
-      await useDatabaseStore.getState().refreshAfterMutation(gateway, 'container')
-    } catch (error) {
-      if (auth === captureAuthGeneration()) setActionError(messageOf(error, '容器操作失败'))
-    } finally {
-      if (auth === captureAuthGeneration()) setPowerBusy(false)
-    }
-  }
-
   // 接管只对未登记但凭据未知的运行中容器开放；已接管的可解除；受管实例两者都不需要。
-  const canAdopt = row.source === undefined && !row.credentialsVerified && row.status === 'running'
-  const canRelease = row.source === 'adopted'
+  const canAdopt = !database && row.source === undefined && !row.credentialsVerified && row.status === 'running'
+  const canRelease = !database && row.source === 'adopted' && row.status !== 'missing'
   const releaseAdoption = async () => {
     const auth = captureAuthGeneration()
     setActionError('')
@@ -121,12 +95,16 @@ export function DatabaseContainerCard({
 
   const address = row.address ? `${row.address.host}:${row.address.port}` : undefined
   const missing = row.status === 'missing'
-  const hasManagedVolume = row.source === 'managed' && Boolean(row.volumeName)
-  const removeLabel = missing ? (hasManagedVolume ? '删除专属卷及登记' : '清理登记') : '删除容器及数据'
+  const redis = row.engine === 'Redis'
+  const admin = !database && row.credentialsVerified && !row.needsAttention && !missing
+  const system = !redis && admin
+  const name = database?.name ?? (system ? 'mysql' : row.name)
+  const accounts = database ? [database] : redis ? row.databases ?? [] : []
+  const containerLink = `/docker?containerId=${encodeURIComponent(row.containerId)}`
 
   return (
     <article
-      aria-label={`${row.engine} 数据库容器 ${row.name}`}
+      aria-label={database || system ? `${row.engine} 数据库 ${name} · ${row.name}` : `${row.engine} 数据库容器 ${row.name}`}
       aria-busy={refreshing}
       className="@container flex h-full flex-col gap-3 panel-surface p-4 md:p-5"
     >
@@ -135,43 +113,26 @@ export function DatabaseContainerCard({
         <div className="row-span-2 flex items-center">
           <DatabaseMark engine={row.engine} />
         </div>
-        <h3 className="truncate text-sm font-semibold">{row.name}</h3>
-        <StatusTag label={DATABASE_CONTAINER_STATUS_LABELS[row.status]} tone={CONTAINER_STATUS_TONE[row.status]} />
-        <p className="truncate text-xs text-fg-muted">
-          {row.engine} · {row.version}
+        <h3 className="text-sm font-semibold wrap-anywhere">{name}</h3>
+        <StatusTag label={database?.state === 'pending' ? '待确认' : DATABASE_CONTAINER_STATUS_LABELS[row.status]} tone={database?.state === 'pending' ? 'warning' : CONTAINER_STATUS_TONE[row.status]} />
+        <p className={redis ? 'truncate text-xs text-fg-muted' : 'col-span-2 text-xs text-fg-muted wrap-anywhere'}>
+          {row.engine} · {row.version}{system ? ' · 系统库' : ''}
         </p>
-        <time dateTime={row.updatedAt} className="whitespace-nowrap text-xs text-fg-subtle">
+        {redis && <time dateTime={row.updatedAt} className="whitespace-nowrap text-xs text-fg-subtle">
           更新于 {formatDateTime(row.updatedAt)}
-        </time>
+        </time>}
       </div>
       {missing ? (
-        <p className="text-xs text-warning">
-          {hasManagedVolume ? `可清理残留的专属卷 ${row.volumeName} 及登记。` : '容器已从 Docker 移除，可清理面板登记。'}
-        </p>
+        <p className="text-xs text-warning">容器已从 Docker 移除。前往 Docker 页查看待清理项。</p>
       ) : (
         <>
-          {/* 镜像行：完整引用取行自带的 Docker 事实；点击就地打开容器详情（端口与卷详情的载体）。 */}
-          <Button unstyled
-            type="button"
-            onClick={onJump}
-            disabled={view.kind !== 'container' || view.missingContainer}
-            title={view.kind === 'container' && !view.missingContainer ? `打开容器 ${row.name} 的详情` : '容器详情不可用'}
-            className="flex w-full items-center gap-2 rounded-lg bg-surface-raised px-3 py-2 text-left text-xs text-fg-muted transition-colors hover:bg-surface-raised/70 hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Container aria-hidden size={14} className="shrink-0 text-fg-subtle" />
-            <span className="hidden shrink-0 @sm:inline">镜像</span>
-            {view.kind === 'container' && view.missingContainer ? (
-              <span className="min-w-0 flex-1 truncate text-fg-subtle">容器详情不可用</span>
-            ) : (
-              <>
-                <span className="min-w-0 flex-1 truncate font-mono text-fg" title={view.kind === 'container' ? view.imageLabel : undefined}>
-                  {view.kind === 'container' ? view.imageLabel : ''}
-                </span>
-                <ChevronRight aria-hidden size={14} className="shrink-0 text-fg-subtle" />
-              </>
-            )}
-          </Button>
-
+          <dl className="space-y-1 text-sm">
+            <div className="flex items-start gap-2"><dt className="shrink-0 text-fg-muted">所属实例</dt><dd className="min-w-0 wrap-anywhere">{row.name}</dd></div>
+            {!redis && <div className="flex items-start gap-2"><dt className="shrink-0 text-fg-muted">连接地址</dt><dd className="min-w-0 font-mono wrap-anywhere">{address ?? '不可用'}</dd></div>}
+            {system && <div className="flex items-start gap-2"><dt className="shrink-0 text-fg-muted">管理员凭据</dt><dd className="min-w-0 font-mono wrap-anywhere">{row.credentialUsername || '已核验'}</dd></div>}
+          </dl>
+          {redis && <>
+          <p className="text-xs text-fg-muted wrap-anywhere">镜像 <code>{row.image}</code></p>
           {/* 指标格随卡片实际宽度分栏：三列布局下卡片窄、指标竖排，宽卡才三格横排（容器查询而非视口断点）。 */}
           <div className="grid grid-cols-1 gap-2.5 @lg:grid-cols-3">
             <FileStat icon={<Cable aria-hidden size={14} />} label="连接地址" value={address ?? '不可用'} />
@@ -203,41 +164,29 @@ export function DatabaseContainerCard({
               </dd>
             </div>
           </dl>
-          {/* 逻辑库与专属用户来自面板登记；用户名直接显示，密码只在点击复制时按需读取。 */}
-          {row.databases && row.databases.length > 0 ? (
-            <section aria-label="数据库" className="rounded-lg border border-line p-2.5">
-              <h4 className="text-xs text-fg-subtle">数据库</h4>
-              <ul className="mt-1.5 space-y-2">
-                {row.databases.map((database) => (
-                  <li key={database.id}>
-                    <div role="group" aria-label={`数据库 ${database.name}`} className="space-y-1">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className="truncate font-mono text-xs text-fg">{database.name}</span>
-                        {database.state === 'pending' ? <StatusTag label="待确认" tone="warning" /> : null}
-                      </div>
-                      <ul className="space-y-1">
-                        {database.users.map((username) => (
-                          <li key={username} className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs text-fg-muted">{username}</span>
-                            <Button variant="outline" type="button" onClick={() => void copyLogicalCredential(database.name, username, 'username')} title="从服务端读取并复制该数据库用户的用户名" className="rounded border border-line px-2 py-0.5 text-xs">复制用户名</Button>
-                            <Button variant="outline" type="button" onClick={() => void copyLogicalCredential(database.name, username, 'password')} title="从服务端读取并复制该数据库用户的密码" className="rounded border border-line px-2 py-0.5 text-xs">复制密码</Button>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-          {row.needsAttention ? <div className="rounded-lg border border-warning/40 p-2 text-xs text-warning"><p>容器尚未核对完成。修复容器后可重新核对；不再使用时可删除容器及数据。</p><div className="mt-2 flex gap-2"><Button variant="outline" type="button" onClick={() => void performAction(() => gateway.databases.reconcile(row.id), `数据库容器 ${row.name} 已重新核对`)} className="rounded border border-line px-2 py-1">重新核对</Button></div></div> : null}
+          </>}
+          {accounts.length > 0 && <ul aria-label={database ? '专属用户' : 'ACL 用户'} className="space-y-2 border-t border-line pt-3">
+            {accounts.map((account) => <li key={account.id} className="space-y-1">
+              {redis && <div className="flex flex-wrap items-center gap-2 text-xs">
+                <code className="wrap-anywhere">{account.name}</code>
+                {account.keyPrefix && <span className="text-fg-muted wrap-anywhere">前缀 {account.keyPrefix}</span>}
+                {account.state === 'pending' && <StatusTag label="待确认" tone="warning" />}
+              </div>}
+              {account.users.map((username) => <div key={username} className="flex flex-wrap items-center gap-2 text-xs">
+                <code className="min-w-0 text-fg-muted wrap-anywhere">{username}</code>
+                <Button variant="outline" type="button" size="sm" disabled={account.state !== 'active'} onClick={() => void copyLogicalCredential(account.name, username, 'username')}>复制用户名</Button>
+                <Button variant="outline" type="button" size="sm" disabled={account.state !== 'active'} onClick={() => void copyLogicalCredential(account.name, username, 'password')}>复制密码</Button>
+              </div>)}
+            </li>)}
+          </ul>}
+          {!database && row.needsAttention ? <div className="rounded-lg border border-warning/40 p-2 text-xs text-warning"><p>容器尚未核对完成。请在 Docker 页检查容器后重新核对。</p><div className="mt-2 flex gap-2"><Button variant="outline" type="button" onClick={() => void performAction(() => gateway.databases.reconcile(row.id), `数据库容器 ${row.name} 已重新核对`)} className="rounded border border-line px-2 py-1">重新核对</Button></div></div> : null}
         </>
       )}
 
       {/* 动作行沉底：卡片因同列内容高度不齐被拉伸时，操作区贴住卡底。 */}
       <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-line pt-3">
         {/* 管理员凭据只在用户点击复制时经 reveal 端点按需读取；未登记容器标「未核验」，不摆复制按钮。 */}
-        {row.credentialsVerified ? (
+        {admin ? (
           <>
             <Button variant="outline" type="button" onClick={() => void revealAndCopy('username')} title="从服务端读取并复制管理员用户名" className="rounded border border-line px-2 py-1 text-xs">复制用户名</Button>
             <Button variant="outline" type="button" onClick={() => void revealAndCopy('password')} title="从服务端读取并复制管理员密码" className="rounded border border-line px-2 py-1 text-xs">复制密码</Button>
@@ -246,15 +195,7 @@ export function DatabaseContainerCard({
         <div className="ml-auto flex shrink-0 items-center gap-2">
           {canAdopt ? <Button variant="outline" type="button" onClick={() => setAdopting(true)} title="填写容器里的管理员凭据并核验后接管，Agent 才能复用它建库" className="rounded border border-line px-2 py-1.5 text-xs">接管</Button> : null}
           {canRelease ? <Button variant="outline" type="button" onClick={() => setConfirmRelease(true)} title="只解除面板登记，容器与数据保持原样" className="rounded border border-line px-2 py-1.5 text-xs">解除接管</Button> : null}
-          {!missing ? <Button variant="outline"
-            type="button"
-            onClick={() => void togglePower()}
-            disabled={powerBusy || removing}
-            className="action-button shrink-0 gap-1.5 border border-control-line bg-surface-raised px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:border-fg-subtle disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {powerAction === 'stop' ? '停止' : '启动'}
-          </Button> : null}
-          {missing || hasManagedVolume ? <Button variant="destructive" type="button" onClick={() => setConfirmRemove(true)} disabled={removing} className="rounded-lg border border-danger/40 px-2 py-1.5 text-xs text-danger">{removeLabel}</Button> : null}
+          <Link to={containerLink} className="rounded-md px-2 py-1.5 text-xs text-accent-fg underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-focus">在 Docker 中查看</Link>
         </div>
       </div>
       {adopting ? <DatabaseAdoptDialog containerId={row.id} name={row.name} engine={row.engine} onClose={() => setAdopting(false)} /> : null}
@@ -266,21 +207,6 @@ export function DatabaseContainerCard({
           cancelClassName="rounded border border-line px-3 py-1.5 text-xs"
           onClose={() => setConfirmRelease(false)}
           onConfirm={() => { setConfirmRelease(false); void releaseAdoption() }}
-        />
-      ) : null}
-      {confirmRemove ? (
-        <ConfirmDialog
-          title={missing ? `${removeLabel}？` : '删除容器及全部数据？'}
-          description={
-            <p className="mt-2 text-xs text-danger">
-              {missing ? (hasManagedVolume ? `将删除 ${row.name} 的残留专属卷及面板登记。卷内数据无法恢复。` : `将清理 ${row.name} 的面板登记。`) : `将删除数据库容器 ${row.name} 及其专属持久卷，全部数据无法恢复。此操作无法撤销。`}
-            </p>
-          }
-          danger confirmLabel={`确认${removeLabel}`}
-          cancelClassName="rounded border border-line px-3 py-1.5 text-xs"
-          confirmClassName="rounded border border-danger px-3 py-1.5 text-xs text-danger"
-          onClose={() => setConfirmRemove(false)}
-          onConfirm={() => { setConfirmRemove(false); onRemove() }}
         />
       ) : null}
     </article>

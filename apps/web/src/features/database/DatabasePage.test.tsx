@@ -151,6 +151,8 @@ function pageGateway(overrides: Partial<ElysianGateway['databases']> = {}): {
   const containerRows: DatabaseContainerInstance[] = CONTAINER_FIXTURES.map((row) => structuredClone(row))
   const sqliteRows: DatabaseInstance[] = SQLITE_FIXTURES.map((row) => structuredClone(row))
   const databases: ElysianGateway['databases'] = {
+    ...base.databases,
+    async listLogicalTasks() { return [] },
     async list() {
       return containerRows.map((row) => structuredClone(row))
     },
@@ -265,7 +267,7 @@ describe('数据库页面', () => {
     }
     try {
       await advance(0)
-      const card = screen.getByRole('article', { name: 'MariaDB 数据库容器 mariadb-primary' })
+      const card = screen.getByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-primary' })
       const refresh = screen.getByRole('button', { name: '刷新' })
       expect(list).toHaveBeenCalledTimes(1)
       expect(listSqlite).toHaveBeenCalledTimes(1)
@@ -313,25 +315,15 @@ describe('数据库页面', () => {
     }
   })
 
-  it('容器卡渲染连接信息：地址、端口、网络、卷、凭据状态与容器内存都来自 Docker 事实', async () => {
+  it('系统库标注实例、管理员与连接信息', async () => {
     renderApp('/databases', { gateway: pageGateway().gateway })
-
-    const list = await screen.findByRole('list', { name: 'MariaDB 数据库容器列表' })
-    const card = within(list).getByRole('article', { name: 'MariaDB 数据库容器 mariadb-primary' })
-    expect(card).toHaveTextContent('MariaDB · 10.11.8')
+    const list = await screen.findByRole('list', { name: 'MariaDB 数据库列表' })
+    const card = within(list).getByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-primary' })
+    expect(card).toHaveTextContent('系统库')
     expect(card).toHaveTextContent('运行中')
-    expect(card).toHaveTextContent('mariadb:10.11.8')
     expect(card).toHaveTextContent('127.0.0.1:13306')
-    expect(card).toHaveTextContent('容器内存1536.0 MB')
     expect(card).toHaveTextContent('管理员凭据root')
-    expect(card).toHaveTextContent('127.0.0.1:13306→3306/tcp')
-    expect(card).toHaveTextContent('elysian-db-local')
-    expect(card).toHaveTextContent('elysian-db-0f0e0d0c0b0a09080706050403020100')
     expect(within(card).getByLabelText('MariaDB 图标')).toBeInTheDocument()
-    // 退役概念不再出现：无逻辑库、无 SQL 会话入口、无「清空 DB 0」。
-    expect(screen.queryByText('清空 DB 0')).not.toBeInTheDocument()
-    expect(screen.queryByText(/SQL 会话/)).not.toBeInTheDocument()
-    expect(screen.queryByText('逻辑库名')).not.toBeInTheDocument()
   })
 
   it('容器内存读不到时消隐为「不可用」，未登记容器标「未核验」且不给复制与删除入口', async () => {
@@ -345,7 +337,7 @@ describe('数据库页面', () => {
     expect(within(card).queryByRole('button', { name: '复制用户名' })).not.toBeInTheDocument()
     expect(within(card).queryByRole('button', { name: '复制密码' })).not.toBeInTheDocument()
     expect(within(card).queryByRole('button', { name: '删除容器及数据' })).not.toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: '停止' })).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: '停止' })).not.toBeInTheDocument()
     // 外部容器没有专属卷，如实呈现。
     expect(card).toHaveTextContent('未挂载专属卷')
   })
@@ -355,12 +347,12 @@ describe('数据库页面', () => {
     renderApp('/databases', { gateway: pageGateway().gateway })
     await user.click(within(screen.getByRole('main')).getByRole('button', { name: 'MySQL' }))
 
-    const card = await screen.findByRole('article', { name: 'MySQL 数据库容器 mysql-orders' })
+    const card = await screen.findByRole('article', { name: 'MySQL 数据库 mysql · mysql-orders' })
     expect(within(card).getByText('已停止')).toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: '启动' })).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: '启动' })).not.toBeInTheDocument()
     // adopted（接管）行不给删除入口：服务端只删面板创建的容器及专属卷，无 managed 登记恒 403。
     expect(within(card).queryByRole('button', { name: '删除容器及数据' })).not.toBeInTheDocument()
-    expect(within(card).getByText('0.0.0.0:13307→3306/tcp')).toBeInTheDocument()
+    expect(within(card).getByRole('link', { name: '在 Docker 中查看' })).toHaveAttribute('href', '/docker?containerId=ctr-mysql-orders')
   })
 
   it('管理员凭据只在点击复制时经 reveal 按需读取，卡片不出现明文', async () => {
@@ -369,7 +361,7 @@ describe('数据库页面', () => {
     const { gateway } = pageGateway({ reveal })
     renderApp('/databases', { gateway })
 
-    const card = await screen.findByRole('article', { name: 'MariaDB 数据库容器 mariadb-primary' })
+    const card = await screen.findByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-primary' })
     expect(card).not.toHaveTextContent('real-secret-1')
     expect(within(card).getByRole('button', { name: '复制用户名' })).toHaveAttribute(
       'title',
@@ -390,7 +382,7 @@ describe('数据库页面', () => {
     await navigator.clipboard.writeText('保留的文本')
     renderApp('/databases', { gateway })
 
-    const card = await screen.findByRole('article', { name: 'MariaDB 数据库容器 mariadb-primary' })
+    const card = await screen.findByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-primary' })
     await user.click(within(card).getByRole('button', { name: '复制密码' }))
     expect(reveal).toHaveBeenCalledOnce()
     await act(async () => {
@@ -401,69 +393,26 @@ describe('数据库页面', () => {
     await expect(navigator.clipboard.readText()).resolves.toBe('保留的文本')
   })
 
-  it('启停复用容器动作：停止后列表以服务端状态为准翻成已停止', async () => {
+  it('删除容器及数据需要在 Docker 页停机后确认', async () => {
     const user = userEvent.setup()
-    const { base, gateway, containerRows } = pageGateway()
-    const requestAction = vi.spyOn(base.containers, 'requestAction').mockImplementation(async (containerId, action) => {
-      const row = containerRows.find((item) => item.id === containerId)
-      if (row) row.status = action === 'stop' ? 'stopped' : 'running'
-      return (await base.containers.list())[0]!
-    })
-    renderApp('/databases', { gateway })
-
-    const card = await screen.findByRole('article', { name: 'MariaDB 数据库容器 mariadb-primary' })
-    await user.click(within(card).getByRole('button', { name: '停止' }))
-    expect(requestAction).toHaveBeenCalledWith('ctr-mariadb-primary', 'stop')
-    expect(await within(card).findByText('已停止')).toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: '启动' })).toBeInTheDocument()
-    expect(useMessageStore.getState().messages).toContainEqual(expect.objectContaining({ tone: 'success', message: '已停止容器 mariadb-primary' }))
-  })
-
-  it('会话失效后的容器停止回执不发送通知或刷新数据库', async () => {
-    const user = userEvent.setup()
-    const { gateway } = pageGateway()
-    const target = (await gateway.containers.list()).find(item => item.id === MARIADB_ROW.containerId)!
-    let finish!: (value: typeof target) => void
-    const result = new Promise<typeof target>(resolve => { finish = resolve })
-    const requestAction = vi.spyOn(gateway.containers, 'requestAction').mockReturnValue(result)
-    const list = vi.spyOn(gateway.databases, 'list')
-    renderApp('/databases', { gateway })
-
-    const card = await screen.findByRole('article', { name: 'MariaDB 数据库容器 mariadb-primary' })
-    await user.click(within(card).getByRole('button', { name: '停止' }))
-    expect(requestAction).toHaveBeenCalledWith(target.id, 'stop')
-    list.mockClear()
-    await act(async () => {
-      useSessionStore.getState().expire()
-      finish({ ...target, status: 'stopped' })
-    })
-
-    expect(list).not.toHaveBeenCalled()
-    expect(useMessageStore.getState().messages).not.toContainEqual(expect.objectContaining({ message: '已停止容器 mariadb-primary' }))
-  })
-
-  it('删除容器及数据需要确认：取消不删，确认后行消失且通知不带 mock 标注', async () => {
-    const user = userEvent.setup()
-    const { gateway } = pageGateway()
-    renderApp('/databases', { gateway })
-    const list = await screen.findByRole('list', { name: 'MariaDB 数据库容器列表' })
-    const card = within(list).getByRole('article', { name: 'MariaDB 数据库容器 mariadb-primary' })
-
-    await user.click(within(card).getByRole('button', { name: '删除容器及数据' }))
-    const confirm = await screen.findByRole('dialog', { name: '删除容器及全部数据？' })
-    expect(confirm).toHaveTextContent('将删除数据库容器 mariadb-primary 及其专属持久卷，全部数据无法恢复。')
+    const { gateway, containerRows } = pageGateway()
+    const remove = vi.spyOn(gateway.databases, 'removeContainer')
+    const list = gateway.containers.list.bind(gateway.containers)
+    vi.spyOn(gateway.containers, 'list').mockImplementation(async () => (await list()).map(row =>
+      row.id === MARIADB_ROW.containerId ? { ...row, status: 'stopped' } : row))
+    containerRows[0]!.status = 'stopped'
+    renderApp('/docker', { gateway })
+    const card = await screen.findByRole('article', { name: 'mariadb-primary' })
+    const action = await within(card).findByRole('button', { name: '删除容器及数据' })
+    await user.click(action)
+    const confirm = screen.getByRole('dialog', { name: '删除容器「mariadb-primary」及全部数据？' })
+    expect(confirm).toHaveTextContent(MARIADB_ROW.volumeName!)
+    expect(confirm).toHaveTextContent(MARIADB_ROW.containerId)
     await user.click(within(confirm).getByRole('button', { name: '取消' }))
-    expect(screen.queryByRole('dialog', { name: '删除容器及全部数据？' })).not.toBeInTheDocument()
-    expect(screen.getByRole('article', { name: 'MariaDB 数据库容器 mariadb-primary' })).toBeInTheDocument()
-
-    await user.click(within(card).getByRole('button', { name: '删除容器及数据' }))
-    await user.click(within(screen.getByRole('dialog', { name: '删除容器及全部数据？' })).getByRole('button', { name: '确认删除容器及数据' }))
-
-    await waitFor(() =>
-      expect(screen.queryByRole('article', { name: 'MariaDB 数据库容器 mariadb-primary' })).not.toBeInTheDocument(),
-    )
-    await waitFor(() => expect(useMessageStore.getState().messages).toContainEqual(expect.objectContaining({ tone: 'success', message: '数据库容器 mariadb-primary 已删除' })))
-    expect(screen.queryByText(/mock，待接入真实执行/)).not.toBeInTheDocument()
+    expect(remove).not.toHaveBeenCalled()
+    await user.click(action)
+    await user.click(screen.getByRole('button', { name: '确认删除容器及数据' }))
+    expect(remove).toHaveBeenCalledWith(MARIADB_ROW.containerId, MARIADB_ROW.volumeName)
   })
 
   it('删除数据库容器后等待名单回读才释放该行，期间不重复提交', async () => {
@@ -484,7 +433,7 @@ describe('数据库页面', () => {
     await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
     expect(useDatabaseStore.getState().removingContainerIds).toEqual([id])
     await removeContainer(gateway, id)
-    expect(remove).toHaveBeenCalledExactlyOnceWith(id)
+    expect(remove).toHaveBeenCalledExactlyOnceWith(id, MARIADB_ROW.volumeName)
 
     release()
     await removing
@@ -497,43 +446,19 @@ describe('数据库页面', () => {
     renderApp('/databases', { gateway: pageGateway().gateway })
 
     const card = await screen.findByRole('article', { name: 'MariaDB 数据库容器 mariadb-broken' })
-    expect(within(card).getByText('容器尚未核对完成。修复容器后可重新核对；不再使用时可删除容器及数据。')).toBeInTheDocument()
+    expect(within(card).getByText('容器尚未核对完成。请在 Docker 页检查容器后重新核对。')).toBeInTheDocument()
     await user.click(within(card).getByRole('button', { name: '重新核对' }))
-    await waitFor(() => expect(within(card).queryByRole('button', { name: '重新核对' })).not.toBeInTheDocument())
+    expect(await screen.findByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-broken' })).toBeInTheDocument()
   })
 
-  it('点击镜像行在当前页打开容器详情侧边栏，不跳转路由', async () => {
+  it('数据库卡按完整 ID 打开 Docker 容器详情', async () => {
     const user = userEvent.setup()
     const { router } = renderApp('/databases', { gateway: pageGateway().gateway })
-    const list = await screen.findByRole('list', { name: 'MariaDB 数据库容器列表' })
-    const card = within(list).getByRole('article', { name: 'MariaDB 数据库容器 mariadb-primary' })
-
-    await user.click(within(card).getByRole('button', { name: /镜像/ }))
-
-    expect(router.state.location.pathname).toBe('/databases')
+    const card = await screen.findByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-primary' })
+    await user.click(within(card).getByRole('link', { name: '在 Docker 中查看' }))
+    expect(router.state.location.pathname).toBe('/docker')
+    expect(router.state.location.search).toBe('?containerId=ctr-mariadb-primary')
     expect(await screen.findByRole('dialog', { name: 'mariadb-primary' })).toBeInTheDocument()
-  })
-
-  it('数据库回读到已停止的容器时，详情显示同一状态', async () => {
-    const user = userEvent.setup()
-    const { gateway, containerRows } = pageGateway()
-    await useContainersStore.getState().load(gateway)
-    const container = useContainersStore.getState().containers.find(item => item.id === MARIADB_ROW.containerId)!
-    expect(container.status).toBe('running')
-
-    const list = gateway.containers.list.bind(gateway.containers)
-    vi.spyOn(gateway.containers, 'list').mockImplementation(async () => (await list()).map(item =>
-      item.id === container.id ? { ...item, status: 'stopped' } : item,
-    ))
-    containerRows[0]!.status = 'stopped'
-
-    renderApp('/databases', { gateway })
-    const card = await screen.findByRole('article', { name: 'MariaDB 数据库容器 mariadb-primary' })
-    expect(within(card).getByText('已停止')).toBeInTheDocument()
-    await user.click(within(card).getByRole('button', { name: /镜像/ }))
-
-    const detail = await screen.findByRole('dialog', { name: 'mariadb-primary' })
-    expect(within(detail).getByText('已停止')).toBeInTheDocument()
   })
 
   it('容器读取失败时可切换到 SQLite，切回重试后恢复容器卡片', async () => {
@@ -556,25 +481,24 @@ describe('数据库页面', () => {
     failed = false
     await user.click(within(screen.getByRole('group', { name: '数据库类型' })).getByRole('button', { name: 'MariaDB' }))
     await user.click(within(screen.getByRole('region', { name: '数据库数据加载失败' })).getByRole('button', { name: '重试' }))
-    expect(await screen.findByRole('article', { name: 'MariaDB 数据库容器 mariadb-primary' })).toBeInTheDocument()
+    expect(await screen.findByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-primary' })).toBeInTheDocument()
   })
 
-  it('丢失容器的受管登记仍可清理专属卷', async () => {
+  it('丢失容器的专属卷从 Docker 页清理', async () => {
     const user = userEvent.setup()
     const { gateway, containerRows } = pageGateway()
     const row = { ...MARIADB_ROW, status: 'missing', credentialsVerified: false, needsAttention: true } as const
     containerRows.splice(0, containerRows.length, row)
+    const list = gateway.containers.list.bind(gateway.containers)
+    vi.spyOn(gateway.containers, 'list').mockImplementation(async () => (await list()).filter(item => item.id !== row.id))
     const remove = vi.spyOn(gateway.databases, 'removeContainer')
     renderApp('/databases', { gateway })
-
     const card = await screen.findByRole('article', { name: `MariaDB 数据库容器 ${row.name}` })
-    expect(within(card).getByText('容器已不存在')).toBeInTheDocument()
-    expect(within(card).queryByRole('button', { name: '启动' })).not.toBeInTheDocument()
-    await user.click(within(card).getByRole('button', { name: '删除专属卷及登记' }))
-    const dialog = await screen.findByRole('dialog', { name: '删除专属卷及登记？' })
-    await user.click(within(dialog).getByRole('button', { name: '确认删除专属卷及登记' }))
-    expect(remove).toHaveBeenCalledWith(row.id)
-    expect(await screen.findByText('没有 MariaDB 数据库容器')).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: '删除专属卷及登记' })).not.toBeInTheDocument()
+    await user.click(within(card).getByRole('link', { name: '在 Docker 中查看' }))
+    await user.click(await screen.findByRole('button', { name: '删除专属卷及登记' }))
+    await user.click(screen.getByRole('button', { name: '确认清理' }))
+    expect(remove).toHaveBeenCalledWith(row.id, row.volumeName)
   })
 
   it('adapter 返回空数据时显示空态', async () => {
@@ -587,28 +511,25 @@ describe('数据库页面', () => {
     expect(screen.queryByText('没有 MariaDB 数据库容器')).not.toBeInTheDocument()
   })
 
-  it('添加数据库：弹窗填版本创建容器，新卡片入列且通知不带 mock 标注', async () => {
+  it('添加数据库向已选现有实例提交，连接失败时查询原请求', async () => {
     const user = userEvent.setup()
-    const { gateway } = pageGateway()
+    const createLogical = vi.fn<ElysianGateway['databases']['createLogical']>().mockRejectedValue(new Error('连接中断'))
+    const listLogicalTasks = vi.fn<ElysianGateway['databases']['listLogicalTasks']>().mockImplementation(async (id, request) =>
+      request ? [{ id: 'task', instanceId: id, requestId: request, database: 'orders', state: 'running', updatedAt: '' }] : [])
+    const { gateway } = pageGateway({ createLogical, listLogicalTasks })
+    const create = vi.spyOn(gateway.databases, 'create')
     renderApp('/databases', { gateway })
-    await screen.findByRole('list', { name: 'MariaDB 数据库容器列表' })
-
-    await user.click(screen.getByRole('button', { name: /添加数据库/ }))
-    const dialog = await screen.findByRole('dialog', { name: '添加 MariaDB 数据库' })
-    expect(within(dialog).queryByText('演示')).not.toBeInTheDocument()
-    // 本地已有 mariadb:10.11 镜像：填版本即就绪，无需拉取。
-    await user.type(within(dialog).getByRole('textbox', { name: /版本标签/ }), '10.11')
-    expect(await within(dialog).findByText('本地镜像已就绪：mariadb:10.11')).toBeInTheDocument()
-    expect(within(dialog).queryByLabelText('逻辑库名')).not.toBeInTheDocument()
-    expect(within(dialog).queryByLabelText('账号名')).not.toBeInTheDocument()
-
-    await user.click(within(dialog).getByRole('button', { name: '创建并启动' }))
-
+    await screen.findByRole('list', { name: 'MariaDB 数据库列表' })
+    await user.click(screen.getByRole('button', { name: '添加数据库' }))
+    const dialog = screen.getByRole('dialog', { name: '添加数据库' })
+    await user.type(within(dialog).getByLabelText('库名'), 'orders')
+    await user.click(within(dialog).getByRole('button', { name: '创建数据库' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    await waitFor(() => expect(useMessageStore.getState().messages).toContainEqual(expect.objectContaining({ tone: 'success', message: '数据库 elysian-mariadb 已创建' })))
-    expect(
-      await screen.findByRole('article', { name: 'MariaDB 数据库容器 elysian-mariadb' }),
-    ).toBeInTheDocument()
+    const [id, input] = createLogical.mock.calls[0]!
+    expect(id).toBe(MARIADB_ROW.containerId)
+    expect(input).toMatchObject({ database: 'orders', requestId: expect.stringMatching(/^[a-f0-9]{64}$/) })
+    expect(listLogicalTasks).toHaveBeenCalledWith(id, input.requestId)
+    expect(create).not.toHaveBeenCalled()
   })
 
   it('SQLite 只在自己的页签显示，两个视图都先添加再刷新', async () => {
@@ -616,8 +537,8 @@ describe('数据库页面', () => {
     const downloadSqlite = vi.fn()
     const { gateway } = pageGateway({ downloadSqlite })
     renderApp('/databases', { gateway })
-    await screen.findByRole('list', { name: 'MariaDB 数据库容器列表' })
-    const containers = screen.getByRole('region', { name: '数据库实例' })
+    await screen.findByRole('list', { name: 'MariaDB 数据库列表' })
+    const containers = screen.getByRole('region', { name: '数据库' })
     const [addDatabase, refreshContainers] = within(containers).getAllByRole('button')
     expect(addDatabase).toHaveAccessibleName('添加数据库')
     expect(refreshContainers).toHaveAccessibleName('刷新')
@@ -626,7 +547,7 @@ describe('数据库页面', () => {
 
     await user.click(within(screen.getByRole('group', { name: '数据库类型' })).getByRole('button', { name: 'SQLite' }))
     const section = await screen.findByRole('region', { name: 'SQLite 文件' })
-    expect(screen.queryByRole('region', { name: '数据库实例' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '数据库' })).not.toBeInTheDocument()
     const notes = await within(section).findByRole('article', { name: 'SQLite 数据库 elysian-notes' })
     const [addFile, refreshFiles] = within(section).getAllByRole('button')
     expect(addFile).toHaveAccessibleName('添加 SQLite 文件')

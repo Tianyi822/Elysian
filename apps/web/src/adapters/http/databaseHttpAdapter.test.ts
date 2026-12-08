@@ -63,7 +63,7 @@ describe('createHttpDatabaseAdapter 端点形状', () => {
     { name: 'forget 容器登记', invoke: (a: ReturnType<typeof createHttpDatabaseAdapter>) => a.forget('ctr-1'), path: '/api/databases/ctr-1/registration', method: 'DELETE' },
     { name: 'forgetSqlite 文件登记', invoke: (a: ReturnType<typeof createHttpDatabaseAdapter>) => a.forgetSqlite('sqlite-1'), path: '/api/databases/sqlite/sqlite-1/registration', method: 'DELETE' },
     { name: 'removeSqlite 带确认短语', invoke: (a: ReturnType<typeof createHttpDatabaseAdapter>) => a.removeSqlite('sqlite-1'), path: '/api/databases/sqlite/sqlite-1', method: 'DELETE' },
-    { name: 'removeContainer 带确认短语', invoke: (a: ReturnType<typeof createHttpDatabaseAdapter>) => a.removeContainer('ctr-1'), path: '/api/databases/ctr-1/container', method: 'DELETE' },
+    { name: 'removeContainer 带确认短语', invoke: (a: ReturnType<typeof createHttpDatabaseAdapter>) => a.removeContainer('ctr-1', 'volume-1'), path: '/api/docker/containers/ctr-1/database-data', method: 'DELETE' },
   ])('$name 请求正确的端点', async ({ invoke, path, method }) => {
     const { requests } = stubFetch(() => jsonResponse(method === 'POST' ? {} : { ok: true }))
     await invoke(createHttpDatabaseAdapter())
@@ -76,9 +76,9 @@ describe('createHttpDatabaseAdapter 端点形状', () => {
     const { requests } = stubFetch(() => jsonResponse({ ok: true }))
     const adapter = createHttpDatabaseAdapter()
     await adapter.removeSqlite('sqlite-1')
-    await adapter.removeContainer('ctr-1')
+    await adapter.removeContainer('ctr-1', 'volume-1')
     expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({ confirm: 'DELETE_SQLITE_FILE' })
-    expect(JSON.parse(String(requests[1]!.init?.body))).toEqual({ confirm: 'DELETE_CONTAINER_AND_DATA' })
+    expect(JSON.parse(String(requests[1]!.init?.body))).toEqual({ confirm: 'DELETE_CONTAINER_AND_DATA', volumeName: 'volume-1' })
   })
 
   it('创建容器只提交新建容器的目标字段，不携带逻辑库或账号', async () => {
@@ -87,7 +87,7 @@ describe('createHttpDatabaseAdapter 端点形状', () => {
       kind: 'container', engine: 'MySQL', versionTag: '8.4', containerName: 'elysian-mysql',
       imageId: 'sha256:abc', accessScope: 'any-host', hostPort: 43306, confirmPublic: true,
     })
-    expect(requests[0]!.url).toBe('/api/databases/')
+    expect(requests[0]!.url).toBe('/api/docker/database-instances')
     expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({
       engine: 'MySQL', versionTag: '8.4', containerName: 'elysian-mysql', imageId: 'sha256:abc',
       accessScope: 'any-host', hostPort: 43306, confirmPublic: true,

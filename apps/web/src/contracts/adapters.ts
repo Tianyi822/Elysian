@@ -350,6 +350,12 @@ export type DatabaseCreateResult = {
   firewallPort: FirewallPortSync | null
 }
 
+export type DatabaseLogicalCreateInput = { database: string; username?: string; requestId: string }
+export type DatabaseLogicalTask = {
+  id: string; instanceId: string; requestId: string; database: string
+  state: 'running' | 'succeeded' | 'failed' | 'unknown'; updatedAt: string; message?: string
+}
+
 export interface DatabaseAdapter {
   /** 数据库容器行：以 Docker 容器清单为事实源、按数据库镜像筛选。 */
   list(): Promise<readonly DatabaseContainerInstance[]>
@@ -360,7 +366,10 @@ export interface DatabaseAdapter {
   /** 删除 SQLite 文件（连待处理登记与残留文件一并清理）。 */
   removeSqlite(fileId: string): Promise<void>
   /** 删除数据库容器及其专属卷，并清整组登记；服务端核验容器与卷五元标签、镜像与挂载。 */
-  removeContainer(containerId: string): Promise<void>
+  removeContainer(containerId: string, volumeName: string): Promise<void>
+  createLogical(containerId: string, input: DatabaseLogicalCreateInput): Promise<DatabaseLogicalTask>
+  listLogicalTasks(containerId: string, requestId?: string, signal?: AbortSignal): Promise<readonly DatabaseLogicalTask[]>
+  reconcileLogical(containerId: string, taskId: string): Promise<DatabaseLogicalTask>
   /**
    * 读取面板登记的凭据；只直读登记，不做任何登录验证。省略 target 时返回实例的管理员凭据，
    * 给出时返回 Agent 在该实例里创建的某个逻辑库用户的凭据。
