@@ -122,7 +122,7 @@ describe('模板外壳', () => {
     expect(screen.queryByRole('banner')).not.toBeInTheDocument()
     expect(screen.getByText('Elysian')).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1, name: '仪表盘' })).toHaveClass('sr-only')
-    expect(within(navigation).getByRole('button', { name: '系统负载' })).toBeInTheDocument()
+    expect(within(navigation).getByRole('button', { name: '系统负载' })).not.toHaveAttribute('data-press-button')
     expect(within(navigation).getByText('admin')).toBeInTheDocument()
   })
 
@@ -161,6 +161,8 @@ describe('模板外壳', () => {
     // 跟随入口是主题项行内的图标按钮，不再是一条独立动作：与主题切换同处一个行容器。
     const followButton = within(section).getByRole('button', { name: '跟随系统主题' })
     const themeButton = within(section).getByRole('button', { name: /切换到(浅色|深色)主题/ })
+    expect(followButton).not.toHaveAttribute('data-press-button')
+    expect(themeButton).not.toHaveAttribute('data-press-button')
     expect(followButton.parentElement).toBe(themeButton.parentElement)
     expect(within(followButton.parentElement as HTMLElement).getAllByRole('button')).toHaveLength(2)
 
@@ -177,15 +179,21 @@ describe('模板外壳', () => {
   it('折叠侧栏后底部只留两枚图标，点开主题才列出带文字的动作', async () => {
     const user = userEvent.setup()
     renderApp('/')
-    await user.click(await screen.findByRole('button', { name: '收起侧边栏' }))
+    const collapse = await screen.findByRole('button', { name: '收起侧边栏' })
+    expect(collapse).not.toHaveAttribute('data-press-button')
+    await user.click(collapse)
 
     const section = screen.getByLabelText('快捷操作')
     // 折叠态不再常驻文字按钮：40px 里摆不下，动作收进浮层。
     expect(within(section).queryByRole('button', { name: /切换到浅色主题/ })).not.toBeInTheDocument()
     expect(within(section).queryByRole('button', { name: /跟随系统主题/ })).not.toBeInTheDocument()
 
-    await user.click(within(section).getByRole('button', { name: '主题设置' }))
-    await user.click(await screen.findByRole('button', { name: '切换到浅色主题' }))
+    const themeSettings = within(section).getByRole('button', { name: '主题设置' })
+    expect(themeSettings).not.toHaveAttribute('data-press-button')
+    await user.click(themeSettings)
+    const themeAction = await screen.findByRole('button', { name: '切换到浅色主题' })
+    expect(themeAction).not.toHaveAttribute('data-press-button')
+    await user.click(themeAction)
     expect(document.documentElement.dataset['theme']).toBe('light')
     // 动作完成即收起浮层，不留悬空菜单。
     expect(screen.queryByRole('button', { name: /切换到(浅色|深色)主题/ })).not.toBeInTheDocument()
@@ -210,6 +218,7 @@ describe('模板外壳', () => {
     await user.click(screen.getByRole('button', { name: '打开主导航' }))
     const drawer = screen.getByRole('dialog', { name: '主导航' })
     expect(within(drawer).getAllByRole('link')).toHaveLength(NAV_ITEMS.length)
+    expect(within(drawer).getByRole('button', { name: '系统负载' })).not.toHaveAttribute('data-press-button')
 
     await user.click(screen.getByRole('button', { name: '关闭主导航' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -530,6 +539,7 @@ describe('侧边栏登出', () => {
 
     const logout = await screen.findByRole('button', { name: '退出登录' })
     expect(screen.getByLabelText('快捷操作')).toContainElement(logout)
+    expect(logout).not.toHaveAttribute('data-press-button')
     expect(screen.queryByRole('banner')).not.toBeInTheDocument()
     await user.click(logout)
 

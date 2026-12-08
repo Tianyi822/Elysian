@@ -424,31 +424,33 @@ export function SidebarPanel({
         </nav>
 
         {(footer || onToggle) && (
-          <div className="sidebar-rail shrink-0 space-y-1 border-t border-sidebar-line p-2">
-            {footer}
-            {onToggle && (
-              <Button unstyled
-                type="button"
-                onClick={onToggle}
-                aria-label={collapsed ? "展开侧边栏" : "收起侧边栏"}
-                aria-expanded={!collapsed}
-                data-sidebar-toggle
-                className="sidebar-row sidebar-row-label flex h-9 w-full items-center gap-3 rounded-[8px] px-2.5 text-sm text-sidebar-muted outline-none transition-colors hover:bg-sidebar-hover hover:text-sidebar-fg focus-visible:ring-2 focus-visible:ring-focus/50"
-              >
-                <span className="sidebar-row-icon grid size-5 shrink-0 place-items-center">
-                  <PanelLeft aria-hidden className="size-[18px]" />
-                </span>
-                <motion.span
-                  initial={false}
-                  animate={{ opacity: collapsed ? 0 : 1 }}
-                  transition={{ duration: reduced ? 0 : 0.15 }}
-                  className="flex-1 whitespace-nowrap text-left"
+          <ButtonPressFeedback value={false}>
+            <div className="sidebar-rail shrink-0 space-y-1 border-t border-sidebar-line p-2">
+              {footer}
+              {onToggle && (
+                <Button unstyled
+                  type="button"
+                  onClick={onToggle}
+                  aria-label={collapsed ? "展开侧边栏" : "收起侧边栏"}
+                  aria-expanded={!collapsed}
+                  data-sidebar-toggle
+                  className="sidebar-row sidebar-row-label flex h-9 w-full items-center gap-3 rounded-[8px] px-2.5 text-sm text-sidebar-muted outline-none transition-colors hover:bg-sidebar-hover hover:text-sidebar-fg focus-visible:ring-2 focus-visible:ring-focus/50"
                 >
-                  收起侧边栏
-                </motion.span>
-              </Button>
-            )}
-          </div>
+                  <span className="sidebar-row-icon grid size-5 shrink-0 place-items-center">
+                    <PanelLeft aria-hidden className="size-[18px]" />
+                  </span>
+                  <motion.span
+                    initial={false}
+                    animate={{ opacity: collapsed ? 0 : 1 }}
+                    transition={{ duration: reduced ? 0 : 0.15 }}
+                    className="flex-1 whitespace-nowrap text-left"
+                  >
+                    收起侧边栏
+                  </motion.span>
+                </Button>
+              )}
+            </div>
+          </ButtonPressFeedback>
         )}
       </div>
     </SidebarContext.Provider>
