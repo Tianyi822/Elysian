@@ -5,6 +5,7 @@
   "license": "MIT",
   "files": {
     "StatCard.tsx": "src/components/ui/StatCard.tsx",
+    "DonutChart.tsx": "src/components/ui/DonutChart.tsx",
     "Alert.tsx": "src/components/ui/alert.tsx",
     "Badge.tsx": "src/components/ui/badge.tsx",
     "chart-primitives.ts": "src/lib/chart-primitives.tsx",
@@ -28,6 +29,7 @@
     "SmoothAccordion.tsx": "src/components/ui/SmoothAccordion.tsx"
   },
   "adaptations": [
+    "Share StatCard surface and typography with the dashboard overview. Adapt the official DonutChart semi layout and SVG arc geometry as a static used-capacity gauge with semantic colors and an adjacent text readout.",
     "Adapt Sheet and SmoothAccordion to the container detail drawer. Preserve the right-side spring and swipe dismissal, use Radix for modal focus and the shared ScrollArea for the body, and apply semantic colors and reduced-motion support. Use full viewport width on phones.",
     "Adapt Login's centered title and circular mark, 448px card with 24px corners, and stacked 40px fields with 14px corners to the supplied EasyUI preview and Elysian theme tokens. Leave native username/password handling, IME protection, validation, notices and session navigation with the existing login page. Omit email, remember-device, social and signup controls. Anchor the shared icon-only theme button in the card’s top corner. The login help uses an opt-in login-themed Peek Card; retain upstream geometry and motion for system load while using the Elysian theme palette.",
     "Take the custom-content Peek Card from EasyUI for system-load details. Retain the 288/320px panel, measured 19.6px corners, 8px gap, 16px padding, 0.96 scale and signed 6px/4px travel, snappy spring entrance and 120ms exit. Map its surface, border, foreground and shadow to Elysian semantic theme tokens. Use Radix for the existing click trigger, viewport collision placement, Escape and focus restoration; the portal escapes the sidebar drawer, and exiting content is inert. Preserve all live diagnostic content and honor reduced motion.",
@@ -65,6 +67,7 @@
     "Accept CSS lengths for the desktop DataTable minimum width. The image list derives its table minimum and responsive action column from the same track width, so horizontal scrolling preserves the full row and header surfaces."
   ],
   "fileRevisions": {
+    "DonutChart.tsx": "bffca39c47c9d212356ba62cc8bee7571c7adc82",
     "Sheet.tsx": "7a819403862a6e79fd6b40bfc67f8432798f50df",
     "SmoothAccordion.tsx": "7a819403862a6e79fd6b40bfc67f8432798f50df",
     "DataTable.tsx": "39206704aea017738282f706cf42796a44baa9cb",
