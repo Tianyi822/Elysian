@@ -1,10 +1,31 @@
 package platform
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 	"time"
 )
+
+func TestRootDiskRoute(t *testing.T) {
+	usage := diskUsage{TotalBytes: 400, UsedBytes: 100, FreeBytes: 280}
+	var readErr error
+	router := NewRouter(Deps{readDisk: func(path string) (diskUsage, error) {
+		if path != "/" {
+			t.Fatalf("unexpected mount %q", path)
+		}
+		return usage, readErr
+	}})
+	assertStatus(t, doRequest(t, router, http.MethodPost, "/root-disk", nil), http.StatusMethodNotAllowed)
+	rec := doRequest(t, router, http.MethodGet, "/root-disk", nil)
+	assertStatus(t, rec, http.StatusOK)
+	assertJSONEqual(t, rec, `{"usedBytes":100,"totalBytes":400}`)
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("root disk response is cacheable")
+	}
+	readErr = errors.New("sampling failed")
+	assertStatus(t, doRequest(t, router, http.MethodGet, "/root-disk", nil), http.StatusServiceUnavailable)
+}
 
 // 平台内存路由对等测试（platformMemoryRoutes.test.ts）：
 // 注入读数 → 200 MiB 换算与来源；非 GET（含 HEAD）405「只允许 GET」。

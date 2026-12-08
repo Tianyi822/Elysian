@@ -57,11 +57,12 @@ type Deps struct {
 	prober      probeService // 缺省现场探测
 	readUsage   func() memoryUsage
 	readMetrics func() platformMetricsSample
+	readDisk    func(string) (diskUsage, error)
 	probeLimit  int           // 0 取缺省 30
 	rateWindow  time.Duration // 0 取缺省 60s
 }
 
-// NewRouter 构造 /api/platform 子路由器（memory 与 dependencies 同挂此处）；由装配层
+// NewRouter 构造 /api/platform 子路由器；由装配层
 // 按 shared.PlatformMount 挂载。方法白名单在 handler 内手写（非框架 405），未知路径
 // 落 Hono 缺省 404（纯文本，前端不消费）。
 func NewRouter(deps Deps) chi.Router {
@@ -116,11 +117,35 @@ func NewRouter(deps Deps) chi.Router {
 	}
 
 	r := chi.NewRouter()
+	readDisk := deps.readDisk
+	if readDisk == nil {
+		readDisk = statfsUsage
+	}
 	registerAllMethods(r, "/memory", memoryHandler(readUsage))
+	registerAllMethods(r, "/root-disk", rootDiskHandler(readDisk))
 	registerAllMethods(r, "/dependencies", handler.getDependencies)
 	r.NotFound(notFoundPlain)
 	r.MethodNotAllowed(methodNotAllowed)
 	return r
+}
+
+func rootDiskHandler(readDisk func(string) (diskUsage, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Method != http.MethodGet {
+			shared.SendError(w, http.StatusMethodNotAllowed, "只允许 GET")
+			return
+		}
+		disk, err := readDisk("/")
+		if err != nil || disk.TotalBytes == 0 || disk.UsedBytes > disk.TotalBytes {
+			shared.SendError(w, http.StatusServiceUnavailable, "根文件系统容量暂不可读")
+			return
+		}
+		shared.SendJSON(w, http.StatusOK, struct {
+			UsedBytes  uint64 `json:"usedBytes"`
+			TotalBytes uint64 `json:"totalBytes"`
+		}{disk.UsedBytes, disk.TotalBytes})
+	}
 }
 
 // registerAllMethods 在 chi 的全部标准方法上注册同一 handler（chi v5 无 Any；等价
