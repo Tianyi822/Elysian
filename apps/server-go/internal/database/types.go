@@ -71,8 +71,9 @@ type databaseRecord struct {
 	ContainerName string         `json:"containerName,omitempty"`
 	// Logical 是面板在该实例内创建的逻辑库或 ACL 用户；ResourceTier 是创建时的资源档位。
 	// 两者只在末尾追加，旧登记文件没有这两项时照常读取。
-	Logical      []logicalDatabaseRecord `json:"logical,omitempty"`
-	ResourceTier string                  `json:"resourceTier,omitempty"`
+	Logical        []logicalDatabaseRecord `json:"logical,omitempty"`
+	ResourceTier   string                  `json:"resourceTier,omitempty"`
+	SQLMaintenance *sqlMaintenance         `json:"sqlMaintenance,omitempty"`
 }
 
 // 逻辑库登记的类别、状态与创建来源。
@@ -159,8 +160,9 @@ type containerInstance struct {
 	NeedsAttention      bool                  `json:"needsAttention"`
 	UpdatedAt           string                `json:"updatedAt"`
 	// Databases 与 ResourceTier 只在末尾追加：逻辑库投影不含密码，旧响应键序不变。
-	Databases    []logicalDatabaseView `json:"databases,omitempty"`
-	ResourceTier string                `json:"resourceTier,omitempty"`
+	Databases      []logicalDatabaseView `json:"databases,omitempty"`
+	ResourceTier   string                `json:"resourceTier,omitempty"`
+	SQLMaintenance *sqlMaintenanceView   `json:"sqlMaintenance,omitempty"`
 }
 
 // sqliteInstance SQLite 托管投影；键序与 TS 版 sqliteService.project 的插入序一致。

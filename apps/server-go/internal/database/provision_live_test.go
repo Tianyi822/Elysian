@@ -280,6 +280,42 @@ func TestLiveInstanceCreateLeavesOnlyEngineObjects(t *testing.T) {
 			if err != nil || !facts.Database || !facts.User || !facts.PasswordMatches || !facts.PermissionsMatch {
 				t.Fatalf("未核实面板建库与专属授权：%+v %v", facts, err)
 			}
+			rows, err := registry.list()
+			if err != nil || len(rows) != 1 || len(rows[0].Logical) != 1 {
+				t.Fatal("未找到唯一的业务库登记")
+			}
+			logicalID := rows[0].Logical[0].ID
+			if err := facade.maintainSQL(t.Context(), receipt.Instance.ID, sqlMaintenanceView{Action: sqlResetPassword, LogicalID: logicalID}); err != nil {
+				t.Fatalf("重设专属用户密码：%v", err)
+			}
+			newUser, err := facade.service.RevealUser(t.Context(), receipt.Instance.ID, "web_shop", secret.Username)
+			if err != nil || newUser.Password == secret.Password || newUser.Password == "" {
+				t.Fatal("必须存入专属用户经核验的新密码")
+			}
+			if err := docker.verify(t.Context(), adminTarget{containerID: receipt.Instance.ID, engine: tc.engine, admin: secret}); err == nil {
+				t.Fatal("专属用户的旧密码不应再能登录")
+			}
+			if err := facade.maintainSQL(t.Context(), receipt.Instance.ID, sqlMaintenanceView{Action: sqlResetPassword}); err != nil {
+				t.Fatalf("重设管理员密码：%v", err)
+			}
+			newAdmin, err := facade.service.Reveal(t.Context(), receipt.Instance.ID)
+			if err != nil || newAdmin.Password == admin.Password || newAdmin.Password == "" {
+				t.Fatal("必须存入管理员经核验的新密码")
+			}
+			if err := docker.verify(t.Context(), adminTarget{containerID: receipt.Instance.ID, engine: tc.engine, admin: admin}); err == nil {
+				t.Fatal("管理员的旧密码不应再能登录")
+			}
+			if err := facade.maintainSQL(t.Context(), receipt.Instance.ID, sqlMaintenanceView{Action: sqlDeleteDatabase, LogicalID: logicalID}); err != nil {
+				t.Fatalf("删除业务库及账号：%v", err)
+			}
+			remaining, err := registry.list()
+			if err != nil || len(remaining) != 1 || len(remaining[0].Logical) != 0 || remaining[0].Admin.Password != newAdmin.Password {
+				t.Fatal("删除业务库不得移除实例或管理员登记")
+			}
+			remainingFacts, err := docker.inspectLogical(t.Context(), adminTarget{containerID: receipt.Instance.ID, engine: tc.engine, admin: newAdmin}, logicalPlan{database: "web_shop", username: secret.Username, password: newUser.Password})
+			if err != nil || remainingFacts.Database || remainingFacts.User {
+				t.Fatalf("业务库及专属账号应已消失：%+v %v", remainingFacts, err)
+			}
 		})
 	}
 }

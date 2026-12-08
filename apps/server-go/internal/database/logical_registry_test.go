@@ -213,3 +213,66 @@ func TestRevealUserReturnsOnlyTheRequestedConfirmedLogicalUser(t *testing.T) {
 		t.Fatal("逻辑库入口不得返回管理员密码")
 	}
 }
+
+func TestPendingSQLMaintenanceProtectsTheAffectedCredential(t *testing.T) {
+	ctx := context.Background()
+	path := writeLegacyRegistry(t)
+	registry := newFileDatabaseRegistry(path)
+	rows, err := registry.list()
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("无法读取旧登记：%v", err)
+	}
+	row := rows[0]
+	row.Logical = []logicalDatabaseRecord{{
+		ID: "logical-shop", Kind: logicalKindDatabase, State: logicalStateActive, Name: "shop",
+		Users: []logicalUser{{Username: "shop_user", Password: "old-shop-password", Host: "%"}},
+	}}
+	row.SQLMaintenance = &sqlMaintenance{
+		sqlMaintenanceView: sqlMaintenanceView{Action: sqlResetPassword, LogicalID: "logical-shop"},
+		Password:           "replacement-password",
+		Write:              &provisionWrite{ExecID: testContainerID},
+	}
+	if err := registry.put(row); err != nil {
+		t.Fatal(err)
+	}
+	service := newDatabaseService(serviceDeps{registry: newFileDatabaseRegistry(path)})
+	if secret, err := service.RevealUser(ctx, testContainerID, "shop", "shop_user"); err == nil || secret != (databaseSecret{}) {
+		t.Fatalf("待核实的账号不得返回凭据：%v", err)
+	}
+	if _, err := service.Reveal(ctx, testContainerID); err != nil {
+		t.Fatalf("业务库操作不应阻止读取管理员凭据：%v", err)
+	}
+	if err := service.requireNoSQLMaintenance(testContainerID); err == nil {
+		t.Fatal("有待核实操作的实例应阻止其他变更")
+	}
+	row.SQLMaintenance = &sqlMaintenance{sqlMaintenanceView: sqlMaintenanceView{Action: sqlResetPassword}}
+	if err := registry.put(row); err != nil {
+		t.Fatal(err)
+	}
+	if secret, err := service.Reveal(ctx, testContainerID); err == nil || secret != (databaseSecret{}) {
+		t.Fatalf("待核实的管理员重设不得返回凭据：%v", err)
+	}
+	if _, err := service.RevealUser(ctx, testContainerID, "shop", "shop_user"); err != nil {
+		t.Fatalf("管理员重设不应阻止读取其他账号：%v", err)
+	}
+}
+
+func TestSQLMaintenanceCannotDeleteSystemDatabaseOrAdministrator(t *testing.T) {
+	for _, target := range []struct{ id, database, user string }{
+		{"", "shop", "shop_user"},
+		{"logical-shop", "mysql", "shop_user"},
+		{"logical-shop", "shop", "root"},
+		{"logical-shop", "shop", "panel_admin"},
+	} {
+		row := databaseRecord{ID: "row-1", Engine: engineMySQL, Source: sourceAdopted, State: stateActive,
+			Admin: databaseSecret{Username: "panel_admin", Password: "admin-secret"},
+			Logical: []logicalDatabaseRecord{{
+				ID: "logical-shop", Kind: logicalKindDatabase, State: logicalStateActive, Name: target.database,
+				Users: []logicalUser{{Username: target.user, Password: "shop-secret", Host: "%"}},
+			}},
+		}
+		if _, _, err := sqlMaintenanceTarget([]databaseRecord{row}, sqlMaintenanceView{Action: sqlDeleteDatabase, LogicalID: target.id}); err == nil {
+			t.Errorf("不应受理删库目标 %+v", target)
+		}
+	}
+}

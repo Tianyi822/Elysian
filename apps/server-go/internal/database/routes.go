@@ -98,6 +98,9 @@ func newRouter(deps routerDeps) chi.Router {
 
 	r.Get("/", middleware.HandleError(rt.list))
 	r.Post("/{id}/logical-databases", middleware.HandleError(rt.createLogical))
+	r.Delete("/{id}/logical-databases/{logicalId}", middleware.HandleError(rt.removeLogical))
+	r.Post("/{id}/logical-databases/{logicalId}/password-reset", middleware.HandleError(rt.resetLogicalPassword))
+	r.Post("/{id}/admin/password-reset", middleware.HandleError(rt.resetAdminPassword))
 	r.Get("/{id}/logical-database-tasks", middleware.HandleError(rt.logicalTasks))
 	r.Post("/{id}/logical-database-tasks/{taskId}/reconcile", middleware.HandleError(rt.reconcileLogical))
 	r.Get("/sqlite", middleware.HandleError(rt.sqliteList))

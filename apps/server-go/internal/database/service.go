@@ -362,6 +362,9 @@ func (s *databaseService) projectContainer(ctx context.Context, info map[string]
 			instance.CredentialUsername = row.Admin.Username
 			instance.CredentialsVerified = true
 		}
+		if pending := row.SQLMaintenance; pending != nil {
+			instance.SQLMaintenance = &sqlMaintenanceView{Action: pending.Action, LogicalID: pending.LogicalID}
+		}
 		if row.State != stateActive {
 			instance.NeedsAttention = true
 		}
@@ -606,6 +609,9 @@ func (s *databaseService) Reveal(ctx context.Context, id string) (databaseSecret
 	}
 	for _, row := range rows {
 		if row.Admin.Password != "" {
+			if row.SQLMaintenance != nil && row.SQLMaintenance.LogicalID == "" {
+				return databaseSecret{}, shared.Conflict("管理员密码重设尚未确认，凭据暂不可读取")
+			}
 			return row.Admin, nil
 		}
 	}
@@ -630,6 +636,9 @@ func (s *databaseService) RevealUser(ctx context.Context, id, database, username
 				}
 				if logical.State != logicalStateActive {
 					return databaseSecret{}, shared.Conflict("该数据库的创建尚未确认，凭据暂不可读取；请核实对应部署任务的结果")
+				}
+				if row.SQLMaintenance != nil && row.SQLMaintenance.LogicalID == logical.ID {
+					return databaseSecret{}, shared.Conflict("数据库操作尚未确认，凭据暂不可读取")
 				}
 				return databaseSecret{Username: user.Username, Password: user.Password}, nil
 			}

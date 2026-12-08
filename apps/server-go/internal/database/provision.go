@@ -381,6 +381,11 @@ func (f *AgentFacade) submitProvision(ctx context.Context, requestID, digest str
 	if task, found, err := f.existingProvision(id, digest); found || err != nil {
 		return task, err
 	}
+	if instanceID != "" {
+		if err := f.service.requireNoSQLMaintenance(instanceID); err != nil {
+			return ProvisionTask{}, provisionRejected(err)
+		}
+	}
 
 	// Resolve and inspect again while container-level operations are excluded.
 	spec, err = prepare(ctx)

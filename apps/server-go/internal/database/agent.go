@@ -116,6 +116,9 @@ func (f *AgentFacade) BeginContainerMutation(ctx context.Context, id, name strin
 	f.operationMu.Lock()
 	err = f.checkProvisionConflictLocked(id, name)
 	f.operationMu.Unlock()
+	if err == nil && id != "" {
+		err = f.service.requireNoSQLMaintenance(id)
+	}
 	if err != nil {
 		release()
 		return nil, err

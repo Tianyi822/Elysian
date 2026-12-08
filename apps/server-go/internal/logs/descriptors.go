@@ -499,6 +499,15 @@ var operationDescriptors = map[string]*opDescriptor{
 	"POST /api/databases/:id/logical-database-tasks/:taskId/reconcile": {
 		category: "database", action: "核实逻辑库创建", targetFn: targetOfID,
 	},
+	"DELETE /api/databases/:id/logical-databases/:logicalId": {
+		category: "database", action: "删除逻辑库及专属账号", targetFn: targetOfID,
+	},
+	"POST /api/databases/:id/logical-databases/:logicalId/password-reset": {
+		category: "database", action: "重设数据库专属账号密码", targetFn: targetOfID,
+	},
+	"POST /api/databases/:id/admin/password-reset": {
+		category: "database", action: "重设数据库管理员密码", targetFn: targetOfID,
+	},
 	"POST /api/databases/:id/reconcile": {
 		category: "database", action: "重新核对数据库", targetFn: targetOfID,
 	},
