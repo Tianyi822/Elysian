@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { DatabaseContainerInstance, FirewallRule } from '@elysian/contracts'
 import { createMockGateway } from '../../adapters/mock/gateway'
 import { createResourceMetrics } from '../../adapters/mock/resourceMetrics'
 import {
@@ -10,17 +11,20 @@ import {
 } from '../../contracts/resourceMetrics'
 import type { ElysianGateway } from '../../contracts/adapters'
 import { useDashboardStore } from '../../stores/dashboardStore'
+import { useDashboardOverviewStore } from '../../stores/dashboardOverviewStore'
 import { useEventStreamStore } from '../../stores/eventStreamStore'
 import { useMessageStore } from '../../stores/messageStore'
 import { renderApp } from '../../test/renderApp'
 import { stubNarrowViewport } from '../../test/viewport'
 import * as runtime from '../../utils/isDockerRuntime'
 import { formatResourceMetricValue } from './formatMetricDisplay'
+import { advanceAuthGeneration } from '../../utils/authGeneration'
 
 const METRIC_KEYS: ResourceMetricKey[] = ['cpu', 'memory', 'networkIo', 'diskIo']
 
 beforeEach(async () => {
   await useMessageStore.getState().clear()
+  useDashboardOverviewStore.getState().clearDisplay()
   useDashboardStore.setState({
     status: 'idle',
     refreshing: false,
@@ -45,29 +49,37 @@ async function renderReady() {
 }
 
 describe('仪表盘布局', () => {
-  it('只保留服务器状态与时间筛选，不再展示事故指标、模块拆分与最近活动', async () => {
+  it('在运行概览上方展示系统资源、时间选择器与统计卡', async () => {
     await renderReady()
 
-    expect(screen.getByLabelText('服务器状态')).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: '时间范围' })).toBeInTheDocument()
+    const resources = screen.getByRole('region', { name: '系统资源' })
+    const overview = screen.getByRole('region', { name: '运行概览' })
+    expect(within(resources).getByLabelText('服务器状态')).toBeInTheDocument()
+    expect(within(resources).getByRole('group', { name: '时间范围' })).toBeInTheDocument()
+    expect(resources.compareDocumentPosition(overview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     expect(screen.queryByLabelText('关键指标')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('按职责模块拆分')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('最近活动')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('运行概览')).not.toBeInTheDocument()
+    expect(within(overview).getAllByRole('heading', { level: 3 })).toHaveLength(6)
     expect(screen.queryByLabelText('事故总数指标卡')).not.toBeInTheDocument()
   })
 
-  it('非 Docker 时在筛选栏标明演示数据', async () => {
+  it('非 Docker 时在页头标明演示数据', async () => {
     await renderReady()
-    const filterBar = screen.getByLabelText('筛选栏')
-    expect(within(filterBar).getByRole('status')).toHaveTextContent('演示数据')
+    const header = screen.getByLabelText('仪表盘页头')
+    expect(within(header).getByRole('status')).toHaveTextContent('演示数据')
+    const overview = within(screen.getByRole('region', { name: '运行概览' }))
+    expect(await overview.findByRole('link', { name: 'Ely 会话', description: /^0\s*个进行中$/ })).toBeInTheDocument()
+    expect(overview.queryByText('当前模式不可用')).not.toBeInTheDocument()
+    expect(await overview.findByText('67.2%')).toBeInTheDocument()
+    expect(overview.getByText('已用 172.0 GiB / 256.0 GiB')).toBeInTheDocument()
   })
 
   it('Docker 时不标记为演示数据', async () => {
     vi.spyOn(runtime, 'isDockerRuntime').mockReturnValue(true)
     await renderReady()
-    expect(within(screen.getByLabelText('筛选栏')).queryByText('演示数据')).not.toBeInTheDocument()
+    expect(within(screen.getByLabelText('仪表盘页头')).queryByText('演示数据')).not.toBeInTheDocument()
   })
 
   it('加载失败给出错误态与重试，重试成功后服务器状态出现', async () => {
@@ -215,6 +227,108 @@ describe('仪表盘筛选栏', () => {
     expect(screen.getByLabelText('服务器状态')).toBeInTheDocument()
     expect(screen.queryByText('正在刷新…')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '刷新' })).toBeEnabled()
+  })
+})
+
+describe('仪表盘运行概览', () => {
+  const overview = () => within(screen.getByRole('region', { name: '运行概览' }))
+
+  it('以真实清单口径汇总端口区间、镜像与数据库，时间范围只重读趋势', async () => {
+    const gateway = createMockGateway({ eventStream: 'memory' })
+    const rule: FirewallRule = {
+      id: 'rule', port: 80, portTo: null, protocol: 'tcp', family: 'ipv4', status: 'normal',
+      policy: 'allow', direction: 'inbound', source: '所有IP', note: null, updatedAt: null,
+    }
+    const db: DatabaseContainerInstance = {
+      id: 'mysql', engine: 'MySQL', name: 'mysql', version: '8', status: 'running', image: 'mysql:8',
+      containerId: 'mysql', ports: [], networks: [], credentialsVerified: false,
+      needsAttention: false, updatedAt: '',
+      databases: [{ id: 'logical', kind: 'database', name: 'app', users: ['app'], state: 'active', createdAt: '' }],
+    }
+    const readPorts = vi.spyOn(gateway.firewall, 'list').mockResolvedValue([
+      rule, { ...rule, portTo: 82 }, { ...rule, port: 81, portTo: 83, family: 'ipv6' },
+      { ...rule, protocol: 'udp', direction: 'outbound' }, { ...rule, port: 443 },
+    ])
+    const [image] = await gateway.containers.listImages()
+    vi.spyOn(gateway.containers, 'listImages').mockResolvedValue([image!, { ...image!, tag: 'alias' }])
+    vi.spyOn(gateway.databases, 'list').mockResolvedValue([db, { ...db, id: 'old', status: 'missing' }])
+    vi.spyOn(gateway.databases, 'sqliteFileCount').mockResolvedValue(2)
+    vi.spyOn(gateway.platformDisk, 'readRoot').mockResolvedValue({ usedBytes: 107, totalBytes: 400 })
+    gateway.agentConversation = { ...gateway.agentConversation, available: true, activeSessionCount: async () => 3 }
+    const user = userEvent.setup()
+    renderApp('/', { gateway })
+
+    await screen.findByRole('region', { name: '运行概览' })
+    expect(await overview().findByText('26.8%')).toBeInTheDocument()
+    expect(overview().getByText('个已配置').parentElement).toHaveTextContent('5个已配置')
+    expect(overview().getByText('个进行中').parentElement).toHaveTextContent('3个进行中')
+    expect(overview().getByText('MySQL').parentElement).toHaveTextContent('1实例')
+    expect(overview().getByText('SQLite').parentElement).toHaveTextContent('2文件')
+    const imagesLink = overview().getByRole('link', { name: '镜像', description: '1' })
+    expect(imagesLink).toHaveAttribute('href', '/docker?view=images')
+    expect(overview().getByRole('link', { name: 'Ely 会话', description: /3\s*个进行中/ })).toHaveAttribute('href', '/agent')
+    await user.click(screen.getByRole('button', { name: '近 30 分钟' }))
+    expect(readPorts).toHaveBeenCalledTimes(1)
+  })
+
+  it('失败时只显示占位或上次读数，统一刷新可恢复，镜像和容器链接直达对应页签', async () => {
+    const gateway = createMockGateway({ eventStream: 'memory' })
+    vi.spyOn(gateway.databases, 'list').mockResolvedValue([])
+    vi.spyOn(gateway.databases, 'sqliteFileCount')
+      .mockRejectedValueOnce(new Error('SQLite 不可读'))
+      .mockResolvedValue(0)
+    const disk = vi.spyOn(gateway.platformDisk, 'readRoot')
+      .mockResolvedValueOnce({ usedBytes: 0, totalBytes: 400 })
+      .mockRejectedValueOnce(new Error('磁盘不可读'))
+      .mockResolvedValue({ usedBytes: 400, totalBytes: 400 })
+    const user = userEvent.setup()
+    const { router } = renderApp('/', { gateway })
+    await screen.findByRole('region', { name: '运行概览' })
+    expect(await overview().findByText('0%')).toBeInTheDocument()
+    await waitFor(() => expect(overview().queryByText('SQLite 文件 正在读取')).not.toBeInTheDocument())
+    expect(overview().getByText('SQLite').parentElement).toHaveTextContent('—')
+
+    const refresh = screen.getByRole('button', { name: '刷新' })
+    await user.click(refresh)
+    await waitFor(() => expect(refresh).toBeEnabled())
+    expect(overview().getByText('0%')).toBeInTheDocument()
+    expect(overview().getByText('SQLite').parentElement).toHaveTextContent('0文件')
+    expect(overview().queryByText(/读取失败|更新失败/)).not.toBeInTheDocument()
+    expect(overview().queryByRole('button', { name: /重试/ })).not.toBeInTheDocument()
+    await user.click(refresh)
+    expect(await overview().findByText('100%')).toBeInTheDocument()
+    expect(disk).toHaveBeenCalledTimes(3)
+
+    overview().getByRole('link', { name: '镜像' }).focus()
+    await user.keyboard('{Enter}')
+    expect(router.state.location.search).toBe('?view=images')
+    expect(await screen.findByRole('table', { name: '镜像列表' })).toBeInTheDocument()
+    await act(() => router.navigate('/'))
+    await screen.findByRole('region', { name: '运行概览' })
+    overview().getByRole('link', { name: '容器' }).focus()
+    await user.keyboard('{Enter}')
+    expect(router.state.location.search).toBe('?view=containers')
+    expect(await screen.findByRole('list', { name: '容器列表' })).toBeInTheDocument()
+  })
+
+  it('合并同项在途回读并丢弃旧登录的迟到结果', async () => {
+    const gateway = createMockGateway({ eventStream: 'memory' })
+    let complete!: (disk: { usedBytes: number; totalBytes: number }) => void
+    const readDisk = vi.spyOn(gateway.platformDisk, 'readRoot')
+      .mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+      .mockResolvedValue({ usedBytes: 90, totalBytes: 100 })
+    const store = useDashboardOverviewStore.getState()
+    const first = store.load(gateway, ['disk'])
+    const joined = store.load(gateway, ['disk'])
+    await Promise.resolve()
+    expect(readDisk).toHaveBeenCalledTimes(1)
+
+    advanceAuthGeneration()
+    await store.load(gateway, ['disk'])
+    complete({ usedBytes: 1, totalBytes: 100 })
+    await Promise.all([first, joined])
+    expect(readDisk).toHaveBeenCalledTimes(2)
+    expect(useDashboardOverviewStore.getState().metrics.disk?.value?.usedBytes).toBe(90)
   })
 })
 

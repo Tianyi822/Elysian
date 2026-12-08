@@ -188,7 +188,7 @@ describe('容器页骨架', () => {
     const { router } = renderApp('/docker', { gateway: { ...pageGateway({ list }), dependencies: { probe } } })
     await screen.findByRole('list', { name: '容器列表' })
     await userEvent.click(await screen.findByRole('button', { name: '重新检测 Docker' }))
-    await act(async () => { await router.navigate('/') })
+    await act(async () => { await router.navigate('/websites') })
     await act(async () => { finish?.({ docker: { state: 'ok', detail: null }, caddy: { state: 'ok', detail: null } }) })
     expect(list).toHaveBeenCalledTimes(1)
   })

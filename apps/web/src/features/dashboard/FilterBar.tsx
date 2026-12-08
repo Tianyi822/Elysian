@@ -3,31 +3,26 @@ import {
   TIME_RANGES,
   type TimeRange,
 } from '../../contracts/resourceMetrics'
-import { isDockerRuntime } from '../../utils/isDockerRuntime'
 import { useNarrowViewport } from '../../app/layout/narrowViewport'
 import { PillNavigation } from '../../components/easyui/PillNavigation'
-import { RefreshButton } from '../../components/RefreshState'
 import { GooeySelect } from '../../components/GooeySelect'
 import { CTL_TOOLBAR } from '../../components/formControl'
-import { DemoBadge } from '../../components/DemoBadge'
 import './dashboard.css'
 
 const RANGES = TIME_RANGES
 
 export function FilterBar({
+  headingId,
   range,
   onRangeChange,
-  onRefresh,
-  refreshing,
 }: {
+  headingId: string
   range: TimeRange
   onRangeChange: (range: TimeRange) => void
-  onRefresh: () => void
-  refreshing: boolean
 }) {
-  // 窄屏（<768px）一律收进下拉，与顶栏页签同一条线；宽屏由容器查询决定：放得下才把标签与分段控件摊开。
+  // 窄屏（<768px）一律收进下拉，宽屏按内容宽度展开时间分段。
   const narrow = useNarrowViewport()
-  // 展开阈值包含左侧标题与消息入口的预留，侧栏展开的中等宽度仍使用下拉。
+  // 侧栏展开后，按趋势区的可用宽度选择时间范围控件。
   const labelSlot = narrow ? 'hidden' : 'hidden @min-[45rem]:inline'
   const dropdownSlot = narrow ? 'block' : '@min-[45rem]:hidden'
   const flatSlot = narrow ? 'hidden' : 'hidden @min-[45rem]:flex'
@@ -35,12 +30,10 @@ export function FilterBar({
   return (
     <section
       aria-label="筛选栏"
-      // 不叠行距：这条 64px 页头带与顶栏页签同一档，带底到控件底已有 14px（窄屏 18px）余量。
-      className={`${CTL_TOOLBAR} dashboard-filters shell-own-header @container flex min-h-[var(--shell-header-height)] shrink-0 items-center pr-4 pl-[52px] md:px-6`}
+      className={`${CTL_TOOLBAR} dashboard-filters @container mb-3 flex flex-wrap items-center justify-between gap-2`}
     >
-      <h2 className="mr-auto hidden shrink-0 text-base font-semibold md:block">资源概览</h2>
+      <h2 id={headingId} className="shrink-0 text-base font-semibold">系统资源</h2>
       <div className="flex min-w-0 items-center gap-3">
-        {!isDockerRuntime() ? <DemoBadge className="demo-data-label shrink-0 text-xs text-fg-muted" /> : null}
         <span className={`shrink-0 text-sm text-fg-muted ${labelSlot}`}>时间范围</span>
         <div className={dropdownSlot}>
           <GooeySelect
@@ -58,8 +51,6 @@ export function FilterBar({
           className={`max-w-full ${flatSlot}`}
         />
 
-        {/* 刷新紧跟时间范围，不靠到行尾：它是这组读数的动作，不是整行的收尾。 */}
-        <RefreshButton onPress={onRefresh} busy={refreshing} />
       </div>
     </section>
   )

@@ -20,6 +20,7 @@ import { useWebsitesStore } from './websitesStore'
 import { useWebsiteDeploymentsStore } from './websiteDeploymentsStore'
 import { useFirewallStore } from './firewallStore'
 import { useDashboardStore } from './dashboardStore'
+import { useDashboardOverviewStore } from './dashboardOverviewStore'
 import { useDependencyProbeStore } from './dependencyProbeStore'
 
 function clearPrivateDisplays() {
@@ -38,6 +39,7 @@ function clearPrivateDisplays() {
   useWebsiteDeploymentsStore.getState().clearDisplay()
   useFirewallStore.getState().clearDisplay()
   useDashboardStore.getState().clearDisplay()
+  useDashboardOverviewStore.getState().clearDisplay()
   useDependencyProbeStore.getState().reset()
 }
 
