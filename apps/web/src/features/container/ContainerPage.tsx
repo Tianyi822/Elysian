@@ -54,7 +54,9 @@ export function ContainerPage() {
   const gateway = useGateway()
   const [query] = useSearchParams()
   const selectedContainer = query.get('containerId')
-  const requestedContainers = query.get('view') === 'containers' || selectedContainer !== null
+  const requestedView = query.get('view')
+  const requestedTab = selectedContainer !== null || requestedView === 'containers' ? 'grid'
+    : requestedView === 'images' || requestedView === 'apps' ? requestedView : undefined
   const openedContainer = useRef<string | null>(null)
   const status = useContainersStore((s) => s.status)
   const errorMessage = useContainersStore((s) => s.errorMessage)
@@ -95,8 +97,8 @@ export function ContainerPage() {
     intervalMs: 15_000, immediate: true, enabled: view === 'grid', scope: gateway,
   })
   useEffect(() => {
-    if (requestedContainers) useContainersStore.getState().setTab('grid')
-  }, [requestedContainers, selectedContainer])
+    if (requestedTab) useContainersStore.getState().setTab(requestedTab)
+  }, [requestedTab, selectedContainer])
   useEffect(() => {
     if (!selectedContainer) { openedContainer.current = null; return }
     if (openedContainer.current === selectedContainer) return

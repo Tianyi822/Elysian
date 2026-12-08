@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { useSearchParams } from 'react-router'
 import { HeaderTabs } from '../../app/layout/HeaderTabs'
 import type { HeaderTabItem } from '../../app/layout/HeaderTabs'
 import { useHeaderAccessoryWidth, useIntrinsicWidth } from '../../app/layout/headerAccessoryWidth'
@@ -16,7 +17,7 @@ const VIEW_TABS: readonly HeaderTabItem<'grid' | 'images' | 'apps'>[] = [
 
 /**
  * 容器/镜像/工作区视图切换。经路由 handle 挂进顶栏，占据原本的标题位（该页经 handle 声明藏掉可视标题），
- * 与页内内容共用同一 store，视图状态不进 URL。
+ * 与页内内容共用同一 store；从带 view 的链接进入时，切换同步到该 URL。
  *
  * 两条线决定形态：视口窄于 768px（见 app/layout/narrowViewport.ts）一律只显当前项、其余收进浮层菜单；
  * 宽屏下再看顶栏留给它的宽度——三项是一行短词，通常都摆得下，摆不下才收起（宽度由外壳量出，
@@ -27,6 +28,7 @@ const VIEW_TABS: readonly HeaderTabItem<'grid' | 'images' | 'apps'>[] = [
  */
 export function ContainerViewSwitch() {
   const gateway = useGateway()
+  const [query, setQuery] = useSearchParams()
   const view = useContainersStore((s) => s.tab)
   const setTab = useContainersStore((s) => s.setTab)
   const refreshImages = useContainersStore((s) => s.refreshImages)
@@ -40,6 +42,12 @@ export function ContainerViewSwitch() {
 
   const select = (next: (typeof VIEW_TABS)[number]['value']) => {
     setTab(next)
+    const viewParam = next === 'grid' ? 'containers' : next
+    if (query.has('view') && !query.has('containerId') && query.get('view') !== viewParam) {
+      const target = new URLSearchParams(query)
+      target.set('view', viewParam)
+      setQuery(target, { replace: true })
+    }
     // 页签切换的自动刷新是静默的：成功不打扰，失败仍走危险通知；显式「刷新镜像」按钮才报成功。
     if (next === 'images' && useContainersStore.getState().status === 'ready') void refreshImages(gateway, { notify: false })
   }
