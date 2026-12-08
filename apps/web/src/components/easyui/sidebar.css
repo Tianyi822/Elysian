@@ -1,5 +1,6 @@
 .desktop-navigation .nav-link.sidebar-row-label { font-size: 16px; line-height: 24px; }
 .desktop-navigation .nav-link .sidebar-row-icon > svg { width: 20px; height: 20px; }
+.sidebar-rail > .sidebar-row-group { row-gap: 8px; }
 
 .sidebar-resize-handle {
   position: absolute;
@@ -39,7 +40,7 @@
 
   .desktop-navigation .sidebar-rail { padding-inline: var(--sidebar-rail-inset); }
   .desktop-navigation [data-sidebar-hover] { inset-inline: var(--sidebar-rail-inset); }
-  .desktop-navigation .sidebar-row-group { row-gap: 8px; }
+  .desktop-navigation .sidebar-rail section .sidebar-row-group { row-gap: 8px; }
   .desktop-navigation .sidebar-rail > :not(:last-child) { margin-block-end: 8px; }
   .desktop-navigation .sidebar-row { height: 40px; }
   .desktop-navigation .sidebar-row-action { align-self: stretch; }

@@ -409,7 +409,7 @@ export function SidebarPanel({
           )}
 
           {sections.map((section, i) => (
-            <div key={i} className="sidebar-row-group flex flex-col gap-0.5">
+            <div key={i} className="sidebar-row-group flex flex-col">
               {section.title &&
                 (collapsed ? (
                   <div className="mx-2.5 my-2 h-px bg-sidebar-line" />
