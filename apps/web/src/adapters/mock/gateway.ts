@@ -30,6 +30,7 @@ import { createHttpContainersAdapter } from '../http/containersHttpAdapter'
 import { createHttpWebsitesAdapter } from '../http/websitesHttpAdapter'
 import { createHttpDependenciesAdapter } from '../http/dependenciesHttpAdapter'
 import { createHttpPlatformMemoryAdapter } from '../http/platformMemoryAdapter'
+import { createHttpPlatformDiskAdapter } from '../http/platformDiskAdapter'
 import { createHttpSessionAdapter } from '../http/sessionHttpAdapter'
 import { createTerminalWsAdapter } from '../http/terminalWsAdapter'
 import { createHttpDatabaseAdapter } from '../http/databaseHttpAdapter'
@@ -40,6 +41,8 @@ import { createHttpAgentRuntimeAdapter } from '../http/agent/agentRuntimeAdapter
 import { createHttpAgentConversationAdapter, createUnavailableAgentConversationAdapter } from '../http/agent/agentConversationHttpAdapter'
 import { createAgentHttpClient } from '../http/agent/agentShared'
 import type { ContainerAdapter, ContainerLiveStatus, EventsAdapter, TerminalAdapter } from '../../contracts/adapters'
+
+const bytesPerGiB = 1024 ** 3
 
 /**
  * 网关工厂。事件流默认优先走同源 mock SSE 端点，连不上就降级到内存事件源，
@@ -72,6 +75,7 @@ export function createGateway(
     modelSettings?: 'mock' | 'http'
     agentRuntime?: 'mock' | 'http'
     agentExtensions?: 'mock' | 'http'
+    platformDisk?: 'mock' | 'http'
     onGlobalUnavailable?: (reason: string) => void
   } = {},
 ): ElysianGateway {
@@ -129,6 +133,9 @@ export function createGateway(
     resources,
     // 本地也能经 Vite 代理读取 Go 进程；没有后端时按真实读取失败呈现。
     platformMemory: createHttpPlatformMemoryAdapter(),
+    platformDisk: options.platformDisk === 'http' ? createHttpPlatformDiskAdapter() : {
+      readRoot: async () => ({ usedBytes: 172 * bytesPerGiB, totalBytes: 256 * bytesPerGiB }),
+    },
     dependencies,
     modelSettings,
     agentRuntime,

@@ -361,6 +361,7 @@ export interface DatabaseAdapter {
   list(): Promise<readonly DatabaseContainerInstance[]>
   /** SQLite 文件行。 */
   listSqlite(): Promise<readonly DatabaseInstance[]>
+  sqliteFileCount(signal?: AbortSignal): Promise<number>
   /** 创建数据库容器或 SQLite 文件；任意主机访问的端口自动开放结果随实例带回。 */
   create(input: DatabaseCreateInput, onProgress?: (percent: number) => void): Promise<DatabaseCreateResult>
   /** 删除 SQLite 文件（连待处理登记与残留文件一并清理）。 */
@@ -712,6 +713,8 @@ export interface AgentExtensionsAdapter {
   getMcpCatalog(serverId: string, revision: number, digest?: string, signal?: AbortSignal): Promise<AgentMCPCatalogProjection>
 }
 
+export type RootDiskUsage = { usedBytes: number; totalBytes: number }
+
 export interface ElysianGateway {
   agentExtensions: AgentExtensionsAdapter
   agentConversation: import('./agentChat').AgentConversationAdapter
@@ -731,5 +734,6 @@ export interface ElysianGateway {
   websites: WebsitesAdapter
   resources: ResourceHistoryAdapter
   platformMemory: PlatformMemoryAdapter
+  platformDisk: { readRoot(signal?: AbortSignal): Promise<RootDiskUsage> }
   dependencies: DependenciesAdapter
 }

@@ -75,6 +75,7 @@ export interface AgentConversationAdapter {
   answerUserInput(runId: string, inputId: string, input: AgentUserInputSubmission): Promise<{ userInput: AgentUserInputRequest; run: AgentChatRun }>
   readonly governance?: AgentChatGovernance
   readonly available: boolean
+  activeSessionCount(signal?: AbortSignal): Promise<number>
   listSessions(cursor?: string, signal?: AbortSignal): Promise<AgentChatPageResult<AgentSession>>
   listTasks(sessionId: string, cursor?: string, signal?: AbortSignal): Promise<AgentChatPageResult<AgentChatTask>>
   getTask(id: string, signal?: AbortSignal): Promise<AgentChatTask>

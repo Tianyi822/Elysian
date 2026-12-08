@@ -2,7 +2,7 @@ import { render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ElysianGateway } from '../contracts/adapters'
 import { platformMemorySample } from '../test/platformMemorySample'
-import { GatewayProvider, useGateway } from './GatewayProvider'
+import { createDefaultGateway, GatewayProvider, useGateway } from './GatewayProvider'
 import { AgentExtensionsMockAdapter } from './mock/agent/agentExtensionsMockAdapter'
 import { createGateway } from './mock/gateway'
 
@@ -42,6 +42,15 @@ it.each([true, false])('默认网关读取同源进程内存（正式运行时�
 
   await expect(gateway.platformMemory.read()).resolves.toEqual(sample)
   expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/platform/memory', { cache: 'no-store', signal: expect.any(AbortSignal) })
+})
+
+it('正式运行时从后端读取根磁盘容量', async () => {
+  const usage = { usedBytes: 1000, totalBytes: 4000 }
+  const fetch = vi.fn(async () => new Response(JSON.stringify(usage)))
+  vi.stubGlobal('fetch', fetch)
+
+  await expect(createDefaultGateway(true).platformDisk.readRoot()).resolves.toEqual(usage)
+  expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/platform/root-disk', expect.objectContaining({ cache: 'no-store' }))
 })
 
 it('使用显式注入的进程内存适配器', async () => {

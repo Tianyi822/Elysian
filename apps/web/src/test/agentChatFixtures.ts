@@ -79,6 +79,7 @@ export function chatTestApi() {
   let attachmentSeq = 0
   const api = {
     available: true,
+    activeSessionCount: vi.fn(async () => Number(Boolean(session.activeRunId || session.activeWorkflowId))),
     answerUserInput: vi.fn<AgentConversationAdapter['answerUserInput']>(async () => { throw new Error('测试尚未提供待答问题') }),
     listSessions: vi.fn(async () => ({ items: runs.size ? [{ ...session }] : [], nextCursor: '', hasMore: false })),
     listTasks: vi.fn(async (_id: string) => ({ items: runs.size ? [{ id: 'task-1', sessionId: session.id, kind: 'agent' }] : [], nextCursor: '', hasMore: false })),

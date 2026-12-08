@@ -37,7 +37,7 @@ function parseSession(value: unknown): AgentSession {
 /** 本地演示没有运行内核，不模拟模型答复与附件上传。 */
 export function createUnavailableAgentConversationAdapter(): AgentConversationAdapter {
   const unavailable = async (): Promise<never> => { throw new Error('当前为本地演示，请在已连接后端的面板中使用聊天。') }
-  return { available: false, answerUserInput: unavailable, listSessions: unavailable, listTasks: unavailable, getTask: unavailable, createSession: unavailable, getSession: unavailable, renameSession: unavailable, deleteSession: unavailable, switchModel: unavailable, messages: unavailable, uploadAttachments: unavailable, attachmentBlob: unavailable, createTask: unavailable, continueTask: unavailable, getRun: unavailable, cancelRun: unavailable, reasoning: unavailable, timeline: unavailable, calls: unavailable, stream: unavailable }
+  return { available: false, answerUserInput: unavailable, activeSessionCount: unavailable, listSessions: unavailable, listTasks: unavailable, getTask: unavailable, createSession: unavailable, getSession: unavailable, renameSession: unavailable, deleteSession: unavailable, switchModel: unavailable, messages: unavailable, uploadAttachments: unavailable, attachmentBlob: unavailable, createTask: unavailable, continueTask: unavailable, getRun: unavailable, cancelRun: unavailable, reasoning: unavailable, timeline: unavailable, calls: unavailable, stream: unavailable }
 }
 
 function parseRun(value: unknown): AgentChatRun {
@@ -117,6 +117,11 @@ export function createHttpAgentConversationAdapter(client = defaultAgentHttpClie
       return { userInput, run }
     },
     governance: createAgentChatGovernance(client),
+    async activeSessionCount(signal) {
+      const { count } = object(await requestAgentJson('/api/agent/sessions/active-count', { signal }))
+      if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) throw invalid()
+      return count
+    },
     async listSessions(after = '', signal) {
       const query = new URLSearchParams({ sort: 'activity', limit: '50' })
       if (after) query.set('cursor', after)

@@ -36,6 +36,14 @@ export function createHttpDatabaseAdapter(): DatabaseAdapter {
   return {
     list: () => request<DatabaseContainerInstance[]>('/'),
     listSqlite: () => request<DatabaseInstance[]>('/sqlite'),
+    async sqliteFileCount(signal) {
+      const body = await request<{ count?: unknown }>('/sqlite/file-count', { signal })
+      const count = body?.count
+      if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
+        throw new Error('SQLite 文件数响应格式无效')
+      }
+      return count
+    },
     async create(input: DatabaseCreateInput, onProgress): Promise<DatabaseCreateResult> {
       if (input.kind === 'file') {
         if (input.origin === 'created') return { instance: await request<DatabaseInstance>('/sqlite', { method: 'POST', body: JSON.stringify({ name: input.name }) }), firewallPort: null }
