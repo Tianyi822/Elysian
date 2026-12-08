@@ -30,6 +30,17 @@ import { messageOf } from '../../utils/errorMessage'
 
 const BUTTON = `${MAINTENANCE_FORM_ACTION_CLASS} transition-colors hover:border-fg-subtle`
 const INPUT = `${FORM_CONTROL_HEIGHT_CLASS} w-full rounded-lg border border-control-line bg-surface-raised px-3 text-sm tabular-nums text-fg transition-colors hover:border-fg-subtle disabled:cursor-not-allowed disabled:opacity-50`
+const UPDATE_SOURCES = ['github', 'gitee'] as const
+
+type SourceCheck = { status: 'checking' } | { status: 'ready'; update: PanelUpdate } | { status: 'error'; message: string }
+type UpdateChecks = {
+  gateway: ReturnType<typeof useGateway>
+  auth: number
+  commit: string
+  version: number
+  sources: Record<PanelUpdateSource, SourceCheck>
+}
+
 function updateStatusLabel(update: PanelUpdate, currentVersion: string | undefined): string {
   if (!update.releaseTag) return '暂无可用发版'
   if (!update.available) return '已是最新版本'
@@ -52,10 +63,9 @@ export function PanelMaintenanceSettings() {
   const [frontend, setFrontend] = useState('')
   const [backend, setBackend] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const [checking, setChecking] = useState(false)
   const channel = 'release' as const
   const [source, setSource] = useState<PanelUpdateSource>('github')
-  const [update, setUpdate] = useState<PanelUpdate | null>(null)
+  const [checks, setChecks] = useState<UpdateChecks | null>(null)
   const checkVersion = useRef(0)
   const [resourceTarget, setResourceTarget] = useState<PanelUpdateTarget | null>(null)
   /** 提交与校验错误按区块落持久行：端口区（含重启）与更新区各自展示，不再只靠自动消失的提示。 */
@@ -82,7 +92,12 @@ export function PanelMaintenanceSettings() {
   const unavailable = !info?.available || active || submitting || pending !== null
   const currentVersion = info ? info.releaseTag || '未记录' : status === 'error' ? '读取失败' : '正在读取…'
   const buildTime = formatDateTimeWithYear(info?.buildTime)
-  const checkedUpdate = update?.channel === channel && update.source === source ? update : null
+  const sourceChecks = checks?.gateway === gateway && checks.auth === captureAuthGeneration() && checks.commit === info?.commit ? checks.sources : null
+  const selectedCheck = sourceChecks?.[source]
+  const checking = selectedCheck?.status === 'checking'
+  const checkingAny = UPDATE_SOURCES.some(candidate => sourceChecks?.[candidate].status === 'checking')
+  const checkedUpdate = selectedCheck?.status === 'ready' ? selectedCheck.update : null
+  const checkError = selectedCheck?.status === 'error' ? selectedCheck.message : null
   const hasAvailableUpdate = checkedUpdate?.available === true
   const sourceUrl = source === 'gitee' ? 'https://gitee.com/Chentyit/Elysian' : 'https://github.com/Tianyi822/Elysian'
   const sourceLinkLabel = `打开 ${PANEL_UPDATE_SOURCE_LABELS[source]} 仓库`
@@ -178,21 +193,29 @@ export function PanelMaintenanceSettings() {
     void submit(`ports:${frontend}:${backend}`, { kind: 'ports', input: ports })
   }
   const check = async () => {
+    if (!info || unavailable || checkingAny) return
     const version = ++checkVersion.current
-    const auth = captureAuthGeneration(), scope = lifecycle.current
+    const auth = captureAuthGeneration(), scope = lifecycle.current, commit = info.commit
     const current = () => version === checkVersion.current && auth === captureAuthGeneration() && scope === lifecycle.current
-    setChecking(true); setUpdateError(null); setUpdate(null)
-    try {
-      const result = await gateway.panel.checkUpdate(channel, source)
-      if (current()) setUpdate(result)
-    }
-    catch (cause) { if (current()) setUpdateError(messageOf(cause, '检查更新失败，请重试')) }
-    finally { if (current()) setChecking(false) }
+    setUpdateError(null)
+    setChecks({ gateway, auth, commit, version, sources: { github: { status: 'checking' }, gitee: { status: 'checking' } } })
+    await Promise.all(UPDATE_SOURCES.map(async candidate => {
+      let checked: SourceCheck
+      try {
+        const result = await gateway.panel.checkUpdate(channel, candidate)
+        if (result.source !== candidate || result.channel !== channel) throw new Error('更新信息与请求的来源或策略不一致，请重新检查')
+        checked = { status: 'ready', update: result }
+      } catch (cause) {
+        checked = { status: 'error', message: messageOf(cause, '检查更新失败，请重试') }
+      }
+      if (current()) setChecks(batch => batch?.version === version
+        ? { ...batch, sources: { ...batch.sources, [candidate]: checked } }
+        : batch)
+    }))
   }
   const selectSource = (next: PanelUpdateSource) => {
     if (source === next) return
-    checkVersion.current += 1
-    setSource(next); setUpdate(null); setResourceTarget(null); setChecking(false); setUpdateError(null)
+    setSource(next); setResourceTarget(null); setUpdateError(null)
   }
   const beginUpdate = () => {
     if (!checkedUpdate?.available || unavailable || checking) return
@@ -245,7 +268,7 @@ export function PanelMaintenanceSettings() {
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <ChipGroup
           ariaLabel="更新来源"
-          items={(['github', 'gitee'] as const).map((value) => ({ value, label: PANEL_UPDATE_SOURCE_LABELS[value] }))}
+          items={UPDATE_SOURCES.map((value) => ({ value, label: PANEL_UPDATE_SOURCE_LABELS[value] }))}
           value={source}
           onSelect={selectSource}
           disabled={active || submitting || pending !== null}
@@ -268,7 +291,7 @@ export function PanelMaintenanceSettings() {
             {submitting ? '正在提交…' : '更新并重启'}
           </Button>
         ) : null}
-        <Button variant={hasAvailableUpdate ? 'outline' : 'primary'} type="button" className={BUTTON} disabled={unavailable} isLoading={checking} loadingText="正在检查…" onClick={() => void check()}>
+        <Button variant={hasAvailableUpdate ? 'outline' : 'primary'} type="button" className={BUTTON} disabled={unavailable || checkingAny} isLoading={checking} loadingText="正在检查…" onClick={() => void check()}>
           检查更新
         </Button>
         <PanelChangelogDialog source={source} channel={channel} currentCommit={info?.commit ?? ''}>
@@ -278,7 +301,7 @@ export function PanelMaintenanceSettings() {
         </PanelChangelogDialog>
       </div>
       {info?.available && !info.resourcePreflightVersion ? <p className="mt-2 text-xs leading-5 text-warning">当前服务器版本不支持更新资源预检。首次升级前请手动释放负载；不会自动停止其他业务。</p> : null}
-      {updateError || verificationError ? <p role="alert" className="mt-3 break-all text-xs leading-5 text-danger">{updateError ?? verificationError}</p> : null}
+      {updateError || checkError || verificationError ? <p role="alert" className="mt-3 break-all text-xs leading-5 text-danger">{updateError ?? checkError ?? verificationError}</p> : null}
     </section>
     {pending ? <section aria-label="维护提交结果" className="panel-surface p-5">
       <p role="status" className="text-xs leading-5 text-warning">{submitting ? '正在提交维护请求…' : '提交结果未确认，正在按请求编号核对。'}</p>

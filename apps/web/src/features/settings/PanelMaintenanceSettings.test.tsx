@@ -66,23 +66,30 @@ describe('端口与更新设置', () => {
     expect(progress.queryByText(failed.targetCommit)).not.toBeInTheDocument()
   })
 
-  it('来源切换使旧检查失效，迟到回执不回灌，日志跟随 Gitee', async () => {
+  it('一次检查两个来源，切换复用各自的结果，迟到回执只更新所属来源', async () => {
     const g = gateway()
     let finish!: (value: PanelUpdate) => void
-    g.panel.checkUpdate = vi.fn().mockImplementationOnce(() => new Promise<PanelUpdate>(resolve => { finish = resolve }))
-      .mockResolvedValueOnce({ ...releaseUpdate, source: 'gitee' })
+    g.panel.checkUpdate = vi.fn((_channel, source) => source === 'github'
+      ? new Promise<PanelUpdate>(resolve => { finish = resolve })
+      : Promise.resolve({ ...releaseUpdate, source, releaseTag: 'v1.3.0', targetCommit: 'e'.repeat(40) }))
     g.panel.commits = vi.fn(async () => [])
     renderApp('/settings?tab=maintenance', { gateway: g })
     const user = userEvent.setup()
     await waitFor(() => expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: '检查更新' }))
     await user.click(screen.getByRole('button', { name: 'Gitee' }))
+    expect(await screen.findByText('可更新至 v1.3.0')).toBeInTheDocument()
     await act(async () => finish(releaseUpdate))
-    expect(screen.queryByRole('button', { name: '更新并重启' })).not.toBeInTheDocument()
+    expect(screen.queryByText('可更新至 v1.2.0')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: '打开 Gitee 仓库' })).toHaveAttribute('href', 'https://gitee.com/Chentyit/Elysian')
-    await user.click(screen.getByRole('button', { name: '检查更新' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: '更新并重启' })).toBeEnabled())
-    expect(g.panel.checkUpdate).toHaveBeenLastCalledWith('release', 'gitee')
+    await user.click(screen.getByRole('button', { name: 'GitHub' }))
+    expect(screen.getByText('可更新至 v1.2.0')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Gitee' }))
+    expect(screen.getByText('可更新至 v1.3.0')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '更新并重启' })).toBeEnabled()
+    expect(g.panel.checkUpdate).toHaveBeenCalledTimes(2)
+    expect(g.panel.checkUpdate).toHaveBeenCalledWith('release', 'github')
+    expect(g.panel.checkUpdate).toHaveBeenCalledWith('release', 'gitee')
     await user.click(screen.getByRole('button', { name: '更新日志' }))
     await waitFor(() => expect(g.panel.commits).toHaveBeenCalledWith('release', 'gitee'))
   })
@@ -280,8 +287,13 @@ describe('端口与更新设置', () => {
     if (result.available) expect(card.getByRole('button', { name: '更新并重启' })).toBeEnabled()
     else expect(card.queryByRole('button', { name: '更新并重启' })).not.toBeInTheDocument()
   })
-  it('再次检查失败后不允许提交上一次的目标', async () => {
-    const g = gateway(); g.panel.checkUpdate = vi.fn().mockResolvedValueOnce(releaseUpdate).mockRejectedValueOnce(new Error('GitHub 请求失败'))
+  it('再次检查失败后不允许提交该来源的旧目标，另一来源可继续更新', async () => {
+    const g = gateway()
+    let githubChecks = 0
+    g.panel.checkUpdate = vi.fn(async (_channel, source) => {
+      if (source === 'github' && ++githubChecks === 2) throw new Error('GitHub 请求失败')
+      return { ...releaseUpdate, source }
+    })
     renderApp('/settings?tab=maintenance', { gateway: g }); const user = userEvent.setup()
     await waitFor(() => expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: '检查更新' }))
@@ -289,6 +301,10 @@ describe('端口与更新设置', () => {
     await user.click(screen.getByRole('button', { name: '检查更新' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('GitHub 请求失败')
     expect(screen.queryByRole('button', { name: '更新并重启' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Gitee' }))
+    expect(screen.getByRole('button', { name: '更新并重启' })).toBeEnabled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(g.panel.checkUpdate).toHaveBeenCalledTimes(4)
   })
   it('刷新后恢复后台任务及回滚错误', async () => {
     const g = gateway(); g.panel.info = async () => ({ ...info, lastTask: { ...task, state: 'rolled-back', error: '健康检查失败，已恢复' } })
