@@ -7,6 +7,7 @@
 "use client";
 
 import React, {
+  type ComponentPropsWithRef,
   type ReactNode,
   useCallback,
   useEffect,
@@ -50,6 +51,17 @@ export interface StatCardSeries {
   values: readonly number[];
   color: string;
 }
+
+export function StatCardSurface({ className = "", ...props }: ComponentPropsWithRef<"div">) {
+  return <div
+    data-easyui="stat-card"
+    className={`group relative flex h-full min-w-0 flex-col rounded-2xl bg-surface text-fg ${ring} ${className}`}
+    {...props}
+  />;
+}
+
+export const statCardHeadingClass = "text-sm font-medium text-fg-muted";
+export const statCardValueClass = "text-[28px] font-semibold leading-none tracking-[-0.035em] tabular-nums sm:text-[30px]";
 
 export interface StatCardProps {
   label: string;
@@ -216,8 +228,7 @@ export function StatCard({
   const displayClass = typeof valueClassName === 'function' ? valueClassName(displayValue) : valueClassName;
 
   return (
-    <div
-      data-easyui="stat-card"
+    <StatCardSurface
       ref={cardRef}
       tabIndex={0}
       role="group"
@@ -227,10 +238,10 @@ export function StatCard({
       onPointerLeave={(e) => e.pointerType === "mouse" && setActive(null)}
       onKeyDown={onKey}
       onBlur={() => setActive(null)}
-      className={`group relative flex h-full min-w-0 flex-col select-none overflow-hidden rounded-2xl bg-surface pt-4 text-fg ${ring} ${focus} ${className}`}
+      className={`select-none overflow-hidden pt-4 ${focus} ${className}`}
     >
       <div className="flex items-start justify-between gap-3 px-4">
-        <h2 id={labelId} className="truncate text-sm font-medium text-fg-muted">{label}</h2>
+        <h2 id={labelId} className={`truncate ${statCardHeadingClass}`}>{label}</h2>
         {showDelta && <span
           className={cx(
             "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium tabular-nums",
@@ -248,7 +259,7 @@ export function StatCard({
         </span>}
       </div>
 
-      <p className={`mt-2 px-4 text-[28px] font-semibold leading-none tracking-[-0.035em] tabular-nums sm:text-[30px] ${displayClass}`}>
+      <p className={`mt-2 px-4 ${statCardValueClass} ${displayClass}`}>
         <motion.span className={displayClass}>{anim ? text : format(displayValue)}</motion.span>
       </p>
       <p title={sub} className={`mt-1.5 truncate px-4 text-[12px] ${muted}`}>{sub}</p>
@@ -292,7 +303,7 @@ export function StatCard({
       <p className="sr-only" role="status" aria-live="polite">
         {active !== null ? `${trendLabels?.[active] ?? `第 ${active + 1} 个采样`}: ${format(trend[active] ?? value)}${series?.map(item => `，${item.label} ${format(item.values[active] ?? 0)}`).join('') ?? ''}` : ""}
       </p>
-    </div>
+    </StatCardSurface>
   );
 }
 
