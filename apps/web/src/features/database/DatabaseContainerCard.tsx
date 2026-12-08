@@ -1,6 +1,6 @@
 import { DATABASE_CONTAINER_STATUS_LABELS, type DatabaseContainerInstance, type DatabaseContainerStatus, type DatabaseLogicalDatabase, type DatabasePortMapping } from '@elysian/contracts'
 import { Cable, KeyRound, MemoryStick } from '../../components/icons'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { Button } from '../../components/Button'
@@ -22,6 +22,8 @@ const CONTAINER_STATUS_TONE: Record<DatabaseContainerStatus, StatusTone> = {
   missing: 'warning',
 }
 
+const SQL_SYSTEM_DATABASES = new Set(['mysql', 'sys', 'information_schema', 'performance_schema'])
+
 /** 数据库容器卡：连接地址、端口、网络、卷、凭据状态与容器内存全部来自 Docker 事实。 */
 export function DatabaseContainerCard({
   row,
@@ -33,11 +35,20 @@ export function DatabaseContainerCard({
   refreshing?: boolean
 }) {
   const gateway = useGateway()
+  const redis = row.engine === 'Redis'
   const [adopting, setAdopting] = useState(false)
   const [confirmRelease, setConfirmRelease] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [actionError, setActionError] = useState('')
+  const [sqlAction, setSQLAction] = useState<'reset-password' | 'delete-database' | null>(null)
+  const [passwordBlocked, setPasswordBlocked] = useState(false)
+  const credentialRevision = useRef(0)
+  const sqlBusy = useRef(false)
   useFeedbackMessage(actionError)
   const { copy: copyCredential } = useClipboardCopy()
+  const pendingSQL = row.sqlMaintenance
+  const ownPending = pendingSQL && pendingSQL.logicalId === database?.id ? pendingSQL : undefined
+  const credentialsBusy = sqlAction !== null || ownPending !== undefined
 
   const performAction = async (action: () => Promise<unknown>, message: string) => {
     const auth = captureAuthGeneration()
@@ -54,9 +65,11 @@ export function DatabaseContainerCard({
 
   const revealAndCopy = async (field: 'username' | 'password') => {
     const auth = captureAuthGeneration()
+    if (sqlBusy.current || credentialsBusy || (field === 'password' && passwordBlocked)) return
+    const revision = credentialRevision.current
     try {
       const secret = await gateway.databases.reveal(row.id)
-      if (auth !== captureAuthGeneration()) return
+      if (auth !== captureAuthGeneration() || revision !== credentialRevision.current) return
       await copyCredential(secret[field], field === 'username' ? '管理员用户名' : '管理员密码')
       if (auth === captureAuthGeneration()) setActionError('')
     } catch (error) {
@@ -67,10 +80,13 @@ export function DatabaseContainerCard({
   // 逻辑库用户的凭据按「库 + 用户」读取：与管理员凭据分开登记，不能拿管理员密码顶替。
   const copyLogicalCredential = async (database: string, username: string, field: 'username' | 'password') => {
     const auth = captureAuthGeneration()
+    if (sqlBusy.current || credentialsBusy || (field === 'password' && passwordBlocked)) return
+    const revision = credentialRevision.current
     try {
       const secret = await gateway.databases.reveal(row.id, { database, username })
-      if (auth !== captureAuthGeneration()) return
-      await copyCredential(secret[field], `${database} 的用户 ${username} 的${field === 'username' ? '用户名' : '密码'}`)
+      if (auth !== captureAuthGeneration() || revision !== credentialRevision.current) return
+      const label = field === 'username' ? '用户名' : '密码'
+      await copyCredential(secret[field], redis ? `${database} 的用户 ${username} 的${label}` : ` ${database} 的${label}`)
       if (auth === captureAuthGeneration()) setActionError('')
     } catch (error) {
       if (auth === captureAuthGeneration()) setActionError(`读取数据库用户凭据失败：${messageOf(error, '未知原因')}`)
@@ -95,12 +111,44 @@ export function DatabaseContainerCard({
 
   const address = row.address ? `${row.address.host}:${row.address.port}` : undefined
   const missing = row.status === 'missing'
-  const redis = row.engine === 'Redis'
   const admin = !database && row.credentialsVerified && !row.needsAttention && !missing
   const system = !redis && admin
   const name = database?.name ?? (system ? 'mysql' : row.name)
-  const accounts = database ? [database] : redis ? row.databases ?? [] : []
+  const accounts = redis ? row.databases ?? [] : []
+  const logicalActive = database?.kind === 'database' && database.state === 'active'
+  const protectedLogical = database && (SQL_SYSTEM_DATABASES.has(database.name.toLowerCase()) ||
+    database.users.some(user => user.toLowerCase() === 'root' || user === row.credentialUsername))
+  const managedLogical = logicalActive && !protectedLogical && database.users.length === 1
+  const canManageSQL = row.status === 'running' && row.credentialsVerified && !row.needsAttention && !sqlAction && (!pendingSQL || Boolean(ownPending))
+  const canReset = canManageSQL && (system || managedLogical) && ownPending?.action !== 'delete-database'
+  const canDelete = canManageSQL && managedLogical && ownPending?.action !== 'reset-password'
+  const canCopyPassword = !credentialsBusy && !passwordBlocked
   const containerLink = `/docker?containerId=${encodeURIComponent(row.containerId)}`
+
+  const manageSQL = async (action: 'reset-password' | 'delete-database') => {
+    if (sqlBusy.current || (action === 'reset-password' ? !canReset : !canDelete)) return
+    sqlBusy.current = true
+    credentialRevision.current += 1
+    const auth = captureAuthGeneration()
+    setSQLAction(action)
+    setActionError('')
+    if (action === 'reset-password') setPasswordBlocked(true)
+    try {
+      if (action === 'delete-database' && database) await gateway.databases.removeLogical(row.id, database.id)
+      else await gateway.databases.resetPassword(row.id, database?.id)
+      if (auth !== captureAuthGeneration()) return
+      if (action === 'reset-password') setPasswordBlocked(false)
+      useMessageStore.getState().notify({ tone: 'success', message: action === 'reset-password' ? '数据库密码已重设并核验' : `数据库 ${name} 已删除` })
+    } catch (error) {
+      if (auth === captureAuthGeneration()) setActionError(messageOf(error, '数据库操作尚未确认，请重试'))
+    } finally {
+      if (auth === captureAuthGeneration()) {
+        await useDatabaseStore.getState().refreshAfterMutation(gateway, 'container')
+        if (auth === captureAuthGeneration()) setSQLAction(null)
+      }
+      sqlBusy.current = false
+    }
+  }
 
   return (
     <article
@@ -129,7 +177,6 @@ export function DatabaseContainerCard({
           <dl className="space-y-1 text-sm">
             <div className="flex items-start gap-2"><dt className="shrink-0 text-fg-muted">所属实例</dt><dd className="min-w-0 wrap-anywhere">{row.name}</dd></div>
             {!redis && <div className="flex items-start gap-2"><dt className="shrink-0 text-fg-muted">连接地址</dt><dd className="min-w-0 font-mono wrap-anywhere">{address ?? '不可用'}</dd></div>}
-            {system && <div className="flex items-start gap-2"><dt className="shrink-0 text-fg-muted">管理员凭据</dt><dd className="min-w-0 font-mono wrap-anywhere">{row.credentialUsername || '已核验'}</dd></div>}
           </dl>
           {redis && <>
           <p className="text-xs text-fg-muted wrap-anywhere">镜像 <code>{row.image}</code></p>
@@ -165,7 +212,7 @@ export function DatabaseContainerCard({
             </div>
           </dl>
           </>}
-          {accounts.length > 0 && <ul aria-label={database ? '专属用户' : 'ACL 用户'} className="space-y-2 border-t border-line pt-3">
+          {accounts.length > 0 && <ul aria-label="ACL 用户" className="space-y-2 border-t border-line pt-3">
             {accounts.map((account) => <li key={account.id} className="space-y-1">
               {redis && <div className="flex flex-wrap items-center gap-2 text-xs">
                 <code className="wrap-anywhere">{account.name}</code>
@@ -182,22 +229,31 @@ export function DatabaseContainerCard({
           {!database && row.needsAttention ? <div className="rounded-lg border border-warning/40 p-2 text-xs text-warning"><p>容器尚未核对完成。请在 Docker 页检查容器后重新核对。</p><div className="mt-2 flex gap-2"><Button variant="outline" type="button" onClick={() => void performAction(() => gateway.databases.reconcile(row.id), `数据库容器 ${row.name} 已重新核对`)} className="rounded border border-line px-2 py-1">重新核对</Button></div></div> : null}
         </>
       )}
+      {ownPending && <p role="status" className="text-xs text-warning">{ownPending.action === 'reset-password' ? '密码重设尚未核实' : '数据库删除尚未核实'}。可重试原操作。</p>}
+      {actionError && <p role="alert" className="text-xs text-danger wrap-anywhere">{actionError}</p>}
 
-      {/* 动作行沉底：卡片因同列内容高度不齐被拉伸时，操作区贴住卡底。 */}
-      <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-line pt-3">
-        {/* 管理员凭据只在用户点击复制时经 reveal 端点按需读取；未登记容器标「未核验」，不摆复制按钮。 */}
-        {admin ? (
-          <>
-            <Button variant="outline" type="button" onClick={() => void revealAndCopy('username')} title="从服务端读取并复制管理员用户名" className="rounded border border-line px-2 py-1 text-xs">复制用户名</Button>
-            <Button variant="outline" type="button" onClick={() => void revealAndCopy('password')} title="从服务端读取并复制管理员密码" className="rounded border border-line px-2 py-1 text-xs">复制密码</Button>
-          </>
-        ) : null}
-        <div className="ml-auto flex shrink-0 items-center gap-2">
+      <div className={`mt-auto gap-2 border-t border-line pt-3 ${redis ? 'flex flex-wrap items-center' : 'grid @min-[31rem]:flex @min-[31rem]:items-center @min-[31rem]:justify-between'}`}>
+        {(admin || (!redis && database)) && <div className="flex flex-wrap items-center gap-2">
+          {admin && <>
+            <Button variant="outline" type="button" size="sm" disabled={credentialsBusy} onClick={() => void revealAndCopy('username')}>复制用户名</Button>
+            <Button variant="outline" type="button" size="sm" disabled={!canCopyPassword} onClick={() => void revealAndCopy('password')}>复制密码</Button>
+          </>}
+          {!redis && database?.users.map((username, index) => <div key={username} className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" type="button" size="sm" aria-label={database.users.length > 1 ? `复制用户名（账号 ${index + 1}）` : undefined} disabled={!logicalActive || credentialsBusy} onClick={() => void copyLogicalCredential(database.name, username, 'username')}>复制用户名</Button>
+            <Button variant="outline" type="button" size="sm" aria-label={database.users.length > 1 ? `复制密码（账号 ${index + 1}）` : undefined} disabled={!logicalActive || !canCopyPassword} onClick={() => void copyLogicalCredential(database.name, username, 'password')}>复制密码</Button>
+          </div>)}
+          {!redis && <Button variant="outline" type="button" size="sm" disabled={!canReset} isLoading={sqlAction === 'reset-password'} onClick={() => void manageSQL('reset-password')}>重设密码</Button>}
+        </div>}
+        <div className={redis ? 'ml-auto flex flex-wrap items-center gap-2' : 'flex min-h-8 flex-wrap items-center gap-2 @min-[31rem]:ml-auto @min-[31rem]:shrink-0'}>
+          {!redis && database && !protectedLogical && <Button variant="destructive" type="button" size="sm" disabled={!canDelete} isLoading={sqlAction === 'delete-database'} onClick={() => setConfirmDelete(true)}>删除数据库</Button>}
           {canAdopt ? <Button variant="outline" type="button" onClick={() => setAdopting(true)} title="填写容器里的管理员凭据并核验后接管，Agent 才能复用它建库" className="rounded border border-line px-2 py-1.5 text-xs">接管</Button> : null}
           {canRelease ? <Button variant="outline" type="button" onClick={() => setConfirmRelease(true)} title="只解除面板登记，容器与数据保持原样" className="rounded border border-line px-2 py-1.5 text-xs">解除接管</Button> : null}
-          <Link to={containerLink} className="rounded-md px-2 py-1.5 text-xs text-accent-fg underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-focus">在 Docker 中查看</Link>
+          <Link to={containerLink} className="ml-auto rounded-md px-2 py-1.5 text-xs text-accent-fg underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-focus">在 Docker 中查看</Link>
         </div>
       </div>
+      {confirmDelete && <ConfirmDialog title={`删除数据库「${name}」？`} danger describe confirmLabel="确认删除数据库" busy={!canDelete}
+        description={<p className="mt-2 text-sm text-fg-muted wrap-anywhere">将永久删除 {row.name} 中的 {name}、库内数据及该库的专属账号。</p>}
+        onClose={() => setConfirmDelete(false)} onConfirm={() => { setConfirmDelete(false); void manageSQL('delete-database') }} />}
       {adopting ? <DatabaseAdoptDialog containerId={row.id} name={row.name} engine={row.engine} onClose={() => setAdopting(false)} /> : null}
       {confirmRelease ? (
         <ConfirmDialog

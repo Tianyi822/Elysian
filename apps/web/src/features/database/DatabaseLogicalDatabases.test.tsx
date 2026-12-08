@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DatabaseContainerInstance } from '@elysian/contracts'
@@ -37,9 +37,13 @@ const ROW: DatabaseContainerInstance = {
   ],
 }
 
-function renderCard(row: DatabaseContainerInstance, reveal: ElysianGateway['databases']['reveal']) {
+function renderCard(
+  row: DatabaseContainerInstance,
+  reveal: ElysianGateway['databases']['reveal'],
+  actions: Partial<Pick<ElysianGateway['databases'], 'removeLogical' | 'resetPassword'>> = {},
+) {
   const base = createMockGateway({ eventIntervalMs: 60_000, eventStream: 'memory' })
-  const gateway: ElysianGateway = { ...base, databases: { ...base.databases, reveal } }
+  const gateway: ElysianGateway = { ...base, databases: { ...base.databases, list: async () => [row], reveal, ...actions } }
   render(
     <GatewayProvider gateway={gateway}>
       <MemoryRouter>
@@ -57,20 +61,87 @@ beforeEach(() => {
 })
 
 describe('数据库卡片的逻辑库区', () => {
-  it('列出面板登记的数据库与用户，待确认的登记如实标注，不显示密码', () => {
+  it('系统库与业务库平级展示并共用凭据动作，不显示用户名', () => {
     renderCard(ROW, vi.fn())
     const system = screen.getByRole('article', { name: 'MySQL 数据库 mysql · mysql-primary' })
     const shop = screen.getByRole('article', { name: 'MySQL 数据库 shop · mysql-primary' })
     expect(system.parentElement?.parentElement).toBe(shop.parentElement?.parentElement)
-    expect(system).not.toHaveTextContent('shop_user')
-    expect(within(shop).getByText('shop_user')).toBeInTheDocument()
+    expect(system).not.toHaveTextContent('root')
+    expect(shop).not.toHaveTextContent('shop_user')
+    for (const label of ['复制用户名', '复制密码', '重设密码']) {
+      expect(within(system).getByRole('button', { name: label })).toBeEnabled()
+      expect(within(shop).getByRole('button', { name: label })).toBeEnabled()
+    }
+    expect(within(system).queryByRole('button', { name: '删除数据库' })).not.toBeInTheDocument()
+    expect(within(shop).getByRole('button', { name: '删除数据库' })).toBeEnabled()
     expect(within(shop).queryByText('待确认')).not.toBeInTheDocument()
     const orders = screen.getByRole('article', { name: 'MySQL 数据库 orders · mysql-primary' })
-    expect(within(orders).getByText('orders_user')).toBeInTheDocument()
-    expect(within(orders).getByText('reporter')).toBeInTheDocument()
+    expect(orders).not.toHaveTextContent(/orders_user|reporter/)
     expect(within(orders).getByText('待确认')).toBeInTheDocument()
     expect(orders.textContent).not.toMatch(/password|密码值/)
-    expect(within(orders).getAllByRole('button', { name: '复制密码' }).every(button => button.hasAttribute('disabled'))).toBe(true)
+    expect(within(orders).getAllByRole('button', { name: /复制密码/ }).every(button => button.hasAttribute('disabled'))).toBe(true)
+  })
+
+  it('直接重设密码，失败时继续禁止复制，重试核验成功才开放复制', async () => {
+    const user = userEvent.setup()
+    let rejectReset!: (error: Error) => void
+    let finishReveal!: (result: { username: string; password: string }) => void
+    const resetPassword = vi.fn<ElysianGateway['databases']['resetPassword']>()
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectReset = reject }))
+      .mockResolvedValueOnce(undefined)
+    const reveal = vi.fn<ElysianGateway['databases']['reveal']>()
+      .mockImplementationOnce(() => new Promise((resolve) => { finishReveal = resolve }))
+      .mockResolvedValueOnce({ username: 'shop_user', password: 'new-password' })
+    await navigator.clipboard.writeText('保留的文本')
+    renderCard(ROW, reveal, { resetPassword })
+    const shop = within(screen.getByRole('article', { name: 'MySQL 数据库 shop · mysql-primary' }))
+    const copy = shop.getByRole('button', { name: '复制密码' })
+    const reset = shop.getByRole('button', { name: '重设密码' })
+
+    await user.click(copy)
+    await user.click(reset)
+    expect(resetPassword).toHaveBeenCalledExactlyOnceWith(ROW.id, 'logical-shop')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(copy).toBeDisabled()
+    await act(async () => { finishReveal({ username: 'shop_user', password: 'stale-password' }) })
+    await expect(navigator.clipboard.readText()).resolves.toBe('保留的文本')
+    await act(async () => { rejectReset(new Error('重设结果尚未核实')) })
+    expect(shop.getByRole('alert')).toHaveTextContent('重设结果尚未核实')
+    expect(copy).toBeDisabled()
+    await user.click(copy)
+    expect(reveal).toHaveBeenCalledOnce()
+
+    await user.click(reset)
+    await waitFor(() => expect(copy).toBeEnabled())
+    await user.click(copy)
+    await expect(navigator.clipboard.readText()).resolves.toBe('new-password')
+  })
+
+  it('恢复待核实的重设状态，系统库可核实原操作，其他库仍可读取自己的凭据', () => {
+    renderCard({ ...ROW, sqlMaintenance: { action: 'reset-password' } }, vi.fn())
+    const system = within(screen.getByRole('article', { name: 'MySQL 数据库 mysql · mysql-primary' }))
+    const shop = within(screen.getByRole('article', { name: 'MySQL 数据库 shop · mysql-primary' }))
+    expect(system.getByText(/密码重设尚未核实/)).toBeInTheDocument()
+    expect(system.getByRole('button', { name: '复制密码' })).toBeDisabled()
+    expect(system.getByRole('button', { name: '重设密码' })).toBeEnabled()
+    expect(shop.getByRole('button', { name: '复制密码' })).toBeEnabled()
+    expect(shop.getByRole('button', { name: '删除数据库' })).toBeDisabled()
+  })
+
+  it('只删除确认的业务库登记目标', async () => {
+    const user = userEvent.setup()
+    const removeLogical = vi.fn(async () => {})
+    renderCard(ROW, vi.fn(), { removeLogical })
+    const shop = within(screen.getByRole('article', { name: 'MySQL 数据库 shop · mysql-primary' }))
+    const remove = shop.getByRole('button', { name: '删除数据库' })
+    await user.click(remove)
+    const dialog = screen.getByRole('dialog', { name: '删除数据库「shop」？' })
+    expect(dialog).toHaveAccessibleDescription(/mysql-primary.*shop.*专属账号/)
+    await user.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(removeLogical).not.toHaveBeenCalled()
+    await user.click(remove)
+    await user.click(screen.getByRole('button', { name: '确认删除数据库' }))
+    expect(removeLogical).toHaveBeenCalledExactlyOnceWith(ROW.id, 'logical-shop')
   })
 
   it('复制逻辑库用户的密码时按库与用户读取凭据，不读管理员凭据', async () => {

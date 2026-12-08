@@ -81,6 +81,19 @@ describe('createHttpDatabaseAdapter 端点形状', () => {
     expect(JSON.parse(String(requests[1]!.init?.body))).toEqual({ confirm: 'DELETE_CONTAINER_AND_DATA', volumeName: 'volume-1' })
   })
 
+  it('删库与重设密码绑定容器和逻辑库的登记 ID，接受无正文的成功回执', async () => {
+    const { requests } = stubFetch(() => new Response(null, { status: 204 }))
+    const adapter = createHttpDatabaseAdapter()
+    await adapter.removeLogical('ctr-1', 'logical-shop')
+    await adapter.resetPassword('ctr-1', 'logical-shop')
+    await adapter.resetPassword('ctr-1')
+    expect(requests.map(({ url, init }) => [url, init?.method, init?.body])).toEqual([
+      ['/api/databases/ctr-1/logical-databases/logical-shop', 'DELETE', JSON.stringify({ confirm: 'DELETE_LOGICAL_DATABASE' })],
+      ['/api/databases/ctr-1/logical-databases/logical-shop/password-reset', 'POST', undefined],
+      ['/api/databases/ctr-1/admin/password-reset', 'POST', undefined],
+    ])
+  })
+
   it('创建容器只提交新建容器的目标字段，不携带逻辑库或账号', async () => {
     const { requests } = stubFetch(() => jsonResponse({ instance: {}, firewallPort: null }))
     await createHttpDatabaseAdapter().create({

@@ -315,14 +315,15 @@ describe('数据库页面', () => {
     }
   })
 
-  it('系统库标注实例、管理员与连接信息', async () => {
+  it('系统库标注实例与连接信息并隐藏管理员用户名', async () => {
     renderApp('/databases', { gateway: pageGateway().gateway })
     const list = await screen.findByRole('list', { name: 'MariaDB 数据库列表' })
     const card = within(list).getByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-primary' })
     expect(card).toHaveTextContent('系统库')
     expect(card).toHaveTextContent('运行中')
     expect(card).toHaveTextContent('127.0.0.1:13306')
-    expect(card).toHaveTextContent('管理员凭据root')
+    expect(card).not.toHaveTextContent('root')
+    expect(within(card).getByRole('button', { name: '重设密码' })).toBeEnabled()
     expect(within(card).getByLabelText('MariaDB 图标')).toBeInTheDocument()
   })
 
@@ -363,10 +364,7 @@ describe('数据库页面', () => {
 
     const card = await screen.findByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-primary' })
     expect(card).not.toHaveTextContent('real-secret-1')
-    expect(within(card).getByRole('button', { name: '复制用户名' })).toHaveAttribute(
-      'title',
-      '从服务端读取并复制管理员用户名',
-    )
+    expect(within(card).getByRole('button', { name: '复制用户名' })).toBeEnabled()
 
     await user.click(within(card).getByRole('button', { name: '复制密码' }))
     await expect(navigator.clipboard.readText()).resolves.toBe('real-secret-1')

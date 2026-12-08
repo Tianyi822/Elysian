@@ -121,6 +121,8 @@ export type DatabaseContainerInstance = {
   databases?: readonly DatabaseLogicalDatabase[]
   /** 实例创建时选定的资源档位；页面创建的实例不带。 */
   resourceTier?: DatabaseResourceTier
+  /** 发出变更后须经回读核实。缺省 logicalId 表示管理员凭据。 */
+  sqlMaintenance?: { action: 'reset-password' | 'delete-database'; logicalId?: string }
 }
 
 export type DatabaseResourceTier = 'small' | 'medium' | 'large'

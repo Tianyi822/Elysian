@@ -368,6 +368,8 @@ export interface DatabaseAdapter {
   /** 删除数据库容器及其专属卷，并清整组登记；服务端核验容器与卷五元标签、镜像与挂载。 */
   removeContainer(containerId: string, volumeName: string): Promise<void>
   createLogical(containerId: string, input: DatabaseLogicalCreateInput): Promise<DatabaseLogicalTask>
+  removeLogical(containerId: string, logicalId: string): Promise<void>
+  resetPassword(containerId: string, logicalId?: string): Promise<void>
   listLogicalTasks(containerId: string, requestId?: string, signal?: AbortSignal): Promise<readonly DatabaseLogicalTask[]>
   reconcileLogical(containerId: string, taskId: string): Promise<DatabaseLogicalTask>
   /**

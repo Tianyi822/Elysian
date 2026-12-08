@@ -79,6 +79,8 @@ export function createHttpDatabaseAdapter(): DatabaseAdapter {
       await request(`/containers/${encodeURIComponent(id)}/database-data`, { method: 'DELETE', body: JSON.stringify({ confirm: 'DELETE_CONTAINER_AND_DATA', volumeName }) }, '/api/docker')
     },
     createLogical: (id, input) => request(`/${encodeURIComponent(id)}/logical-databases`, { method: 'POST', body: JSON.stringify(input) }, BASE, 120_000),
+    removeLogical: (id, logicalId) => request<void>(`/${encodeURIComponent(id)}/logical-databases/${encodeURIComponent(logicalId)}`, { method: 'DELETE', body: JSON.stringify({ confirm: 'DELETE_LOGICAL_DATABASE' }) }, BASE, 120_000),
+    resetPassword: (id, logicalId) => request<void>(`/${encodeURIComponent(id)}/${logicalId ? `logical-databases/${encodeURIComponent(logicalId)}` : 'admin'}/password-reset`, { method: 'POST' }, BASE, 120_000),
     listLogicalTasks: (id, requestId, signal) => request(`/${encodeURIComponent(id)}/logical-database-tasks${requestId ? `?${new URLSearchParams({ requestId })}` : ''}`, { signal }),
     reconcileLogical: (id, taskId) => request(`/${encodeURIComponent(id)}/logical-database-tasks/${encodeURIComponent(taskId)}/reconcile`, { method: 'POST' }, BASE, 120_000),
     reveal: (id, target) => {
