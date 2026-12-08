@@ -17,6 +17,16 @@ import (
 const StateWaitingInput = "waiting-input"
 const userInputTool = "request_user_input"
 
+func (a *agentExecution) userInputAccess() error {
+	if a.run.DriverVersion != "v2" || a.run.WorkflowID != "" {
+		return bad("tool-denied", "该运行不支持用户澄清")
+	}
+	if _, ok := a.capability(userInputTool); !ok {
+		return bad("tool-denied", "用户澄清不在本轮能力中")
+	}
+	return nil
+}
+
 func userInputCapability() Capability {
 	return Capability{Name: userInputTool, Source: userInputSource, ReadOnly: true,
 		Description: "缺少会影响结论或操作的目标、范围或偏好时，请用户选择后继续原任务。一次 1–3 题，每题 2–3 个单选项，用户也可自行填写。必须单独调用，不能与其他工具混批；已有明确默认值、可通过工具查询的信息和模型服务错误不应提问。用户回答不授予额外执行权限。",

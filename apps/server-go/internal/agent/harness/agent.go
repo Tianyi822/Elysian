@@ -171,11 +171,8 @@ inferenceLoop:
 	a.userInputError = ""
 	for _, call := range response.ToolCalls {
 		if call.Name == userInputTool {
-			if a.run.DriverVersion != "v2" || a.run.WorkflowID != "" {
-				return out, bad("tool-denied", "该运行不支持用户澄清")
-			}
-			if _, ok := a.capability(userInputTool); !ok {
-				return out, bad("tool-denied", "用户澄清不在本轮能力中")
+			if err := a.userInputAccess(); err != nil {
+				return out, err
 			}
 			if err := a.validateVisibleProposal(record, userInputTool); err != nil {
 				return out, err

@@ -139,6 +139,60 @@ func TestContextToolSearchDisciplineAndDomainBoundaries(t *testing.T) {
 	}
 }
 
+func TestDeploymentPortInstructionsAreSharedAcrossTools(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		requires string
+	}{
+		{"跨部署工具", "部署容器、数据库、网站或其他服务"},
+		{"区分监听映射和入口", "监听端口、宿主映射端口和反向代理入口"},
+		{"用户指定或委托", "宿主端口须由用户指定、确认或明确委托你选择"},
+		{"仅选择任意主机访问", "仅确定访问范围（如 any-host）时，宿主端口仍待决定。服务惯用端口只能作为建议"},
+		{"沿用映射", "沿用现有映射时先核对并保留原映射，无需再问"},
+		{"无需固定映射", "仅内部访问、经反向代理或由目标工具自动分配时，若无需新增或变更固定宿主映射，就不额外询问宿主端口"},
+		{"核对和回读", "核对保留和占用情况，按现有审批规则提交，完成后回读实际绑定"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a := &agentExecution{run: Run{DriverVersion: "v2", Task: &Task{}}}
+			system := baseContext(a, WorkingMemory{}, agentSystem, nil)[0].Content
+			if !strings.Contains(system, test.requires) {
+				t.Errorf("通用部署提示缺少 %q", test.requires)
+			}
+		})
+	}
+}
+
+func TestDeploymentPortClarificationRespectsRunCapabilities(t *testing.T) {
+	for _, test := range []struct {
+		name, driver, workflow string
+		withTool, interactive  bool
+	}{
+		{name: "普通聊天", driver: "v2", withTool: true, interactive: true},
+		{name: "快照缺少澄清工具", driver: "v2"},
+		{name: "工作流不允许交互", driver: "v2", workflow: "workflow", withTool: true},
+		{name: "旧运行不允许交互", driver: "v1", withTool: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			snapshot := CapabilitySnapshot{Tools: []Capability{{Name: "database_instance_create", Source: "builtin"}}}
+			if test.withTool {
+				snapshot.Tools = append(snapshot.Tools, userInputCapability())
+			}
+			a := &agentExecution{run: Run{DriverVersion: test.driver, WorkflowID: test.workflow, Snapshot: &snapshot, RecoveryPolicy: evidenceRecoveryPolicy}}
+			system := a.agentSystemText(agentSystem)
+			wantCalls := 0
+			if test.interactive {
+				wantCalls = 1
+			}
+			if strings.Count(system, userInputTool) != wantCalls || strings.Contains(system, "停在相关写入前") == test.interactive {
+				t.Fatalf("澄清提示与运行能力不符：%s", system)
+			}
+			if test.interactive && !strings.Contains(system, "固定宿主端口按部署端口规则处理") {
+				t.Fatal("通用默认值规则缺少固定宿主端口例外")
+			}
+		})
+	}
+}
+
 func TestDatabaseIntentInstructionsRespectTheRunCatalog(t *testing.T) {
 	snapshot := CapabilitySnapshot{ToolLoading: onDemandTools, Tools: []Capability{
 		toolSearchCapability(),
@@ -152,7 +206,7 @@ func TestDatabaseIntentInstructionsRespectTheRunCatalog(t *testing.T) {
 	snapshot.Tools = append(snapshot.Tools, Capability{Name: "database_instance_create", Source: "builtin", Metadata: tools.Metadata{Domain: "database"}})
 	system := a.agentSystemText(agentSystem)
 	for _, want := range []string{"database_instance_create", "已有同版本实例也新建", "仅建实例时不询问逻辑库名",
-		"database_provision 优先复用", "newInstance=true", "request_user_input 区分新建实例与建逻辑库"} {
+		"database_provision 优先复用", "newInstance=true", "按本轮澄清规则区分新建实例与建逻辑库"} {
 		if !strings.Contains(system, want) {
 			t.Errorf("系统提示缺少意图分流约束 %q", want)
 		}
