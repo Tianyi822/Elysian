@@ -94,7 +94,7 @@ export interface StatCardProps {
   /** Fixed resource percentage scale; throughput can use a zero-based scale. */
   valueDomain?: readonly [number, number];
   zeroBaseline?: boolean;
-  /** A rolling real-time window, including any unsampled space at its start. */
+  /** Maximum span of the rolling window. Start at the first sample when history is shorter. */
   timeWindowMs?: number;
 }
 
@@ -142,7 +142,8 @@ export function StatCard({
     const max = valueDomain?.[1] ?? (values.length ? Math.max(...values) : 1);
     const span = max - min || 1;
     const end = trendTimes?.[n - 1] ?? Math.max(n - 1, 0);
-    const start = timeWindowMs && trendTimes ? end - timeWindowMs : trendTimes?.[0] ?? 0;
+    const first = trendTimes?.[0] ?? 0;
+    const start = timeWindowMs && trendTimes ? Math.max(first, end - timeWindowMs) : first;
     return { width, start, end, windowMs: timeWindowMs, plots: plotSeries.map(item => ({
       label: item.label, color: item.color, points: item.values.map((v, index) => {
         const time = trendTimes?.[index] ?? index;

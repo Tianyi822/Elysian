@@ -19,6 +19,27 @@ describe('EasyUI 统计卡资源适配', () => {
     expect(Number(markers[1]!.getAttribute('cy'))).toBe(46)
   })
 
+  it('历史不足整窗时折线与填充从左缘开始，保留真实采样的相对时间间隔', () => {
+    const points = [
+      { ...base, ts: 5_000, networkRx: 10, networkTx: 20 },
+      { ...base, ts: 10_000, networkRx: 15, networkTx: 30 },
+      { ...base, ts: 25_000, networkRx: 10, networkTx: 20 },
+    ]
+    const { container } = render(<ResourceStatCard metricKey="networkIo" points={points} />)
+    const width = Number(screen.getByRole('img', { name: '网络 IO趋势：下行、上行' }).getAttribute('width'))
+    const lines = container.querySelectorAll('[data-trend-line]')
+    const areas = container.querySelectorAll('[data-trend-area]')
+    expect(lines).toHaveLength(2)
+    expect(width).toBeGreaterThan(0)
+    lines.forEach(line => {
+      const path = line.getAttribute('d')
+      expect(path).toMatch(/^M0\.00 /)
+      expect(path?.split('C')[1]?.split(' ').at(-2)).toBe((width / 4).toFixed(2))
+    })
+    expect(areas).toHaveLength(2)
+    areas.forEach(area => expect(area.getAttribute('d')).toMatch(/L0\.00 52Z$/))
+  })
+
   it('追加和淘汰采样后保留原 SVG 和曲线节点，固定内存不发生纵向跳动', async () => {
     const start = [{ ...base, ts: 0, memory: 45 }, { ...base, ts: 300_000, memory: 45 }]
     const { container, rerender } = render(<ResourceStatCard metricKey="memory" points={start} />)
@@ -31,6 +52,7 @@ describe('EasyUI 统计卡资源适配', () => {
     rerender(<ResourceStatCard metricKey="memory" points={[start[1]!, { ...base, ts: 310_000, memory: 45 }]} />)
     expect(container.querySelector('[data-trend-line]')).toBe(line)
     expect(Number(container.querySelector('[data-trend-latest]')!.getAttribute('cy'))).toBeCloseTo(28.9)
+    await waitFor(() => expect(line.getAttribute('d')).toMatch(/^M0\.00 /))
   })
 
   it('长窗抽样保留原始首尾、时间身份与数据值，滑窗中间点保持稳定', () => {
