@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -29,14 +30,21 @@ import (
 const dockerCatalogMountSource = "/srv/secret-mount"
 const dockerCatalogManagedID = "dbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdb"
 
-type dockerCatalogViews struct{ images atomic.Int32 }
+type dockerCatalogViews struct {
+	images        atomic.Int32
+	containerRows []contract.Container
+	imageRows     []contract.ContainerImage
+}
 
 func (v *dockerCatalogViews) ListImages(context.Context) ([]contract.ContainerImage, error) {
 	v.images.Add(1)
+	if v.imageRows != nil {
+		return v.imageRows, nil
+	}
 	return []contract.ContainerImage{{ID: strings.Repeat("a", 64), Name: "local-nginx", Tag: "1.27", SizeMB: 192}}, nil
 }
-func (*dockerCatalogViews) ListContainers(context.Context) ([]contract.Container, error) {
-	return nil, nil
+func (v *dockerCatalogViews) ListContainers(context.Context) ([]contract.Container, error) {
+	return v.containerRows, nil
 }
 func (*dockerCatalogViews) Policy() seam.DockerPolicy { return seam.DockerPolicy{} }
 func (*dockerCatalogViews) SelfContainerID() string   { return "" }
@@ -121,7 +129,7 @@ func dockerCatalogBridge(t *testing.T, configure ...func(*domaindocker.AgentFaca
 	for _, change := range configure {
 		change(stack.Agent)
 	}
-	bridge, err := toolbridge.NewWithPlugins(views, dockertools.Plugin(dockertools.Deps{Views: views, Agent: stack.Agent}, dockertools.Config{ListLimit: 201}))
+	bridge, err := toolbridge.NewWithPlugins(views, dockertools.Plugin(dockertools.Deps{Views: views, Agent: stack.Agent}, dockertools.Config{ListLookahead: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,6 +387,72 @@ func TestDockerSearchFindsLocalListsBeforePullTaskObservers(t *testing.T) {
 	page = toolSearchResult{}
 	if err != nil || json.Unmarshal(result.Value, &page) != nil || !contains(page.Loaded, "docker_images_list") || !contains(page.Loaded, "docker_image_pull") {
 		t.Fatalf("首屏搜索未同时加载镜像清单和拉取提交工具：%s %v", result.Value, err)
+	}
+}
+
+func TestDockerListTruncationReachesCallAndModel(t *testing.T) {
+	for _, name := range []string{"docker_containers_list", "docker_images_list"} {
+		for _, count := range []int{200, 201} {
+			t.Run(fmt.Sprintf("%s/%d", name, count), func(t *testing.T) {
+				bridge, views := dockerCatalogBridge(t)
+				for index := range count {
+					id := fmt.Sprintf("%064x", index+1)
+					views.containerRows = append(views.containerRows, contract.Container{ID: id, Name: "local-container"})
+					views.imageRows = append(views.imageRows, contract.ContainerImage{ID: id, Name: "local-image", Tag: "latest"})
+				}
+				var inference atomic.Int32
+				modelReceipt := make(chan string, 1)
+				m, session, _ := agentManager(t, func(_ context.Context, _ model.Profile, request model.Request) (model.Response, error) {
+					if request.ToolChoice == "store_working_memory" {
+						return memoryReply(request), nil
+					}
+					switch inference.Add(1) {
+					case 1:
+						return searchReply(name), nil
+					case 2:
+						return toolReply(name), nil
+					case 3:
+						var result string
+						for _, message := range request.Messages {
+							if message.Role == "tool" {
+								result = message.Content
+							}
+						}
+						modelReceipt <- result
+					}
+					return finalReply("已读取本地清单"), nil
+				}, func(d *Deps) { d.Tools = bridge })
+				run := submitAgentTest(t, m, session, "docker-list-truncation", "查看本地清单")
+				if finished := runtimeFinished(t, m, run.ID); finished.Status != StateSucceeded {
+					t.Fatalf("list failed: %s %+v", finished.Status, finished.Error)
+				}
+				calls, err := m.Calls(context.Background(), run.ID, "", 50)
+				if err != nil || len(calls.Items) != 2 || calls.Items[1].Tool != name {
+					t.Fatalf("missing list receipt: %+v %v", calls, err)
+				}
+				call := calls.Items[1]
+				wantTruncated := count > 200
+				var items []json.RawMessage
+				if err := json.Unmarshal(call.Result, &items); err != nil || len(items) != 200 || call.Truncated != wantTruncated {
+					t.Fatalf("stored list has %d rows, truncated=%v, error=%v", len(items), call.Truncated, err)
+				}
+				var receipt struct {
+					Result    json.RawMessage `json:"result"`
+					Truncated *bool           `json:"truncated"`
+				}
+				select {
+				case content := <-modelReceipt:
+					if err := json.Unmarshal([]byte(content), &receipt); err != nil {
+						t.Fatalf("invalid model receipt: %v", err)
+					}
+				default:
+					t.Fatal("list result never reached the model")
+				}
+				if receipt.Truncated == nil || *receipt.Truncated != wantTruncated || string(receipt.Result) != string(call.Result) {
+					t.Fatal("model receipt differs from the stored list or truncation flag")
+				}
+			})
+		}
 	}
 }
 

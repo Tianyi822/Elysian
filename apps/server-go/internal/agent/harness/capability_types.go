@@ -20,6 +20,7 @@ const StateWaitingRecovery = "waiting-recovery"
 type CapabilityResult struct {
 	Task          *tools.TaskReference
 	Value         json.RawMessage
+	Truncated     bool
 	BusinessError *Failure
 	Unknown       bool
 	Context       *ContextItem

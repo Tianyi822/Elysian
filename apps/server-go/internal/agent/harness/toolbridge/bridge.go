@@ -27,7 +27,7 @@ func New(views seam.DockerViews) (*Bridge, error) {
 	}
 	// 多读一条用于上层判定是否截断；内核持久化与公开结果至多 200 条。
 	runtime, err := tools.NewRuntime(context.Background(),
-		dockertools.Plugin(dockertools.Deps{Views: views}, dockertools.Config{ListLimit: 201}))
+		dockertools.Plugin(dockertools.Deps{Views: views}, dockertools.Config{ListLookahead: true}))
 	if err != nil {
 		return nil, errors.New("装载 Agent Docker 工具失败")
 	}
@@ -45,7 +45,7 @@ func NewWithPlugins(views seam.DockerViews, plugins ...*kardia.Plugin) (*Bridge,
 		}
 	}
 	if !hasDocker && !tools.IsNil(views) {
-		plugins = append([]*kardia.Plugin{dockertools.Plugin(dockertools.Deps{Views: views}, dockertools.Config{ListLimit: 201})}, plugins...)
+		plugins = append([]*kardia.Plugin{dockertools.Plugin(dockertools.Deps{Views: views}, dockertools.Config{ListLookahead: true})}, plugins...)
 	}
 	runtime, err := tools.NewManagedRuntime(context.Background(), plugins...)
 	if err != nil {

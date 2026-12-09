@@ -32,8 +32,10 @@ type Deps struct {
 
 // Config 是本能力自身的开关。
 type Config struct {
-	// ListLimit 是列举条数上限，<=0 时取 DefaultListLimit。
+	// ListLimit 是列举条数上限，0 时取 DefaultListLimit。
 	ListLimit int
+	// ListLookahead 仅让默认上限下的容器与镜像列表多保留一条，供内核判定截断。
+	ListLookahead bool
 }
 
 // ContainerSummary 是可进入工具事件与运行记录的容器摘要。凭据、启动命令和
@@ -110,7 +112,7 @@ func From(c *kardia.Context) (*Service, error) {
 	return tools.Use[*Service](c, ServiceName)
 }
 
-// ListContainers 返回容器视图，按 ListLimit 截断。
+// ListContainers 返回容器视图，按容器列表的内部上限截断。
 func (s *Service) ListContainers(access *kardia.Context) ([]contract.Container, error) {
 	if s.deps.Agent != nil {
 		if err := s.deps.Agent.Authorize(tools.Lifetime(access)); err != nil {
@@ -121,10 +123,10 @@ func (s *Service) ListContainers(access *kardia.Context) ([]contract.Container, 
 	if err != nil {
 		return nil, err
 	}
-	return limitList(containers, s.cfg.ListLimit), nil
+	return limitList(containers, s.listToolLimit()), nil
 }
 
-// ListImages 返回镜像视图，按 ListLimit 截断。
+// ListImages 返回镜像视图，按镜像列表的内部上限截断。
 func (s *Service) ListImages(access *kardia.Context) ([]contract.ContainerImage, error) {
 	if s.deps.Agent != nil {
 		if err := s.deps.Agent.Authorize(tools.Lifetime(access)); err != nil {
@@ -135,7 +137,14 @@ func (s *Service) ListImages(access *kardia.Context) ([]contract.ContainerImage,
 	if err != nil {
 		return nil, err
 	}
-	return limitList(images, s.cfg.ListLimit), nil
+	return limitList(images, s.listToolLimit()), nil
+}
+
+func (s *Service) listToolLimit() int {
+	if s.cfg.ListLookahead && s.cfg.ListLimit == DefaultListLimit {
+		return DefaultListLimit + 1
+	}
+	return s.cfg.ListLimit
 }
 
 // Policy 返回挂载与端口策略事实。

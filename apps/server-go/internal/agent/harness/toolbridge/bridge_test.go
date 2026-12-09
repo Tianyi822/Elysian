@@ -25,7 +25,7 @@ func TestDockerListSchemaDigests(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = fallback.Close(context.Background()) })
-	production, err := NewWithPlugins(views, docker.Plugin(docker.Deps{Views: views}, docker.Config{}))
+	production, err := NewWithPlugins(views, docker.Plugin(docker.Deps{Views: views}, docker.Config{ListLookahead: true}))
 	if err != nil {
 		t.Fatal(err)
 	}

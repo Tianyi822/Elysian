@@ -878,6 +878,7 @@ func (a *agentExecution) settleOperationResult(ctx, dbCtx context.Context, execu
 	}
 	o.Error = call.Error
 	call.Result = result.r.Value
+	call.Truncated = result.r.Truncated
 	call.ReservedResultBytes = 0
 	if resourceBudgetRun(run) && result.r.Unknown {
 		// 未知结果的接受凭据也计量；保留未来核实回执所需的剩余容量。

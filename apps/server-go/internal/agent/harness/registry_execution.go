@@ -259,8 +259,8 @@ func (m *Manager) executeRegistryOperation(ctx context.Context, s CapabilitySnap
 	if o.Capability.Source != "builtin" {
 		return CapabilityResult{}, errors.New("工具结果类型无效")
 	}
-	raw, _, err := projectResult(value, limit)
-	return CapabilityResult{Value: raw}, err
+	raw, truncated, err := projectResult(value, limit)
+	return CapabilityResult{Value: raw, Truncated: truncated}, err
 }
 
 func recoverableBusinessError(c Capability, failure *tools.BusinessError) bool {

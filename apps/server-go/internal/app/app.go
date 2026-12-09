@@ -268,7 +268,7 @@ func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, fact
 		plugins = append(plugins, toolfiles.Plugin(toolfiles.Deps{Facade: filesAgent}, toolfiles.Config{}))
 	}
 	if stack.Views != nil {
-		plugins = append(plugins, tooldocker.Plugin(tooldocker.Deps{Views: stack.Views, Agent: stack.Agent}, tooldocker.Config{}))
+		plugins = append(plugins, tooldocker.Plugin(tooldocker.Deps{Views: stack.Views, Agent: stack.Agent}, tooldocker.Config{ListLookahead: true}))
 	}
 	if websiteDeps.AgentFacade != nil {
 		plugins = append(plugins, toolwebsites.Plugin(toolwebsites.Deps{Facade: websiteDeps.AgentFacade}, toolwebsites.Config{}))
