@@ -18,8 +18,7 @@
 .chat-question-actions > div { display: flex; gap: 8px; }
 .chat-user-input button:disabled { opacity: .5; cursor: not-allowed; }
 .chat-user-input button:focus-visible, .chat-question-custom textarea:focus-visible { outline: 2px solid var(--t-fg-muted); outline-offset: 2px; }
-.chat-question-summary { margin: 8px 0; color: var(--t-fg-muted); font-size: 12px; }
-.chat-question-summary summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
-.chat-question-summary dl { margin: 10px 0 0 22px; display: grid; gap: 10px; }
+.chat-question-summary { color: var(--t-fg-muted); font-size: 12px; }
+.chat-question-summary dl { margin-block: 6px 0; margin-inline-start: var(--chat-disclosure-label-offset); display: grid; gap: 10px; }
 .chat-question-summary dd { margin-top: 4px; color: var(--t-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 767px) { .chat-user-input { padding: 12px; } .chat-question-option { padding: 9px; gap: 8px; } .chat-question-actions { gap: 4px; } .chat-question-actions button { padding: 6px 9px; } }

@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { AgentUserInputAnswer, AgentUserInputRequest } from '@elysian/contracts'
-import { Check, ChevronDown } from '../../components/icons'
+import { Check } from '../../components/icons'
 import { useImeEnterGuard } from '../../components/useImeEnterGuard'
 import './chatUserInput.css'
 import { Button } from '../../components/Button'
+import { ChatDisclosureTrigger } from './ChatDisclosureTrigger'
 
 const answered = (answer?: AgentUserInputAnswer) => !!(answer?.optionId || answer?.text?.trim())
 
@@ -82,7 +83,7 @@ export function ChatUserInput({ request, answers, submitting, pending, onAnswer,
 }
 
 export function ChatUserInputSummary({ request }: { request: AgentUserInputRequest }) {
-  return <details className="chat-question-summary"><summary><ChevronDown size={14} aria-hidden />
-    {request.status === 'pending' ? '等待你回答' : request.status === 'answered' ? '已提交选择' : '问题已取消'} · {request.questions.length} 个问题
-  </summary><dl>{request.questions.map(q => <div key={q.id}><dt>{q.question}</dt><dd>{request.answers?.[q.id]?.text ?? q.options.find(o => o.id === request.answers?.[q.id]?.optionId)?.label ?? (request.status === 'cancelled' ? '未回答 · 已取消' : '等待回答')}</dd></div>)}</dl></details>
+  return <details className="chat-question-summary"><ChatDisclosureTrigger as="summary">
+    <span>{request.status === 'pending' ? '等待你回答' : request.status === 'answered' ? '已提交选择' : '问题已取消'} · {request.questions.length} 个问题</span>
+  </ChatDisclosureTrigger><dl>{request.questions.map(q => <div key={q.id}><dt>{q.question}</dt><dd>{request.answers?.[q.id]?.text ?? q.options.find(o => o.id === request.answers?.[q.id]?.optionId)?.label ?? (request.status === 'cancelled' ? '未回答 · 已取消' : '等待回答')}</dd></div>)}</dl></details>
 }

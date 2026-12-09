@@ -10,6 +10,35 @@ const tool: Tool = { id: 'm:tool:t', kind: 'tool', tool: 'docker_image_pull', mo
 const snapshot = (entry: Tool): AgentChatTimelineSnapshot => ({ runId: 'r', status: 'waiting-task', done: false, entries: [entry] })
 
 describe('异步工具进度', () => {
+  it('工具组折叠时隐藏所有调用和实时进度，重新展开显示最新进度', () => {
+    const { api } = chatTestApi()
+    const completed: Tool = { ...tool, id: 'completed', modelCallId: 'done', callId: undefined, status: 'succeeded' }
+    const draw = (currentBytes: number) => <ChatTimeline timeline={{
+      ...snapshot(tool), entries: [completed, { ...tool, progress: {
+        state: 'running', message: '正在下载镜像层', layerId: 'abcdef123456', currentBytes, totalBytes: 1024,
+      } }],
+    }} api={api} active stopped={false} onProgress={vi.fn()} />
+    const view = render(draw(256))
+    const group = screen.getByRole('button', { name: /工具调用（2）/ })
+    expect(group).toHaveAttribute('aria-expanded', 'false')
+    expect(group).toHaveTextContent('成功 1')
+    expect(group).toHaveTextContent('执行中 1')
+    expect(screen.queryByRole('button', { name: /docker_image_pull/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    fireEvent.click(group)
+    expect(screen.getAllByRole('button', { name: /docker_image_pull/ })).toHaveLength(2)
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25')
+    fireEvent.click(group)
+    view.rerender(draw(768))
+    expect(group).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    fireEvent.click(group)
+    expect(screen.getAllByRole('button', { name: /docker_image_pull/ })).toHaveLength(2)
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '75')
+    expect(api.calls).not.toHaveBeenCalled()
+  })
+
   it('资源等待直接显示阻塞来源，未派发或中断时不显示执行动画', () => {
     const { api } = chatTestApi()
     const entry: Tool = { ...tool, callId: undefined, tool: 'docker_container_inspect', status: 'waiting-resource', resourceWait: {

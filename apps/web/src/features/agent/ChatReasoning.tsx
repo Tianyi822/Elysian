@@ -1,8 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronRight } from '../../components/icons'
 import { mediaQuery } from '../../utils/mediaQuery'
-import { Button } from '../../components/Button'
 import { LoadingOrb } from '../../components/LoadingOrb'
+import { ChatDisclosureTrigger } from './ChatDisclosureTrigger'
 
 /** 收起只显示最新一行；展开在有界区域内跟随更新，手动上滚时保留阅读位置。 */
 export function ChatReasoning({ text, active = false, thinking = false }: { text: string; active?: boolean; thinking?: boolean }) {
@@ -26,15 +25,13 @@ export function ChatReasoning({ text, active = false, thinking = false }: { text
 
   if (!text.trim()) return null
   return <div className="chat-thought" data-streaming={active || undefined}>
-    <Button unstyled
-      type="button" className="chat-thought-toggle" aria-expanded={expanded} aria-controls={contentId}
+    <ChatDisclosureTrigger className="chat-thought-toggle" expanded={expanded} controls={contentId}
       aria-label={expanded ? '收起思考内容' : '展开思考内容'}
       onClick={() => { following.current = true; setExpanded(value => !value) }}
     >
-      <ChevronRight size={14} aria-hidden className={expanded ? 'rotate-90' : undefined} />
       {thinking && <LoadingOrb size={20} />}
       {expanded ? <span>思考内容</span> : <span ref={preview} className="chat-thought-preview"><span key={lineNumber} className="chat-thought-line">{latestLine}</span></span>}
-    </Button>
+    </ChatDisclosureTrigger>
     {expanded && <div
       id={contentId} ref={content} role="region" aria-label="思考内容" tabIndex={0}
       className="chat-thought-content hover-scrollbar"

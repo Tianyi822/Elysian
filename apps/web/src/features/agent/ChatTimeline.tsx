@@ -1,7 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { RUNTIME_RUN_STATUS_LABELS, type AgentChatTimelineEntry, type AgentChatTimelineSnapshot, type AgentChatToolStatus, type AgentMessage, type RuntimeCall } from '@elysian/contracts'
 import type { AgentConversationAdapter } from '../../contracts/agentChat'
-import { Check, ChevronRight, Terminal, X } from '../../components/icons'
+import { Check, Terminal, X } from '../../components/icons'
 import { LoadingOrb } from '../../components/LoadingOrb'
 import { RefreshButton } from '../../components/RefreshState'
 import { useAgentChatStore } from '../../stores/agentChatStore'
@@ -14,7 +14,7 @@ import { ChatUserInputSummary } from './ChatUserInput'
 import { ChatRuntimeResult } from './ChatRuntimeResult'
 import { ChatToolProgress } from './ChatToolProgress'
 import { ChatRecovery } from './ChatRecovery'
-import { Button } from '../../components/Button'
+import { ChatDisclosureTrigger } from './ChatDisclosureTrigger'
 import { messageOf } from '../../utils/errorMessage'
 
 type ToolEntry = Extract<AgentChatTimelineEntry, { kind: 'tool' }>
@@ -27,20 +27,18 @@ const failed = (status: AgentChatToolStatus) => ['failed', 'denied', 'expired', 
 const showsProgress = (entry: ToolEntry) => entry.status === 'waiting-task' || !!entry.progress && (entry.status === 'running' || entry.status === 'unknown')
 const toolStatus = (entry: ToolEntry) => showsProgress(entry) && entry.progress?.state === 'unknown' ? 'unknown' : entry.status
 
-function ChatTool({ entry, runId, api, onProgress, collapsed }: {
-  entry: ToolEntry; runId: string; api: AgentConversationAdapter; onProgress(): void; collapsed: boolean
+function ChatTool({ entry, runId, api, onProgress, visible }: {
+  entry: ToolEntry; runId: string; api: AgentConversationAdapter; onProgress(): void; visible: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
-  const [focused, setFocused] = useState(false)
   const [result, setResult] = useState<RuntimeCall | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(false)
   const [retry, setRetry] = useState(0)
   const regionId = useId()
   const report = useAgentChatStore(state => state.reportOperation)
-  const hidden = collapsed && !focused
   useEffect(() => {
-    if (hidden || !expanded || !entry.callId) return
+    if (!visible || !expanded || !entry.callId) return
     const controller = new AbortController()
     setLoading(true)
     setError(false)
@@ -57,21 +55,20 @@ function ChatTool({ entry, runId, api, onProgress, collapsed }: {
       }
     }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [api, runId, expanded, hidden, entry.callId, entry.modelRequestId, entry.modelCallId, entry.status, entry.endedAt, retry, report])
-  useLayoutEffect(onProgress, [expanded, hidden, result, loading, error, entry.progress, onProgress])
+  }, [api, runId, expanded, visible, entry.callId, entry.modelRequestId, entry.modelCallId, entry.status, entry.endedAt, retry, report])
+  useLayoutEffect(() => {
+    if (visible) onProgress()
+  }, [expanded, visible, result, loading, error, entry.progress, onProgress])
   const status = toolStatus(entry)
   const evidence = result?.evidence ?? (result?.error ?? entry.error)?.evidence
   const Icon = status === 'succeeded' ? Check : failed(status) ? X : Terminal
-  return <div className="chat-tool" data-status={status} hidden={hidden}
-    onFocusCapture={() => setFocused(true)}
-    onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}>
-    <Button unstyled type="button" className="chat-tool-toggle" aria-expanded={expanded} aria-controls={regionId}
+  return <div className="chat-tool" data-status={status}>
+    <ChatDisclosureTrigger className="chat-tool-toggle" expanded={expanded} controls={regionId}
       aria-label={`${expanded ? '收起' : '展开'}工具 ${entry.tool} 详情`} onClick={() => setExpanded(value => !value)}>
-      <ChevronRight size={14} aria-hidden className={expanded ? 'rotate-90' : undefined} />
-      {pending(status) ? <LoadingOrb size={14} paused={status !== 'running' && status !== 'waiting-task'} />
+      {pending(status) ? <LoadingOrb size={14} paused={!visible || (status !== 'running' && status !== 'waiting-task')} />
         : <Icon size={14} aria-hidden className="chat-tool-status-icon" />}
       <span className="chat-tool-name">{entry.tool}</span><span className="chat-tool-status">{toolLabels[status]}</span>
-    </Button>
+    </ChatDisclosureTrigger>
     {entry.resourceWait && <div className="text-xs text-fg-muted" role="status">
       <p>{entry.resourceWait.message} · 已等待 {entry.resourceWait.elapsedSeconds} 秒</p>
       <p>{entry.resourceWait.resource}{entry.resourceWait.runId && ` · 运行 ${entry.resourceWait.runId}`}{entry.resourceWait.operationId && ` · 操作 ${entry.resourceWait.operationId}`}</p>
@@ -80,7 +77,7 @@ function ChatTool({ entry, runId, api, onProgress, collapsed }: {
     {expanded && <div id={regionId} role="region" aria-label={`${entry.tool} 详情`} className="chat-tool-details">
       <p className="text-xs text-fg-muted">参数</p>
       <pre className="chat-tool-data hover-scrollbar" tabIndex={0}>{entry.argumentsJson}</pre>
-      {loading && <LoadingOrb size={14} label="读取工具结果" />}
+      {loading && <LoadingOrb size={14} label="读取工具结果" paused={!visible} />}
       {error && <RefreshButton label="重试读取工具详情" onPress={() => setRetry(value => value + 1)} busy={loading} />}
       {result?.result !== undefined && <><p className="text-xs text-fg-muted">结果</p><pre className="chat-tool-data hover-scrollbar" tabIndex={0}>{typeof result.result === 'string' ? result.result : JSON.stringify(result.result, null, 2)}</pre></>}
       {(entry.truncated || result?.truncated) && <p className="text-xs text-fg-muted">结果已截断</p>}
@@ -97,18 +94,34 @@ function ChatToolGroup({ entries, runId, api, onProgress }: {
 }) {
   const [expanded, setExpanded] = useState(false)
   const regionId = useId()
+  const toggle = useRef<HTMLButtonElement>(null)
+  const body = useRef<HTMLDivElement>(null)
   const grouped = entries.length > 1
-  const successes = entries.filter(entry => toolStatus(entry) === 'succeeded').length
+  const visible = !grouped || expanded
+  const counts = new Map<string, number>()
+  for (const entry of entries) {
+    const label = toolLabels[toolStatus(entry)]
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
+  const summary = Array.from(counts, ([label, count]) => `${label} ${count}`)
+  const summaryKey = summary.join(' · ')
+  useLayoutEffect(() => {
+    const content = body.current
+    if (!visible && content?.contains(content.ownerDocument.activeElement)) toggle.current?.focus({ preventScroll: true })
+    onProgress()
+  }, [visible, summaryKey, onProgress])
+
   return <div className="chat-tool-group" data-grouped={grouped || undefined}>
-    {grouped && <Button unstyled type="button" className="chat-tool-group-toggle"
-      aria-expanded={expanded} aria-controls={regionId} onClick={() => setExpanded(value => !value)}>
-      <ChevronRight size={14} aria-hidden className={expanded ? 'rotate-90' : undefined} />
-      <span>工具调用（{entries.length}）</span>
-      {successes > 0 && <span className="chat-tool-count">成功 {successes}</span>}
-    </Button>}
-    <div id={regionId} className="chat-tool-group-entries">
-      {entries.map(entry => <ChatTool key={entry.id} entry={entry} runId={runId} api={api} onProgress={onProgress}
-        collapsed={grouped && !expanded && toolStatus(entry) === 'succeeded'} />)}
+    {grouped && <ChatDisclosureTrigger ref={toggle} className="chat-tool-group-toggle"
+      expanded={expanded} controls={regionId} onClick={event => {
+        if (expanded) event.currentTarget.focus({ preventScroll: true })
+        setExpanded(value => !value)
+      }}>
+      <span className="chat-tool-group-title">工具调用（{entries.length}）</span>
+      <span className="chat-tool-count">{summary.map(item => <span key={item}>{item}</span>)}</span>
+    </ChatDisclosureTrigger>}
+    <div ref={body} id={regionId} className="chat-tool-group-entries" hidden={!visible}>
+      {entries.map(entry => <ChatTool key={entry.id} entry={entry} runId={runId} api={api} onProgress={onProgress} visible={visible} />)}
     </div>
   </div>
 }
