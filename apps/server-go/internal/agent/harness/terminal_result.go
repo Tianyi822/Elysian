@@ -48,7 +48,7 @@ func buildRunReport(ctx context.Context, q reportReader, r Run) (*RunReport, err
 		}
 	}
 	for _, call := range calls {
-		if call.Tool == toolSearchName || call.Tool == planTool || call.Tool == userInputTool || call.Tool == taskHistoryTool {
+		if hstate.IsKernelTool(call.Tool) {
 			continue
 		}
 		fact := hstate.ProjectToolExecution(r, byCall[call.ID], &call, nil)

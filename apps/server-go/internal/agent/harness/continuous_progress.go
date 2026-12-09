@@ -32,7 +32,7 @@ func (a *agentExecution) continuousProgress(ctx context.Context, calls []Call) e
 	methods := map[string]BlockedMethod{}
 	seen := map[string]bool{}
 	for _, call := range calls {
-		if call.Tool == toolSearchName || call.Tool == planTool || call.Tool == userInputTool || call.Tool == taskHistoryTool {
+		if hstate.IsKernelTool(call.Tool) {
 			continue
 		}
 		args := json.RawMessage(call.ArgumentsJSON)

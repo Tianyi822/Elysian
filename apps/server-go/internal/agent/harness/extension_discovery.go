@@ -231,6 +231,9 @@ func (m *Manager) extensionRevoked(ctx context.Context, kind string, ref Revisio
 }
 
 func validateSnapshotLimits(s CapabilitySnapshot) error {
+	if err := validateKernelSnapshot(s); err != nil {
+		return err
+	}
 	extensions, total := 0, 0
 	names := map[string]bool{}
 	for _, c := range s.Tools {

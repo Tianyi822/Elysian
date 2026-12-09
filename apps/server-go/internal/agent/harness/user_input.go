@@ -11,7 +11,6 @@ import (
 	"elysian/server/internal/agent/harness/state"
 	"elysian/server/internal/agent/harness/worker"
 	"elysian/server/internal/agent/mcp"
-	"elysian/server/internal/agent/tools"
 )
 
 const StateWaitingInput = "waiting-input"
@@ -21,17 +20,30 @@ func (a *agentExecution) userInputAccess() error {
 	if a.run.DriverVersion != "v2" || a.run.WorkflowID != "" {
 		return bad("tool-denied", "该运行不支持用户澄清")
 	}
-	if _, ok := a.capability(userInputTool); !ok {
+	if c, ok := a.capability(userInputTool); !ok || c.Source != userInputSource {
 		return bad("tool-denied", "用户澄清不在本轮能力中")
 	}
 	return nil
 }
 
+func (a *agentExecution) prepareUserInput(record ModelRequestRecord, call model.ToolCall) error {
+	if err := a.userInputAccess(); err != nil {
+		return err
+	}
+	if err := a.validateVisibleProposal(record, call.Name); err != nil {
+		return err
+	}
+	if len(record.Response.ToolCalls) != 1 {
+		a.userInputError = "request_user_input 必须单独调用；本批所有工具均未执行，请分开重新提议"
+	} else if _, err := parseUserInput(call.Arguments); err != nil {
+		a.userInputError = err.Error()
+	}
+	return nil
+}
+
 func userInputCapability() Capability {
-	return Capability{Name: userInputTool, Source: userInputSource, ReadOnly: true,
-		Description: "缺少会影响结论或操作的目标、范围或偏好时，请用户选择后继续原任务。一次 1–3 题，每题 2–3 个单选项，用户也可自行填写。必须单独调用，不能与其他工具混批；已有明确默认值、可通过工具查询的信息和模型服务错误不应提问。用户回答不授予额外执行权限。",
-		Parameters:  json.RawMessage(`{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"object","properties":{"id":{"type":"string","minLength":1,"maxLength":64},"header":{"type":"string","minLength":1,"maxLength":40},"question":{"type":"string","minLength":1,"maxLength":1000},"recommendedOptionId":{"type":"string","maxLength":64},"options":{"type":"array","minItems":2,"maxItems":3,"items":{"type":"object","properties":{"id":{"type":"string","minLength":1,"maxLength":64},"label":{"type":"string","minLength":1,"maxLength":100},"description":{"type":"string","minLength":1,"maxLength":300}},"required":["id","label","description"],"additionalProperties":false}}},"required":["id","header","question","options"],"additionalProperties":false}}},"required":["questions"],"additionalProperties":false}`),
-		Metadata:    tools.Metadata{Domain: "agent", Action: "request-user-input", Effect: "read", ReadOnly: true, Exposure: "agent", Version: "1"}}
+	tool, _ := state.KernelToolByName(state.ToolUserInput)
+	return tool.Capability
 }
 
 func parseUserInput(raw json.RawMessage) ([]UserInputQuestion, error) {

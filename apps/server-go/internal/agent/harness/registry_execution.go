@@ -150,6 +150,17 @@ func (m *Manager) registerRunCatalog(ctx context.Context, s CapabilitySnapshot) 
 		if description == "" {
 			description = c.Name
 		}
+		var handler kernelHandler
+		if hstate.IsKernelSource(c.Source) {
+			var err error
+			handler, err = handlerForKernelCapability(c)
+			if err != nil {
+				return err
+			}
+			if handler.execute != nil {
+				continue
+			}
+		}
 		if c.Source == "builtin" && native {
 			continue
 		}
@@ -165,9 +176,8 @@ func (m *Manager) registerRunCatalog(ctx context.Context, s CapabilitySnapshot) 
 			if c.Source == "builtin" {
 				return mcp.Validate(c.Parameters, raw)
 			}
-			if c.Source == toolDiscoverySource {
-				_, err := parseToolSearch(raw)
-				return err
+			if handler.validateArgs != nil {
+				return handler.validateArgs(raw)
 			}
 			if m.deps.Catalog == nil {
 				return bad("capability-unavailable", "扩展能力不可用")
@@ -179,14 +189,8 @@ func (m *Manager) registerRunCatalog(ctx context.Context, s CapabilitySnapshot) 
 			if !ok || hstate.DigestJSON(o.Capability) != hstate.DigestJSON(c) || o.SnapshotDigest != s.Digest {
 				return nil, bad("dispatch-changed", "工具处理器与固定授权不符")
 			}
-			if c.Source == toolDiscoverySource {
-				if err := tools.ConsumeBackend(ctx, o.DispatchID); err != nil {
-					return nil, err
-				}
-				if s.ToolLoading == onDemandToolsV2 {
-					return m.searchToolsV2(ctx, s, o)
-				}
-				return searchTools(s, json.RawMessage(o.ArgumentsJSON))
+			if handler.executeInCatalog != nil {
+				return handler.executeInCatalog(m, ctx, s, o)
 			}
 			if _, localSkills := m.deps.Catalog.(*Extensions); localSkills && c.Source == "skill-load" && s.ToolLoading == onDemandToolsV2 {
 				if err := tools.ConsumeBackend(ctx, o.DispatchID); err != nil {

@@ -506,7 +506,7 @@ func (s CapabilitySnapshot) SkillIndex(input string) json.RawMessage {
 const OnDemandToolsV2 = "on-demand/v2"
 
 func ResidentCapability(c Capability) bool {
-	return c.Source == ToolDiscoverySource || c.Source == UserInputSource || c.Source == PlanSource || c.Source == TaskHistorySource
+	return IsKernelSource(c.Source)
 }
 
 func DefinitionTokens(c Capability) int {
@@ -516,7 +516,7 @@ func DefinitionTokens(c Capability) int {
 func (s CapabilitySnapshot) ToolInventory() ToolInventory {
 	result := ToolInventory{Domains: map[string]int{}, Notes: map[string]string{}}
 	for _, c := range s.Tools {
-		if c.Source == ToolDiscoverySource || c.Source == UserInputSource || c.Source == PlanSource || c.Source == TaskHistorySource {
+		if ResidentCapability(c) {
 			continue
 		}
 		domain := c.Metadata.Domain
@@ -585,7 +585,6 @@ type ToolInventory struct {
 	Notes   map[string]string `json:"notes"`
 }
 
-const ToolDiscoverySource = "tool-discovery"
 const OnDemandTools = "on-demand/v1"
 
 type PermissionMode string

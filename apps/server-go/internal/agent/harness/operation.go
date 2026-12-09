@@ -71,9 +71,15 @@ func (a *agentExecution) validateProposal(name string, args json.RawMessage) err
 	if c.Source == "builtin" {
 		return mcp.Validate(c.Parameters, args)
 	}
-	if c.Source == toolDiscoverySource {
-		_, err := parseToolSearch(args)
-		return err
+	if state.IsKernelSource(c.Source) {
+		handler, err := handlerForKernelCapability(c)
+		if err != nil {
+			return err
+		}
+		if handler.validateArgs == nil {
+			return bad("tool-denied", "该能力须由 Agent 直接调用")
+		}
+		return handler.validateArgs(args)
 	}
 	if a.manager.deps.Catalog == nil {
 		return bad("capability-unavailable", "扩展能力不可用")

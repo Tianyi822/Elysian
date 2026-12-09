@@ -437,7 +437,6 @@ const continuousRecoveryPolicy = "evidence-recovery/v2"
 type ToolAttempt = state.ToolAttempt
 
 const (
-	toolDiscoverySource = "tool-discovery"
 	onDemandTools       = "on-demand/v1"
 	eagerToolLimit      = 16
 	maxLoadedTools      = 16

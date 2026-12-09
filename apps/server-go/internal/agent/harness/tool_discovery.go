@@ -10,12 +10,11 @@ import (
 
 	"elysian/server/internal/agent/harness/state"
 	"elysian/server/internal/agent/mcp"
-	"elysian/server/internal/agent/tools"
 )
 
 const (
 	toolSearchName      = state.ToolSearch
-	toolDiscoverySource = "tool-discovery"
+	toolDiscoverySource = state.ToolDiscoverySource
 	onDemandTools       = "on-demand/v1"
 	eagerToolLimit      = 16
 	maxLoadedTools      = 16
@@ -25,12 +24,8 @@ const (
 var domainBoundaries = state.DomainBoundaries
 
 func toolSearchCapability() Capability {
-	return Capability{
-		Name: toolSearchName, Source: toolDiscoverySource, ReadOnly: true,
-		Description: "按任务关键词、领域或精确工具名搜索并加载已授权工具。支持中文和英文，如容器列表、数据库、文件、日志、网站、技能、MCP、Bash。每次最多 5 项，匹配工具从下一次模型请求起可调用；搜索不执行实际操作。同一子目标最多连续搜索两次；无匹配或结果不适用时按目录摘要的 notes 能力边界判断，不要反复换词，用 nextOffset 继续分页。",
-		Parameters:  json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":256},"limit":{"type":"integer","minimum":1,"maximum":5},"offset":{"type":"integer","minimum":0,"maximum":512}},"required":["query"],"additionalProperties":false}`),
-		Metadata:    tools.Metadata{Domain: "tools", Action: "search", Effect: "read", Exposure: "agent", Backend: "store", Version: "1", ReadOnly: true},
-	}
+	tool, _ := state.KernelToolByName(state.ToolSearch)
+	return tool.Capability
 }
 
 type toolSearchArgs struct {
@@ -88,13 +83,13 @@ func searchTools(snapshot CapabilitySnapshot, raw json.RawMessage) (CapabilityRe
 	terms := searchTerms(query)
 	exact := false
 	for _, c := range snapshot.Tools {
-		if c.Source != toolDiscoverySource && c.Source != userInputSource && c.Source != planSource && c.Source != taskHistorySource && (strings.ToLower(c.Name) == query || strings.ToLower(c.OriginalName) == query) {
+		if !state.ResidentCapability(c) && (strings.ToLower(c.Name) == query || strings.ToLower(c.OriginalName) == query) {
 			exact = true
 			break
 		}
 	}
 	for _, c := range snapshot.Tools {
-		if c.Source == toolDiscoverySource || c.Source == userInputSource || c.Source == planSource || c.Source == taskHistorySource {
+		if state.ResidentCapability(c) {
 			continue
 		}
 		if exact && strings.ToLower(c.Name) != query && strings.ToLower(c.OriginalName) != query {

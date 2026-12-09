@@ -171,12 +171,12 @@ func (m *Manager) snapshotWithMode(ctx context.Context, e Environment, modern bo
 	seen := map[string]bool{}
 
 	for _, c := range s.Materials {
-		if c.Name == toolSearchName || c.Source == toolDiscoverySource || c.Name == userInputTool || c.Source == userInputSource || c.Name == planTool || c.Source == planSource || c.Source == taskHistorySource {
+		if hstate.IsKernelTool(c.Name) || hstate.IsKernelSource(c.Source) {
 			return s, bad("reserved-capability", "资料目录使用了内核保留的工具名称或来源")
 		}
 	}
 	for _, c := range s.Tools {
-		if c.Name == toolSearchName || c.Source == toolDiscoverySource || c.Name == userInputTool || c.Source == userInputSource || c.Name == planTool || c.Source == planSource || c.Source == taskHistorySource {
+		if hstate.IsKernelTool(c.Name) || hstate.IsKernelSource(c.Source) {
 			return s, bad("reserved-capability", "工具目录使用了内核保留的工具名称或来源")
 		}
 		if seen[c.Name] {
@@ -190,7 +190,10 @@ func (m *Manager) snapshotWithMode(ctx context.Context, e Environment, modern bo
 	s.ToolLoading = ""
 	if len(s.Tools) > eagerToolLimit {
 		s.ToolLoading = onDemandTools
-		s.Tools = append(s.Tools, toolSearchCapability())
+		addCatalogKernelTools(&s)
+		if err := validateKernelSnapshot(s); err != nil {
+			return s, err
+		}
 	}
 	s.Digest = ""
 	s.Digest = hstate.DigestJSON(s)
@@ -315,7 +318,7 @@ func (m *Manager) ToolCatalog(ctx context.Context, sessionID, domain string, ava
 		currentSnapshot = snapshot
 		environment = env
 		for _, c := range snapshot.Tools {
-			if c.Source == toolDiscoverySource {
+			if hstate.ResidentCapability(c) {
 				continue
 			}
 			selected[c.Name] = c

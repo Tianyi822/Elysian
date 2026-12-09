@@ -552,7 +552,7 @@ func (m *Manager) submitAgent(ctx context.Context, targetID string, input AgentI
 		task = Task{ID: m.deps.NewID(), SessionID: sessionID, RequestID: input.RequestID, Kind: "agent", DriverVersion: "v2", CreatedAt: now, Goal: input.Content}
 	}
 	public := profile.Public()
-	run := Run{ID: m.deps.NewID(), TaskID: task.ID, SessionID: sessionID, RequestID: input.RequestID, Input: input.Content, Model: &public, Status: StateQueued, CreatedAt: now, Limits: limits, LastSeq: "0", Phase: "queued", MemoryStatus: "stale"}
+	run := Run{ID: m.deps.NewID(), TaskID: task.ID, SessionID: sessionID, RequestID: input.RequestID, DriverVersion: "v2", Input: input.Content, Model: &public, Status: StateQueued, CreatedAt: now, Limits: limits, LastSeq: "0", Phase: "queued", MemoryStatus: "stale"}
 	run.BudgetPolicy = budgetPolicy
 	run.RecoveryPolicy = recoveryPolicy
 	env, err := m.environment(ctx, sessionID)
@@ -567,10 +567,7 @@ func (m *Manager) submitAgent(ctx context.Context, targetID string, input AgentI
 		return Run{}, false, err
 	}
 	snapshot.PermissionMode, _ = normalizePermissionMode(input.PermissionMode)
-	snapshot.Tools = append(snapshot.Tools, userInputCapability(), planCapability())
-	if budgetPolicy == continuousBudgetPolicy {
-		snapshot.Tools = append(snapshot.Tools, taskHistoryCapability())
-	}
+	addAgentKernelTools(&snapshot, run)
 	snapshot.PolicyVersion = PermissionPolicyVersion
 	if err = finalizeLoading(&snapshot, run, input.ReasoningLevel, env); err != nil {
 		return Run{}, false, err
@@ -583,7 +580,6 @@ func (m *Manager) submitAgent(ctx context.Context, targetID string, input AgentI
 	snapshot.Digest = ""
 	snapshot.RecoveryPolicy = recoveryPolicy
 	snapshot.Digest = hstate.DigestJSON(snapshot)
-	run.DriverVersion = "v2"
 	run.Snapshot = &snapshot
 	run.Selection = &input
 	run, duplicate, err := m.store.AcceptAgent(ctx, task, run, canonical, m.deps.NewID(), newTask)

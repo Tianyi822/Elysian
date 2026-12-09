@@ -277,7 +277,7 @@ func buildRunReport(ctx context.Context, q reportReader, r Run) (*RunReport, err
 		}
 	}
 	for _, call := range calls {
-		if call.Tool == state.ToolSearch || call.Tool == state.ToolPlan || call.Tool == state.ToolUserInput || call.Tool == state.ToolTaskHistory {
+		if state.IsKernelTool(call.Tool) {
 			continue
 		}
 		fact := state.ProjectToolExecution(r, byCall[call.ID], &call, nil)

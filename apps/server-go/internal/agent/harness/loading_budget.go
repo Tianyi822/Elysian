@@ -25,9 +25,12 @@ var definitionTokens = state.DefinitionTokens
 
 // 只给新快照写入 v2；恢复路径不重算、不补写旧快照。
 func finalizeLoading(s *CapabilitySnapshot, run Run, level string, original Environment) error {
+	if err := validateKernelSnapshot(*s); err != nil {
+		return err
+	}
 	kept := make([]Capability, 0, len(s.Tools)+1)
 	for _, c := range s.Tools {
-		if c.Source == toolDiscoverySource {
+		if tool, ok := state.KernelToolByName(c.Name); ok && tool.Capability.Source == c.Source && tool.Dispatch == state.DispatchCatalog {
 			continue
 		}
 		if c.Source == "mcp-tool" || c.Source == "mcp-resource" || c.Source == "mcp-prompt" {
@@ -35,7 +38,8 @@ func finalizeLoading(s *CapabilitySnapshot, run Run, level string, original Envi
 		}
 		kept = append(kept, c)
 	}
-	s.Tools = append(kept, toolSearchCapability())
+	s.Tools = kept
+	addCatalogKernelTools(s)
 	for i := range s.Materials {
 		if s.Materials[i].Source == "mcp-prompt" {
 			s.Materials[i].ReadOnly = exactMCPTrust(original, s.Materials[i])

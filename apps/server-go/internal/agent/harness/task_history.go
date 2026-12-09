@@ -12,16 +12,13 @@ import (
 	"elysian/server/internal/agent/harness/sessionstore"
 	"elysian/server/internal/agent/harness/state"
 	"elysian/server/internal/agent/mcp"
-	"elysian/server/internal/agent/tools"
 )
 
 const taskHistoryTool = state.ToolTaskHistory
 
 func taskHistoryCapability() Capability {
-	return Capability{Name: taskHistoryTool, Source: taskHistorySource, ReadOnly: true,
-		Description: "只读检索当前任务的持久事件、工具回执和模型回复。支持证据引用 runId:eventSeq、关键词和增量游标；每次最多20项、16KiB。长记录按原引用与 nextOffset 分段读取。用于压缩后追溯原始事实，不能读取其他任务，不授予执行权限。",
-		Parameters:  json.RawMessage(`{"type":"object","properties":{"reference":{"type":"string","maxLength":200},"keyword":{"type":"string","maxLength":200},"cursor":{"type":"string","maxLength":32},"offset":{"type":"integer","minimum":0}},"additionalProperties":false}`),
-		Metadata:    tools.Metadata{Domain: "agent", Action: "task-history", Effect: "read", ReadOnly: true, Exposure: "agent", Version: "1"}}
+	tool, _ := state.KernelToolByName(state.ToolTaskHistory)
+	return tool.Capability
 }
 
 type taskHistoryPage struct {

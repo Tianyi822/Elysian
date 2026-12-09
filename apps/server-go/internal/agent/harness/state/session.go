@@ -210,8 +210,6 @@ type UserInputReceipt struct {
 	Run       Run              `json:"run"`
 }
 
-const UserInputSource = "user-input"
-
 type CapabilityRevocation struct {
 	Cursor    string `json:"cursor"`
 	Kind      string `json:"kind"`
@@ -235,8 +233,6 @@ type RunPlan struct {
 	Steps       []PlanStep `json:"steps"`
 }
 
-const PlanSource = "task-plan"
-
 // ASCII 约四字一 token，其他 Unicode 约一字一 token。仅用于组成展示，
 // 既有准入预算仍由 estimateRequest 的保守字节估算负责。
 func EstimateContextText(text string) int {
@@ -252,5 +248,3 @@ func EstimateContextText(text string) int {
 }
 
 func Bad(code, message string) error { return &Error{Status: 400, Code: code, Message: message} }
-
-const TaskHistorySource = "task-history"

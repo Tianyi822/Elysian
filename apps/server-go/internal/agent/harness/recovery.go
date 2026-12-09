@@ -178,7 +178,7 @@ func (a *agentExecution) checkRecoveryProgress(ctx context.Context) error {
 	}
 	counts, seen := map[string]int{}, map[string]bool{}
 	for _, c := range calls {
-		if c.Tool == toolSearchName || c.Tool == planTool || c.Tool == userInputTool {
+		if !hstate.CountsInLegacyRecovery(c.Tool) {
 			continue
 		}
 		args := c.Args

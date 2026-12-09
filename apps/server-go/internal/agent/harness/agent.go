@@ -173,18 +173,16 @@ inferenceLoop:
 	}
 	out := worker.ModelResponse{ID: record.ID}
 	a.userInputError = ""
-	for _, call := range response.ToolCalls {
-		if call.Name == userInputTool {
-			if err := a.userInputAccess(); err != nil {
+	handlers := make([]kernelHandler, len(response.ToolCalls))
+	for i, call := range response.ToolCalls {
+		handler, err := a.kernelProposalHandler(call.Name)
+		if err != nil {
+			return out, err
+		}
+		handlers[i] = handler
+		if handler.prepare != nil {
+			if err := handler.prepare(a, record, call); err != nil {
 				return out, err
-			}
-			if err := a.validateVisibleProposal(record, userInputTool); err != nil {
-				return out, err
-			}
-			if len(response.ToolCalls) != 1 {
-				a.userInputError = "request_user_input 必须单独调用；本批所有工具均未执行，请分开重新提议"
-			} else if _, err := parseUserInput(call.Arguments); err != nil {
-				a.userInputError = err.Error()
 			}
 		}
 	}
@@ -192,33 +190,11 @@ inferenceLoop:
 		if response.FinishReason != "tool_calls" {
 			return out, bad("model-protocol", "工具提议缺少完整结束标记")
 		}
-		for _, call := range response.ToolCalls {
-			if a.userInputError != "" || call.Name == userInputTool {
-				out.ToolCalls = append(out.ToolCalls, worker.AgentToolCall{ID: call.ID, Name: call.Name, Args: call.Arguments})
-				continue
-			}
-			if call.Name == taskHistoryTool {
-				if !hstate.ContinuousRun(a.run) {
-					return out, bad("tool-denied", "该运行不支持任务历史检索")
-				}
-				if err := a.validateVisibleProposal(record, taskHistoryTool); err != nil {
+		for i, call := range response.ToolCalls {
+			if a.userInputError == "" && handlers[i].prepare == nil {
+				if err := a.verifyAgentProposal(record, call, handlers[i]); err != nil {
 					return out, err
 				}
-				out.ToolCalls = append(out.ToolCalls, worker.AgentToolCall{ID: call.ID, Name: call.Name, Args: call.Arguments})
-				continue
-			}
-			if call.Name == planTool {
-				if err := a.validatePlanAccess(record); err != nil {
-					return out, err
-				}
-				out.ToolCalls = append(out.ToolCalls, worker.AgentToolCall{ID: call.ID, Name: call.Name, Args: call.Arguments})
-				continue
-			}
-			if err := a.validateVisibleProposal(record, call.Name); err != nil {
-				return out, err
-			}
-			if err := a.validateProposal(call.Name, call.Arguments); err != nil {
-				return out, bad("tool-denied", "模型请求了未获准的工具或参数")
 			}
 			out.ToolCalls = append(out.ToolCalls, worker.AgentToolCall{ID: call.ID, Name: call.Name, Args: call.Arguments})
 		}
@@ -268,18 +244,7 @@ func (a *agentExecution) ExecuteAgent(ctx context.Context, responseID string, in
 	a.busy = true
 	step := execution.nextStep
 	m.mu.Unlock()
-	var err error
-	if a.userInputError != "" || name == userInputTool {
-		err = a.executeUserInput(ctx, index, proposal, a.userInputError)
-	} else if name == taskHistoryTool {
-		err = a.executeTaskHistory(ctx, index, proposal)
-	} else if name == planTool {
-		err = a.executePlan(ctx, index, proposal)
-	} else if a.run.DriverVersion == "v2" {
-		err = a.executeOperation(ctx, index, proposal, gb)
-	} else {
-		_, err = m.invoke(ctx, a.run, step, name, args)
-	}
+	err := a.dispatchAgentProposal(ctx, step, index, proposal, args, gb)
 	m.mu.Lock()
 	a.busy = false
 	if err == nil {
@@ -539,7 +504,7 @@ func (a *agentExecution) requestModel(ctx context.Context, purpose string, reque
 		}
 		for _, call := range result.response.ToolCalls {
 			for _, tool := range request.Tools {
-				if call.Name != planTool && call.Name != userInputTool && tool.Name == call.Name && mcp.Validate(tool.Parameters, call.Arguments) != nil {
+				if tool.Name == call.Name && !kernelUsesOwnSchemaCorrection(call.Name) && mcp.Validate(tool.Parameters, call.Arguments) != nil {
 					result.err = bad("model-tool-schema-invalid", mcp.ValidationHint(tool.Parameters, call.Arguments)+"；本批操作均未执行，请根据工具定义修正完整参数后重新提议")
 					record.CorrectionKey = model.ToolCorrectionFingerprint([]model.ToolCall{call})
 				}
