@@ -9,7 +9,7 @@ const CAPS = {
   mcp: { available: false, reason: '未配置' }, containerExecution: { available: true },
   approvals: { available: true }, workflow: { available: true },
   workflowV2: { available: true },
-  resourceLocks: { available: true }, executionRuntimes: { available: true },
+  resourceLocks: { available: true },
 }
 
 const INFO_BODY = {
@@ -45,7 +45,7 @@ describe('parseAgentRuntimeInfo', () => {
     expect(info.tools).toHaveLength(1)
     expect(info.tools[0]?.name).toBe('docker_containers_list')
     const keys = ['batch', 'agent', 'skills', 'mcp', 'containerExecution', 'approvals', 'workflow',
-      'workflowV2', 'resourceLocks', 'executionRuntimes'] as const
+      'workflowV2', 'resourceLocks'] as const
     for (const key of keys) expect(info[key], key).toBeDefined()
   })
 

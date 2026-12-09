@@ -25,6 +25,5 @@ export function demoAgentRuntimeInfo(): AgentRuntimeInfo {
     workflow: { available: false, reason: '工作流功能已退役' },
     workflowV2: { available: false, reason: '工作流功能已退役' },
     resourceLocks: { available: true },
-    executionRuntimes: { available: true },
   }
 }

@@ -377,9 +377,6 @@
     },
     "resourceLocks": {
       "available": false
-    },
-    "executionRuntimes": {
-      "available": false
     }
   },
   "emptyPage": {

@@ -10,12 +10,10 @@ import { defaultAgentHttpClient } from './agentShared'
  */
 
 /** RuntimeInfo 的能力位由服务端按值序列化。 */
-export const AGENT_RUNTIME_CAPABILITY_KEYS = [
+const AGENT_RUNTIME_CAPABILITY_KEYS = [
   'batch', 'agent', 'skills', 'mcp', 'containerExecution', 'approvals',
-  'workflow', 'workflowV2', 'resourceLocks', 'executionRuntimes',
+  'workflow', 'workflowV2', 'resourceLocks',
 ] as const
-
-export type AgentRuntimeCapabilityKey = (typeof AGENT_RUNTIME_CAPABILITY_KEYS)[number]
 
 function object(value: unknown, message: string): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error(message)

@@ -61,22 +61,21 @@ func DefaultAgentLimits() Limits {
 }
 
 type RuntimeInfo struct {
-	StorageHealth     *StorageHealth       `json:"storageHealth,omitempty"`
-	WorkflowV2        RuntimeCapability    `json:"workflowV2"`
-	ResourceLocks     RuntimeCapability    `json:"resourceLocks"`
-	ExecutionRuntimes RuntimeCapability    `json:"executionRuntimes"`
-	Workflow          RuntimeCapability    `json:"workflow"`
-	Skills            RuntimeCapability    `json:"skills"`
-	MCP               RuntimeCapability    `json:"mcp"`
-	Execution         RuntimeCapability    `json:"containerExecution"`
-	Approvals         RuntimeCapability    `json:"approvals"`
-	Batch             RuntimeCapability    `json:"batch"`
-	Agent             RuntimeCapability    `json:"agent"`
-	Available         bool                 `json:"available"`
-	Worker            string               `json:"worker"`
-	Storage           string               `json:"storage"`
-	Reason            string               `json:"reason,omitempty"`
-	Tools             []tools.PublicSchema `json:"tools"`
-	Limits            Limits               `json:"limits"`
-	QueueDepth        int                  `json:"queueDepth"`
+	StorageHealth *StorageHealth       `json:"storageHealth,omitempty"`
+	WorkflowV2    RuntimeCapability    `json:"workflowV2"`
+	ResourceLocks RuntimeCapability    `json:"resourceLocks"`
+	Workflow      RuntimeCapability    `json:"workflow"`
+	Skills        RuntimeCapability    `json:"skills"`
+	MCP           RuntimeCapability    `json:"mcp"`
+	Execution     RuntimeCapability    `json:"containerExecution"`
+	Approvals     RuntimeCapability    `json:"approvals"`
+	Batch         RuntimeCapability    `json:"batch"`
+	Agent         RuntimeCapability    `json:"agent"`
+	Available     bool                 `json:"available"`
+	Worker        string               `json:"worker"`
+	Storage       string               `json:"storage"`
+	Reason        string               `json:"reason,omitempty"`
+	Tools         []tools.PublicSchema `json:"tools"`
+	Limits        Limits               `json:"limits"`
+	QueueDepth    int                  `json:"queueDepth"`
 }

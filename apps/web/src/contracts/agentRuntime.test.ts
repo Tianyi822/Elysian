@@ -117,7 +117,7 @@ describe('真实任务运行共享契约', () => {
       mcp: { available: false }, containerExecution: { available: false }, approvals: { available: false },
       workflow: { available: false },
       workflowV2: { available: false },
-      resourceLocks: { available: false }, executionRuntimes: { available: false },
+      resourceLocks: { available: false },
     }
     const failure: RuntimeFailure = { code: 'interrupted', message: '运行已中断，未自动重放' }
     const emptyPage: RuntimePage<RuntimeRun> = { items: [], nextCursor: '', hasMore: false }
@@ -214,7 +214,7 @@ describe('真实任务运行共享契约', () => {
       skills: { available: false }, mcp: { available: false }, containerExecution: { available: false }, approvals: { available: false },
       workflow: { available: false },
       workflowV2: { available: false },
-      resourceLocks: { available: false }, executionRuntimes: { available: false },
+      resourceLocks: { available: false },
     }
     const emptyPage: RuntimePage<AgentMessage> = { items: [], nextCursor: seq, hasMore: false }
     expect(agentFixture).toEqual({ createSession, switchModel, input, session, task: publicTask, run, call, modelRequest, memory, message, event, info, emptyPage })

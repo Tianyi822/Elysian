@@ -341,7 +341,6 @@ func (m *Manager) Info() RuntimeInfo {
 			i.MCP = extensionAvailability(false, i.MCP.Reason, "MCP 服务尚未就绪")
 			i.Execution = extensionAvailability(false, i.Execution.Reason, "容器执行能力尚未就绪")
 		}
-		i.ExecutionRuntimes = i.Execution
 	}
 	if err := m.agentAvailableLocked(); err != nil {
 		i.Agent.Reason = err.Error()
