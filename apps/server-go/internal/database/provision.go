@@ -81,6 +81,7 @@ type provisionSpec struct {
 	instanceID   string
 	instanceOnly bool
 	webLogical   bool
+	deletion     *databaseDeletion
 }
 
 // provisionInstance 描述要新建的受管实例。
@@ -95,6 +96,10 @@ type provisionInstance struct {
 func provisionRejected(err error) error {
 	if err == nil {
 		return nil
+	}
+	var rejected *AgentProvisionError
+	if errors.As(err, &rejected) {
+		return rejected
 	}
 	message := ""
 	var invalid *shared.InvalidRequestError
@@ -415,7 +420,7 @@ func (f *AgentFacade) submitProvision(ctx context.Context, requestID, digest str
 	if err := f.checkProvisionConflictLocked(instanceID, instanceName); err != nil {
 		return ProvisionTask{}, provisionRejected(err)
 	}
-	task := ProvisionTask{ID: id, RequestID: requestID, Target: spec.target, InstanceID: instanceID, InstanceName: instanceName, Digest: digest, State: ProvisionRunning, Stage: "accepted", UpdatedAt: f.stamp(), WebLogical: spec.webLogical}
+	task := ProvisionTask{ID: id, RequestID: requestID, Target: spec.target, InstanceID: instanceID, InstanceName: instanceName, Digest: digest, State: ProvisionRunning, Stage: "accepted", UpdatedAt: f.stamp(), WebLogical: spec.webLogical, Deletion: spec.deletion}
 	if err := f.publishProvisionLocked(id, task); err != nil {
 		return ProvisionTask{}, err
 	}
@@ -450,9 +455,12 @@ func (f *AgentFacade) submitProvision(ctx context.Context, requestID, digest str
 				recordInstance := func(containerID string) error {
 					return f.updateProvision(id, func(t *ProvisionTask) { t.InstanceID = containerID })
 				}
-				if spec.instanceOnly {
+				switch {
+				case spec.deletion != nil:
+					result, runErr = f.service.executeDelete(runCtx, spec, stage)
+				case spec.instanceOnly:
 					result, runErr = f.service.executeInstanceCreate(runCtx, spec, stage, recordInstance)
-				} else {
+				default:
 					result, runErr = f.service.executeProvision(runCtx, spec, requestID, stage, recordInstance)
 				}
 			}
@@ -467,6 +475,12 @@ func (f *AgentFacade) submitProvision(ctx context.Context, requestID, digest str
 					return
 				}
 				t.State, t.Stage, t.Result = ProvisionSucceeded, "completed", value
+			case t.IsDeletion() && len(t.Writes) == 0:
+				rejected := deletionRejected(runErr)
+				t.State, t.Stage, t.Effect = ProvisionFailed, "preflight-rejected", ProvisionEffectNotDispatched
+				t.ErrorCode, t.Message = rejected.Code, rejected.Message
+			case t.IsDeletion():
+				t.State, t.ErrorCode, t.Message = ProvisionUnknown, "database-delete-unknown", "数据库删除结果未确认，请核实实际状态，禁止自动重试"
 			case errors.As(runErr, &failure):
 				t.State, t.Effect, t.ErrorCode, t.Message = ProvisionFailed, failure.effect, failure.code, failure.err.Error()
 				if failure.effect == ProvisionEffectNotDispatched {

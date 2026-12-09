@@ -109,6 +109,11 @@ func (f *AgentFacade) ReconcileProvision(ctx context.Context, resolution Provisi
 }
 
 func (f *AgentFacade) verifyProvisionResolution(ctx context.Context, task ProvisionTask, decision string) (string, error) {
+	// The entire immutable container ID and its registered volume can be
+	// verified absent even if Docker's DELETE response was lost.
+	if strings.HasPrefix(task.Target, instanceDeleteTarget) && decision == "confirmed-completed" {
+		return f.verifyDeleteResolution(ctx, task, decision)
+	}
 	docker, _ := f.service.deps.docker.(*dockerAPI)
 	var volume string
 	redisPersisted, created := false, false
@@ -129,6 +134,9 @@ func (f *AgentFacade) verifyProvisionResolution(ctx context.Context, task Provis
 		}
 	}
 
+	if task.IsDeletion() {
+		return f.verifyDeleteResolution(ctx, task, decision)
+	}
 	if target, ok := strings.CutPrefix(task.Target, instanceCreateTargetPrefix); ok {
 		return f.verifyInstanceCreateResolution(ctx, task, target, decision)
 	}

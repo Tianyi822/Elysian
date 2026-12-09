@@ -97,10 +97,15 @@ type ProvisionTask struct {
 	Writes          []provisionWrite     `json:"writes,omitempty"`
 	Resolution      *ProvisionResolution `json:"resolution,omitempty"`
 	WebLogical      bool                 `json:"webLogical,omitempty"`
+	Deletion        *databaseDeletion    `json:"deletion,omitempty"`
 }
 
 // ProvisionInputDigest preserves the original domain request identity.
 func ProvisionInputDigest(input ProvisionInput) (string, error) {
+	return provisionDigest(input)
+}
+
+func provisionDigest(input any) (string, error) {
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return "", err
@@ -111,7 +116,7 @@ func ProvisionInputDigest(input ProvisionInput) (string, error) {
 
 func ProvisionAgentReceipt(task ProvisionTask) ProvisionTask {
 	task.Result = slices.Clone(task.Result)
-	task.Writes, task.Resolution = nil, nil
+	task.Writes, task.Resolution, task.Deletion = nil, nil, nil
 	return task
 }
 
@@ -160,6 +165,10 @@ func (f *AgentFacade) loadProvisions() error {
 			task.State = ProvisionUnknown
 			task.ErrorCode = "database-provision-interrupted"
 			task.Message = "面板重启中断了数据库部署，结果未确认，禁止自动重投"
+			if task.IsDeletion() {
+				task.ErrorCode = "database-delete-interrupted"
+				task.Message = "面板重启中断了数据库删除，结果未确认，禁止自动重投"
+			}
 			task.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 			if err := config.AtomicJSON(file, &task); err != nil {
 				return err
@@ -220,6 +229,10 @@ func (f *AgentFacade) InspectProvision(ctx context.Context, id string) (Provisio
 	if task.Resolution != nil {
 		resolution := *task.Resolution
 		task.Resolution = &resolution
+	}
+	if task.Deletion != nil {
+		deletion := *task.Deletion
+		task.Deletion = &deletion
 	}
 	return task, nil
 }
@@ -318,6 +331,9 @@ func (f *AgentFacade) sealUnacceptedProvision(ctx context.Context, requestID, ta
 	task := ProvisionTask{ID: id, RequestID: requestID, Target: target, InstanceID: instanceID, InstanceName: instanceName,
 		Digest: digest, State: ProvisionFailed, Stage: "not-accepted", Effect: ProvisionEffectNotDispatched, UpdatedAt: f.stamp(),
 		ErrorCode: "database-provision-not-accepted", Message: "已核实原提交未被受理、业务变更未执行；原请求已封存，请修正参数后使用新的请求编号"}
+	if task.IsDeletion() {
+		task.ErrorCode = "database-delete-not-accepted"
+	}
 	if err := f.publishProvisionLocked(id, task); err != nil {
 		return ProvisionTask{}, err
 	}

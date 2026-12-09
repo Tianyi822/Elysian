@@ -18,8 +18,7 @@ import (
 	"elysian/server/internal/shared"
 )
 
-// /api/databases 片路由：数据库容器端点 + SQLite 文件端点。SQL 终端（WS）、
-// 镜像发现与逻辑库删除已退役。装配经 NewRouter(Deps)。
+// /api/databases 片路由：数据库实例、逻辑库管理、终端及 SQLite 文件。装配经 NewRouter(Deps)。
 
 // Deps 跨域依赖。
 type Deps struct {
