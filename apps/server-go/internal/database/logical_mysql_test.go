@@ -5,6 +5,9 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -95,8 +98,9 @@ const (
 )
 
 var (
-	mysqlGrantLine = "GRANT ALL PRIVILEGES ON `shop`.* TO `shop_user`@`%`"
-	rootAdmin      = databaseSecret{Username: "root", Password: adminSecret}
+	mysqlGrantLine  = "GRANT ALL PRIVILEGES ON `shop`.* TO `shop_user`@`%`"
+	rootAdmin       = databaseSecret{Username: "root", Password: adminSecret}
+	rootMySQLTarget = adminTarget{containerID: testContainerID, engine: engineMySQL, admin: rootAdmin}
 )
 
 func TestAdminExecCarriesOutputAndExitCode(t *testing.T) {
@@ -141,7 +145,7 @@ func TestWaitMySQLReadyRetriesWithPasswordOnlyInEnvironment(t *testing.T) {
 	})
 	docker := newDockerAPI(transport, nil)
 	fixedClock(docker)
-	if err := docker.waitMySQLReady(context.Background(), testContainerID, rootAdmin); err != nil {
+	if err := docker.waitMySQLReady(context.Background(), rootMySQLTarget); err != nil {
 		t.Fatalf("就绪后应返回：%v", err)
 	}
 	if attempts != 3 {
@@ -167,7 +171,7 @@ func TestWaitMySQLReadyGivesUpAtDeadline(t *testing.T) {
 	transport := newExecTransport(func(execCall) (int, string) { attempts++; return 1, "" })
 	docker := newDockerAPI(transport, nil)
 	fixedClock(docker)
-	err := docker.waitMySQLReady(context.Background(), testContainerID, rootAdmin)
+	err := docker.waitMySQLReady(context.Background(), rootMySQLTarget)
 	if err == nil || !strings.Contains(err.Error(), "未就绪") {
 		t.Fatalf("限定时间内未就绪应报错：%v", err)
 	}
@@ -181,8 +185,40 @@ func TestWaitMySQLReadyStopsWhenContextEnds(t *testing.T) {
 	docker := newDockerAPI(transport, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	docker.sleep = func(context.Context, time.Duration) error { cancel(); return ctx.Err() }
-	if err := docker.waitMySQLReady(ctx, testContainerID, rootAdmin); err == nil {
+	if err := docker.waitMySQLReady(ctx, rootMySQLTarget); err == nil {
 		t.Fatal("上下文结束后不得继续等待")
+	}
+}
+
+func TestMariaDBClientFallsBackOnlyWhenExecutableIsMissing(t *testing.T) {
+	for _, tc := range []struct {
+		name, mariaDB, want string
+		fail                bool
+	}{
+		{"preferred client", "printf mariadb", "mariadb", false},
+		{"older image", "", "mysql", false},
+		{"failed MariaDB command", "printf mariadb; exit 1", "mariadb", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			makeClient := func(name, command string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+command+"\n"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			makeClient("mysql", "printf mysql")
+			if tc.mariaDB != "" {
+				makeClient("mariadb", tc.mariaDB)
+			}
+			args := mysqlClientArgs(engineMariaDB, "127.0.0.1", "-e", "SELECT 1")
+			cmd := exec.CommandContext(t.Context(), "/bin/sh", args[1:]...)
+			cmd.Env = []string{"PATH=" + bin}
+			output, err := cmd.CombinedOutput()
+			if (err != nil) != tc.fail || string(output) != tc.want {
+				t.Fatalf("expected client %s and fail=%t, got %q %v", tc.want, tc.fail, output, err)
+			}
+		})
 	}
 }
 

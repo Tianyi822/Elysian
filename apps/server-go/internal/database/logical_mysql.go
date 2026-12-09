@@ -21,10 +21,12 @@ const (
 	mysqlReadyPause   = 2 * time.Second
 	// mysqlCommandTimeout 是单条管理命令的执行上限。
 	mysqlCommandTimeout = 30 * time.Second
-	// mysqlAdminShell 只含变量引用：管理员密码与 SQL 都经环境变量进入容器，再由内建 printf 把 SQL
-	// 送进 mysql 的标准输入。不能用 -e "$变量"：展开后的 SQL（含新用户密码）会成为容器内
-	// mysql 进程的参数，宿主机上经 /proc 可读；内建 printf 不产生带参数的进程。
-	mysqlAdminShell = `printf '%s' "$MYSQL_SCRIPT" | mysql --protocol=TCP -h127.0.0.1 -P3306 -u"$MYSQL_ADMIN_USER" --batch --raw --skip-column-names`
+	// Older MariaDB images may ship only mysql. Select the executable before
+	// attempting a login or write so a failed command is never dispatched twice.
+	mariaDBClientShell = `if command -v mariadb >/dev/null 2>&1; then exec mariadb "$@"; fi; exec mysql "$@"`
+	// SQL containing passwords goes through stdin, so it never becomes a
+	// client process argument visible through /proc.
+	mysqlAdminShell = `printf '%s' "$MYSQL_SCRIPT" | "$@" -u"$MYSQL_ADMIN_USER"`
 )
 
 var (
@@ -83,11 +85,38 @@ func defaultLogicalUsername(database string) string {
 
 func mysqlAdminEnv(admin databaseSecret) []string { return []string{"MYSQL_PWD=" + admin.Password} }
 
+func mysqlClientArgs(engine, address string, options ...string) []string {
+	client := []string{"mysql"}
+	if engine == engineMariaDB {
+		client = []string{"sh", "-c", mariaDBClientShell, "elysian-sql"}
+	}
+	client = append(client, "--protocol=TCP", "-h"+address, "-P3306", "--batch", "--raw", "--skip-column-names")
+	return append(client, options...)
+}
+
+func (d *dockerAPI) mysqlQuery(ctx context.Context, target adminTarget, address, query string) (adminResult, error) {
+	return d.exec(ctx, adminExec{
+		containerID: target.containerID,
+		argv:        mysqlClientArgs(target.engine, address, "-u"+target.admin.Username, "--connect-timeout=5", "-e", query),
+		env:         mysqlAdminEnv(target.admin),
+		timeout:     mysqlCommandTimeout,
+	})
+}
+
+func (d *dockerAPI) mysqlWrite(ctx context.Context, target adminTarget, stage, script string) (adminResult, error) {
+	return d.exec(ctx, adminExec{
+		containerID: target.containerID,
+		argv:        append([]string{"sh", "-c", mysqlAdminShell, "elysian-sql-write"}, mysqlClientArgs(target.engine, "127.0.0.1")...),
+		env:         append(mysqlAdminEnv(target.admin), "MYSQL_ADMIN_USER="+target.admin.Username, "MYSQL_SCRIPT="+script),
+		timeout:     mysqlCommandTimeout, writeStep: stage, firstWrite: true,
+	})
+}
+
 // waitMySQLReady 等到管理端口可登录；超过限定时间仍未就绪时报错。
-func (d *dockerAPI) waitMySQLReady(ctx context.Context, containerID string, admin databaseSecret) error {
+func (d *dockerAPI) waitMySQLReady(ctx context.Context, target adminTarget) error {
 	deadline := d.now().Add(mysqlReadyTimeout)
 	for {
-		ready, err := d.mysqlReady(ctx, containerID, admin)
+		ready, err := d.mysqlReady(ctx, target)
 		if err != nil {
 			return err
 		}
@@ -104,17 +133,15 @@ func (d *dockerAPI) waitMySQLReady(ctx context.Context, containerID string, admi
 }
 
 // mysqlReady 用容器内回环 TCP 做一次管理登录探测。
-func (d *dockerAPI) mysqlReady(ctx context.Context, containerID string, admin databaseSecret) (bool, error) {
-	result, err := d.exec(ctx, adminExec{
-		containerID: containerID,
-		argv:        []string{"mysql", "--protocol=TCP", "-h127.0.0.1", "-P3306", "-u" + admin.Username, "--connect-timeout=5", "--batch", "--skip-column-names", "-e", "SELECT 1"},
-		env:         mysqlAdminEnv(admin),
-		timeout:     mysqlCommandTimeout,
-	})
+func (d *dockerAPI) mysqlReady(ctx context.Context, target adminTarget) (bool, error) {
+	result, err := d.mysqlQuery(ctx, target, "127.0.0.1", "SELECT 1")
 	if err != nil {
 		return false, err
 	}
-	return result.exitCode == 0, nil
+	if result.exitCode == 127 {
+		return false, errors.New("容器内缺少数据库客户端")
+	}
+	return result.exitCode == 0 && strings.TrimSpace(result.stdout) == "1", nil
 }
 
 // createMySQLLogical 幂等地建库、建专属用户并授权，再回读库、用户与授权确认。登记先于
@@ -136,12 +163,7 @@ func (d *dockerAPI) createMySQLLogical(ctx context.Context, target adminTarget, 
 			"SELECT CONCAT((SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME='%s'), ':', (SELECT COUNT(*) FROM mysql.user WHERE BINARY User='%s' AND Host='%%')); SHOW GRANTS FOR '%s'@'%%';",
 		plan.database, plan.username, plan.password, plan.username, plan.password, grantDatabase, plan.username,
 		plan.database, plan.username, plan.username)
-	result, err := d.exec(ctx, adminExec{
-		containerID: target.containerID,
-		argv:        []string{"sh", "-c", mysqlAdminShell},
-		env:         append(mysqlAdminEnv(admin), "MYSQL_ADMIN_USER="+admin.Username, "MYSQL_SCRIPT="+script),
-		timeout:     mysqlCommandTimeout, writeStep: "mysql-logical", firstWrite: true,
-	})
+	result, err := d.mysqlWrite(ctx, target, "mysql-logical", script)
 	if err != nil {
 		return err
 	}
@@ -158,9 +180,7 @@ func (d *dockerAPI) mysqlGrantDatabase(ctx context.Context, target adminTarget, 
 		return database, nil
 	}
 	if target.engine == engineMySQL {
-		result, err := d.exec(ctx, adminExec{containerID: target.containerID,
-			argv: []string{"mysql", "--protocol=TCP", "-h127.0.0.1", "-u" + target.admin.Username, "--batch", "--skip-column-names", "-e", "SELECT @@GLOBAL.partial_revokes"},
-			env:  mysqlAdminEnv(target.admin), timeout: mysqlCommandTimeout})
+		result, err := d.mysqlQuery(ctx, target, "127.0.0.1", "SELECT @@GLOBAL.partial_revokes")
 		if err != nil || result.exitCode != 0 {
 			return "", errors.New("无法确认 MySQL 库级授权语义")
 		}
@@ -213,9 +233,8 @@ func (d *dockerAPI) inspectMySQLLogical(ctx context.Context, target adminTarget,
 	if err := validateLogicalUser(plan.username, target.admin.Username); err != nil {
 		return logicalExistence{}, err
 	}
-	client := []string{"mysql", "--protocol=TCP", "-h127.0.0.1", "-P3306", "--connect-timeout=5", "--batch", "--raw", "--skip-column-names"}
 	query := fmt.Sprintf("SELECT CONCAT((SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='%s'), ':', (SELECT COUNT(*) FROM mysql.user WHERE BINARY User='%s'))", plan.database, plan.username)
-	result, err := d.exec(ctx, adminExec{containerID: target.containerID, argv: append(append([]string{}, client...), "-u"+target.admin.Username, "-e", query), env: mysqlAdminEnv(target.admin), timeout: mysqlCommandTimeout})
+	result, err := d.mysqlQuery(ctx, target, "127.0.0.1", query)
 	if err != nil {
 		return logicalExistence{}, err
 	}
@@ -225,7 +244,9 @@ func (d *dockerAPI) inspectMySQLLogical(ctx context.Context, target adminTarget,
 	}
 	existence := logicalExistence{Database: parts[0] != "0", User: parts[1] != "0"}
 	if existence.User && plan.password != "" {
-		login, err := d.exec(ctx, adminExec{containerID: target.containerID, argv: append(append([]string{}, client...), "-u"+plan.username, "-e", "SELECT CURRENT_USER()"), env: []string{"MYSQL_PWD=" + plan.password}, timeout: mysqlCommandTimeout})
+		account := target
+		account.admin = databaseSecret{Username: plan.username, Password: plan.password}
+		login, err := d.mysqlQuery(ctx, account, "127.0.0.1", "SELECT CURRENT_USER()")
 		if err != nil {
 			return logicalExistence{}, err
 		}
@@ -236,7 +257,7 @@ func (d *dockerAPI) inspectMySQLLogical(ctx context.Context, target adminTarget,
 				return logicalExistence{}, err
 			}
 			query := fmt.Sprintf("SHOW GRANTS FOR '%s'@'%%'", plan.username)
-			grants, err := d.exec(ctx, adminExec{containerID: target.containerID, argv: append(append([]string{}, client...), "-u"+target.admin.Username, "-e", query), env: mysqlAdminEnv(target.admin), timeout: mysqlCommandTimeout})
+			grants, err := d.mysqlQuery(ctx, target, "127.0.0.1", query)
 			if err != nil {
 				return logicalExistence{}, err
 			}

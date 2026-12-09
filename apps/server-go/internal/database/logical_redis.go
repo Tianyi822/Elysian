@@ -40,11 +40,11 @@ func defaultAdminUsername(engine string, admin *databaseSecret) string {
 func (d *dockerAPI) waitRedisReady(ctx context.Context, containerID string, admin databaseSecret) error {
 	deadline := d.now().Add(redisReadyTimeout)
 	for {
-		result, err := d.exec(ctx, adminExec{containerID: containerID, argv: redisClientArgs("PING"), env: []string{"REDISCLI_AUTH=" + admin.Password}, timeout: redisCommandTimeout})
+		ready, err := d.redisReady(ctx, containerID, admin)
 		if err != nil {
 			return err
 		}
-		if result.exitCode == 0 && strings.Contains(result.stdout, "PONG") {
+		if ready {
 			return nil
 		}
 		if !d.now().Before(deadline) {
@@ -54,6 +54,17 @@ func (d *dockerAPI) waitRedisReady(ctx context.Context, containerID string, admi
 			return err
 		}
 	}
+}
+
+func (d *dockerAPI) redisReady(ctx context.Context, containerID string, admin databaseSecret) (bool, error) {
+	result, err := d.exec(ctx, adminExec{containerID: containerID,
+		argv: redisClientArgs("--user", defaultAdminUsername(engineRedis, &admin), "--raw", "PING"),
+		env:  []string{"REDISCLI_AUTH=" + admin.Password}, timeout: redisCommandTimeout})
+	if err != nil {
+		return false, err
+	}
+	// redis-cli can print PONG after a failed AUTH on an unprotected instance.
+	return result.exitCode == 0 && strings.TrimSpace(result.stdout) == "PONG" && strings.TrimSpace(result.stderr) == "", nil
 }
 
 // createRedisACLUser 按 key 前缀建 ACL 用户、落盘并回读确认。前置检查不通过时不执行任何变更。

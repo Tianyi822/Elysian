@@ -32,14 +32,8 @@ func mysqlNetworkAddress(info map[string]any) string {
 	return ""
 }
 
-func (d *dockerAPI) mysqlMaintenanceQuery(ctx context.Context, target adminTarget, address, query string) (adminResult, error) {
-	return d.exec(ctx, adminExec{containerID: target.containerID,
-		argv: []string{"mysql", "--protocol=TCP", "-h" + address, "-P3306", "-u" + target.admin.Username, "--connect-timeout=5", "--batch", "--raw", "--skip-column-names", "-e", query},
-		env:  mysqlAdminEnv(target.admin), timeout: mysqlCommandTimeout})
-}
-
 func (d *dockerAPI) mysqlAdminHost(ctx context.Context, target adminTarget, address string) (string, error) {
-	result, err := d.mysqlMaintenanceQuery(ctx, target, address, "SELECT CURRENT_USER()")
+	result, err := d.mysqlQuery(ctx, target, address, "SELECT CURRENT_USER()")
 	if err != nil {
 		return "", shared.Conflict("无法核验数据库管理员登录")
 	}
@@ -97,10 +91,7 @@ func (d *dockerAPI) prepareSQLMaintenance(ctx context.Context, target adminTarge
 }
 
 func (d *dockerAPI) mysqlMaintenanceWrite(ctx context.Context, target adminTarget, sql string) error {
-	result, err := d.exec(ctx, adminExec{containerID: target.containerID,
-		argv:    []string{"sh", "-c", mysqlAdminShell},
-		env:     append(mysqlAdminEnv(target.admin), "MYSQL_ADMIN_USER="+target.admin.Username, "MYSQL_SCRIPT="+sql),
-		timeout: mysqlCommandTimeout, writeStep: "mysql-maintenance", firstWrite: true})
+	result, err := d.mysqlWrite(ctx, target, "mysql-maintenance", sql)
 	if err != nil || result.exitCode != 0 {
 		return shared.Conflict("数据库操作结果尚未确认，请重试核实")
 	}
@@ -181,7 +172,7 @@ func (d *dockerAPI) verifyMySQLDedicatedAccount(ctx context.Context, target admi
 	if err != nil {
 		return err
 	}
-	result, err := d.mysqlMaintenanceQuery(ctx, target, "127.0.0.1", fmt.Sprintf("SHOW GRANTS FOR '%s'@'%%'", user.Username))
+	result, err := d.mysqlQuery(ctx, target, "127.0.0.1", fmt.Sprintf("SHOW GRANTS FOR '%s'@'%%'", user.Username))
 	if err != nil || result.exitCode != 0 || !exactMySQLGrants(result.stdout, grant, user.Username) {
 		return shared.Conflict("账号的授权与专属数据库登记不一致")
 	}
@@ -189,7 +180,7 @@ func (d *dockerAPI) verifyMySQLDedicatedAccount(ctx context.Context, target admi
 }
 
 func (d *dockerAPI) mysqlLogicalPresence(ctx context.Context, target adminTarget, logical logicalDatabaseRecord) (bool, bool, error) {
-	result, err := d.mysqlMaintenanceQuery(ctx, target, "127.0.0.1", fmt.Sprintf("SELECT CONCAT((SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME='%s'), ':', (SELECT COUNT(*) FROM mysql.user WHERE BINARY User='%s' AND Host='%%'))", logical.Name, logical.Users[0].Username))
+	result, err := d.mysqlQuery(ctx, target, "127.0.0.1", fmt.Sprintf("SELECT CONCAT((SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME='%s'), ':', (SELECT COUNT(*) FROM mysql.user WHERE BINARY User='%s' AND Host='%%'))", logical.Name, logical.Users[0].Username))
 	if err != nil || result.exitCode != 0 {
 		return false, false, shared.Conflict("无法回读原数据库和专属账号")
 	}

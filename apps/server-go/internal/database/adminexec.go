@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"elysian/server/internal/seam"
@@ -63,20 +62,20 @@ type adminBackend interface {
 func (d *dockerAPI) verify(ctx context.Context, target adminTarget) error {
 	switch target.engine {
 	case engineMySQL, engineMariaDB:
-		ready, err := d.mysqlReady(ctx, target.containerID, target.admin)
+		ready, err := d.mysqlReady(ctx, target)
 		if err != nil {
 			return err
 		}
 		if !ready {
-			return errors.New("数据库拒绝该凭据的管理员登录")
+			return errors.New("无法使用登记的管理员凭据完成数据库查询")
 		}
 		return nil
 	case engineRedis:
-		result, err := d.exec(ctx, adminExec{containerID: target.containerID, argv: redisClientArgs("PING"), env: []string{"REDISCLI_AUTH=" + target.admin.Password}, timeout: redisCommandTimeout})
+		ready, err := d.redisReady(ctx, target.containerID, target.admin)
 		if err != nil {
 			return err
 		}
-		if result.exitCode != 0 || !strings.Contains(result.stdout, "PONG") {
+		if !ready {
 			return errors.New("Redis 拒绝该凭据的管理员登录")
 		}
 		return nil
@@ -87,7 +86,7 @@ func (d *dockerAPI) verify(ctx context.Context, target adminTarget) error {
 func (d *dockerAPI) waitReady(ctx context.Context, target adminTarget) error {
 	switch target.engine {
 	case engineMySQL, engineMariaDB:
-		return d.waitMySQLReady(ctx, target.containerID, target.admin)
+		return d.waitMySQLReady(ctx, target)
 	case engineRedis:
 		return d.waitRedisReady(ctx, target.containerID, target.admin)
 	}
