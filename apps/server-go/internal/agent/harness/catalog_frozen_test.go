@@ -35,7 +35,7 @@ import (
 
 var updateFrozenCatalog = flag.Bool("update", false, "update the reviewed live tool catalog")
 
-func governedBridgeSchemas(t *testing.T) map[string]tools.PublicSchema {
+func catalogTestBridgeSchemas(t *testing.T) []tools.PublicSchema {
 	t.Helper()
 	docker, _ := dockerCatalogBridge(t)
 	files, err := domainfiles.NewAgentFacade(
@@ -60,8 +60,13 @@ func governedBridgeSchemas(t *testing.T) map[string]tools.PublicSchema {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = bridge.Close(context.Background()) })
+	return append(docker.Schemas(), bridge.Schemas()...)
+}
+
+func governedBridgeSchemas(t *testing.T) map[string]tools.PublicSchema {
+	t.Helper()
 	schemas := make(map[string]tools.PublicSchema)
-	for _, schema := range append(docker.Schemas(), bridge.Schemas()...) {
+	for _, schema := range catalogTestBridgeSchemas(t) {
 		if catalogfrozen.Governed(schema.Name) {
 			schemas[schema.Name] = schema
 		}

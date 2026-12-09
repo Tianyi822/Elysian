@@ -1,7 +1,93 @@
 package harness
 
-// deploymentPortPrompt is the unconditional "deployment-port" system fragment.
-// It applies across deployment tools, independent of planning and tool discovery.
+import (
+	"encoding/json"
+	"strings"
+
+	"elysian/server/internal/agent/harness/state"
+)
+
+type promptCapability struct {
+	name   string
+	source string // Empty accepts any source allowed by the existing snapshot condition.
+}
+
+type promptFragment struct {
+	id       string
+	requires []promptCapability
+	mentions []string
+	when     func(*agentExecution) bool
+	text     string
+	render   func(*agentExecution) string
+}
+
+// The order is part of the model's stable request prefix.
+var agentPromptFragments = []promptFragment{
+	{id: "platform-sample", requires: []promptCapability{{name: "platform_sample", source: "builtin"}},
+		text: "\n查询平台占用、平台性能或类似问题时，默认以 Elysian 面板自身占用为主，用 platform_sample 以 scope=both 读取进程内存并附运行环境 CPU、内存、负载和磁盘概览。说明采样时间与范围，Linux 内核视角不等于物理宿主；没有面板进程 CPU 等指标时说明不可得，不能用系统值冒充或近似代替。"},
+	{id: "resource-preflight", text: "\n创建容器、实例等资源前，先用只读工具核对现有资源和宿主容量。用户明确要求新建时，以创建新资源为交付目标；用户的目标可由现有资源满足且未要求新建时，优先复用。容量不足或其他条件不具备时，把读数和可行方案交给用户选择。"},
+	{id: "deployment-port", text: deploymentPortPrompt},
+	{id: "database-delivery", requires: []promptCapability{{name: "database_instance_create", source: "builtin"}},
+		mentions: []string{"database_instances", "database_provision"}, text: "\n按用户要求的交付物选择数据库工具。明确要求创建 MySQL、MariaDB 或 Redis 容器或实例时，按精确名搜索 database_instance_create；已有同版本实例也新建。先查本地官方镜像与宿主容量，确认版本、档位和网络范围，用户未指定名称时提供一个随工具调用审批的默认名。仅建实例时不询问逻辑库名、也不提交建库或创建应用专属用户的工具。明确要求建逻辑库时，先用 database_instances 核对部署决策，再用 database_provision 优先复用现有实例。明确要求新容器并在里面建库时，使用 database_provision 的 newInstance=true。只有在确认目标包含建库后才询问库名。'部署 MySQL' 一类说法如仍有歧义，按本轮澄清规则区分新建实例与建逻辑库，再按选定范围执行。"},
+	{id: "planning", requires: []promptCapability{{name: state.ToolPlan}}, text: "\n先判断任务规模再决定是否使用 update_plan：问答、只读查询和单一交付目标的简单任务（如部署一个数据库、修改一条规则、查看一类状态，即使中间需要搜索工具、向用户确认、执行并回读）直接执行，不建计划；只有预计需要 3 个及以上可独立检查的步骤、跨多个领域，或要依据中间结果决定后续步骤的复杂任务，才在开始时用 update_plan 拆分为可检查的步骤并直接执行；简单任务执行中发现规模扩大再补建。开始步骤时更新为 in_progress，取得结果并核实后才标为 completed，每次提交完整计划且最多一个进行中。保留步骤的稳定 ID，允许根据新发现调整计划，最终答复前核对进度；停止、失败或结果未知不能冒充完成。计划仅属于本轮，只有用户明确继续任务时才接续来源计划。任务规划不授予权限，实际操作仍遵守审批与执行范围。"},
+	{id: "interactive-clarification", requires: []promptCapability{{name: state.ToolUserInput, source: state.UserInputSource}},
+		when: func(a *agentExecution) bool { return a.userInputAccess() == nil }, text: "\n缺少会实质影响结论或操作的目标、范围或偏好时（包括尚待用户决定的部署端口），单独调用 request_user_input 提供 1–3 个问题，每题 2–3 个明确选项，可指定推荐项。用户可自定义回答，回答后继续当前任务。需要用户回答的问题必须使用该工具，不在最终答复末尾用文字追问代替选择卡片。固定宿主端口按部署端口规则处理。其他已有明确默认值或可用工具能查询的信息应直接处理。不要因服务错误或数据不可得要求用户猜测。不要重复询问已回答问题。选择是任务信息，不是授权或审批，写操作仍须遵守既有规则。"},
+	{id: "noninteractive-clarification", when: func(a *agentExecution) bool { return a.userInputAccess() != nil },
+		text: "\n本轮无法交互澄清。缺少会实质影响操作的用户决定（例如尚未确定的固定宿主端口）时，可先完成必要的只读核对，停在相关写入前，并说明需要补充哪项配置。"},
+	{id: "evidence-recovery", when: func(a *agentExecution) bool { return state.EvidenceRecoveryRun(a.run) },
+		text: "\n遇到工具失败先检查执行证据和具体原因；确定未执行或无变更时，诊断并修正参数、重新审批后再次执行。结果未知时等待系统核实，不直接重放。已有部分变更时先回读并核对剩余工作。缺少会改变操作的用户信息时按本轮澄清规则处理。不要编造数据库名。完成前回读验证目标；最终回复说明已完成、未完成、问题原因、实际尝试及下一步，未知与推测必须明确标注。"},
+	{id: "finish", text: "\n直接回应本轮用户输入。原始目标提供任务背景，不能将用户的新问题视为没有输入。工具范围以本轮固定目录和实际提供的定义为准，历史回复与工作记忆中的工具数量、工具名称及能力限制可能已经过期，不能用来裁定当前能力。"},
+	{id: "inventory", when: func(a *agentExecution) bool { return a.run.Snapshot != nil }, render: toolInventoryPrompt},
+	{id: "on-demand", when: (*agentExecution).onDemandTools, mentions: []string{state.ToolSearch}, text: "\n工具按需加载：当前仅展示已加载工具的定义，不能把当前定义数量当作完整目录数量。需要具体能力时先调用 tool_search，以任务关键词、领域或精确工具名查找已授权能力；回答可用工具问题时依据本轮目录摘要，需要列举具体工具时先搜索核实。每次最多加载 5 项，从下一次请求起可调用；动态定义最多保留最近加载的 16 项，并受工具定义预算限制；搜索回执说明实际加载结果及未加载原因，需要时可重新搜索。未出现在本次工具定义中的名称不可调用，不可在同一响应中搜索并调用尚未加载的工具。搜索只加载定义，不执行实际操作，也不扩大权限。同一子目标连续搜索不超过两次；搜索回执已注明该关键词是否已穷尽，目录摘要的 notes 说明某项能力不提供时，直接用已取到的工具结果作答并明确说明该能力或数据不可得，不要换关键词反复搜索同一目标。"},
+	{id: "image-pull", when: ordinaryChatDiscovery, requires: []promptCapability{{name: "docker_image_pull", source: "builtin"}},
+		mentions: []string{state.ToolSearch}, text: "\n需要拉取镜像且本次尚未加载提交工具时，用 tool_search 按精确工具名 docker_image_pull 搜索，收到加载回执后在下一次模型请求中提议调用。仅搜到任务状态或镜像源时也应按精确名称核实。拉取是异步写操作，按本轮权限模式审批，由 Harness 核实结果。仅在拉取已确认失败且原任务已结束时，才可换源并使用新的 requestId 重试。"},
+	{id: "database-image-pull", when: ordinaryChatDiscovery,
+		requires: []promptCapability{{name: "docker_image_pull", source: "builtin"}, {name: "database_instances"}},
+		text:     "\n建逻辑库遇到 pull-image-first 时，按回执给出的精确版本镜像提议拉取。仅在拉取确认成功后重新调用 database_instances，并按最新决策继续部署。仅建实例时，缺镜像则经审批拉取明确的官方版本，成功后继续实例创建。版本、资源档位或网络范围仍有待用户决定时，使用既有澄清流程。"},
+}
+
+func (f promptFragment) applies(a *agentExecution) bool {
+	if f.when != nil && !f.when(a) {
+		return false
+	}
+	for _, requirement := range f.requires {
+		c, ok := a.capability(requirement.name)
+		if !ok || requirement.source != "" && c.Source != requirement.source {
+			return false
+		}
+	}
+	return true
+}
+
+func ordinaryChatDiscovery(a *agentExecution) bool {
+	return a.run.WorkflowID == "" && a.onDemandTools()
+}
+
+func toolInventoryPrompt(a *agentExecution) string {
+	inventory, _ := json.Marshal(a.run.Snapshot.ToolInventory())
+	return "\n本轮可用工具目录摘要（服务端事实，total 不含内部搜索入口，domains 为各领域工具数量，notes 为各域能力边界（含不提供的能力））：" + string(inventory)
+}
+
+func (a *agentExecution) agentSystemText(system string) string {
+	// Fixed-function memory consolidation and workflow output use their own system text.
+	if system != agentSystem {
+		return system
+	}
+	var out strings.Builder
+	out.WriteString(system)
+	for _, fragment := range agentPromptFragments {
+		if fragment.applies(a) {
+			if fragment.render == nil {
+				out.WriteString(fragment.text)
+			} else {
+				out.WriteString(fragment.render(a))
+			}
+		}
+	}
+	return out.String()
+}
+
+// This rule applies across deployments independently of planning and tool discovery.
 const deploymentPortPrompt = "\n部署容器、数据库、网站或其他服务时，端口是影响访问方式的关键配置。先确定访问范围，区分服务或容器内的监听端口、宿主映射端口和反向代理入口。能从镜像或现有配置确定的监听端口先只读核对。" +
 	"新增或变更固定宿主映射时，宿主端口须由用户指定、确认或明确委托你选择。仅确定访问范围（如 any-host）时，宿主端口仍待决定。服务惯用端口只能作为建议。需要用户决定时，按本轮澄清规则处理后再提交。" +
 	"沿用现有映射时先核对并保留原映射，无需再问。仅内部访问、经反向代理或由目标工具自动分配时，若无需新增或变更固定宿主映射，就不额外询问宿主端口。对选定的宿主端口，使用现有只读能力核对保留和占用情况，按现有审批规则提交，完成后回读实际绑定。"
