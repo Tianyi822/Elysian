@@ -21,13 +21,14 @@ const (
 
 // ProvisionAction 是一次部署的决策结果。
 const (
-	planReuse           = "reuse"            // 复用现有实例
-	planInstanceStopped = "instance-stopped" // 匹配实例已停止
-	planAdoptFirst      = "adopt-first"      // 只有未接管的匹配容器，须先在数据库页接管
-	planCreate          = "create"           // 新建受管实例
-	planPullImageFirst  = "pull-image-first" // 本地没有该版本镜像
-	planChooseVersion   = "choose-version"   // 调用方还没给出明确版本
-	planInsufficient    = "insufficient"     // 宿主容量放不下最小档位
+	planReuse              = "reuse"                // 复用现有实例
+	planInstanceStopped    = "instance-stopped"     // 匹配实例已停止
+	planInstanceNeedsCheck = "instance-needs-check" // 登记实例在运行，但状态尚不足以直接复用
+	planAdoptFirst         = "adopt-first"          // 只有未接管的匹配容器，须先在数据库页接管
+	planCreate             = "create"               // 新建受管实例
+	planPullImageFirst     = "pull-image-first"     // 本地没有该版本镜像
+	planChooseVersion      = "choose-version"       // 调用方还没给出明确版本
+	planInsufficient       = "insufficient"         // 宿主容量放不下最小档位
 )
 
 // InstanceView 是给 Agent 与部署决策的实例投影：不含任何凭据值。
@@ -77,9 +78,11 @@ func instanceView(row containerInstance) InstanceView {
 	case row.Status != statusRunning:
 		view.Reason = "实例未运行"
 	case row.NeedsAttention:
-		view.Reason = "实例待核对：管理员凭据尚未核对，请先在数据库页重新核对"
+		view.Reason = "实例正在运行，登记待核对；可核验已登记的管理员凭据"
 	case view.Ownership == instanceUnmanaged:
 		view.Reason = "面板未持有该实例的管理员凭据，须先在数据库页接管"
+	case !row.CredentialsVerified:
+		view.Reason = "实例正在运行，管理员凭据登记尚未确认"
 	}
 	view.Reusable = row.Status == statusRunning && !row.NeedsAttention && view.Ownership != instanceUnmanaged && row.CredentialsVerified
 	view.Adoptable = row.Status == statusRunning && view.Ownership == instanceUnmanaged && view.Official && row.Version != ""
@@ -141,7 +144,7 @@ func (s *databaseService) PlanProvision(ctx context.Context, engine, version, in
 	if newInstance {
 		return s.planCreate(ctx, engine, version, plan)
 	}
-	var stopped, unadopted *InstanceView
+	var needsCheck, stopped, unadopted *InstanceView
 	for i := range instances {
 		view := instances[i]
 		if view.Engine != engine || !versionMatches(view.Version, version) {
@@ -151,6 +154,10 @@ func (s *databaseService) PlanProvision(ctx context.Context, engine, version, in
 		case view.Reusable:
 			if plan.Instance == nil || betterInstance(view, *plan.Instance, version) {
 				plan.Instance = &instances[i]
+			}
+		case view.Status == statusRunning && view.Ownership != instanceUnmanaged:
+			if needsCheck == nil || betterInstance(view, *needsCheck, version) {
+				needsCheck = &instances[i]
 			}
 		case view.Ownership != instanceUnmanaged:
 			if stopped == nil {
@@ -165,6 +172,8 @@ func (s *databaseService) PlanProvision(ctx context.Context, engine, version, in
 	switch {
 	case plan.Instance != nil:
 		plan.Action, plan.Reason = planReuse, "版本匹配的实例正在运行且面板持有管理凭据，直接在其中建库建用户，不新建容器"
+	case needsCheck != nil:
+		plan.Action, plan.Instance, plan.Reason = planInstanceNeedsCheck, needsCheck, needsCheck.Reason
 	case stopped != nil:
 		plan.Action, plan.Instance = planInstanceStopped, stopped
 		plan.Reason = "版本匹配的实例已停止；是否启动由用户决定，面板不会自行启动"
@@ -194,6 +203,8 @@ func planForInstance(instances []InstanceView, engine, instanceID string, plan P
 			plan.Action, plan.Reason = planReuse, "指定的实例正在运行且面板持有管理凭据，直接在其中建库建用户"
 		case instances[i].Adoptable:
 			plan.Action, plan.Reason = planAdoptFirst, "指定的实例尚未接管；请用户在数据库页对该容器点「接管」并填写管理员凭据，完成后重新提交"
+		case instances[i].Status == statusRunning:
+			plan.Action, plan.Reason = planInstanceNeedsCheck, instances[i].Reason
 		default:
 			plan.Action = planInstanceStopped
 			plan.Reason = "指定的实例当前不可用：" + instances[i].Reason

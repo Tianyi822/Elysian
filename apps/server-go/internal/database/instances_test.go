@@ -262,8 +262,7 @@ func TestPlanProvisionHonoursAnExplicitInstance(t *testing.T) {
 	}
 }
 
-// 待核对的实例（needs-attention）不可复用：它的管理员凭据尚未核对，直接建库可能打到
-// 一个从未初始化成功的实例上。
+// Discovery separates a running registration awaiting verification from a stopped instance.
 func TestInstanceViewIsNotReusableWhileNeedsAttention(t *testing.T) {
 	service := newInstanceService([]instanceSpec{
 		{id: hexID("1"), ref: "mysql:8.0", running: true, labels: map[string]string{"elysian.managed": "true", "elysian.database.engine": "MySQL", "elysian.database.version": "8.0"}},
@@ -277,5 +276,12 @@ func TestInstanceViewIsNotReusableWhileNeedsAttention(t *testing.T) {
 	}
 	if views[0].Reusable || !strings.Contains(views[0].Reason, "待核对") {
 		t.Fatalf("待核对的实例不可复用并应说明原因：%+v", views[0])
+	}
+	for _, id := range []string{"", views[0].ID} {
+		plan, err := service.PlanProvision(t.Context(), engineMySQL, "8.0", id, false)
+		if err != nil || plan.Action != planInstanceNeedsCheck || plan.Instance.Status != statusRunning ||
+			!strings.Contains(plan.Reason, "正在运行") || !strings.Contains(plan.Reason, "待核对") {
+			t.Fatalf("运行中的待核对实例不得被标为已停止：%+v %v", plan, err)
+		}
 	}
 }
