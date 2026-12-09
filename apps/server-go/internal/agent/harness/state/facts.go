@@ -273,14 +273,7 @@ func NumberCursor(raw string) (int64, error) {
 }
 
 func ValidState(s string) bool {
-	if s == StateWaitingInput || s == StateWaitingApproval || s == StateWaitingResource || s == StateWaitingTask || s == StateWaitingRecovery || s == StateWaitingModel || s == StateWaitingStorage || s == StateRecoveryRequired {
-		return true
-	}
-	switch s {
-	case StateQueued, StateRunning, StateSucceeded, StateFailed, StateCancelled, StateInterrupted:
-		return true
-	}
-	return false
+	return IsOccupied(s) || Terminal(s)
 }
 
 func Terminal(s string) bool {
