@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"elysian/server/internal/agent/execution"
 	execconfig "elysian/server/internal/agent/execution/config"
 	"elysian/server/internal/agent/harness"
+	"elysian/server/internal/agent/harness/catalogfrozen"
 	"elysian/server/internal/agent/harness/model"
 	"elysian/server/internal/agent/harness/sessionstore/sqlite"
 	"elysian/server/internal/agent/harness/skills"
@@ -119,13 +121,18 @@ func assembleProductionHarness(cfg *config.Config, views seam.DockerViews, optio
 		return nil, nil, err
 	}
 	register(bridge.Close)
+	for _, schema := range bridge.Schemas() {
+		if err := catalogfrozen.ValidateCurrent(schema); err != nil {
+			log.Printf("Agent 工具目录: %v", err)
+		}
+	}
 	profiles, profileErr := model.Open(options.Paths.AgentModels)
 	store, err := sqlite.Open(sqlite.Options{Path: options.Paths.HarnessSqlite})
 	if err != nil {
 		return nil, nil, err
 	}
 	register(store.Close)
-	deps := harness.Deps{Store: store, Tools: bridge, Profiles: profiles, WorkflowRecoveryFence: panel.WorkflowRecoveryFencePath(options.Home)}
+	deps := harness.Deps{Store: store, Tools: bridge, EnforceFrozenCatalog: true, Profiles: profiles, WorkflowRecoveryFence: panel.WorkflowRecoveryFencePath(options.Home)}
 	deps.DescribeTarget = options.DescribeTarget
 	deps.DescribeRecreate = options.DescribeRecreate
 	deps.CancelTask = options.CancelTask

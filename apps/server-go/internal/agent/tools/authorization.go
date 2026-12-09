@@ -24,6 +24,14 @@ type AuthorizationBinding struct {
 type Authority struct{ identity byte }
 type authorizationKey struct{}
 type invocationContextKey struct{}
+type dispatchDescriptorCheckKey struct{}
+
+// WithDispatchDescriptorCheck binds a parent-side check to the descriptor
+// actually selected by the registry. It supplements the single-use ticket.
+func WithDispatchDescriptorCheck(ctx context.Context, check func(PublicSchema, bool) error) context.Context {
+	return context.WithValue(ctx, dispatchDescriptorCheckKey{}, check)
+}
+
 type authorization struct {
 	issuer   *Authority
 	binding  AuthorizationBinding

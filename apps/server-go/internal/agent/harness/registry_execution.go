@@ -91,6 +91,11 @@ func (m *Manager) authorizeDispatch(ctx context.Context, s CapabilitySnapshot, o
 	if err != nil {
 		return nil, err
 	}
+	if o.Capability.Source == "builtin" {
+		authorized = m.bindBuiltinDescriptor(authorized, o.Capability.Name, func(schema tools.PublicSchema) bool {
+			return matchesBuiltinCatalog(s, o, schema, true)
+		})
+	}
 	return tools.WithFrozenMetadata(authorized, o.Capability.Metadata), nil
 }
 
@@ -233,18 +238,8 @@ func (m *Manager) registerRunCatalog(ctx context.Context, s CapabilitySnapshot) 
 }
 
 func (m *Manager) executeRegistryOperation(ctx context.Context, s CapabilitySnapshot, o Operation, limit int) (finalResult CapabilityResult, finalErr error) {
-	if o.Capability.Source == "builtin" && o.Capability.CatalogDigest != "" {
-		matched := false
-		if m.deps.Tools != nil {
-			for _, schema := range m.deps.Tools.Schemas() {
-				if schema.Name == o.Capability.Name && (hstate.DigestJSON(schema) == o.Capability.CatalogDigest || legacyFileCatalogCompatible(s, o, schema) || legacyDatabaseDiscoverCatalogCompatible(o, schema) || legacyDatabaseCreateCatalogCompatible(o, schema) || legacyDockerContainerCatalogCompatible(o, schema) || legacyContainerAppsWriteCatalogCompatible(o, schema) || legacyPlatformSampleCatalogCompatible(o, schema)) {
-					matched = true
-				}
-			}
-		}
-		if !matched {
-			return CapabilityResult{}, bad("tool-catalog-changed", "平台工具版本与本轮固定目录不符")
-		}
+	if err := m.checkBuiltinCatalog(s, o); err != nil {
+		return CapabilityResult{}, err
 	}
 	if err := m.registerRunCatalog(ctx, s); err != nil {
 		return CapabilityResult{}, err
@@ -256,6 +251,10 @@ func (m *Manager) executeRegistryOperation(ctx context.Context, s CapabilitySnap
 	}
 	value, err := m.executeRegistryWithRetry(ctx, s, o, args)
 	if err != nil {
+		var rejected *catalogRejection
+		if errors.As(err, &rejected) {
+			return CapabilityResult{}, rejected
+		}
 		if business, ok := tools.AsBusinessError(err); ok && ctx.Err() == nil && (recoverableBusinessError(o.Capability, business) || hstate.SupportedRecoveryPolicy(s.RecoveryPolicy) && (business.NotDispatched || o.Capability.Source == "builtin" && business.NoBusinessEffect)) {
 			return CapabilityResult{BusinessError: businessFailure(business)}, nil
 		}

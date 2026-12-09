@@ -60,6 +60,10 @@ func (m *Manager) invoke(ctx context.Context, run Run, index int, name string, a
 		m.mu.Unlock()
 		return nil, bad("tool-denied", "Worker 工具请求未获准")
 	}
+	if err := m.checkLiveBuiltin(name); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
 	call := Call{ModelRequestID: modelRequestID, ModelCallID: proposalID, ID: m.deps.NewID(), RunID: run.ID, StepIndex: index, Tool: name, Args: parameters, Status: StateRunning, StartedAt: stamp(m.deps.Now())}
 	// 取消不能阻止已经开始的持久化收尾；意图事务独立于 HTTP/Worker 请求上下文。
 	dbCtx := context.Background()
@@ -113,6 +117,9 @@ func (m *Manager) invoke(ctx context.Context, run Run, index int, name string, a
 		if result.err = waitRecords(m.store, callCtx); result.err != nil {
 			return
 		}
+		if result.err = m.checkLiveBuiltin(name); result.err != nil {
+			return
+		}
 		if m.deps.Tools == nil || !m.deps.Tools.Available() {
 			result.err = errors.New("工具依赖不可用")
 		} else {
@@ -141,6 +148,7 @@ func (m *Manager) invoke(ctx context.Context, run Run, index int, name string, a
 				result.err = err
 				return
 			}
+			authorized = m.bindBuiltinDescriptor(authorized, name, nil)
 			result.value, result.err = m.deps.Tools.Execute(authorized, name, parameters)
 		}
 	}()

@@ -209,6 +209,10 @@ func (a *agentExecution) executeOperation(ctx context.Context, index int, propos
 		m.mu.Unlock()
 		return err
 	}
+	if err := m.checkBuiltinCatalog(*a.run.Snapshot, o); err != nil {
+		m.mu.Unlock()
+		return err
+	}
 	direct, approval, err := a.consumeApprovalLocked(ctx, dbCtx, execution, run, index, &o)
 	if err != nil || (!direct && approval == nil) {
 		m.mu.Unlock()
@@ -584,6 +588,9 @@ func (a *agentExecution) recordOperationDispatchLocked(ctx, dbCtx context.Contex
 			}
 		}
 	}
+	if err := m.checkBuiltinCatalog(*a.run.Snapshot, *o); err != nil {
+		return Call{}, ExecutionBarrier{}, err
+	}
 	dispatchedAt := stamp(m.deps.Now())
 	call := Call{ID: o.CallID, RunID: run.ID, OperationID: o.ID, ModelRequestID: o.ModelRequestID, ModelCallID: o.ModelCallID, Tool: c.Name, ArgumentsJSON: o.ArgumentsJSON, Status: StateRunning, StartedAt: dispatchedAt, StepIndex: run.Usage.Calls}
 	barrier := ExecutionBarrier{WorkflowID: run.WorkflowID, ID: m.deps.NewID(), RunID: run.ID, OperationID: o.ID, Status: "dispatched", CreatedAt: dispatchedAt}
@@ -748,7 +755,13 @@ func (a *agentExecution) dispatchOperation(callCtx context.Context, execution *e
 			m.mu.Unlock()
 		}
 	}
-	if callCtx.Err() != nil {
+	var rejected *catalogRejection
+	if errors.As(result.e, &rejected) {
+		result.r.BusinessError = &Failure{
+			Code: rejected.cause.Code, Message: rejected.cause.Message,
+			Evidence: &tools.ExecutionEvidence{Execution: "not-started", Changes: "none", Stage: "dispatch-gate"},
+		}
+	} else if callCtx.Err() != nil {
 		result.e = callCtx.Err()
 		result.r.Unknown = state.ExternalOperation(dispatchedOperation) || result.r.Unknown
 	}
@@ -837,10 +850,11 @@ func (a *agentExecution) settleOperationResult(ctx, dbCtx context.Context, execu
 			call.Error = &Failure{Code: typed.Code, Message: typed.Message}
 		}
 	}
-	if result.r.BusinessError != nil && !result.r.Unknown && result.e == nil {
+	var catalogRejected *catalogRejection
+	if result.r.BusinessError != nil && !result.r.Unknown && (result.e == nil || errors.As(result.e, &catalogRejected)) {
 		call.Status = StateFailed
 		call.Error = result.r.BusinessError
-		if c.Metadata.Async && !result.r.Unknown && result.e == nil {
+		if c.Metadata.Async {
 			o.Task = nil // 明确未接受任务的预检拒绝，不保留虚假的异步任务指针。
 		}
 	}

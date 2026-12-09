@@ -244,6 +244,14 @@ func (r *Registry) Execute(c *kardia.Context, name string, args Arguments) (any,
 		}
 	}
 	descriptor, ok := r.lookup(catalog, name)
+	if c != nil {
+		check, _ := Lifetime(c).Value(dispatchDescriptorCheckKey{}).(func(PublicSchema, bool) error)
+		if check != nil {
+			if err := check(descriptor.Public(), ok && descriptor.Catalog == ""); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if !ok {
 		return nil, fmt.Errorf("工具 %q 未注册", name)
 	}

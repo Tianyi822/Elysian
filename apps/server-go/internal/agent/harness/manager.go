@@ -44,6 +44,7 @@ type Deps struct {
 	ModelConfigError      string
 	Store                 sessionstore.SessionStore
 	Tools                 ToolInvoker
+	EnforceFrozenCatalog  bool
 	Limits                Limits
 	Now                   func() time.Time
 	NewID                 func() string
