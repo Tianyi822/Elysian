@@ -72,3 +72,29 @@ func TestInstanceReconciliationBindsToolAndExactContainerName(t *testing.T) {
 		t.Fatal("改换容器名不得沿用核实身份")
 	}
 }
+
+func TestDeleteReconciliationBindsLogicalRegistration(t *testing.T) {
+	input := database.DeleteInput{ID: strings.Repeat("a", 64), InstanceName: "db-test", RequestID: strings.Repeat("b", 64),
+		LogicalID: "1a1a1a1a-1111-4111-8111-111111111111", Database: "shop"}
+	target, digest, err := input.Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := tools.TaskReconciliation{Tool: "database_logical_delete", ArgumentsJSON: string(raw),
+		Task: tools.TaskReference{Domain: database.ProvisionTaskDomain, RequestID: input.RequestID, Target: target, Digest: digest}}
+	if _, err := provisionResolutionFromIntent(intent); err != nil {
+		t.Fatalf("已审核的删除参数应能恢复原身份：%v", err)
+	}
+	intent.ArgumentsJSON = strings.Replace(intent.ArgumentsJSON, input.LogicalID, "1a1a1a1a-1111-4111-8111-222222222222", 1)
+	if _, err := provisionResolutionFromIntent(intent); err == nil {
+		t.Fatal("改换登记 ID 不得沿用原删除请求的核实身份")
+	}
+	intent.ArgumentsJSON, intent.Tool = string(raw), "database_instance_delete"
+	if _, err := provisionResolutionFromIntent(intent); err == nil {
+		t.Fatal("逻辑库的参数不能解释为整个实例的删除")
+	}
+}

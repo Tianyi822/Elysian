@@ -9,6 +9,7 @@ import (
 	"math"
 
 	"elysian/server/internal/agent/jsonvalue"
+	"elysian/server/internal/agent/toolmeta"
 	"elysian/server/internal/agent/tools"
 	tooldatabase "elysian/server/internal/agent/tools/database"
 	"elysian/server/internal/containerapps"
@@ -114,6 +115,13 @@ func provisionResolutionFromIntent(intent tools.TaskReconciliation) (database.Pr
 		}
 		requestID = input.RequestID
 		target, digest, err = input.Identity()
+	case toolmeta.DatabaseLogicalDelete, toolmeta.DatabaseInstanceDelete:
+		input, decodeErr := tooldatabase.DecodeDeleteInput(intent.Tool, args)
+		if decodeErr != nil {
+			return database.ProvisionResolution{}, decodeErr
+		}
+		requestID = input.RequestID
+		target, digest, err = input.Identity()
 	default:
 		return database.ProvisionResolution{}, errors.New("数据库部署核实工具无效")
 	}
@@ -139,6 +147,9 @@ func provisionTaskStatus(task database.ProvisionTask) tools.TaskStatus {
 	message := "正在部署数据库"
 	if task.IsInstanceCreate() {
 		message = "正在创建数据库实例"
+	}
+	if task.IsDeletion() {
+		message = "正在删除数据库"
 	}
 	status := normalizedTaskStatus(outcome, task.State, database.ProvisionAgentReceipt(task), task.ErrorCode, task.Message, agentTaskProgress(task.State, terminal, task.Message, task.UpdatedAt, message))
 	switch {
