@@ -22,14 +22,15 @@ import (
 // 临时容器：不发布端口、不挂宿主目录，内存与进程数受限。这里验证的是假 Engine 证明不了的
 // 环境事实：官方镜像的管理员账号能否经容器内回环 TCP 登录、初始化阶段的临时实例是否被
 // 探测避开、建库脚本与回读输出的真实格式、新用户的最小权限、Redis ACL 落盘后重启仍有效。
-// 镜像须已在本机（mysql:8.0、redis:7），缺镜像时跳过而不代拉。
+// 镜像须已在本机，缺镜像时跳过而不代拉。
 
 const (
-	liveMySQLImage   = "mysql:8.0"
-	liveMariaDBImage = "mariadb:10.11"
-	liveRedisImage   = "redis:7"
-	liveTestLabel    = "elysian.test"
-	liveTestValue    = "database-live"
+	liveMySQLImage      = "mysql:8.0"
+	liveMariaDBImage    = "mariadb:10.11"
+	liveMariaDB114Image = "mariadb:11.4"
+	liveRedisImage      = "redis:7"
+	liveTestLabel       = "elysian.test"
+	liveTestValue       = "database-live"
 )
 
 // liveSocketTransport 是只走 Docker 套接字的 Engine 传输器，形状与生产传输器一致。
@@ -178,9 +179,9 @@ func liveDatabaseAPI(t *testing.T) *dockerAPI {
 
 func TestLiveInstanceCreateLeavesOnlyEngineObjects(t *testing.T) {
 	for _, tc := range []struct{ engine, image string }{
-		{engineMySQL, liveMySQLImage}, {engineMariaDB, liveMariaDBImage}, {engineRedis, liveRedisImage},
+		{engineMySQL, liveMySQLImage}, {engineMariaDB, liveMariaDBImage}, {engineMariaDB, liveMariaDB114Image}, {engineRedis, liveRedisImage},
 	} {
-		t.Run(tc.engine, func(t *testing.T) {
+		t.Run(tc.image, func(t *testing.T) {
 			docker := liveDatabaseAPI(t)
 			if !liveImagePresent(t, tc.image) {
 				t.Skipf("本机没有 %s 镜像", tc.image)
@@ -248,6 +249,12 @@ func TestLiveInstanceCreateLeavesOnlyEngineObjects(t *testing.T) {
 			if err != nil || admin.Password == "" || strings.Contains(string(task.Result), admin.Password) {
 				t.Fatal("管理员凭据须经单独的面板入口读取")
 			}
+			check, err := facade.CheckInstance(t.Context(), receipt.Instance.ID)
+			checkJSON, marshalErr := json.Marshal(check)
+			if err != nil || marshalErr != nil || check.Status != statusRunning || check.RegistrationState != stateActive ||
+				check.AdminLogin != instanceLoginVerified || strings.Contains(string(checkJSON), admin.Password) {
+				t.Fatalf("只读核对须确认实际登录且回执不含密码：%v", err)
+			}
 			if tc.engine == engineRedis {
 				users := liveExec(t, docker, receipt.Instance.ID, redisClientArgs("--raw", "ACL", "USERS"), []string{"REDISCLI_AUTH=" + admin.Password})
 				if users.exitCode != 0 || strings.TrimSpace(users.stdout) != "default" {
@@ -256,16 +263,30 @@ func TestLiveInstanceCreateLeavesOnlyEngineObjects(t *testing.T) {
 				liveDeleteInstance(t, facade, docker, receipt.Instance)
 				return
 			}
+			client := "mysql"
+			if tc.engine == engineMariaDB {
+				client = "mariadb"
+			}
 			readback := liveExec(t, docker, receipt.Instance.ID,
-				[]string{"mysql", "--protocol=TCP", "-h127.0.0.1", "-uroot", "--batch", "--skip-column-names", "-e",
+				[]string{client, "--protocol=TCP", "-h127.0.0.1", "-uroot", "--batch", "--skip-column-names", "-e",
 					"SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ('mysql','sys','information_schema','performance_schema'); SELECT COUNT(*) FROM mysql.user WHERE User NOT IN ('root','mysql','mysql.infoschema','mysql.session','mysql.sys','mariadb.sys','healthcheck');"},
 				mysqlAdminEnv(admin))
 			if readback.exitCode != 0 || strings.TrimSpace(readback.stdout) != "0\n0" {
 				t.Fatalf("实例不得含非系统库或应用专属用户：exit=%d result=%q", readback.exitCode, readback.stdout)
 			}
-			logical, err := facade.submitWebLogical(t.Context(), webLogicalInput{
-				InstanceID: receipt.Instance.ID, Database: "web_shop", RequestID: generateLogicalPassword() + "bbbbbbbbbbbbbbbb",
-			})
+			requestID := generateLogicalPassword() + "bbbbbbbbbbbbbbbb"
+			var logical ProvisionTask
+			if tc.image == liveMariaDB114Image {
+				liveCheckPendingMariaDB(t, facade, docker, receipt.Instance.ID)
+				logical, err = facade.SubmitProvision(t.Context(), ProvisionInput{
+					Engine: tc.engine, Version: tag, Instance: receipt.Instance.ID,
+					Database: "web_shop", RequestID: requestID,
+				})
+			} else {
+				logical, err = facade.submitWebLogical(t.Context(), webLogicalInput{
+					InstanceID: receipt.Instance.ID, Database: "web_shop", RequestID: requestID,
+				})
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -284,6 +305,9 @@ func TestLiveInstanceCreateLeavesOnlyEngineObjects(t *testing.T) {
 			rows, err := registry.list()
 			if err != nil || len(rows) != 1 || len(rows[0].Logical) != 1 {
 				t.Fatal("未找到唯一的业务库登记")
+			}
+			if rows[0].State != stateActive {
+				t.Fatal("在指定待核对实例完成建库后应提交 active 登记")
 			}
 			logicalID := rows[0].Logical[0].ID
 			if err := facade.maintainSQL(t.Context(), receipt.Instance.ID, sqlMaintenanceView{Action: sqlResetPassword, LogicalID: logicalID}); err != nil {
@@ -345,6 +369,48 @@ func TestLiveInstanceCreateLeavesOnlyEngineObjects(t *testing.T) {
 	}
 }
 
+func liveCheckPendingMariaDB(t *testing.T, facade *AgentFacade, docker *dockerAPI, id string) {
+	t.Helper()
+	if result := liveExec(t, docker, id, []string{"sh", "-c", "command -v mariadb >/dev/null && ! command -v mysql >/dev/null"}, nil); result.exitCode != 0 {
+		t.Fatal("联调须覆盖仅提供 mariadb 客户端的镜像")
+	}
+	service := facade.service
+	rows, err := service.rowsByContainer(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := rows[0]
+	correct := row.Admin
+	row.State = stateNeedsAttention
+	row.Admin.Password = generateLogicalPassword()
+	if err := service.deps.registry.put(row); err != nil {
+		t.Fatal(err)
+	}
+	check, err := facade.CheckInstance(t.Context(), id)
+	if err != nil || check.Status != statusRunning || check.RegistrationState != stateNeedsAttention || check.AdminLogin != instanceLoginFailed {
+		t.Fatalf("运行中的实例使用错误凭据时应返回登录失败：%v", err)
+	}
+	if _, err := service.Reconcile(t.Context(), id); err == nil {
+		t.Fatal("重新核对不得以运行中的容器掩盖管理员登录失败")
+	}
+	check, err = facade.CheckInstance(t.Context(), id)
+	if err != nil || check.RegistrationState != stateNeedsAttention {
+		t.Fatal("登录失败后须保留待核对登记")
+	}
+	row.Admin = correct
+	if err := service.deps.registry.put(row); err != nil {
+		t.Fatal(err)
+	}
+	check, err = facade.CheckInstance(t.Context(), id)
+	if err != nil || check.RegistrationState != stateNeedsAttention || check.AdminLogin != instanceLoginVerified {
+		t.Fatal("只读登录核对通过也不能擅自修改登记")
+	}
+	stored, err := service.rowsByContainer(id)
+	if err != nil || stored[0].State != stateNeedsAttention {
+		t.Fatal("只读核对后仍应读取到原登记状态")
+	}
+}
+
 func liveDeleteInstance(t *testing.T, facade *AgentFacade, docker *dockerAPI, instance InstanceView) {
 	t.Helper()
 	rows, err := facade.service.rowsByContainer(instance.ID)
@@ -380,7 +446,7 @@ func liveDeleteInstance(t *testing.T, facade *AgentFacade, docker *dockerAPI, in
 }
 
 func TestLiveMySQLProvisioningAgainstOfficialImage(t *testing.T) {
-	for _, image := range []string{liveMySQLImage, liveMariaDBImage} {
+	for _, image := range []string{liveMySQLImage, liveMariaDBImage, liveMariaDB114Image} {
 		t.Run(image, func(t *testing.T) { liveMySQLProvisioning(t, image) })
 	}
 }
@@ -393,6 +459,10 @@ func liveMySQLProvisioning(t *testing.T, image string) {
 	}
 	// 与面板创建受管实例时相同：只给 root 密码，不设置 MYSQL_ROOT_HOST。
 	admin := databaseSecret{Username: "root", Password: randomAdminPassword()}
+	engine, client := engineMySQL, "mysql"
+	if image == liveMariaDBImage || image == liveMariaDB114Image {
+		engine, client = engineMariaDB, "mariadb"
+	}
 	id := liveContainer(t, transport, map[string]any{
 		"Image": image, "Labels": map[string]string{liveTestLabel: liveTestValue},
 		"Env":        []string{"MYSQL_ROOT_PASSWORD=" + admin.Password},
@@ -401,18 +471,22 @@ func liveMySQLProvisioning(t *testing.T, image string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	started := time.Now()
-	if err := docker.waitMySQLReady(ctx, id, admin); err != nil {
+	target := adminTarget{containerID: id, engine: engine, admin: admin}
+	if err := docker.waitMySQLReady(ctx, target); err != nil {
 		t.Fatalf("实例未在限定时间内可登录（等待 %s）：%v", time.Since(started).Round(time.Second), err)
 	}
 	t.Logf("%s 首次可登录耗时 %s", image, time.Since(started).Round(time.Second))
 
-	engine := engineMySQL
-	if image == liveMariaDBImage {
-		engine = engineMariaDB
-	}
-	target := adminTarget{containerID: id, engine: engine, admin: admin}
 	if err := docker.verify(ctx, target); err != nil {
 		t.Fatalf("正确凭据应通过核验：%v", err)
+	}
+	for _, credentials := range []databaseSecret{
+		{Username: admin.Username, Password: "invalid-password"},
+		{Username: "invalid-user", Password: admin.Password},
+	} {
+		if err := docker.verify(ctx, adminTarget{containerID: id, engine: engineRedis, admin: credentials}); err == nil {
+			t.Fatal("错误的 Redis 用户名或密码不得通过管理员核对")
+		}
 	}
 	wrong := target
 	wrong.admin.Password = "definitely-wrong-" + randomAdminPassword()
@@ -428,7 +502,7 @@ func liveMySQLProvisioning(t *testing.T, image string) {
 		t.Fatalf("重复执行建库应幂等：%v", err)
 	}
 
-	login := []string{"mysql", "--protocol=TCP", "-h127.0.0.1", "-u" + plan.username, "--batch", "--skip-column-names"}
+	login := []string{client, "--protocol=TCP", "-h127.0.0.1", "-u" + plan.username, "--batch", "--skip-column-names"}
 	own := liveExec(t, docker, id, append(append([]string{}, login...), "-e", "USE shop; CREATE TABLE items(i INT); INSERT INTO items VALUES (1),(2); SELECT COUNT(*) FROM items;"), []string{"MYSQL_PWD=" + plan.password})
 	if own.exitCode != 0 || strings.TrimSpace(own.stdout) != "2" {
 		t.Fatalf("新用户应能在自己的库里建表读写：exit=%d out=%q err=%q", own.exitCode, own.stdout, own.stderr)
@@ -450,7 +524,7 @@ func liveMySQLProvisioning(t *testing.T, image string) {
 			continue
 		}
 		adminSQL := func(query string) adminResult {
-			args := []string{"mysql", "--protocol=TCP", "-h127.0.0.1", "-uroot", "--batch", "--raw", "--skip-column-names", "-e", query}
+			args := []string{client, "--protocol=TCP", "-h127.0.0.1", "-uroot", "--batch", "--raw", "--skip-column-names", "-e", query}
 			return liveExec(t, docker, id, args, mysqlAdminEnv(admin))
 		}
 		if engine == engineMySQL {
@@ -470,7 +544,7 @@ func liveMySQLProvisioning(t *testing.T, image string) {
 		if err != nil || !facts.PermissionsMatch {
 			t.Fatalf("精确授权回读 %s: %+v %v", mode, facts, err)
 		}
-		args := []string{"mysql", "--protocol=TCP", "-h127.0.0.1", "-u" + plan.username, "--batch", "--skip-column-names", "-e"}
+		args := []string{client, "--protocol=TCP", "-h127.0.0.1", "-u" + plan.username, "--batch", "--skip-column-names", "-e"}
 		env := []string{"MYSQL_PWD=" + plan.password}
 		if got := liveExec(t, docker, id, append(append([]string(nil), args...), "CREATE TABLE "+plan.database+".fixture (id INT)"), env); got.exitCode != 0 {
 			t.Fatalf("专属用户应能写入自己的库，partial_revokes=%s", mode)
