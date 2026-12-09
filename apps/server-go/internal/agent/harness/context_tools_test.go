@@ -17,15 +17,19 @@ type expandingContextTools struct {
 }
 
 func (c *expandingContextTools) Schemas() []tools.PublicSchema {
-	schemas := c.agentTestTools.Schemas()
 	if c.expanded.Load() {
-		for _, schema := range (&sizedCatalogTools{count: 20}).Schemas() {
-			schema.Metadata.Domain = "platform"
-			schemas = append(schemas, schema)
-		}
-		schemas = append(schemas, tools.PublicSchema{Name: "platform_dependencies", Description: "读取平台依赖", Parameters: map[string]any{"type": "object"}, Metadata: tools.Metadata{Domain: "platform", Exposure: "agent", ReadOnly: true}})
+		return c.expandedSchemas()
 	}
-	return schemas
+	return c.agentTestTools.Schemas()
+}
+
+func (c *expandingContextTools) expandedSchemas() []tools.PublicSchema {
+	schemas := c.agentTestTools.Schemas()
+	for _, schema := range (&sizedCatalogTools{count: 20}).Schemas() {
+		schema.Metadata.Domain = "platform"
+		schemas = append(schemas, schema)
+	}
+	return append(schemas, tools.PublicSchema{Name: "platform_dependencies", Description: "读取平台依赖", Parameters: map[string]any{"type": "object"}, Metadata: tools.Metadata{Domain: "platform", Exposure: "agent", ReadOnly: true}})
 }
 
 func TestContextUsesCurrentToolInventoryAndLatestInputAfterLegacyConversation(t *testing.T) {
@@ -72,7 +76,7 @@ func TestContextUsesCurrentToolInventoryAndLatestInputAfterLegacyConversation(t 
 		default:
 			return finalReply("本轮支持按需加载平台工具"), nil
 		}
-	}, func(d *Deps) { d.Tools = bridge })
+	}, func(d *Deps) { d.Tools = newFixtureToolHost(t, bridge, bridge.expandedSchemas()) })
 	first := submitAgentTest(t, m, session, "old-four-tools", "你好，你是什么模型")
 	if got := runtimeFinished(t, m, first.ID); got.Status != StateSucceeded {
 		t.Fatalf("legacy fixture failed: %+v", got)

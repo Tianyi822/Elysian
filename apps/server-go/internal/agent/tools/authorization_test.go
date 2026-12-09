@@ -34,9 +34,24 @@ func TestManagedRegistryRequiresExactSingleUseDispatch(t *testing.T) {
 	if _, err := r.Execute(context.Background(), d.Name, args); err == nil {
 		t.Fatal("direct call bypassed authorization")
 	}
-	authorized, err := authority.Authorize(context.Background(), AuthorizationBinding{OperationID: "operation", DispatchID: "dispatch", Tool: d.Name, ArgumentsDigest: ArgumentsDigest(args), CatalogID: "snapshot"}, nil, func(context.Context) error { return nil })
+	binding, err := NewDispatchBinding("run", "operation", "dispatch", d.Name, args, "snapshot")
 	if err != nil {
 		t.Fatal(err)
+	}
+	verify := func(context.Context) error { return nil }
+	wrongIssuer, err := NewAuthority().Authorize(context.Background(), binding, nil, verify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Execute(wrongIssuer, d.Name, args); err == nil {
+		t.Fatal("ticket from another issuer accepted")
+	}
+	authorized, err := authority.Authorize(context.Background(), binding, nil, verify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := consumeRegistry(authorized, authority, "another-snapshot", d.Name, args); err == nil {
+		t.Fatal("ticket was accepted by another scoped catalog")
 	}
 	if _, err := r.Execute(authorized, d.Name, Arguments{"id": "other"}); err == nil {
 		t.Fatal("altered args accepted")

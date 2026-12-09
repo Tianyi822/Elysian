@@ -227,7 +227,7 @@ func TestAgentSerialToolsBusinessFailureContinues(t *testing.T) {
 	invoker.execute = func(_ context.Context, name string) (any, error) {
 		order = append(order, name)
 		if name == "docker_containers_list" {
-			return nil, errors.New("域内部不可公开诊断")
+			return nil, &tools.BusinessError{Code: "tool-failed", Message: "工具执行失败，请检查对应域状态", NotDispatched: true}
 		}
 		return []string{"image-evidence"}, nil
 	}

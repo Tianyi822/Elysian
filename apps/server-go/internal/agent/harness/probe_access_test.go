@@ -85,7 +85,7 @@ func TestProbeAccessRequiresDurableOnceConfirmationAndDoesNotReplay(t *testing.T
 	})
 	attachProbeRuntime(t, e, server.Stdio.Image)
 	ctx := context.Background()
-	p, err := m.RequestProbeAccess(ctx, e, server, "request-one")
+	p, err := m.RequestProbeAccess(ctx, e.ExtensionServices(), server, "request-one")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,11 +93,11 @@ func TestProbeAccessRequiresDurableOnceConfirmationAndDoesNotReplay(t *testing.T
 		t.Fatalf("preflight started a probe: %+v opens=%d", p, opens.Load())
 	}
 	badDecision := ProbeAccessDecision{RequestID: "decision-one", ExpectedVersion: p.Version, ExpectedDigest: "changed", Decision: "allow-once"}
-	_, err = m.DecideProbeAccess(ctx, e, p.ID, badDecision)
+	_, err = m.DecideProbeAccess(ctx, e.ExtensionServices(), p.ID, badDecision)
 	runtimeErrorCode(t, err, "probe-request-changed")
 	decision := badDecision
 	decision.ExpectedDigest = p.Digest
-	accepted, err := m.DecideProbeAccess(ctx, e, p.ID, decision)
+	accepted, err := m.DecideProbeAccess(ctx, e.ExtensionServices(), p.ID, decision)
 	if err != nil || accepted.State != "preparing" {
 		t.Fatalf("accept failed: %+v %v", accepted, err)
 	}
@@ -106,17 +106,17 @@ func TestProbeAccessRequiresDurableOnceConfirmationAndDoesNotReplay(t *testing.T
 		t.Fatalf("probe failed: %+v opens=%d", settled, opens.Load())
 	}
 	for i := 0; i < 2; i++ {
-		again, err := m.DecideProbeAccess(ctx, e, p.ID, decision)
+		again, err := m.DecideProbeAccess(ctx, e.ExtensionServices(), p.ID, decision)
 		if err != nil || again.State != "completed" {
 			t.Fatalf("decision retry changed result: %+v %v", again, err)
 		}
 	}
-	again, err := m.RequestProbeAccess(ctx, e, server, "request-one")
+	again, err := m.RequestProbeAccess(ctx, e.ExtensionServices(), server, "request-one")
 	if err != nil || again.ID != p.ID || again.State != "completed" || opens.Load() != 1 {
 		t.Fatalf("request retry replayed: %+v %v opens=%d", again, err, opens.Load())
 	}
 	decision.RequestID = "new-decision"
-	_, err = m.DecideProbeAccess(ctx, e, p.ID, decision)
+	_, err = m.DecideProbeAccess(ctx, e.ExtensionServices(), p.ID, decision)
 	runtimeErrorCode(t, err, "probe-decision-conflict")
 }
 
@@ -125,15 +125,15 @@ func TestProbeAccessDenyCancelAndRestartRemainNonExecuting(t *testing.T) {
 	m, e, server := probeManager(t, func(context.Context, mcp.Server) (mcp.Duplex, error) { opens.Add(1); return newProbeDuplex(), nil })
 	attachProbeRuntime(t, e, server.Stdio.Image)
 	ctx := context.Background()
-	denied, err := m.RequestProbeAccess(ctx, e, server, "request-deny")
+	denied, err := m.RequestProbeAccess(ctx, e.ExtensionServices(), server, "request-deny")
 	if err != nil {
 		t.Fatal(err)
 	}
-	denied, err = m.DecideProbeAccess(ctx, e, denied.ID, ProbeAccessDecision{RequestID: "decision-deny", ExpectedVersion: denied.Version, ExpectedDigest: denied.Digest, Decision: "deny"})
+	denied, err = m.DecideProbeAccess(ctx, e.ExtensionServices(), denied.ID, ProbeAccessDecision{RequestID: "decision-deny", ExpectedVersion: denied.Version, ExpectedDigest: denied.Digest, Decision: "deny"})
 	if err != nil || denied.State != "denied" {
 		t.Fatalf("denial failed: %+v %v", denied, err)
 	}
-	p, err := m.RequestProbeAccess(ctx, e, server, "request-cancel")
+	p, err := m.RequestProbeAccess(ctx, e.ExtensionServices(), server, "request-cancel")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestProbeAccessDenyCancelAndRestartRemainNonExecuting(t *testing.T) {
 	if err != nil || cancelled.State != "cancelled" {
 		t.Fatalf("cancel failed: %+v %v", cancelled, err)
 	}
-	p, err = m.RequestProbeAccess(ctx, e, server, "request-restart")
+	p, err = m.RequestProbeAccess(ctx, e.ExtensionServices(), server, "request-restart")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestProbeAccessDenyCancelAndRestartRemainNonExecuting(t *testing.T) {
 	if err != nil || restored.State != "unknown" || opens.Load() != 0 {
 		t.Fatalf("restart replayed or lost unknown state: %+v %v opens=%d", restored, err, opens.Load())
 	}
-	_, err = m.DecideProbeAccess(ctx, e, p.ID, ProbeAccessDecision{RequestID: "decision-after-restart", ExpectedVersion: p.Version, ExpectedDigest: p.Digest, Decision: "allow-once"})
+	_, err = m.DecideProbeAccess(ctx, e.ExtensionServices(), p.ID, ProbeAccessDecision{RequestID: "decision-after-restart", ExpectedVersion: p.Version, ExpectedDigest: p.Digest, Decision: "allow-once"})
 	runtimeErrorCode(t, err, "probe-state-conflict")
 }
 
@@ -182,7 +182,7 @@ func TestProbeDecisionGuardRechecksCancellation(t *testing.T) {
 	t.Cleanup(func() { _ = e.MCP.Close(context.Background()) })
 	attachProbeRuntime(t, e, server.Stdio.Image)
 	ctx := context.Background()
-	p, err := m.RequestProbeAccess(ctx, e, server, "request")
+	p, err := m.RequestProbeAccess(ctx, e.ExtensionServices(), server, "request")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestProbeDecisionGuardRechecksCancellation(t *testing.T) {
 	result, done := make(chan error, 1), make(chan struct{})
 	go func() {
 		defer close(done)
-		_, err := m.DecideProbeAccess(ctx, e, p.ID, ProbeAccessDecision{RequestID: "decision", ExpectedVersion: p.Version, ExpectedDigest: p.Digest, Decision: "deny"})
+		_, err := m.DecideProbeAccess(ctx, e.ExtensionServices(), p.ID, ProbeAccessDecision{RequestID: "decision", ExpectedVersion: p.Version, ExpectedDigest: p.Digest, Decision: "deny"})
 		result <- err
 	}()
 	defer func() { unblock(); <-done }()

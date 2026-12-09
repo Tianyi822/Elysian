@@ -24,6 +24,10 @@ type operationCatalog struct {
 	check   func(context.Context, Operation) error
 }
 
+func (fixture *operationCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
+	return fixture.Snapshot(ctx, env)
+}
+
 func (*operationCatalog) Snapshot(_ context.Context, e Environment) (CapabilitySnapshot, error) {
 	return CapabilitySnapshot{Environment: e, Tools: []Capability{
 		{Name: "test_read", Source: "mcp-tool", Ref: RevisionRef{ID: "fixture-server", Revision: 1, Digest: "fixture-catalog"}, CatalogDigest: "fixture-catalog", ReadOnly: true, Parameters: json.RawMessage(`{"type":"object"}`)},
@@ -46,6 +50,16 @@ func (c *operationCatalog) Execute(ctx context.Context, _ CapabilitySnapshot, o 
 	}
 	return CapabilityResult{Value: json.RawMessage(`{"ok":true}`)}, nil
 }
+func (c *operationCatalog) ExecuteBackend(ctx context.Context, s CapabilitySnapshot, o Operation) (CapabilityResult, error) {
+	return c.Execute(ctx, s, o)
+}
+
+func (*operationCatalog) ExtensionServices() *ExtensionServices { return nil }
+
+func (*operationCatalog) ExtensionStatus() (RuntimeCapability, RuntimeCapability, RuntimeCapability) {
+	return RuntimeCapability{}, RuntimeCapability{}, RuntimeCapability{}
+}
+
 func approveEnvironment(t *testing.T, m *Manager, s Session) {
 	t.Helper()
 	e, err := m.GetEnvironment(context.Background(), s.ID)

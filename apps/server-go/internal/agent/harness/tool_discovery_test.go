@@ -16,6 +16,10 @@ import (
 
 type discoveryTestCatalog struct{ operationCatalog }
 
+func (fixture *discoveryTestCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
+	return fixture.Snapshot(ctx, env)
+}
+
 func (c *discoveryTestCatalog) Snapshot(ctx context.Context, env Environment) (CapabilitySnapshot, error) {
 	snapshot, err := c.operationCatalog.Snapshot(ctx, env)
 	for i := 0; i < 20; i++ {
@@ -279,12 +283,25 @@ func TestToolDiscoveryDoesNotGrantWriteScopeOrTrustExternalTools(t *testing.T) {
 	}
 }
 
-type discoveryMaterialsCatalog struct{ discoveryTestCatalog }
+type discoveryMaterialsCatalog struct {
+	discoveryTestCatalog
+	skill    SkillSummary
+	services *ExtensionServices
+}
+
+func (c *discoveryMaterialsCatalog) ExtensionServices() *ExtensionServices {
+	return c.services
+}
+
+func (fixture *discoveryMaterialsCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
+	return fixture.Snapshot(ctx, env)
+}
 
 func (c *discoveryMaterialsCatalog) Snapshot(ctx context.Context, env Environment) (CapabilitySnapshot, error) {
 	snapshot, err := c.discoveryTestCatalog.Snapshot(ctx, env)
+	snapshot.SkillSummaries = append(snapshot.SkillSummaries, c.skill)
 	snapshot.Tools = append(snapshot.Tools,
-		Capability{Name: "selected_skill", Source: "skill-load", Ref: RevisionRef{ID: "skill-one", Revision: 1}, ReadOnly: true, Parameters: json.RawMessage(`{"type":"object"}`)},
+		Capability{Name: "selected_skill", Source: "skill-load", Ref: c.skill.Ref, ReadOnly: true, Parameters: skillReadParameters()},
 		Capability{Name: "selected_resource", Source: "mcp-resource", Ref: RevisionRef{ID: "server-one", Revision: 1, Digest: "selected-catalog"}, CatalogDigest: "selected-catalog", OriginalName: "resource://selected", ReadOnly: true, Parameters: json.RawMessage(`{"type":"object"}`)},
 	)
 	snapshot.Materials = []Capability{{Name: "selected_prompt", Source: "mcp-prompt", Ref: RevisionRef{ID: "server-one", Revision: 1, Digest: "selected-catalog"}, CatalogDigest: "selected-catalog", OriginalName: "selected", ReadOnly: true, Parameters: json.RawMessage(`{"type":"object"}`)}}
@@ -292,17 +309,30 @@ func (c *discoveryMaterialsCatalog) Snapshot(ctx context.Context, env Environmen
 }
 
 func TestToolDiscoveryPreservesExplicitSelectedMaterials(t *testing.T) {
-	var reads atomic.Int32
-	cat := &discoveryMaterialsCatalog{discoveryTestCatalog{operationCatalog{execute: func(context.Context, Operation) (CapabilityResult, error) {
-		reads.Add(1)
-		return CapabilityResult{Value: json.RawMessage(`{"text":"显式选取的资料"}`)}, nil
-	}}}}
+	f := newExtensionFixture(t)
+	var mcpReads atomic.Int32
+	cat := &discoveryMaterialsCatalog{
+		discoveryTestCatalog: discoveryTestCatalog{operationCatalog{execute: func(context.Context, Operation) (CapabilityResult, error) {
+			mcpReads.Add(1)
+			return CapabilityResult{Value: json.RawMessage(`{"text":"显式选取的资料"}`)}, nil
+		}}},
+		skill: SkillSummary{
+			Ref:         RevisionRef{ID: f.skill.ID, Revision: f.skill.Revision, Digest: f.skill.Digest},
+			Name:        f.skill.Manifest.Name,
+			Description: f.skill.Manifest.Description,
+		},
+		services: &ExtensionServices{Skills: f.extensions.Skills},
+	}
 	m, session, _ := agentManager(t, func(_ context.Context, _ model.Profile, request model.Request) (model.Response, error) {
 		if request.ToolChoice == "store_working_memory" {
 			return memoryReply(request), nil
 		}
-		if reads.Load() != 3 {
-			t.Errorf("inference started before explicit material loading: %d", reads.Load())
+		if mcpReads.Load() != 2 {
+			t.Errorf("inference started before both explicit MCP reads: %d", mcpReads.Load())
+		}
+		messages, _ := json.Marshal(request.Messages)
+		if !strings.Contains(string(messages), "marker-skill-raw") {
+			t.Error("inference started without the explicitly selected skill body")
 		}
 		names := toolNames(request)
 		if len(names) != 5 || !contains(names, toolSearchName) || !contains(names, userInputTool) || !contains(names, planTool) {
@@ -315,7 +345,7 @@ func TestToolDiscoveryPreservesExplicitSelectedMaterials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.Skills = []RevisionRef{{ID: "skill-one", Revision: 1}}
+	env.Skills = []RevisionRef{cat.skill.Ref}
 	env.Servers = []RevisionRef{{ID: "server-one", Revision: 1, Digest: "selected-catalog"}}
 	env.Resources = []ResourceRef{{ServerID: "server-one", URI: "resource://selected"}}
 	env.TrustedReadOnly = []string{"selected_resource", "selected_prompt"}
@@ -326,7 +356,17 @@ func TestToolDiscoveryPreservesExplicitSelectedMaterials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := runtimeFinished(t, m, run.ID); got.Status != StateSucceeded || reads.Load() != 3 {
-		t.Fatalf("explicit materials were blocked by discovery: %+v reads=%d", got, reads.Load())
+	if got := runtimeFinished(t, m, run.ID); got.Status != StateSucceeded || mcpReads.Load() != 2 {
+		t.Fatalf("explicit materials were blocked by discovery: %+v MCP reads=%d", got, mcpReads.Load())
 	}
+	calls, err := m.Calls(ctx, run.ID, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range calls.Items {
+		if call.Tool == "selected_skill" && call.Status == StateSucceeded {
+			return
+		}
+	}
+	t.Fatalf("selected skill has no successful receipt: %+v", calls.Items)
 }

@@ -294,7 +294,7 @@ func executeExtensionTest(t *testing.T, e *Extensions, s CapabilitySnapshot, o O
 		t.Fatal(err)
 	}
 	if err := r.RegisterCatalog("fixture", []tools.Descriptor{{Name: o.Capability.Name, Description: "已授权扩展测试", JSONParameters: schema, ValidateArguments: func(args tools.Arguments) error { raw, _ := json.Marshal(args); return e.Validate(o.Capability, raw) }, Handler: func(c *kardia.Context, _ tools.Arguments) (any, error) {
-		return e.executeBackend(tools.Lifetime(c), s, o)
+		return e.ExecuteBackend(tools.Lifetime(c), s, o)
 	}}}); err != nil {
 		t.Fatal(err)
 	}

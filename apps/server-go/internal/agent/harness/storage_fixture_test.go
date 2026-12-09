@@ -15,6 +15,8 @@ import (
 
 	"elysian/server/internal/agent/harness/sessionstore"
 	storesqlite "elysian/server/internal/agent/harness/sessionstore/sqlite"
+	"elysian/server/internal/agent/kardia"
+	"elysian/server/internal/agent/toolmeta"
 	"elysian/server/internal/agent/tools"
 )
 
@@ -340,7 +342,102 @@ func newFixtureManager(t *testing.T, d Deps) (*Manager, error) {
 		d.Store = n
 		t.Cleanup(func() { n.close() })
 	}
+	bindFixtureToolHost(t, &d)
+	if e, ok := d.Catalog.(*Extensions); ok {
+		e.registry, e.BuiltinSchemas = d.Tools.Runtime(), d.Tools.Schemas
+	}
 	return New(d)
+}
+
+type fixtureToolHost struct {
+	invoker ToolInvoker
+	runtime *tools.Runtime
+}
+
+func (host fixtureToolHost) Runtime() *tools.Runtime { return host.runtime }
+
+func (host fixtureToolHost) Available() bool {
+	return host.invoker != nil && host.invoker.Available() && host.runtime.Available()
+}
+
+func (host fixtureToolHost) Schemas() []tools.PublicSchema {
+	if host.invoker == nil {
+		return nil
+	}
+	return host.invoker.Schemas()
+}
+
+func (host fixtureToolHost) Execute(ctx context.Context, name string, args tools.Arguments) (any, error) {
+	return host.runtime.Execute(ctx, name, args)
+}
+
+func bindFixtureToolHost(t *testing.T, deps *Deps) {
+	t.Helper()
+	if deps.ToolAuthority != nil {
+		return
+	}
+	if tools.IsNil(deps.Tools) {
+		deps.Tools = newFixtureToolHost(t, nil, nil)
+	} else if deps.Tools.Runtime() == nil {
+		deps.Tools = newFixtureToolHost(t, deps.Tools, deps.Tools.Schemas())
+	}
+	deps.ToolAuthority = tools.NewAuthority()
+	if err := deps.Tools.Runtime().SetAuthority(deps.ToolAuthority); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newFixtureToolHost(t *testing.T, invoker ToolInvoker, schemas []tools.PublicSchema) fixtureToolHost {
+	t.Helper()
+	descriptors := fixtureBuiltinDescriptors(invoker, schemas)
+	plugin := &kardia.Plugin{
+		Name:   "fixture-builtins",
+		Inject: kardia.InjectMap{tools.ServiceName: nil},
+		Apply: func(ctx *kardia.Context, _ any) (kardia.Disposable, error) {
+			return nil, tools.RegisterAll(ctx, descriptors...)
+		},
+	}
+	runtime, err := tools.NewManagedRuntime(context.Background(), plugin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := runtime.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	return fixtureToolHost{invoker: invoker, runtime: runtime}
+}
+
+func fixtureBuiltinDescriptors(invoker ToolInvoker, schemas []tools.PublicSchema) []tools.Descriptor {
+	if invoker == nil {
+		return nil
+	}
+	schemas = append([]tools.PublicSchema(nil), schemas...)
+	registered := make(map[string]bool, len(schemas))
+	for _, schema := range schemas {
+		registered[schema.Name] = true
+	}
+	for _, name := range toolmeta.LegacyBatchNames() {
+		if !registered[name] {
+			schemas = append(schemas, tools.PublicSchema{
+				Name: name, Description: "读取测试状态",
+				Parameters: map[string]any{"type": "object"},
+			})
+		}
+	}
+	descriptors := make([]tools.Descriptor, 0, len(schemas))
+	for _, schema := range schemas {
+		descriptors = append(descriptors, tools.Descriptor{
+			Name: schema.Name, Description: schema.Description, SearchNames: schema.SearchNames,
+			Metadata: schema.Metadata, JSONParameters: schema.Parameters,
+			ValidateArguments: func(tools.Arguments) error { return nil },
+			Handler: func(access *kardia.Context, args tools.Arguments) (any, error) {
+				return invoker.Execute(tools.Lifetime(access), schema.Name, args)
+			},
+		})
+	}
+	return descriptors
 }
 
 type interruptedRead struct{}

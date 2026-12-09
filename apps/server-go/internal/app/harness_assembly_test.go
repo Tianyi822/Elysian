@@ -25,7 +25,7 @@ func harnessAssemblyFixture(t *testing.T) (*config.Config, harnessAssemblyOption
 	return &config.Config{BareMetal: true, MountRoot: t.TempDir(), DockerSocket: filepath.Join(root, "absent.sock")}, harnessAssemblyOptions{Paths: p, Home: root}
 }
 
-func assertExtensionsClosed(t *testing.T, e *harness.Extensions) {
+func assertExtensionsClosed(t *testing.T, e *harness.ExtensionServices) {
 	t.Helper()
 	if _, err := e.Skills.List(); err == nil {
 		t.Error("技能存储未关闭")
@@ -43,9 +43,9 @@ func assertExtensionsClosed(t *testing.T, e *harness.Extensions) {
 
 func TestHarnessAssemblyFailureClosesAllOpenedExtensions(t *testing.T) {
 	cfg, options := harnessAssemblyFixture(t)
-	var captured *harness.Extensions
+	var captured *harness.ExtensionServices
 	options.NewManager = func(deps harness.Deps) (http.Handler, func(context.Context) error, error) {
-		captured = deps.Catalog.(*harness.Extensions)
+		captured = deps.Catalog.ExtensionServices()
 		return nil, nil, errors.New("注入运行库初始化失败")
 	}
 	if _, closeResource, err := assembleProductionHarness(cfg, nil, options); err == nil || closeResource != nil {
@@ -59,12 +59,20 @@ func TestHarnessAssemblyFailureClosesAllOpenedExtensions(t *testing.T) {
 
 func TestHarnessAssemblyCloseStopsManagerBeforeExtensionsAndRunsOnce(t *testing.T) {
 	cfg, options := harnessAssemblyFixture(t)
-	var captured *harness.Extensions
+	var captured *harness.ExtensionServices
+	var host harness.ToolHost
 	closes := 0
 	options.NewManager = func(deps harness.Deps) (http.Handler, func(context.Context) error, error) {
-		captured = deps.Catalog.(*harness.Extensions)
+		captured = deps.Catalog.ExtensionServices()
+		host = deps.Tools
+		if !host.Runtime().HasAuthority(deps.ToolAuthority) {
+			t.Fatal("装配必须把注册表已绑定的同一授权实例传给 Manager")
+		}
 		return http.NotFoundHandler(), func(context.Context) error {
 			closes++
+			if !host.Runtime().Available() {
+				return errors.New("Manager 停止前不能关闭工具运行时")
+			}
 			if _, err := captured.Skills.List(); err != nil {
 				return errors.New("Manager 停止前不能关闭其依赖")
 			}
@@ -85,6 +93,9 @@ func TestHarnessAssemblyCloseStopsManagerBeforeExtensionsAndRunsOnce(t *testing.
 		t.Fatalf("Manager 关闭了 %d 次", closes)
 	}
 	assertExtensionsClosed(t, captured)
+	if host.Runtime().Available() {
+		t.Fatal("装配停止后工具运行时仍能接收调用")
+	}
 }
 
 func TestHarnessUnconfiguredExecutionDoesNotFreezeBasicRuntime(t *testing.T) {
@@ -98,7 +109,7 @@ func TestHarnessUnconfiguredExecutionDoesNotFreezeBasicRuntime(t *testing.T) {
 		if err := deps.DispatchGuard(); err != nil {
 			t.Fatalf("未配置的可选能力不应冻结基础运行：%v", err)
 		}
-		if deps.Catalog.(*harness.Extensions).ExecutionReason == "" {
+		if deps.Catalog.ExtensionServices().ExecutionReason == "" {
 			t.Error("未提供 Docker 时应说明容器执行不可用")
 		}
 		return http.NotFoundHandler(), nil, nil
@@ -125,7 +136,7 @@ func TestHarnessAssemblyReportsMalformedOptionalConfiguration(t *testing.T) {
 	}
 	options.Recover = func(context.Context, *execution.Executor) error { return nil }
 	options.NewManager = func(deps harness.Deps) (http.Handler, func(context.Context) error, error) {
-		e := deps.Catalog.(*harness.Extensions)
+		e := deps.Catalog.ExtensionServices()
 		if e.SkillsReason == "" || e.MCPReason == "" || e.ExecutionReason == "" {
 			t.Fatalf("扩展错误被静默丢弃：%+v", e)
 		}
@@ -151,7 +162,7 @@ func TestHarnessAssemblyRecoveryFailureFreezesDispatch(t *testing.T) {
 		if err := deps.DispatchGuard(); err == nil || !strings.Contains(err.Error(), "派发已暂停") {
 			t.Fatalf("恢复失败必须冻结派发：%v", err)
 		}
-		if !strings.Contains(deps.Catalog.(*harness.Extensions).ExecutionReason, "恢复尚未确认") {
+		if !strings.Contains(deps.Catalog.ExtensionServices().ExecutionReason, "恢复尚未确认") {
 			t.Error("运行状态未说明恢复失败")
 		}
 		return http.NotFoundHandler(), nil, nil

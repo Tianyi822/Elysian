@@ -71,7 +71,7 @@ func runtimeRouteRequest(handler http.Handler, method, path, body string) *httpt
 
 func TestRuntimeRoutesSubmitAndIdempotentResponse(t *testing.T) {
 	stub := &routeRuntimeStub{run: Run{ID: "run-1", TaskID: "task-1", Status: StateQueued, LastSeq: "1"}}
-	handler := newRuntimeRouter(stub, "")
+	handler := newRuntimeRouter(stub, "", nil)
 	body := `{"requestId":"request-1","kind":"tool-batch","steps":[{"tool":"docker_containers_list","args":{}}]}`
 	first := runtimeRouteRequest(handler, http.MethodPost, "/runs", body)
 	if first.Code != http.StatusAccepted || first.Header().Get("Location") != "/api/agent/runs/run-1" {
@@ -88,7 +88,7 @@ func TestRuntimeRoutesSubmitAndIdempotentResponse(t *testing.T) {
 }
 
 func TestWorkflowRoutesAreRetired(t *testing.T) {
-	handler := newRuntimeRouter(&routeRuntimeStub{}, "")
+	handler := newRuntimeRouter(&routeRuntimeStub{}, "", nil)
 	requests := []struct {
 		method string
 		path   string
@@ -117,7 +117,7 @@ func TestRuntimeRoutesRejectMalformedBodiesBeforeSubmission(t *testing.T) {
 	} {
 		t.Run(body, func(t *testing.T) {
 			stub := &routeRuntimeStub{}
-			response := runtimeRouteRequest(newRuntimeRouter(stub, ""), http.MethodPost, "/runs", body)
+			response := runtimeRouteRequest(newRuntimeRouter(stub, "", nil), http.MethodPost, "/runs", body)
 			if response.Code != http.StatusBadRequest || stub.submits != 0 {
 				t.Fatalf("非法请求触达提交：%d %+v", response.Code, stub)
 			}
@@ -148,7 +148,7 @@ func TestRuntimeRoutesOriginAndBodyGuards(t *testing.T) {
 				req.ContentLength = -1
 			}
 			response := httptest.NewRecorder()
-			newRuntimeRouter(stub, "").ServeHTTP(response, req)
+			newRuntimeRouter(stub, "", nil).ServeHTTP(response, req)
 			if response.Code != test.status || stub.submits != 0 {
 				t.Fatalf("守卫未生效：%d %s", response.Code, response.Body.String())
 			}
@@ -162,7 +162,7 @@ func TestRuntimeRoutesOriginAndBodyGuards(t *testing.T) {
 
 func TestRuntimeRoutesPaginationAndExactEventCursor(t *testing.T) {
 	stub := &routeRuntimeStub{}
-	handler := newRuntimeRouter(stub, "")
+	handler := newRuntimeRouter(stub, "", nil)
 	for _, path := range []string{"/runs", "/runs/run-1/calls", "/runs/run-1/events"} {
 		response := runtimeRouteRequest(handler, http.MethodGet, path, "")
 		if response.Code != http.StatusOK || response.Body.String() != `{"items":[],"nextCursor":"","hasMore":false}` {
@@ -187,7 +187,7 @@ func TestRuntimeRoutesPaginationAndExactEventCursor(t *testing.T) {
 }
 
 func TestRuntimeRoutesRejectInvalidQueries(t *testing.T) {
-	handler := newRuntimeRouter(&routeRuntimeStub{}, "")
+	handler := newRuntimeRouter(&routeRuntimeStub{}, "", nil)
 	for _, path := range []string{
 		"/runs?limit=0", "/runs?limit=201", "/runs?limit=1.5", "/runs?limit=abc",
 		"/runs?limit=1&limit=2", "/runs?limit=", "/runs?status=invalid-status",
@@ -208,7 +208,7 @@ func TestRuntimeRoutesCancellationWaitsForTerminalState(t *testing.T) {
 	for _, state := range []string{StateQueued, StateRunning, StateSucceeded, StateFailed, StateCancelled, StateInterrupted} {
 		t.Run(state, func(t *testing.T) {
 			stub := &routeRuntimeStub{run: Run{ID: "run-1", Status: state, CancelRequestedAt: "2026-10-10T00:00:00Z"}}
-			response := runtimeRouteRequest(newRuntimeRouter(stub, ""), http.MethodPost, "/runs/run-1/cancel", "")
+			response := runtimeRouteRequest(newRuntimeRouter(stub, "", nil), http.MethodPost, "/runs/run-1/cancel", "")
 			status := http.StatusOK
 			if state == StateQueued || state == StateRunning {
 				status = http.StatusAccepted
@@ -241,13 +241,13 @@ func TestRuntimeRoutesUnavailableNeverCreatesDemoRuns(t *testing.T) {
 func TestRuntimeRoutesMapServiceFailures(t *testing.T) {
 	for _, status := range []int{400, 404, 409, 410, 429, 503} {
 		stub := &routeRuntimeStub{err: &Error{Status: status, Code: "service-error", Message: "任务请求未完成"}}
-		response := runtimeRouteRequest(newRuntimeRouter(stub, ""), http.MethodGet, "/runs/run-1", "")
+		response := runtimeRouteRequest(newRuntimeRouter(stub, "", nil), http.MethodGet, "/runs/run-1", "")
 		if response.Code != status || response.Body.String() != `{"error":"任务请求未完成","code":"service-error"}` {
 			t.Fatalf("服务错误映射错误：%d %s", response.Code, response.Body.String())
 		}
 	}
 	stub := &routeRuntimeStub{err: errors.New("内部存储故障细节")}
-	response := runtimeRouteRequest(newRuntimeRouter(stub, ""), http.MethodGet, "/runs/run-1", "")
+	response := runtimeRouteRequest(newRuntimeRouter(stub, "", nil), http.MethodGet, "/runs/run-1", "")
 	if response.Code != 500 || strings.Contains(response.Body.String(), "内部存储故障细节") {
 		t.Fatalf("内部错误未正确收口：%d %s", response.Code, response.Body.String())
 	}

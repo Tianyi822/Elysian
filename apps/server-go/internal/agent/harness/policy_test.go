@@ -49,6 +49,10 @@ func TestManagerContinuousPolicyAtStartup(t *testing.T) {
 	store, _ := openRuntimeTestStore(t)
 	run := continuousStoreRun(t, store, "startup-policy")
 	_, err := store.change(ctx, run.ID, "waiting-fixture", func(tx sessionstore.Tx, r *Run) error {
+		r.Status = StateRunning
+		if err := tx.SaveRun(ctx, r); err != nil {
+			return err
+		}
 		r.Status, r.Phase = StateWaitingModel, StateWaitingModel
 		r.Wait = &RunWait{Kind: StateWaitingModel, NextAt: stamp(runtimeStoreTestTime.Add(time.Hour))}
 		r.Limits.MaxSteps, r.Limits.MaxModelRequests = 0, 0
@@ -64,7 +68,7 @@ func TestManagerContinuousPolicyAtStartup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	manager, err := New(Deps{Store: store, Now: func() time.Time { return runtimeStoreTestTime }})
+	manager, err := newFixtureManager(t, Deps{Store: store, Now: func() time.Time { return runtimeStoreTestTime }})
 	if err != nil {
 		t.Fatal(err)
 	}

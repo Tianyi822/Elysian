@@ -24,6 +24,8 @@ type runtimeTestTools struct {
 	count   atomic.Int32
 }
 
+func (*runtimeTestTools) Runtime() *tools.Runtime { return nil }
+
 func (*runtimeTestTools) Available() bool               { return true }
 func (*runtimeTestTools) Schemas() []tools.PublicSchema { return nil }
 func (b *runtimeTestTools) Execute(ctx context.Context, name string, _ map[string]any) (any, error) {
@@ -674,5 +676,41 @@ func TestManagerListProjectionCapsRecordsAndBytesAtWholeEntries(t *testing.T) {
 	result, truncated, err = projectResult(rows, 16)
 	if err != nil || !truncated || len(result) > 16 || !json.Valid(result) {
 		t.Fatalf("字节边界错误: %s %v", result, err)
+	}
+}
+
+func TestManagerRejectsMissingOrMismatchedToolAuthorityBeforeRecovery(t *testing.T) {
+	deps := Deps{Store: mustFixtureStore(t, t.TempDir(), "harness.sqlite")}
+	if _, err := New(deps); err == nil {
+		t.Fatal("Manager 接受了缺少工具运行时的装配")
+	}
+	bindFixtureToolHost(t, &deps)
+	authority := deps.ToolAuthority
+	for _, invalid := range []*tools.Authority{nil, tools.NewAuthority()} {
+		deps.ToolAuthority = invalid
+		if _, err := New(deps); err == nil {
+			t.Fatal("Manager 接受了缺失或不匹配的授权实例")
+		}
+	}
+	if !deps.Tools.Runtime().HasAuthority(authority) {
+		t.Fatal("Manager 修改了运行时绑定")
+	}
+}
+
+func TestLegacyDispatchBindsRunIdentity(t *testing.T) {
+	observed := make(chan string, 1)
+	fixture := &runtimeTestTools{execute: func(ctx context.Context, _ string) (any, error) {
+		observed <- tools.AuthorizedRunID(ctx)
+		return nil, nil
+	}}
+	m := runtimeManager(t, fixture, nil)
+	run := runtimeSubmit(t, m, "legacy-identity", "docker_containers_list")
+	select {
+	case id := <-observed:
+		if id != run.ID {
+			t.Fatalf("旧批次的 Run 绑定为 %q，预期 %q", id, run.ID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("旧批次未派发")
 	}
 }

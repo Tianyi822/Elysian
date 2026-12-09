@@ -14,7 +14,7 @@ func TestProbeRecordsIncludeRequestDecisionProgressAndCancellation(t *testing.T)
 	m, e, server := probeManager(t, func(context.Context, mcp.Server) (mcp.Duplex, error) { return newProbeDuplex(), nil })
 	attachProbeRuntime(t, e, server.Stdio.Image)
 	ctx := context.Background()
-	p, err := m.RequestProbeAccess(ctx, e, server, "probe-record-confirm")
+	p, err := m.RequestProbeAccess(ctx, e.ExtensionServices(), server, "probe-record-confirm")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func TestProbeRecordsIncludeRequestDecisionProgressAndCancellation(t *testing.T)
 	if len(lines) != 1 || lines[0].Type != "resource_leases" || lines[0].Action != "insert" {
 		t.Fatalf("proposal omitted from same transaction ledger: %+v", lines)
 	}
-	if _, err := m.DecideProbeAccess(ctx, e, p.ID, ProbeAccessDecision{RequestID: "probe-record-decision", ExpectedVersion: p.Version, ExpectedDigest: p.Digest, Decision: "allow-once"}); err != nil {
+	if _, err := m.DecideProbeAccess(ctx, e.ExtensionServices(), p.ID, ProbeAccessDecision{RequestID: "probe-record-decision", ExpectedVersion: p.Version, ExpectedDigest: p.Digest, Decision: "allow-once"}); err != nil {
 		t.Fatal(err)
 	}
 	if settled := waitProbe(t, m, p.ID); settled.State != "completed" {
@@ -48,12 +48,12 @@ func TestProbeRecordsIncludeRequestDecisionProgressAndCancellation(t *testing.T)
 		}
 	}
 	for _, decision := range []string{"deny", "cancel"} {
-		p, err := m.RequestProbeAccess(ctx, e, server, "probe-record-"+decision)
+		p, err := m.RequestProbeAccess(ctx, e.ExtensionServices(), server, "probe-record-"+decision)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if decision == "deny" {
-			_, err = m.DecideProbeAccess(ctx, e, p.ID, ProbeAccessDecision{RequestID: "probe-denied", ExpectedVersion: p.Version, ExpectedDigest: p.Digest, Decision: "deny"})
+			_, err = m.DecideProbeAccess(ctx, e.ExtensionServices(), p.ID, ProbeAccessDecision{RequestID: "probe-denied", ExpectedVersion: p.Version, ExpectedDigest: p.Digest, Decision: "deny"})
 		} else {
 			_, err = m.CancelProbeAccess(ctx, p.ID, "probe-cancelled")
 		}
@@ -81,7 +81,7 @@ func TestProbeRecordsFailureFreezesDispatchAndRebuildsCommittedDecisions(t *test
 			if stage == "request" {
 				fixture(m).setRecordHook(fail)
 			}
-			p, err := m.RequestProbeAccess(ctx, e, server, "probe-fault-"+stage)
+			p, err := m.RequestProbeAccess(ctx, e.ExtensionServices(), server, "probe-fault-"+stage)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -93,7 +93,7 @@ func TestProbeRecordsFailureFreezesDispatchAndRebuildsCommittedDecisions(t *test
 			} else {
 				runtimeEventually(t, func() bool { return fixture(m).recordsFault() != nil })
 			}
-			_, err = m.DecideProbeAccess(ctx, e, p.ID, ProbeAccessDecision{RequestID: "probe-fault-decision", ExpectedVersion: p.Version, ExpectedDigest: p.Digest, Decision: "allow-once"})
+			_, err = m.DecideProbeAccess(ctx, e.ExtensionServices(), p.ID, ProbeAccessDecision{RequestID: "probe-fault-decision", ExpectedVersion: p.Version, ExpectedDigest: p.Digest, Decision: "allow-once"})
 			if stage == "request" {
 				runtimeErrorCode(t, err, "record-storage-unavailable")
 			} else {

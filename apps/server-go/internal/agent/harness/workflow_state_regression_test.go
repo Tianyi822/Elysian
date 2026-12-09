@@ -38,7 +38,7 @@ func TestWorkflowStateCancelWaitingAndQueuedClosesAttemptAndSession(t *testing.T
 					release = func() { once.Do(func() { close(stop) }) }
 					t.Cleanup(release)
 					m.mu.Lock()
-					m.deps.Tools.(*agentTestTools).execute = func(ctx context.Context, _ string) (any, error) {
+					m.deps.Tools.(fixtureToolHost).invoker.(*agentTestTools).execute = func(ctx context.Context, _ string) (any, error) {
 						close(entered)
 						select {
 						case <-stop:

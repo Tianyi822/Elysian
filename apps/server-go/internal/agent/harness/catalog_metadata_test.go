@@ -60,6 +60,10 @@ func (c *sizedCatalogTools) Schemas() []tools.PublicSchema {
 
 type extraToolCatalog struct{ operationCatalog }
 
+func (fixture *extraToolCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
+	return fixture.Snapshot(ctx, env)
+}
+
 func (*extraToolCatalog) Snapshot(_ context.Context, env Environment) (CapabilitySnapshot, error) {
 	return CapabilitySnapshot{Environment: env, Tools: []Capability{{Name: "extension_tool", Description: "扩展工具", Source: "mcp-tool", ReadOnly: true, Parameters: json.RawMessage(`{"type":"object"}`)}}}, nil
 }

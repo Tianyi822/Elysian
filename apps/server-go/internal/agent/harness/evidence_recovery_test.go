@@ -146,6 +146,10 @@ func TestMissingTaskVerificationRetriesDurableIntentWithoutRevivingHistory(t *te
 
 type recoverySchemaCatalog struct{ operationCatalog }
 
+func (fixture *recoverySchemaCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
+	return fixture.Snapshot(ctx, env)
+}
+
 func (c *recoverySchemaCatalog) Snapshot(ctx context.Context, env Environment) (CapabilitySnapshot, error) {
 	s, err := c.operationCatalog.Snapshot(ctx, env)
 	for i := range s.Tools {

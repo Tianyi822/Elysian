@@ -162,6 +162,10 @@ func modelDefinitionTokens(tools []model.Tool) int {
 
 type budgetDiscoveryCatalog struct{ operationCatalog }
 
+func (fixture *budgetDiscoveryCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
+	return fixture.Snapshot(ctx, env)
+}
+
 func (c *budgetDiscoveryCatalog) Snapshot(ctx context.Context, env Environment) (CapabilitySnapshot, error) {
 	s, err := (&discoveryTestCatalog{c.operationCatalog}).Snapshot(ctx, env)
 	for i := range s.Tools {

@@ -3,6 +3,8 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -11,6 +13,10 @@ import (
 )
 
 type uncertainTaskCatalog struct{ operationCatalog }
+
+func (fixture *uncertainTaskCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
+	return fixture.Snapshot(ctx, env)
+}
 
 func (c *uncertainTaskCatalog) Snapshot(ctx context.Context, env Environment) (CapabilitySnapshot, error) {
 	s, err := c.operationCatalog.Snapshot(ctx, env)
@@ -200,24 +206,37 @@ func TestCancelledRunKeepsAcceptedDomainTaskUntilTerminal(t *testing.T) {
 }
 
 func TestDomainTaskWorkflowResultBudgetSettlesOnce(t *testing.T) {
-	for _, accepted := range []bool{false, true} {
-		t.Run(map[bool]string{false: "unknown-receipt", true: "accepted-receipt"}[accepted], func(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		accepted bool
+		freeze   bool
+	}{
+		{name: "unknown-receipt"},
+		{name: "accepted-receipt", accepted: true},
+		{name: "maintenance-recovery", accepted: true, freeze: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
+			var submissions atomic.Int32
 			var complete atomic.Bool
 			reference := tools.TaskReference{Domain: "test-domain", ID: "workflow-domain-task", RequestID: "workflow-stable-request"}
 			partial := json.RawMessage(`{"accepted":true}`)
 			final := map[string]any{"finished": true, "result": "durable"}
 			finalJSON, _ := json.Marshal(final)
 			catalog := &uncertainTaskCatalog{operationCatalog: operationCatalog{execute: func(context.Context, Operation) (CapabilityResult, error) {
-				if accepted {
+				submissions.Add(1)
+				if tc.accepted {
 					return CapabilityResult{Value: partial, Task: &reference}, nil
 				}
 				return CapabilityResult{Value: partial, Unknown: true}, bad("receipt-lost", "提交回执中断")
 			}}}
 			m, source, _ := agentManager(t, operationClient(), func(d *Deps) {
 				d.Catalog = catalog
-				if accepted {
+				if tc.accepted {
 					d.Catalog = &catalog.operationCatalog
+				}
+				if tc.freeze {
+					d.WorkflowRecoveryFence = filepath.Join(t.TempDir(), "workflow-recovery.json")
 				}
 				d.LookupTask = func(context.Context, tools.TaskReference) (tools.TaskReference, error) { return reference, nil }
 				d.InspectTask = func(context.Context, tools.TaskReference) (tools.TaskStatus, error) {
@@ -226,14 +245,23 @@ func TestDomainTaskWorkflowResultBudgetSettlesOnce(t *testing.T) {
 			})
 			steps := workflowOneOperation("test_write")
 			steps[0].Input = workflowLiteral(`{"requestId":"workflow-stable-request"}`)
-			workflow := workflowStepsTest(t, m, source, steps)
+			var workflow WorkflowInstance
+			if tc.freeze {
+				approveEnvironment(t, m, source)
+				workflow = createWorkflowV2Test(t, m, source, WorkflowDefinition{
+					LanguageVersion: WorkflowV2LanguageVersion, Name: "异步操作", Goal: "核实异步任务结果", Enabled: true,
+					InputSchemaJSON: `{"type":"object"}`, OutputSchemaJSON: steps[0].OutputSchemaJSON, Entry: steps[0].ID, Steps: steps,
+				}, "{}")
+			} else {
+				workflow = workflowStepsTest(t, m, source, steps)
+			}
 			workflow = workflowWait(t, m, workflow.ID, StateWaitingApproval)
 			approval := waitingApproval(t, m, workflow.ActiveRunID)
 			if _, err := m.Decide(ctx, approval.ID, "approved"); err != nil {
 				t.Fatal(err)
 			}
 			beforeState := StateRecoveryRequired
-			if accepted {
+			if tc.accepted {
 				beforeState = StateWaitingTask
 			}
 			workflowWait(t, m, workflow.ID, beforeState)
@@ -242,6 +270,17 @@ func TestDomainTaskWorkflowResultBudgetSettlesOnce(t *testing.T) {
 				operations, err := m.Operations(ctx, approval.RunID)
 				return err == nil && len(operations) == 1 && operations[0].Task != nil && *operations[0].Task == reference
 			})
+			if tc.freeze {
+				if err := os.WriteFile(m.deps.WorkflowRecoveryFence, []byte(`{"version":1,"reason":"panel-rollback","createdAt":"2026-10-10T00:00:00Z"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				m = reopenOperationManager(t, m)
+				workflow = workflowWait(t, m, workflow.ID, StateRecoveryRequired)
+				run, err := m.Get(ctx, approval.RunID)
+				if err != nil || run.Status != StateRecoveryRequired || !workflow.GateClosed {
+					t.Fatalf("恢复后原异步运行未冻结：run=%s gateClosed=%t err=%v", run.Status, workflow.GateClosed, err)
+				}
+			}
 			complete.Store(true)
 			runtimeEventually(t, func() bool {
 				operations, err := m.Operations(ctx, approval.RunID)
@@ -260,17 +299,24 @@ func TestDomainTaskWorkflowResultBudgetSettlesOnce(t *testing.T) {
 				t.Fatalf("confirmed task kept stale unknown error: %+v err=%v", calls.Items, err)
 			}
 			wantState := StateRecoveryRequired
-			if accepted {
+			if tc.accepted {
 				wantState = StateSucceeded
 			}
 			if workflow.Status != wantState {
 				t.Fatalf("workflow state=%s want=%s", workflow.Status, wantState)
+			}
+			if tc.accepted && run.Status != StateSucceeded || submissions.Load() != 1 {
+				t.Fatalf("可信回执未结清原运行或重投了任务：run=%s submissions=%d", run.Status, submissions.Load())
 			}
 		})
 	}
 }
 
 type uncertainCancellationCatalog struct{ operationCatalog }
+
+func (fixture *uncertainCancellationCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
+	return fixture.Snapshot(ctx, env)
+}
 
 func (c *uncertainCancellationCatalog) Snapshot(ctx context.Context, env Environment) (CapabilitySnapshot, error) {
 	snapshot, err := c.operationCatalog.Snapshot(ctx, env)

@@ -34,7 +34,7 @@ func TestRuntimeRoutesPanicResponseSanitized(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			handler := newRuntimeRouter(&panickingRuntimeStub{panicValue: tc.panicValue}, "")
+			handler := newRuntimeRouter(&panickingRuntimeStub{panicValue: tc.panicValue}, "", nil)
 			response := runtimeRouteRequest(handler, http.MethodGet, "/runs/run-1", "")
 			if response.Code != http.StatusInternalServerError {
 				t.Fatalf("状态码 = %d，期望 500；响应体 %s", response.Code, response.Body.String())

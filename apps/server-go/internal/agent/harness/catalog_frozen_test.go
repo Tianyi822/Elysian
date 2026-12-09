@@ -599,9 +599,8 @@ func TestFrozenCatalogDispatchAndReplay(t *testing.T) {
 				Now: s.now, NewID: hstate.RandomID, EnforceFrozenCatalog: true,
 				Tools: advertisedCatalog{Bridge: bridge, schemas: advertised},
 			}}
-			if err := m.initializeToolRuntime(); err != nil {
-				t.Fatal(err)
-			}
+			bindFixtureToolHost(t, &m.deps)
+			m.toolRuntime, m.toolAuthority = m.deps.Tools.Runtime(), m.deps.ToolAuthority
 			a := &agentExecution{manager: m, run: run}
 			proposal := model.ToolCall{ID: "fixed", Name: live.Name, Arguments: args}
 			err = a.executeOperation(ctx, 0, proposal, args)

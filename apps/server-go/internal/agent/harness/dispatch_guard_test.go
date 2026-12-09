@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	execconfig "elysian/server/internal/agent/execution/config"
 	"elysian/server/internal/agent/harness/model"
 	"elysian/server/internal/agent/harness/sessionstore"
 	"elysian/server/internal/agent/harness/state"
@@ -78,10 +79,8 @@ func TestOperationDispatchGuard(t *testing.T) {
 					return nil
 				}},
 			}
-			if err := m.initializeToolRuntime(); err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = m.toolRuntime.Close(context.Background()) }()
+			bindFixtureToolHost(t, &m.deps)
+			m.toolRuntime, m.toolAuthority = m.deps.Tools.Runtime(), m.deps.ToolAuthority
 			a := &agentExecution{manager: m, run: run}
 			result := make(chan error, 1)
 			finished := make(chan struct{})
@@ -330,4 +329,39 @@ func awaitGuard(t *testing.T, m *Manager, entered <-chan struct{}) {
 		t.Fatal("慢守卫占用了 Manager 锁")
 	}
 	m.mu.Unlock()
+}
+
+func TestDispatchRejectsFixedGrantWithoutConfig(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openRuntimeTestStore(t)
+	run := createRuntimeTestRun(t, s, "missing-grant-config", runtimeStoreTestTime)
+	var invoked atomic.Int32
+	catalog := &operationCatalog{execute: func(context.Context, Operation) (CapabilityResult, error) {
+		invoked.Add(1)
+		return CapabilityResult{}, nil
+	}}
+	snapshot, err := catalog.Snapshot(ctx, Environment{TrustedReadOnly: []string{"test_read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Digest = "fixed-grant-snapshot"
+	snapshot.Grants = []execconfig.Grant{{ID: "fixed", Revision: 1}}
+	run, err = s.change(ctx, run.ID, "start", func(tx sessionstore.Tx, r *Run) error {
+		r.Status, r.DriverVersion, r.Snapshot = StateRunning, "v2", &snapshot
+		return saveRun(ctx, tx, r)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := Deps{Now: s.now, NewID: state.RandomID, Catalog: catalog}
+	bindFixtureToolHost(t, &deps)
+	m := &Manager{store: s, deps: deps, toolRuntime: deps.Tools.Runtime(), toolAuthority: deps.ToolAuthority,
+		executions: map[string]*executionState{run.ID: {}}}
+	agent := &agentExecution{manager: m, run: run}
+	args := json.RawMessage(`{}`)
+	err = agent.executeOperation(ctx, 0, model.ToolCall{ID: "call", Name: "test_read", Arguments: args}, args)
+	runtimeErrorCode(t, err, "execution-unavailable")
+	if invoked.Load() != 0 {
+		t.Fatalf("固定授权无法复核时仍调用了后端：%d", invoked.Load())
+	}
 }

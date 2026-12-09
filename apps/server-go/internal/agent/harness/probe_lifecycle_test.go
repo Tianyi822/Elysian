@@ -107,6 +107,9 @@ func TestProbeLifecycleLocksBeforeStartupAndClosesBeforeCatalogPublication(t *te
 		if err != nil || len(leases) != 1 || leases[0].State != "held" || leases[0].ScopeID != observedScope || observedScope == "" {
 			t.Errorf("probe started without persistent scope lease: %+v %v", leases, err)
 		}
+		if tools.DispatchID(ctx) != observedScope || tools.AuthorizedRunID(ctx) != "" {
+			t.Error("管理员探测应绑定租约身份")
+		}
 		if err := tools.ConsumeBackend(ctx, observedScope); err != nil {
 			t.Errorf("probe was not admitted by the managed registry: %v", err)
 		}
@@ -116,7 +119,7 @@ func TestProbeLifecycleLocksBeforeStartupAndClosesBeforeCatalogPublication(t *te
 	if response.Code != 409 || d.closed.Load() != 0 {
 		t.Fatalf("stdio probe bypassed runtime confirmation: %d %s closes=%d", response.Code, response.Body, d.closed.Load())
 	}
-	if _, err := m.probeServer(context.Background(), e, server); err != nil || d.closed.Load() != 1 {
+	if _, err := m.probeServer(context.Background(), e.ExtensionServices(), server); err != nil || d.closed.Load() != 1 {
 		t.Fatalf("probe was not closed: %v closes=%d", err, d.closed.Load())
 	}
 	leases, err := m.ResourceLeases(context.Background())
@@ -140,13 +143,13 @@ func TestProbeUnknownStopBlocksRestartUntilExplicitLeaseReconciliation(t *testin
 	d := newProbeDuplex()
 	d.unknown = true
 	m, e, server := probeManager(t, func(context.Context, mcp.Server) (mcp.Duplex, error) { opens.Add(1); return d, nil })
-	_, err := m.probeServer(context.Background(), e, server)
+	_, err := m.probeServer(context.Background(), e.ExtensionServices(), server)
 	runtimeErrorCode(t, err, "mcp-probe-stop-unconfirmed")
 	if _, err := e.Servers.Catalog(server.ID, 1, ""); err == nil {
 		t.Fatal("unconfirmed probe published catalog")
 	}
 	m = reopenOperationManager(t, m)
-	_, err = m.probeServer(context.Background(), e, server)
+	_, err = m.probeServer(context.Background(), e.ExtensionServices(), server)
 	runtimeErrorCode(t, err, "resource-busy")
 	if opens.Load() != 1 {
 		t.Fatal("unknown probe started another process")
@@ -190,12 +193,12 @@ func TestProbeConflictingLeaseAndMaintenancePreventAnyStartup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = m.probeServer(ctx, e, server)
+	_, err = m.probeServer(ctx, e.ExtensionServices(), server)
 	runtimeErrorCode(t, err, "resource-busy")
 	m.mu.Lock()
 	m.deps.DispatchGuard = func() error { return &Error{Status: 503, Code: "maintenance", Message: "维护期间暂停派发"} }
 	m.mu.Unlock()
-	_, err = m.probeServer(ctx, e, server)
+	_, err = m.probeServer(ctx, e.ExtensionServices(), server)
 	runtimeErrorCode(t, err, "maintenance")
 	if opens.Load() != 0 {
 		t.Fatal("blocked probe started a process")
@@ -224,7 +227,7 @@ func TestProbeStartGuardRechecksRevocation(t *testing.T) {
 	result, done := make(chan error, 1), make(chan struct{})
 	go func() {
 		defer close(done)
-		_, err := m.probeServer(ctx, &Extensions{}, server)
+		_, err := m.probeServer(ctx, &ExtensionServices{}, server)
 		result <- err
 	}()
 	defer func() { unblock(); <-done }()
@@ -299,11 +302,11 @@ for line in sys.stdin:
 		t.Fatal(err)
 	}
 	e.Executor = executor
-	request, err := m.RequestProbeAccess(context.Background(), e, server, "real-probe-request")
+	request, err := m.RequestProbeAccess(context.Background(), e.ExtensionServices(), server, "real-probe-request")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = m.DecideProbeAccess(context.Background(), e, request.ID, ProbeAccessDecision{RequestID: "real-probe-decision", ExpectedVersion: request.Version, ExpectedDigest: request.Digest, Decision: "allow-once"})
+	_, err = m.DecideProbeAccess(context.Background(), e.ExtensionServices(), request.ID, ProbeAccessDecision{RequestID: "real-probe-decision", ExpectedVersion: request.Version, ExpectedDigest: request.Digest, Decision: "allow-once"})
 	if err != nil {
 		t.Fatal(err)
 	}

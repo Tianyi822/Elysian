@@ -22,7 +22,7 @@ import (
 
 func extensionRouter(e *Extensions) http.Handler {
 	r := chi.NewRouter()
-	registerExtensionRoutes(r, &Manager{deps: Deps{Catalog: e}})
+	registerExtensionRoutes(r, &Manager{}, e.ExtensionServices())
 	return r
 }
 
@@ -309,6 +309,21 @@ func TestSkillImportMultipartRejectsDuplicateMetadataAndTrailingParts(t *testing
 	for _, invalid := range []string{`{"requestId":"a","requestId":"b","source":{"kind":"zip"}}`, `{"source":{"kind":"git"}}`, `{"source":{"kind":"zip"},"unknown":true}`} {
 		if _, _, err = readSkillImport(httptest.NewRecorder(), skillMultipartRequest(t, invalid, false)); err == nil {
 			t.Fatalf("非法元数据被接收：%s", invalid)
+		}
+	}
+}
+
+func TestMissingExtensionServicesReturnUnavailable(t *testing.T) {
+	router := extensionRouter(&Extensions{})
+	for path, code := range map[string]string{
+		"/skills":             "skill-unavailable",
+		"/mcp-servers":        "mcp-unavailable",
+		"/execution-profiles": "execution-unavailable",
+		"/execution-runtimes": "execution-unavailable",
+	} {
+		response := runtimeRouteRequest(router, http.MethodGet, path, "")
+		if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), code) {
+			t.Errorf("%s: %d %s", path, response.Code, response.Body)
 		}
 	}
 }
