@@ -278,6 +278,12 @@ func TestMaintenanceRefusesRestoreWhenBarrierCannotBeDetermined(t *testing.T) {
 		{"孤立WAL", func(t *testing.T, root string) {
 			writeRestoreFixture(t, root, "data/harness.sqlite-wal", "未落盘事实")
 		}},
+		{"孤立SHM", func(t *testing.T, root string) {
+			writeRestoreFixture(t, root, "data/harness.sqlite-shm", "伴随文件")
+		}},
+		{"孤立journal", func(t *testing.T, root string) {
+			writeRestoreFixture(t, root, "data/harness.sqlite-journal", "伴随文件")
+		}},
 		{"数据库符号链接", func(t *testing.T, root string) {
 			writeRestoreFixture(t, root, "data/other.sqlite", "不允许链接")
 			if err := os.Symlink("other.sqlite", filepath.Join(root, "data/harness.sqlite")); err != nil {
@@ -317,4 +323,14 @@ func TestMaintenanceRestoreFailureLeavesPendingAgentFactsInPlace(t *testing.T) {
 		t.Fatalf("失败后未决执行屏障必须仍然有效：%v", err)
 	}
 	assertWorkflowRecoveryFence(t, root)
+}
+
+func TestRestoreRequiresInspectorBeforeReplacingData(t *testing.T) {
+	root, snapshot := t.TempDir(), t.TempDir()
+	writeRestoreFixture(t, root, "config/panel-network.json", "当前配置")
+	writeRestoreFixture(t, snapshot, "config/panel-network.json", "旧配置")
+	if err := restorePanelData(snapshot, root, nil); err == nil {
+		t.Fatal("未注入检查器时不允许恢复")
+	}
+	assertRestoreFixture(t, root, "config/panel-network.json", "当前配置")
 }

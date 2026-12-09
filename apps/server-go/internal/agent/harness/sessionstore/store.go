@@ -79,8 +79,20 @@ func IsTransientRead(err error) bool {
 
 func CommitUnconfirmed(err error) bool { return errors.Is(err, ErrCommitUnknown) }
 
+// DataEntryKind identifies the type required for an entry owned by the session store.
+type DataEntryKind uint8
+
+const (
+	UnownedDataEntry DataEntryKind = iota
+	DataFile
+	DataDirectory
+)
+
 // Inspector 只检查既有事实；维护与 CLI 装配不启动迁移、恢复或副本 worker。
+// root 为 Elysian 数据根目录。ClassifyDataEntry 接收根目录下一级目录名和直接子项名。
 type Inspector interface {
-	PreserveFacts(context.Context, string) (bool, error)
-	ActiveRuns(context.Context, string) (int, error)
+	StorePresent(ctx context.Context, root string) (bool, error)
+	PreserveFacts(ctx context.Context, root string) (bool, error)
+	ActiveRuns(ctx context.Context, root string) (int, error)
+	ClassifyDataEntry(dir, name string) DataEntryKind
 }

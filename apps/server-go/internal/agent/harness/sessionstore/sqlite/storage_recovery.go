@@ -22,14 +22,14 @@ func checkStoreInitialization(path string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+	for _, suffix := range recoverySidecars {
 		if _, err := os.Lstat(path + suffix); err == nil {
 			return errors.New("运行数据库缺失或为空，但仍有数据库相关文件；已拒绝创建空库，请核实原数据目录和备份")
 		} else if !os.IsNotExist(err) {
 			return err
 		}
 	}
-	root := filepath.Join(filepath.Dir(path), "agent-records")
+	root := filepath.Join(filepath.Dir(path), recordsDirectory)
 	found := false
 	err = filepath.WalkDir(root, func(_ string, entry fs.DirEntry, walkErr error) error {
 		if os.IsNotExist(walkErr) {

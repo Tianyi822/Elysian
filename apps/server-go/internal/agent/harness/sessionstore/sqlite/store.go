@@ -99,7 +99,7 @@ func openStore(path string, now func() time.Time, connectors ...driver.Connector
 		lock.Close()
 		return nil, errors.New("运行数据库已由另一个面板进程持有")
 	}
-	s := &store{lock: lock, now: now, recordsRoot: filepath.Join(filepath.Dir(path), "agent-records")}
+	s := &store{lock: lock, now: now, recordsRoot: filepath.Join(filepath.Dir(path), recordsDirectory)}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		s.close()

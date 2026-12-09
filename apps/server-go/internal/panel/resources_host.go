@@ -96,11 +96,11 @@ func parseResourceMemory(raw string) (ResourceMemory, error) {
 	}
 	return ResourceMemory{TotalBytes: total, AvailableBytes: available, RequiredBytes: requiredBuildMemory, SwapTotalBytes: values["SwapTotal"], SwapFreeBytes: values["SwapFree"]}, nil
 }
-func readActiveAgentRuns(ctx context.Context, root string, inspectors ...sessionstore.Inspector) (int, error) {
-	if len(inspectors) == 0 || inspectors[0] == nil {
+func readActiveAgentRuns(ctx context.Context, root string, inspector sessionstore.Inspector) (int, error) {
+	if inspector == nil {
 		return 0, fmt.Errorf("必须注入 Agent 只读检查器")
 	}
-	return inspectors[0].ActiveRuns(ctx, filepath.Join(root, "data", "harness.sqlite"))
+	return inspector.ActiveRuns(ctx, root)
 }
 
 var resourceServicePattern = regexp.MustCompile(`^[a-zA-Z0-9_.@:-]+\.service$`)

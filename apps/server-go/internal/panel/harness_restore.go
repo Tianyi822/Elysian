@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"elysian/server/internal/agent/harness/sessionstore"
@@ -17,15 +16,11 @@ import (
 
 // agentDataEntry 同时用于删除与复制过滤。Agent 配置、记录和工作区
 // 必须与当前运行库一起保留，避免版本恢复倒退已提交的事实。
-func agentDataEntry(dir, name string) bool {
-	if dir == "config" {
-		return name == "agent"
+func agentDataEntry(inspector sessionstore.Inspector, dir, name string) sessionstore.DataEntryKind {
+	if dir == "config" && name == "agent" || dir == "data" && (name == "skills" || name == "agent-workspaces") {
+		return sessionstore.DataDirectory
 	}
-	if dir != "data" {
-		return false
-	}
-	return name == "skills" || name == "agent-workspaces" || name == "agent-records" || name == "harness.sqlite" ||
-		strings.HasPrefix(name, "harness.sqlite-") || strings.HasPrefix(name, "harness.sqlite.")
+	return inspector.ClassifyDataEntry(dir, name)
 }
 
 // WorkflowRecoveryFencePath 是维护进程与运行内核共享的恢复冻结标记。
@@ -42,19 +37,28 @@ type workflowRecoveryFence struct {
 
 // prepareAgentRestore 在任何领域数据恢复前确认整组 Agent 数据可保留。
 // 已完成工作流的回执同样是当前事实，不能因没有未决屏障而倒退。
-func prepareAgentRestore(snapshot, root string, inspectors ...sessionstore.Inspector) (bool, error) {
-	current, err := inspectAgentEntries(root)
+func prepareAgentRestore(snapshot, root string, inspector sessionstore.Inspector) (bool, error) {
+	if inspector == nil {
+		return false, fmt.Errorf("必须注入 Agent 只读检查器，已拒绝恢复")
+	}
+	current, err := inspectAgentEntries(root, inspector)
 	if err != nil {
 		return false, err
 	}
-	backedUp, err := inspectAgentEntries(snapshot)
+	backedUp, err := inspectAgentEntries(snapshot, inspector)
 	if err != nil {
 		return false, err
 	}
-	if _, err := preserveAgentFacts(root, inspectors...); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := inspector.PreserveFacts(ctx, root); err != nil {
 		return false, err
 	}
-	if _, err := os.Lstat(filepath.Join(root, "data", "harness.sqlite")); os.IsNotExist(err) && backedUp {
+	present, err := inspector.StorePresent(ctx, root)
+	if err != nil {
+		return false, fmt.Errorf("无法确认当前运行数据库，已拒绝恢复：%w", err)
+	}
+	if !present && backedUp {
 		return false, fmt.Errorf("当前运行数据库缺失而备份包含 Agent 数据，不能拼接或回放旧事实，已拒绝恢复")
 	}
 	if !current && !backedUp {
@@ -66,7 +70,7 @@ func prepareAgentRestore(snapshot, root string, inspectors ...sessionstore.Inspe
 	return true, nil
 }
 
-func inspectAgentEntries(root string) (bool, error) {
+func inspectAgentEntries(root string, inspector sessionstore.Inspector) (bool, error) {
 	present := false
 	for _, dir := range []string{"config", "data"} {
 		path := filepath.Join(root, dir)
@@ -80,15 +84,15 @@ func inspectAgentEntries(root string) (bool, error) {
 			return false, fmt.Errorf("无法检查 Agent 数据，已拒绝恢复：%w", err)
 		}
 		for _, entry := range entries {
-			if !agentDataEntry(dir, entry.Name()) {
+			kind := agentDataEntry(inspector, dir, entry.Name())
+			if kind == sessionstore.UnownedDataEntry {
 				continue
 			}
 			info, err := entry.Info()
 			if err != nil {
 				return false, fmt.Errorf("无法检查 Agent 数据实体，已拒绝恢复：%w", err)
 			}
-			wantDirectory := dir == "config" && entry.Name() == "agent" ||
-				dir == "data" && (entry.Name() == "skills" || entry.Name() == "agent-workspaces" || entry.Name() == "agent-records")
+			wantDirectory := kind == sessionstore.DataDirectory
 			if wantDirectory && !info.IsDir() || !wantDirectory && !info.Mode().IsRegular() {
 				return false, fmt.Errorf("Agent 数据实体类型无效，已拒绝恢复：%s", entry.Name())
 			}
@@ -169,11 +173,11 @@ func syncRestoreDirectory(path string) error {
 
 // preserveAgentFacts 报告未决执行屏障或资源租约，供停服后的容器恢复判断使用。
 // 只允许旧版合法库缺少对应表；损坏库与无法核实的执行状态均拒绝恢复。
-func preserveAgentFacts(root string, inspectors ...sessionstore.Inspector) (bool, error) {
-	if len(inspectors) == 0 || inspectors[0] == nil {
+func preserveAgentFacts(root string, inspector sessionstore.Inspector) (bool, error) {
+	if inspector == nil {
 		return false, fmt.Errorf("必须注入 Agent 只读检查器")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return inspectors[0].PreserveFacts(ctx, filepath.Join(root, "data", "harness.sqlite"))
+	return inspector.PreserveFacts(ctx, root)
 }

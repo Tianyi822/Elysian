@@ -625,17 +625,17 @@ func copyPanelData(root, destination string) error {
 	}
 	return nil
 }
-func restorePanelData(snapshot, root string, inspectors ...sessionstore.Inspector) error {
+func restorePanelData(snapshot, root string, inspector sessionstore.Inspector) error {
 	// 服务已停止。先持久化工作流冻结标记，再原位保留全部当前 Agent
 	// 事实、配置和工作区；完成回执与未知执行屏障都不得倒退到旧快照。
-	preserveAgent, err := prepareAgentRestore(snapshot, root, inspectors...)
+	preserveAgent, err := prepareAgentRestore(snapshot, root, inspector)
 	if err != nil {
 		return err
 	}
 	for _, dir := range []string{"config", "data", "state"} {
 		target := filepath.Join(root, dir)
 		skip := func(name string) bool {
-			return dir == "state" && name == "panel-maintenance" || preserveAgent && agentDataEntry(dir, name)
+			return dir == "state" && name == "panel-maintenance" || preserveAgent && agentDataEntry(inspector, dir, name) != sessionstore.UnownedDataEntry
 		}
 		if dir == "state" || preserveAgent {
 			entries, err := os.ReadDir(target)

@@ -1,6 +1,11 @@
 package app
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -63,5 +68,36 @@ func TestPackageLayersRejectViolations(t *testing.T) {
 	if !invalidPanelImport(archguard.Agent+"recovery") || !invalidPanelImport(archguard.SQLite) ||
 		!invalidPanelImport("database/sql") || invalidPanelImport(archguard.SessionStore) {
 		t.Fatal("面板的 Agent 依赖须限于会话存储契约")
+	}
+}
+
+func TestPanelUsesInspectorForAgentStorageLayout(t *testing.T) {
+	files, err := filepath.Glob("../panel/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		positions := token.NewFileSet()
+		file, err := parser.ParseFile(positions, path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			literal, ok := node.(*ast.BasicLit)
+			if !ok || literal.Kind != token.STRING {
+				return true
+			}
+			value, err := strconv.Unquote(literal.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(value, "harness.sqlite") || strings.Contains(value, "agent-records") {
+				t.Errorf("%s: 面板必须通过 Inspector 获取 Agent 存储布局", positions.Position(literal.Pos()))
+			}
+			return true
+		})
 	}
 }

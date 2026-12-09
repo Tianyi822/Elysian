@@ -19,6 +19,9 @@ import (
 	"path/filepath"
 )
 
+// HarnessSQLiteFilename is shared by the production path table and its read-only inspector.
+const HarnessSQLiteFilename = "harness.sqlite"
+
 var (
 	// ElysianHome 面板自管数据根：~/.Elysian。
 	ElysianHome = filepath.Join(mustHome(), ".Elysian")
@@ -89,7 +92,7 @@ func buildPaths() ElysianPaths {
 		MetricsSqlite:          filepath.Join(DataDir, "metrics.sqlite"),
 		FirewallSqlite:         filepath.Join(DataDir, "firewall.sqlite"),
 		LogsSqlite:             filepath.Join(DataDir, "logs.sqlite"),
-		HarnessSqlite:          filepath.Join(DataDir, "harness.sqlite"),
+		HarnessSqlite:          filepath.Join(DataDir, HarnessSQLiteFilename),
 		AgentModels:            filepath.Join(agentConfigDir, "models.json"),
 		AgentSkills:            filepath.Join(agentConfigDir, "skills.json"),
 		AgentMCPServers:        filepath.Join(agentConfigDir, "mcp-servers.json"),
