@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"elysian/server/internal/agent/harness/model"
+	hstate "elysian/server/internal/agent/harness/state"
 	"elysian/server/internal/agent/harness/toolbridge"
 	"elysian/server/internal/agent/tools"
 	dockertools "elysian/server/internal/agent/tools/docker"
@@ -24,6 +25,9 @@ import (
 	domaindocker "elysian/server/internal/docker"
 	"elysian/server/internal/seam"
 )
+
+const dockerCatalogMountSource = "/srv/secret-mount"
+const dockerCatalogManagedID = "dbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdb"
 
 type dockerCatalogViews struct{ images atomic.Int32 }
 
@@ -66,7 +70,32 @@ func dockerCatalogBridge(t *testing.T, configure ...func(*domaindocker.AgentFaca
 		case "/images/json":
 			_ = json.NewEncoder(w).Encode([]any{map[string]any{"Id": "sha256:" + strings.Repeat("a", 64), "Size": 1024, "Created": 1, "RepoTags": []string{"mysql:8.4", "local-nginx:1.27"}, "RepoDigests": []string{"mysql@sha256:" + strings.Repeat("a", 64)}}})
 		case "/containers/" + strings.Repeat("c", 64) + "/json":
-			_ = json.NewEncoder(w).Encode(map[string]any{"Id": strings.Repeat("c", 64), "Name": "/local-web", "Image": "sha256:" + strings.Repeat("a", 64), "Created": "2026-10-29T00:00:00Z", "State": map[string]any{"Status": "running"}, "Config": map[string]any{"Image": "local-nginx:1.27", "Cmd": []string{"secret-command"}, "Env": []string{"TOKEN=secret-token"}}, "HostConfig": map[string]any{}, "Mounts": []any{}})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Id": strings.Repeat("c", 64), "Name": "/local-web", "Image": "sha256:" + strings.Repeat("a", 64), "Created": "2026-10-29T00:00:00Z",
+				"Path": "/private/program-path/nginx", "Args": []string{"-g", "secret-command"},
+				"State": map[string]any{"Status": "running", "StartedAt": "2026-10-29T01:00:00Z", "ExitCode": 0, "OOMKilled": false, "Health": map[string]string{"Status": "healthy"}},
+				"Config": map[string]any{"Image": "local-nginx:1.27", "Env": []string{"TOKEN=secret-token"}, "Labels": map[string]string{
+					"com.docker.compose.project": "local-project", "com.docker.compose.service": "web", "com.docker.compose.private": "secret-label",
+				}},
+				"HostConfig": map[string]any{
+					"NetworkMode": "bridge", "Memory": 536870912, "NanoCpus": 1000000000, "CpuQuota": 100000, "CpuPeriod": 100000, "PidsLimit": 128,
+					"RestartPolicy": map[string]any{"Name": "on-failure", "MaximumRetryCount": 3},
+				},
+				"NetworkSettings": map[string]any{"Networks": map[string]any{
+					"bridge":   map[string]string{"NetworkID": "bridge-id", "IPAddress": "172.18.0.2", "GlobalIPv6Address": "fd00::2"},
+					"isolated": map[string]string{},
+				}},
+				"Mounts": []any{
+					map[string]any{"Type": "volume", "Name": "local-data", "Destination": "/data", "Source": dockerCatalogMountSource, "RW": true},
+					map[string]any{"Type": "bind", "Destination": "/config", "Source": dockerCatalogMountSource, "RW": false},
+				},
+			})
+		case "/containers/" + dockerCatalogManagedID + "/json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Id": dockerCatalogManagedID, "Name": "/managed-db", "Image": "sha256:" + strings.Repeat("a", 64), "Created": "2026-10-29T00:00:00Z",
+				"State": map[string]string{"Status": "running"}, "Config": map[string]any{"Labels": map[string]string{"elysian.database": "true"}},
+				"HostConfig": map[string]any{}, "Mounts": []any{},
+			})
 		case "/images/" + strings.Repeat("a", 64) + "/json", "/images/sha256:" + strings.Repeat("a", 64) + "/json":
 			_ = json.NewEncoder(w).Encode(map[string]any{"Id": "sha256:" + strings.Repeat("a", 64), "Size": 192 * 1024 * 1024, "Created": "2026-10-29T00:00:00Z", "RepoTags": []string{"local-nginx:1.27", "mysql:8.4"}, "RepoDigests": []string{"local-nginx@sha256:" + strings.Repeat("a", 64)}, "Config": map[string]any{"Env": []string{"TOKEN=secret-token"}}})
 		default:
@@ -104,6 +133,27 @@ func dockerCatalogBridge(t *testing.T, configure ...func(*domaindocker.AgentFaca
 	return bridge, views
 }
 
+type frozenLifecycleRouter struct{ actions []string }
+
+func (r *frozenLifecycleRouter) Registered(_ context.Context, id string) (bool, error) {
+	return id == dockerCatalogManagedID, nil
+}
+
+func (r *frozenLifecycleRouter) Lifecycle(_ context.Context, id, action string) (bool, error) {
+	if id != dockerCatalogManagedID {
+		return false, nil
+	}
+	r.actions = append(r.actions, action)
+	return true, nil
+}
+
+func dockerCatalogBridgeWithLifecycle(t *testing.T) (*toolbridge.Bridge, *frozenLifecycleRouter) {
+	t.Helper()
+	router := &frozenLifecycleRouter{}
+	bridge, _ := dockerCatalogBridge(t, func(agent *domaindocker.AgentFacade) { agent.SetDatabaseContainers(router) })
+	return bridge, router
+}
+
 func saveOldDockerSelection(t *testing.T, m *Manager, session Session) Environment {
 	t.Helper()
 	ctx := context.Background()
@@ -111,7 +161,7 @@ func saveOldDockerSelection(t *testing.T, m *Manager, session Session) Environme
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.Tools = []string{"docker_image_pull_get", "docker_image_pull_logs", "docker_image_pull_cancel"}
+	env.Tools = []string{"docker_image_pull_get", "docker_image_pull_logs", "docker_image_pull_cancel", "docker_container_start", "docker_container_stop", "docker_container_restart"}
 	env, err = m.PutEnvironment(ctx, session.ID, env.Revision, env)
 	if err != nil {
 		t.Fatal(err)
@@ -181,6 +231,25 @@ func TestDockerNewRunsRefreshCatalogWithoutChangingSavedEnvironmentOrOldSnapshot
 		t.Fatal("legacy snapshot unexpectedly expanded")
 	}
 	oldBytes, _ := json.Marshal(oldSnapshot)
+	retired := []string{"docker_container_start", "docker_container_stop", "docker_container_restart"}
+	catalog, err := m.ToolCatalog(ctx, session.ID, "docker", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	powerSelected := false
+	for _, entry := range catalog.Items {
+		if contains(retired, entry.Name) {
+			t.Errorf("目录仍含退役工具 %s", entry.Name)
+		}
+		powerSelected = powerSelected || (entry.Name == "docker_container_power" && entry.Selected)
+	}
+	if !powerSelected {
+		t.Fatal("目录未选择生命周期承接工具")
+	}
+	runtimeSchemas := map[string]tools.PublicSchema{}
+	for _, schema := range bridge.Runtime().Schemas() {
+		runtimeSchemas[schema.Name] = schema
+	}
 	first := submitAgentTest(t, m, session, "docker-new", "列出镜像")
 	if run := runtimeFinished(t, m, first.ID); run.Status != StateSucceeded {
 		t.Fatalf("new run: %+v", run)
@@ -218,8 +287,27 @@ func TestDockerNewRunsRefreshCatalogWithoutChangingSavedEnvironmentOrOldSnapshot
 				}
 				continue
 			}
-			if !ok || c.Source != "builtin" || c.CatalogDigest == "" || !reflect.DeepEqual(c.SearchNames, schema.SearchNames) {
+			if !ok || c.Source != "builtin" || c.CatalogDigest != hstate.DigestJSON(runtimeSchemas[schema.Name]) || !reflect.DeepEqual(c.SearchNames, schema.SearchNames) {
 				t.Fatalf("run %s lost registered tool %s: %+v", run.ID, schema.Name, c)
+			}
+		}
+		for _, name := range retired {
+			if _, ok := dockerSnapshotTool(*run.Snapshot, name); ok {
+				t.Errorf("运行 %s 仍含退役工具 %s", run.ID, name)
+			}
+			raw, _ := json.Marshal(map[string]any{"query": name})
+			result, err := searchTools(*run.Snapshot, raw)
+			var page toolSearchResult
+			if err != nil || json.Unmarshal(result.Value, &page) != nil {
+				t.Fatalf("搜索 %s：%s %v", name, result.Value, err)
+			}
+			if contains(page.Loaded, name) {
+				t.Errorf("搜索加载了退役工具 %s", name)
+			}
+			for _, match := range page.Matches {
+				if match.Name == name {
+					t.Errorf("搜索返回了退役工具 %s", name)
+				}
 			}
 		}
 		if run.Snapshot.ToolLoading != onDemandToolsV2 || len(run.Snapshot.EagerTools) != 0 {
@@ -252,6 +340,7 @@ func TestDockerSearchFindsLocalListsBeforePullTaskObservers(t *testing.T) {
 		{"容器详情", "docker_container_inspect"},
 		{"docker image inspect", "docker_image_inspect"},
 		{"启动容器", "docker_container_power"},
+		{"停止容器", "docker_container_power"},
 		{"重启容器", "docker_container_power"},
 		{"拉取镜像", "docker_image_pull"},
 		{"镜像拉取", "docker_image_pull"},
@@ -322,7 +411,7 @@ func TestDockerDetailsExecuteThroughKardiaWithExactAuthorization(t *testing.T) {
 						t.Errorf("invalid detail projection: %s", text)
 					}
 					if test.name == "docker_container_inspect" && !strings.Contains(text, `"envKeys":["TOKEN"]`) {
-						t.Errorf("version 5 inspection lost its detail projection: %s", text)
+						t.Errorf("version 6 inspection lost its detail projection: %s", text)
 					}
 					return finalReply("已核对本地对象"), nil
 				}
@@ -339,8 +428,96 @@ func TestDockerDetailsExecuteThroughKardiaWithExactAuthorization(t *testing.T) {
 			if err != nil || len(approvals) != 0 {
 				t.Fatalf("detail required approval: %+v %v", approvals, err)
 			}
+			if test.name == "docker_container_inspect" {
+				calls, err := m.Calls(context.Background(), run.ID, "", 50)
+				if err != nil || len(calls.Items) != 2 || calls.Items[1].Tool != test.name {
+					t.Fatalf("missing persisted inspect receipt: %+v %v", calls, err)
+				}
+				assertDockerInspectProjection(t, calls.Items[1].Result, true, false)
+			}
 		})
 	}
+}
+
+func assertDockerInspectProjection(t *testing.T, raw []byte, detail, source bool) {
+	t.Helper()
+	for _, secret := range []string{"secret-token", "secret-command", "secret-label", "/private/program-path"} {
+		if strings.Contains(string(raw), secret) {
+			t.Errorf("inspect leaked %q: %s", secret, raw)
+		}
+	}
+	if strings.Contains(string(raw), dockerCatalogMountSource) != source {
+		t.Errorf("unexpected mount source visibility: %s", raw)
+	}
+	keys := strings.Fields("id name status imageId imageRef ports createdAt startedAt restartPolicy")
+	if detail {
+		keys = append(keys, strings.Fields("health exitCode oomKilled networkMode networks mounts envKeys program argumentCount compose memoryLimitBytes nanoCpus cpuQuota cpuPeriod pidsLimit restartMaxRetries ownership exposure")...)
+	}
+	row := assertDockerInspectKeys(t, raw, keys)
+	if string(row["id"]) != `"`+strings.Repeat("c", 64)+`"` || string(row["name"]) != `"local-web"` {
+		t.Errorf("missing container identity: %s", raw)
+	}
+	if !detail {
+		return
+	}
+	for key, want := range map[string]string{
+		"health": `"healthy"`, "exitCode": "0", "oomKilled": "false", "networkMode": `"bridge"`,
+		"envKeys": `["TOKEN"]`, "program": `"nginx"`, "argumentCount": "2",
+		"compose": `{"project":"local-project","service":"web"}`, "ownership": `"user"`, "exposure": `["root-user"]`,
+		"memoryLimitBytes": "536870912", "nanoCpus": "1000000000", "cpuQuota": "100000", "cpuPeriod": "100000", "pidsLimit": "128", "restartMaxRetries": "3",
+	} {
+		if string(row[key]) != want {
+			t.Errorf("%s = %s, want %s", key, row[key], want)
+		}
+	}
+	var networks, mounts []json.RawMessage
+	if err := json.Unmarshal(row["networks"], &networks); err != nil || len(networks) != 2 {
+		t.Fatalf("invalid networks: %s (%v)", row["networks"], err)
+	}
+	network := assertDockerInspectKeys(t, networks[0], []string{"name", "id", "ipv4", "ipv6"})
+	if string(network["name"]) != `"bridge"` || string(network["id"]) != `"bridge-id"` || string(network["ipv4"]) != `"172.18.0.2"` || string(network["ipv6"]) != `"fd00::2"` {
+		t.Errorf("missing endpoint facts: %s", networks[0])
+	}
+	assertDockerInspectKeys(t, networks[1], []string{"name"})
+	if err := json.Unmarshal(row["mounts"], &mounts); err != nil || len(mounts) != 2 {
+		t.Fatalf("invalid mounts: %s (%v)", row["mounts"], err)
+	}
+	for i, facts := range []map[string]string{
+		{"type": `"volume"`, "name": `"local-data"`, "destination": `"/data"`, "writable": "true"},
+		{"type": `"bind"`, "destination": `"/config"`, "writable": "false"},
+	} {
+		if source {
+			facts["source"] = `"` + dockerCatalogMountSource + `"`
+		}
+		var mountKeys []string
+		for key := range facts {
+			mountKeys = append(mountKeys, key)
+		}
+		mount := assertDockerInspectKeys(t, mounts[i], mountKeys)
+		for key, want := range facts {
+			if string(mount[key]) != want {
+				t.Errorf("mount %d %s = %s, want %s", i, key, mount[key], want)
+			}
+		}
+	}
+}
+
+func assertDockerInspectKeys(t *testing.T, raw []byte, want []string) map[string]json.RawMessage {
+	t.Helper()
+	var row map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &row); err != nil {
+		t.Fatalf("invalid inspect object: %s (%v)", raw, err)
+	}
+	var got []string
+	for key := range row {
+		got = append(got, key)
+	}
+	sort.Strings(got)
+	sort.Strings(want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("inspect keys = %v, want %v", got, want)
+	}
+	return row
 }
 
 func TestDockerKardiaExecutionAndDiscoveryKeepStablePromptCachePrefix(t *testing.T) {

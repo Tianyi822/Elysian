@@ -164,13 +164,13 @@ func (s *Service) descriptors() []tools.Descriptor {
 	descriptors := []tools.Descriptor{
 		{
 			Name:        "docker_containers_list",
-			Description: fmt.Sprintf("列出容器视图，最多 %d 条", s.cfg.ListLimit),
+			Description: "列出容器摘要，最多 200 条；超限时标记截断",
 			Parameters:  empty,
 			Handler:     s.handleListContainers,
 		},
 		{
 			Name:        "docker_images_list",
-			Description: fmt.Sprintf("列出镜像视图，最多 %d 条", s.cfg.ListLimit),
+			Description: "列出镜像摘要，最多 200 条；超限时标记截断",
 			Parameters:  empty,
 			Handler:     s.handleListImages,
 		},
@@ -224,8 +224,8 @@ func (s *Service) descriptors() []tools.Descriptor {
 	text := tools.Schema{Type: tools.SchemaString}
 	for _, action := range []string{"start", "stop", "restart", "remove"} {
 		action := action
-		description := "审批后对已授权的安全容器执行 " + action
-		version := "2"
+		description := "历史兼容入口（已退役）：仅供旧 Run 按冻结目录派发 " + action + "；当前入口为 docker_container_power"
+		version := "3"
 		if action == "remove" {
 			description = "按本轮授权删除指定本机容器；通用容器须已停止，保留卷；受管数据库经登记、兄弟库和专属卷身份核验；面板自身与内部容器拒绝"
 			version = "4"

@@ -8,10 +8,50 @@ import (
 	"testing"
 	"time"
 
+	hstate "elysian/server/internal/agent/harness/state"
 	"elysian/server/internal/agent/tools/docker"
 	"elysian/server/internal/contract"
 	"elysian/server/internal/seam"
 )
+
+func TestDockerListSchemaDigests(t *testing.T) {
+	golden := map[string]string{
+		"docker_containers_list": "3075e554da03803ea266de09d80ac5b56fd3dfe846cda266bcd569d0c0860a94",
+		"docker_images_list":     "5601a4fceac150ae2ff18607119c49335d5d2a084a0434fd2bf834e8a3e66ec1",
+	}
+	views := &fakeViews{}
+	fallback, err := NewWithPlugins(views)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fallback.Close(context.Background()) })
+	production, err := NewWithPlugins(views, docker.Plugin(docker.Deps{Views: views}, docker.Config{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = production.Close(context.Background()) })
+	for name, bridge := range map[string]*Bridge{"legacy": newBridge(t, views), "fallback": fallback, "production": production} {
+		t.Run(name, func(t *testing.T) {
+			runtime := map[string]string{}
+			for _, schema := range bridge.Runtime().Schemas() {
+				runtime[schema.Name] = hstate.DigestJSON(schema)
+			}
+			visible := map[string]string{}
+			for _, schema := range bridge.Schemas() {
+				digest := hstate.DigestJSON(schema)
+				visible[schema.Name] = digest
+				if digest != runtime[schema.Name] {
+					t.Errorf("%s: bridge digest %s differs from runtime %s", schema.Name, digest, runtime[schema.Name])
+				}
+			}
+			for name, digest := range golden {
+				if visible[name] != digest {
+					t.Errorf("%s: got digest %q, want %s", name, visible[name], digest)
+				}
+			}
+		})
+	}
+}
 
 type fakeViews struct {
 	list func(context.Context) ([]contract.Container, error)

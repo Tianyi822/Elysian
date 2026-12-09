@@ -304,10 +304,10 @@
     }
   },
   "docker_container_inspect": {
-    "digest": "ce53069755044dda026f2987e8d03965c4e189ebacf89912b2efda022df3f0c6",
+    "digest": "cf7a232826c9487316e243b9dc076f03c72e0ac58f7cd34630965cc79cc6e097",
     "schema": {
       "name": "docker_container_inspect",
-      "description": "只读查看指定本机容器，含用户自装容器；detail=true 返回健康、资源、网络、挂载及风险摘要。面板自身与内部容器拒绝",
+      "description": "只读查看指定本机容器，含用户自装容器；基础摘要含 id、name、status、imageId、imageRef、ports、createdAt、startedAt、restartPolicy。detail=true 另返回 health、exitCode、oomKilled、networkMode、networks（name、id、ipv4、ipv6）、mounts（type、name、destination、writable）、envKeys（环境变量名）、program（程序文件名）、argumentCount、compose、memoryLimitBytes、nanoCpus、cpuQuota、cpuPeriod、pidsLimit、restartMaxRetries、ownership、exposure。面板自身与内部容器拒绝",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -332,7 +332,7 @@
         "resourceType": "docker-container",
         "resourceKeyArgument": "id",
         "backend": "domain",
-        "version": "5",
+        "version": "6",
         "readOnly": true,
         "default": true
       }
@@ -444,10 +444,10 @@
     }
   },
   "docker_container_restart": {
-    "digest": "2c1e0059e1fc4f286ee7c83ea57c21b9e98e144af517b45513ad835b87f9ce6e",
+    "digest": "b1d27daf3b18c33867cadaa10c254c8d6b088281db7db4592024f55f482c3c2a",
     "schema": {
       "name": "docker_container_restart",
-      "description": "审批后对已授权的安全容器执行 restart",
+      "description": "历史兼容入口（已退役）：仅供旧 Run 按冻结目录派发 restart；当前入口为 docker_container_power",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -468,16 +468,16 @@
         "resourceType": "docker-container",
         "resourceKeyArgument": "id",
         "backend": "domain",
-        "version": "2",
+        "version": "3",
         "readOnly": false
       }
     }
   },
   "docker_container_start": {
-    "digest": "0fedf991826c392b19386182f4d49388ef5982ea8e6e08c87ff97e150b0b5099",
+    "digest": "31244bbf9b841b2457d499afc7e2ed6103f4b1f9c6770a2ac8d86ef963ba03dd",
     "schema": {
       "name": "docker_container_start",
-      "description": "审批后对已授权的安全容器执行 start",
+      "description": "历史兼容入口（已退役）：仅供旧 Run 按冻结目录派发 start；当前入口为 docker_container_power",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -498,16 +498,16 @@
         "resourceType": "docker-container",
         "resourceKeyArgument": "id",
         "backend": "domain",
-        "version": "2",
+        "version": "3",
         "readOnly": false
       }
     }
   },
   "docker_container_stop": {
-    "digest": "497f31c3ef0c226a1bff242f2a25dc03250394e7a60e9638de9b62e9605fdd83",
+    "digest": "45c6c6b98b2f75a65a30f5bd5608cd1ac0f7f8806494ac71dc09a6327e611672",
     "schema": {
       "name": "docker_container_stop",
-      "description": "审批后对已授权的安全容器执行 stop",
+      "description": "历史兼容入口（已退役）：仅供旧 Run 按冻结目录派发 stop；当前入口为 docker_container_power",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -528,7 +528,7 @@
         "resourceType": "docker-container",
         "resourceKeyArgument": "id",
         "backend": "domain",
-        "version": "2",
+        "version": "3",
         "readOnly": false
       }
     }

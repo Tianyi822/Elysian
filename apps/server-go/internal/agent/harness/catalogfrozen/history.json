@@ -1098,7 +1098,8 @@
       }
     },
     "acceptedCurrent": [
-      "5"
+      "5",
+      "6"
     ]
   },
   {
@@ -1133,7 +1134,8 @@
       }
     },
     "acceptedCurrent": [
-      "5"
+      "5",
+      "6"
     ]
   },
   {
@@ -1168,7 +1170,8 @@
       }
     },
     "acceptedCurrent": [
-      "5"
+      "5",
+      "6"
     ]
   },
   {
@@ -1221,7 +1224,47 @@
       }
     },
     "acceptedCurrent": [
-      "5"
+      "5",
+      "6"
+    ]
+  },
+  {
+    "digest": "ce53069755044dda026f2987e8d03965c4e189ebacf89912b2efda022df3f0c6",
+    "schema": {
+      "name": "docker_container_inspect",
+      "description": "只读查看指定本机容器，含用户自装容器；detail=true 返回健康、资源、网络、挂载及风险摘要。面板自身与内部容器拒绝",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "type": "boolean"
+          },
+          "id": {
+            "description": "本地列表返回的完整对象 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "docker",
+        "action": "inspect",
+        "effect": "read",
+        "exposure": "agent",
+        "resourceType": "docker-container",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "5",
+        "readOnly": true,
+        "default": true
+      }
+    },
+    "acceptedCurrent": [
+      "5",
+      "6"
     ]
   },
   {
@@ -1405,6 +1448,40 @@
     ]
   },
   {
+    "digest": "2c1e0059e1fc4f286ee7c83ea57c21b9e98e144af517b45513ad835b87f9ce6e",
+    "schema": {
+      "name": "docker_container_restart",
+      "description": "审批后对已授权的安全容器执行 restart",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "docker",
+        "action": "restart",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "docker-container",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "2",
+        "readOnly": false
+      }
+    },
+    "acceptedCurrent": [
+      "2",
+      "3"
+    ]
+  },
+  {
     "digest": "e0eb1e0cf4deff97ae5156a66c2879dc523b50e9d08ccd79594053b826a1d944",
     "schema": {
       "name": "docker_container_restart",
@@ -1434,7 +1511,42 @@
       }
     },
     "acceptedCurrent": [
-      "2"
+      "2",
+      "3"
+    ]
+  },
+  {
+    "digest": "0fedf991826c392b19386182f4d49388ef5982ea8e6e08c87ff97e150b0b5099",
+    "schema": {
+      "name": "docker_container_start",
+      "description": "审批后对已授权的安全容器执行 start",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "docker",
+        "action": "start",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "docker-container",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "2",
+        "readOnly": false
+      }
+    },
+    "acceptedCurrent": [
+      "2",
+      "3"
     ]
   },
   {
@@ -1467,7 +1579,42 @@
       }
     },
     "acceptedCurrent": [
-      "2"
+      "2",
+      "3"
+    ]
+  },
+  {
+    "digest": "497f31c3ef0c226a1bff242f2a25dc03250394e7a60e9638de9b62e9605fdd83",
+    "schema": {
+      "name": "docker_container_stop",
+      "description": "审批后对已授权的安全容器执行 stop",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "docker",
+        "action": "stop",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "docker-container",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "2",
+        "readOnly": false
+      }
+    },
+    "acceptedCurrent": [
+      "2",
+      "3"
     ]
   },
   {
@@ -1500,7 +1647,8 @@
       }
     },
     "acceptedCurrent": [
-      "2"
+      "2",
+      "3"
     ]
   },
   {

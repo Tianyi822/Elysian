@@ -24,6 +24,7 @@ import (
 	"elysian/server/internal/agent/tools"
 	apptools "elysian/server/internal/agent/tools/containerapps"
 	dbtools "elysian/server/internal/agent/tools/database"
+	dockertools "elysian/server/internal/agent/tools/docker"
 	filetools "elysian/server/internal/agent/tools/files"
 	platformtools "elysian/server/internal/agent/tools/platform"
 	domainapps "elysian/server/internal/containerapps"
@@ -153,14 +154,18 @@ func TestCatalogFrozenHistory(t *testing.T) {
 		"5cf1e7a0977d75da232092f8422f86fc9d7c75f529db333cdfec7fb8322ee1e3": "docker_container_inspect",
 		"8e81df8a6b3ac10c61b5f35d65f3a1b4159e2ee69bf10c68aa7f6ced49253e95": "docker_container_inspect",
 		"b8a05a5e121ddaaef4104062aaa76d4564becada94566b30c7e12f5e97590ed5": "docker_container_inspect",
+		"ce53069755044dda026f2987e8d03965c4e189ebacf89912b2efda022df3f0c6": "docker_container_inspect",
 		"41117d52d5cb5f14a4225904c2efea0b8d1e9ee701f37e799671e44ffe13acf1": "docker_container_logs",
 		"64cc0c31a4c4903dcd5a5da5498f352e5f90ce2d889b103ed724dd84985c00fd": "docker_container_power",
 		"329419161a7733a9500660d8d55d271b6eaa26ecb33464fae42e9a03b20cb7d6": "docker_container_remove",
 		"6096db3cb1f64e622e2815a9789380fc5a639fdd2dc5f3c03e9e65c83dd32977": "docker_container_remove",
 		"838becee6f6430b073c2fc37c511833ef5bd3856ecd025db096868bdef65494f": "docker_container_remove",
 		"e0eb1e0cf4deff97ae5156a66c2879dc523b50e9d08ccd79594053b826a1d944": "docker_container_restart",
+		"2c1e0059e1fc4f286ee7c83ea57c21b9e98e144af517b45513ad835b87f9ce6e": "docker_container_restart",
 		"374a403ef3b948c3b3bad6815d0119fe1ccf6be8cb815f4816aac9d515b296d9": "docker_container_start",
+		"0fedf991826c392b19386182f4d49388ef5982ea8e6e08c87ff97e150b0b5099": "docker_container_start",
 		"c61c519d41652beb94a42f2cd11b37695cacf2ce41199587677c001e5f398bef": "docker_container_stop",
+		"497f31c3ef0c226a1bff242f2a25dc03250394e7a60e9638de9b62e9605fdd83": "docker_container_stop",
 		"392d76381a3d54ca87777c597141c56080d42a13c33be2cb03bb9939518b0488": "platform_sample",
 	}
 	publishedTemplates := map[string]string{
@@ -243,7 +248,7 @@ func TestCurrentDescriptionChangeDoesNotBreakFrozenRuns(t *testing.T) {
 
 func TestFrozenHandlerContract(t *testing.T) {
 	ctx := context.Background()
-	dockerBridge, _ := dockerCatalogBridge(t)
+	dockerBridge, router := dockerCatalogBridgeWithLifecycle(t)
 	t.Cleanup(func() { _ = dockerBridge.Close(ctx) })
 	dockerRuntime := dockerBridge.Runtime()
 
@@ -314,6 +319,9 @@ func TestFrozenHandlerContract(t *testing.T) {
 	readFrozenFile(t, "history.json", &history)
 	readFrozenFile(t, "file_templates.json", &templates)
 	entries := append(history, templates...)
+	for _, name := range []string{"docker_container_inspect", "docker_container_start", "docker_container_stop", "docker_container_restart"} {
+		entries = append(entries, catalogfrozen.Historical{Definition: frozenDefinition(current[name])})
+	}
 	authorities := map[*tools.Runtime]*tools.Authority{}
 	for _, runtime := range []*tools.Runtime{dockerRuntime, otherRuntime} {
 		authority := tools.NewAuthority()
@@ -336,7 +344,7 @@ func TestFrozenHandlerContract(t *testing.T) {
 			}
 			arguments := frozenHandlerArguments(t, frozenSchema, fileRoot, entry.Digest)
 			operation := frozenOperation(frozenSchema, arguments)
-			if !catalogfrozen.Compatible(operation, live, true) {
+			if !matchesBuiltinCatalog(CapabilitySnapshot{}, operation, live, true) {
 				t.Fatal("published snapshot is not compatible with the reviewed handler version")
 			}
 			var args map[string]any
@@ -351,20 +359,23 @@ func TestFrozenHandlerContract(t *testing.T) {
 				t.Fatalf("historical fixture is not accepted by the current dispatch descriptor: %v", err)
 			}
 			var verified atomic.Int32
-			operationID := fmt.Sprintf("frozen-handler-%d", index)
-			dispatchID := fmt.Sprintf("frozen-handler-dispatch-%d", index)
-			authorized, err := authorities[runtime].Authorize(ctx, tools.AuthorizationBinding{
-				OperationID: operationID, DispatchID: dispatchID, Tool: entry.Schema.Name,
-				ArgumentsDigest: tools.ArgumentsDigest(args),
-			}, operation, func(context.Context) error {
-				verified.Add(1)
-				return nil
-			})
-			if err != nil {
-				t.Fatal(err)
+			execute := func(suffix string, args map[string]any, op Operation) (any, error) {
+				t.Helper()
+				operationID := fmt.Sprintf("frozen-handler-%d%s", index, suffix)
+				authorized, err := authorities[runtime].Authorize(ctx, tools.AuthorizationBinding{
+					OperationID: operationID, DispatchID: operationID + "-dispatch", Tool: entry.Schema.Name,
+					ArgumentsDigest: tools.ArgumentsDigest(args),
+				}, op, func(context.Context) error {
+					verified.Add(1)
+					return nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return runtime.Execute(tools.WithFrozenMetadata(authorized, entry.Schema.Metadata), entry.Schema.Name, args)
 			}
-			authorized = tools.WithFrozenMetadata(authorized, entry.Schema.Metadata)
-			value, callErr := runtime.Execute(authorized, entry.Schema.Name, args)
+			routesBefore := len(router.actions)
+			value, callErr := execute("", args, operation)
 			if entry.Schema.Name == "database_create" || entry.Schema.Name == "database_discover" {
 				business, ok := tools.AsBusinessError(callErr)
 				if !ok || business.Code != "database-retired" || !business.NotDispatched {
@@ -377,6 +388,51 @@ func TestFrozenHandlerContract(t *testing.T) {
 			}
 			if callErr == nil && value == nil {
 				t.Fatal("handler returned neither a result nor an error")
+			}
+			switch entry.Schema.Name {
+			case "docker_container_inspect":
+				if callErr != nil {
+					t.Fatal(callErr)
+				}
+				version := frozenSchema.Metadata.Version
+				encoded, err := json.Marshal(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				assertDockerInspectProjection(t, encoded, version == "5" || version == "6", version == "5")
+				if version == "6" {
+					for _, explicit := range []bool{false, true} {
+						args := map[string]any{"id": args["id"]}
+						suffix := "-omitted"
+						if explicit {
+							args["detail"] = false
+							suffix = "-false"
+						}
+						raw, _ := json.Marshal(args)
+						summary, err := execute(suffix, args, frozenOperation(frozenSchema, string(raw)))
+						if err != nil {
+							t.Fatal(err)
+						}
+						encoded, err := json.Marshal(summary)
+						if err != nil {
+							t.Fatal(err)
+						}
+						assertDockerInspectProjection(t, encoded, false, false)
+					}
+				}
+			case "docker_container_start", "docker_container_stop", "docker_container_restart":
+				routes := router.actions[routesBefore:]
+				if frozenSchema.Metadata.Version == "1" {
+					business, ok := tools.AsBusinessError(callErr)
+					if len(routes) != 0 || !ok || !business.NotDispatched {
+						t.Fatalf("template-only lifecycle reached managed scope: routes=%v value=%v err=%v", routes, value, callErr)
+					}
+				} else {
+					result, _ := value.(dockertools.ContainerSummary)
+					if len(routes) != 1 || routes[0] != frozenSchema.Metadata.Action || callErr != nil || result.ID != args["id"] || result.Name != "managed-db" {
+						t.Fatalf("managed lifecycle changed its route or receipt: routes=%v value=%v err=%v", routes, value, callErr)
+					}
+				}
 			}
 			if entry.Schema.Name == "platform_sample" && entry.Schema.Metadata.Version == "2" {
 				encoded, err := json.Marshal(value)
@@ -405,13 +461,32 @@ func TestFrozenHandlerContract(t *testing.T) {
 func frozenHandlerArguments(t *testing.T, schema tools.PublicSchema, fileRoot, digest string) string {
 	t.Helper()
 	raw := frozenFixtureArguments(t, schema)
-	if schema.Metadata.Domain != "files" {
+	inspect := schema.Name == "docker_container_inspect" && (schema.Metadata.Version == "5" || schema.Metadata.Version == "6")
+	lifecycle := schema.Name == "docker_container_start" || schema.Name == "docker_container_stop" || schema.Name == "docker_container_restart"
+	if !inspect && !lifecycle && schema.Metadata.Domain != "files" {
 		return raw
 	}
 	var args map[string]any
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
 		t.Fatal(err)
 	}
+	switch {
+	case inspect:
+		args["detail"] = true
+	case lifecycle:
+		args["id"] = dockerCatalogManagedID
+	default:
+		prepareFrozenFileArguments(t, args, schema, fileRoot, digest)
+	}
+	encoded, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+func prepareFrozenFileArguments(t *testing.T, args map[string]any, schema tools.PublicSchema, fileRoot, digest string) {
+	t.Helper()
 	name := "frozen-" + digest[:12] + ".txt"
 	args["root"] = "/var/www/project"
 	switch schema.Metadata.Action {
@@ -437,11 +512,6 @@ func frozenHandlerArguments(t *testing.T, schema tools.PublicSchema, fileRoot, d
 			args["target"] = "target-" + digest[:12] + ".txt"
 		}
 	}
-	encoded, err := json.Marshal(args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(encoded)
 }
 
 func frozenFileTemplateSchema(t *testing.T, template tools.PublicSchema) tools.PublicSchema {
@@ -515,10 +585,11 @@ func TestFrozenCatalogDispatchAndReplay(t *testing.T) {
 		lateDrift   bool
 		wantCall    bool
 	}{
-		{name: "current", version: "5", wantCall: true},
-		{name: "historical version", version: "4", wantCall: true},
-		{name: "drift before approval", version: "5", driftBefore: true},
-		{name: "selected descriptor drift", version: "5", lateDrift: true},
+		{name: "current", version: "6", wantCall: true},
+		{name: "historical version 5", version: "5", wantCall: true},
+		{name: "historical version 4", version: "4", wantCall: true},
+		{name: "drift before approval", version: "6", driftBefore: true},
+		{name: "selected descriptor drift", version: "6", lateDrift: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -530,6 +601,9 @@ func TestFrozenCatalogDispatchAndReplay(t *testing.T) {
 						frozen = entry.Schema
 					}
 				}
+			}
+			if frozen.Metadata.Version != tc.version {
+				t.Fatalf("missing frozen version %s", tc.version)
 			}
 			args := json.RawMessage(frozenFixtureArguments(t, frozen))
 			op := frozenOperation(frozen, string(args))

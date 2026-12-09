@@ -81,12 +81,6 @@ func (b *Bridge) Schemas() []tools.PublicSchema {
 	result := []tools.PublicSchema{}
 	for _, schema := range b.runtime.Schemas() {
 		if (b.legacy && toolmeta.LegacyBatchAllowed(schema.Name)) || (!b.legacy && schema.Metadata.Exposure == "agent") {
-			switch schema.Name {
-			case "docker_containers_list":
-				schema.Description = "列出容器摘要，最多 200 条；超限时标记截断"
-			case "docker_images_list":
-				schema.Description = "列出镜像摘要，最多 200 条；超限时标记截断"
-			}
 			result = append(result, schema)
 		}
 	}
