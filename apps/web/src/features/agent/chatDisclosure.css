@@ -1,0 +1,17 @@
+.chat-disclosure-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding-block: 4px;
+  padding-inline: 0 8px;
+  border-radius: 8px;
+  text-align: start;
+}
+.chat-disclosure-toggle:hover { color: var(--t-fg); background: var(--t-nav-hover); }
+.chat-disclosure-toggle > svg { flex-shrink: 0; }
+summary.chat-disclosure-toggle { cursor: pointer; list-style: none; }
+summary.chat-disclosure-toggle::-webkit-details-marker { display: none; }
+:is(.chat-disclosure-toggle[aria-expanded="true"], details[open] > summary.chat-disclosure-toggle) > .chat-disclosure-chevron { rotate: 90deg; }
