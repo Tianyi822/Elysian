@@ -1,0 +1,252 @@
+[
+  {
+    "digest": "00056341921f26e308e4c39300289e760542e262dcb49271d745795babc90b85",
+    "schema": {
+      "name": "file_copy",
+      "description": "审批后同根复制一个受限文本文件；要求源内容版本，目标必须不存在，新副本权限固定 0600",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "expected",
+          "target"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "files",
+        "action": "copy",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "filesystem",
+        "resourceKeyArgument": "root",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": false
+      }
+    },
+    "acceptedCurrent": [
+      "1"
+    ]
+  },
+  {
+    "digest": "f4ce1015edeffd4c021ea192116b039a33fa48d4c0992a476f55d024af5782dc",
+    "schema": {
+      "name": "file_delete",
+      "description": "审批后删除一个受限文本文件；要求精确内容版本，禁止递归和目录删除",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "expected"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "files",
+        "action": "delete",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "filesystem",
+        "resourceKeyArgument": "root",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": false
+      }
+    },
+    "acceptedCurrent": [
+      "1"
+    ]
+  },
+  {
+    "digest": "f3c02cd9e4927ba3c1ae16cfd22b3e82ada9f3909d0e197f443a26e98ad45da3",
+    "schema": {
+      "name": "file_list",
+      "description": "列出明确授权业务目录内最多 500 个安全条目",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "files",
+        "action": "list",
+        "effect": "read",
+        "exposure": "agent",
+        "resourceType": "filesystem",
+        "resourceKeyArgument": "root",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": true
+      }
+    },
+    "acceptedCurrent": [
+      "1"
+    ]
+  },
+  {
+    "digest": "108e0513c88e063595e0d67a726d7a498623186575b8f7a8e65bcde02a7120fe",
+    "schema": {
+      "name": "file_move",
+      "description": "审批后同根原子移动一个受限文本文件；要求源内容版本，目标必须不存在",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "expected",
+          "target"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "files",
+        "action": "move",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "filesystem",
+        "resourceKeyArgument": "root",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": false
+      }
+    },
+    "acceptedCurrent": [
+      "1"
+    ]
+  },
+  {
+    "digest": "4219f924ca3dca1f63699505318f0980486a07aa1ed7318b6f8e53f2e36a4dbe",
+    "schema": {
+      "name": "file_read",
+      "description": "读取授权业务目录内 256 KiB 以下文本及内容版本；禁止链接和敏感文件路径",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "files",
+        "action": "read",
+        "effect": "read",
+        "exposure": "agent",
+        "resourceType": "filesystem",
+        "resourceKeyArgument": "root",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": true
+      }
+    },
+    "acceptedCurrent": [
+      "1"
+    ]
+  },
+  {
+    "digest": "29c1b4fa824d30d4c6892cb0bd507f770e6869afb363c5a7c8cfe7cf2ec7d03b",
+    "schema": {
+      "name": "file_write",
+      "description": "审批后在授权业务目录原子写文本；expected 为读取到的内容版本，新建用 missing",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "expected",
+          "content"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "files",
+        "action": "write",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "filesystem",
+        "resourceKeyArgument": "root",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": false
+      }
+    },
+    "acceptedCurrent": [
+      "1"
+    ]
+  }
+]

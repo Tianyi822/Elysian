@@ -1,0 +1,800 @@
+{
+  "app_workspace_write": {
+    "digest": "5760e3a250adcab95049a1ce0dcc639b8da4794f10507ac3c423eef94bd9f037",
+    "schema": {
+      "name": "app_workspace_write",
+      "description": "审批后写入普通配置文本或删除工作区内普通文件：content 与 remove 必须且只能提供一项，内容摘要不符时拒绝；不写凭据文件",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "expectedDigest": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "remove": {
+            "description": "true 表示删除该普通文件；与 content 互斥，必须且只能提供一项",
+            "type": "boolean"
+          },
+          "slug": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "path",
+          "expectedDigest"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "container-app",
+        "action": "app_workspace_write",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "container-app",
+        "resourceKeyArgument": "slug",
+        "backend": "domain",
+        "version": "2",
+        "readOnly": false
+      }
+    }
+  },
+  "database_create": {
+    "digest": "08477ac6012c3cb45d82025bc49e0c1190d260240f6103f3c5deb53285ec3d30",
+    "schema": {
+      "name": "database_create",
+      "description": "审批后创建逻辑库或专属实例，凭据由后端生成并仅保存在后端；新实例仅容器网络访问，id 为 new:容器名",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "charset": {
+            "type": "string"
+          },
+          "containerName": {
+            "description": "新专属容器名称，必须与 id 中 new: 后的名称相同；已有实例不传",
+            "type": "string"
+          },
+          "engine": {
+            "enum": [
+              "MySQL",
+              "MariaDB",
+              "Redis"
+            ],
+            "type": "string"
+          },
+          "expected": {
+            "description": "新建专属实例必须填 missing（不是 absent）；已有实例使用 database_list 返回的精确 version",
+            "type": "string"
+          },
+          "id": {
+            "description": "新建专属实例填 new:容器名；在已有实例创建逻辑库时使用 database_list 返回的精确登记 ID",
+            "type": "string"
+          },
+          "imageId": {
+            "description": "新实例使用已核实的本地官方镜像完整 ID（64 位十六进制，可带 sha256: 前缀）；已有实例不传",
+            "type": "string"
+          },
+          "name": {
+            "description": "逻辑库名：只能使用英文字母、数字和下划线，并须以字母开头；容器名允许连字符但库名不允许，不要照抄容器名",
+            "type": "string"
+          },
+          "requestId": {
+            "description": "稳定的 64 位小写十六进制请求标识；同请求重试必须复用原值与完整参数",
+            "type": "string"
+          },
+          "versionTag": {
+            "description": "官方镜像的明确版本标签，禁止 latest；从本地镜像清单核实，不可猜测版本",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "engine",
+          "versionTag",
+          "name",
+          "expected",
+          "requestId"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "database",
+        "action": "create",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "database",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "2",
+        "taskDomain": "database",
+        "taskRequestArgument": "requestId",
+        "readOnly": false,
+        "async": true
+      }
+    }
+  },
+  "database_discover": {
+    "digest": "41637a2ea36dc899cf752f91396cbac67f889b7fa0704e878b679ab0b56eea2b",
+    "schema": {
+      "name": "database_discover",
+      "description": "按精确引擎和版本读取可用官方镜像与实例",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "engine": {
+            "enum": [
+              "MySQL",
+              "MariaDB",
+              "Redis"
+            ],
+            "type": "string"
+          },
+          "versionTag": {
+            "description": "对应官方镜像的明确版本标签，禁止 latest；无匹配项表示本地没有该版本，请先查询 Docker 镜像列表确认实际版本标签",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "versionTag"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "database",
+        "action": "discover",
+        "effect": "read",
+        "exposure": "agent",
+        "resourceType": "database",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": true,
+        "default": true
+      }
+    }
+  },
+  "docker_container_create_service": {
+    "digest": "4482dff076ea1242a204c303a33429d15f63af685b66e14366f2003e453210eb",
+    "schema": {
+      "name": "docker_container_create_service",
+      "description": "审批后用 service-v1 模板创建并启动服务容器：本机已存在摘要镜像、可写根、专属卷与声明式凭据（只传变量名，值由后端生成且不出现在参数与回执）。提交前自动核对宿主容量，不足时不创建并把读数交回。resourceTier(small/medium/large) 与 networkScope(container-net/localhost/any-host) 先经 docker_host_capacity 核对可容纳的档位，再经 request_user_input 由用户选定后提交；any-host 必填 hostPort 并联动防火墙，localhost/any-host 必填容器端口 port。官方 MySQL/MariaDB/Redis 镜像由数据库域处理：明确新建容器使用 database_instance_create；明确建逻辑库使用 database_provision。相同参数重试复用原 requestId",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "credentials": {
+            "description": "凭据环境变量名列表（如 MYSQL_ROOT_PASSWORD），最多 8 项；值由后端生成，不传入明文",
+            "items": {
+              "pattern": "^[A-Z][A-Z0-9_]{0,63}$",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "env": {
+            "description": "非凭据环境变量 KEY=VALUE 列表，最多 16 项、每项不超过 512 字节，完整进入审批展示",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "hostPort": {
+            "description": "宿主端口；仅 any-host 必填且不得为面板保留端口",
+            "type": "integer"
+          },
+          "image": {
+            "description": "本机已存在的镜像完整引用，名称:标签@sha256:64 位摘要",
+            "type": "string"
+          },
+          "name": {
+            "description": "容器名称",
+            "type": "string"
+          },
+          "networkScope": {
+            "description": "网络档位：仅容器网络/本机回环/任意主机",
+            "enum": [
+              "container-net",
+              "localhost",
+              "any-host"
+            ],
+            "type": "string"
+          },
+          "port": {
+            "description": "容器侧 TCP 端口；localhost 与 any-host 必填",
+            "type": "integer"
+          },
+          "requestId": {
+            "description": "64 位小写十六进制稳定请求标识；同请求重试必须复用原值与完整参数",
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "resourceTier": {
+            "description": "资源档位：small=512MiB+0.5CPU、medium=1GiB+1CPU、large=2GiB+2CPU",
+            "enum": [
+              "small",
+              "medium",
+              "large"
+            ],
+            "type": "string"
+          },
+          "volumes": {
+            "description": "容器内持久卷挂载点（如 /var/lib/mysql），最多 2 个；卷由面板托管",
+            "items": {
+              "pattern": "^/[A-Za-z0-9._/-]{0,127}$",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "image",
+          "requestId",
+          "resourceTier",
+          "networkScope"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "docker",
+        "action": "create_service",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "docker-container",
+        "resourceKeyArgument": "name",
+        "backend": "domain",
+        "version": "5",
+        "taskDomain": "docker-container-operation",
+        "taskRequestArgument": "requestId",
+        "readOnly": false,
+        "async": true
+      }
+    }
+  },
+  "docker_container_exec": {
+    "digest": "80aa2e64fc78a584f6818c554d483ec862c665e6a6e760e5fca48a08420e0ec1",
+    "schema": {
+      "name": "docker_container_exec",
+      "description": "按本轮授权在指定本机容器中执行 argv，含用户自装容器；面板自身、内部容器、受管数据库和网站拒绝。回执标注目标风险；相同请求复用 requestId，异步等待真实终态",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "argv": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "requestId": {
+            "description": "64 位小写十六进制稳定请求标识；精确重试复用原值与完整参数",
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "workdir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "requestId"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "docker",
+        "action": "exec",
+        "effect": "execute",
+        "exposure": "agent",
+        "resourceType": "docker-container",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "4",
+        "taskDomain": "docker-container-operation",
+        "taskRequestArgument": "requestId",
+        "readOnly": false,
+        "async": true
+      }
+    }
+  },
+  "docker_container_inspect": {
+    "digest": "ce53069755044dda026f2987e8d03965c4e189ebacf89912b2efda022df3f0c6",
+    "schema": {
+      "name": "docker_container_inspect",
+      "description": "只读查看指定本机容器，含用户自装容器；detail=true 返回健康、资源、网络、挂载及风险摘要。面板自身与内部容器拒绝",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "type": "boolean"
+          },
+          "id": {
+            "description": "本地列表返回的完整对象 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "docker",
+        "action": "inspect",
+        "effect": "read",
+        "exposure": "agent",
+        "resourceType": "docker-container",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "5",
+        "readOnly": true,
+        "default": true
+      }
+    }
+  },
+  "docker_container_logs": {
+    "digest": "899f956d905037ae7bc7a5c8341e2c8d2eca9e4c78d3b9ca8e666848bc5084d6",
+    "schema": {
+      "name": "docker_container_logs",
+      "description": "只读读取指定本机容器的最近日志，含用户自装容器；面板自身与内部容器拒绝。日志可能含应用打印的凭据；缺省 100 行，最多 500 行及 64 KiB，需完整容器 ID",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tail": {
+            "description": "读取行数，1 至 500，缺省 100",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "docker",
+        "action": "logs",
+        "effect": "read",
+        "exposure": "agent",
+        "resourceType": "docker-container",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "2",
+        "readOnly": true,
+        "default": true
+      }
+    }
+  },
+  "docker_container_power": {
+    "digest": "49a72a6a254a96f6ffb4488aa0998336565a9c0644108c5dd49d6c97126df7ee",
+    "schema": {
+      "name": "docker_container_power",
+      "description": "按本轮授权启停或重启指定本机容器，含用户自装容器；受管数据库与网站按所属域登记路由；面板自身与内部容器拒绝",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "生命周期动作，三选一；每次动作单独审批",
+            "enum": [
+              "start",
+              "stop",
+              "restart"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "action"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "docker",
+        "action": "power",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "docker-container",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "2",
+        "readOnly": false
+      }
+    }
+  },
+  "docker_container_remove": {
+    "digest": "ac0d532f76623546157dc0ab31c8acb17feaa5cf76eb33563392a139cfe437d5",
+    "schema": {
+      "name": "docker_container_remove",
+      "description": "按本轮授权删除指定本机容器；通用容器须已停止，保留卷；受管数据库经登记、兄弟库和专属卷身份核验；面板自身与内部容器拒绝",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "docker",
+        "action": "remove",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "docker-container",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "4",
+        "readOnly": false
+      }
+    }
+  },
+  "docker_container_restart": {
+    "digest": "2c1e0059e1fc4f286ee7c83ea57c21b9e98e144af517b45513ad835b87f9ce6e",
+    "schema": {
+      "name": "docker_container_restart",
+      "description": "审批后对已授权的安全容器执行 restart",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "docker",
+        "action": "restart",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "docker-container",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "2",
+        "readOnly": false
+      }
+    }
+  },
+  "docker_container_start": {
+    "digest": "0fedf991826c392b19386182f4d49388ef5982ea8e6e08c87ff97e150b0b5099",
+    "schema": {
+      "name": "docker_container_start",
+      "description": "审批后对已授权的安全容器执行 start",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "docker",
+        "action": "start",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "docker-container",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "2",
+        "readOnly": false
+      }
+    }
+  },
+  "docker_container_stop": {
+    "digest": "497f31c3ef0c226a1bff242f2a25dc03250394e7a60e9638de9b62e9605fdd83",
+    "schema": {
+      "name": "docker_container_stop",
+      "description": "审批后对已授权的安全容器执行 stop",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "docker",
+        "action": "stop",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "docker-container",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "2",
+        "readOnly": false
+      }
+    }
+  },
+  "file_copy": {
+    "digest": "00056341921f26e308e4c39300289e760542e262dcb49271d745795babc90b85",
+    "schema": {
+      "name": "file_copy",
+      "description": "审批后同根复制一个受限文本文件；要求源内容版本，目标必须不存在，新副本权限固定 0600",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "expected",
+          "target"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "files",
+        "action": "copy",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "filesystem",
+        "resourceKeyArgument": "root",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": false
+      }
+    }
+  },
+  "file_delete": {
+    "digest": "f4ce1015edeffd4c021ea192116b039a33fa48d4c0992a476f55d024af5782dc",
+    "schema": {
+      "name": "file_delete",
+      "description": "审批后删除一个受限文本文件；要求精确内容版本，禁止递归和目录删除",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "expected"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "files",
+        "action": "delete",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "filesystem",
+        "resourceKeyArgument": "root",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": false
+      }
+    }
+  },
+  "file_list": {
+    "digest": "f3c02cd9e4927ba3c1ae16cfd22b3e82ada9f3909d0e197f443a26e98ad45da3",
+    "schema": {
+      "name": "file_list",
+      "description": "列出明确授权业务目录内最多 500 个安全条目",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "files",
+        "action": "list",
+        "effect": "read",
+        "exposure": "agent",
+        "resourceType": "filesystem",
+        "resourceKeyArgument": "root",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": true
+      }
+    }
+  },
+  "file_move": {
+    "digest": "108e0513c88e063595e0d67a726d7a498623186575b8f7a8e65bcde02a7120fe",
+    "schema": {
+      "name": "file_move",
+      "description": "审批后同根原子移动一个受限文本文件；要求源内容版本，目标必须不存在",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "expected",
+          "target"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "files",
+        "action": "move",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "filesystem",
+        "resourceKeyArgument": "root",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": false
+      }
+    }
+  },
+  "file_read": {
+    "digest": "4219f924ca3dca1f63699505318f0980486a07aa1ed7318b6f8e53f2e36a4dbe",
+    "schema": {
+      "name": "file_read",
+      "description": "读取授权业务目录内 256 KiB 以下文本及内容版本；禁止链接和敏感文件路径",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "files",
+        "action": "read",
+        "effect": "read",
+        "exposure": "agent",
+        "resourceType": "filesystem",
+        "resourceKeyArgument": "root",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": true
+      }
+    }
+  },
+  "file_write": {
+    "digest": "29c1b4fa824d30d4c6892cb0bd507f770e6869afb363c5a7c8cfe7cf2ec7d03b",
+    "schema": {
+      "name": "file_write",
+      "description": "审批后在授权业务目录原子写文本；expected 为读取到的内容版本，新建用 missing",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "expected",
+          "content"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "files",
+        "action": "write",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "filesystem",
+        "resourceKeyArgument": "root",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": false
+      }
+    }
+  },
+  "platform_sample": {
+    "digest": "606c2a2eeb7b156a5d17d6ac84b9d3f1d0f1cc0580a051284269acb996b3fe65",
+    "schema": {
+      "name": "platform_sample",
+      "description": "读取平台运行采样：scope=process 只读面板进程内存（RSS、Go 堆与 GC，无阻塞等待，缺省）；scope=host 读运行环境内存、CPU 使用率与负载、磁盘挂载占用（含约 200ms 采样等待）；scope=both 两者都返回，查询平台占用或平台性能时使用。读数为 Linux 内核视角，容器内不代表物理宿主；不提供面板进程 CPU 使用率，也不能用系统值冒充或近似代替",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "description": "采样范围，缺省 process",
+            "enum": [
+              "process",
+              "host",
+              "both"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "platform",
+        "action": "sample",
+        "effect": "read",
+        "exposure": "agent",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": true,
+        "default": true
+      }
+    }
+  }
+}
