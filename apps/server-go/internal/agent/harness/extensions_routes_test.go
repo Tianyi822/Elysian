@@ -319,11 +319,18 @@ func TestMissingExtensionServicesReturnUnavailable(t *testing.T) {
 		"/skills":             "skill-unavailable",
 		"/mcp-servers":        "mcp-unavailable",
 		"/execution-profiles": "execution-unavailable",
-		"/execution-runtimes": "execution-unavailable",
 	} {
 		response := runtimeRouteRequest(router, http.MethodGet, path, "")
 		if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), code) {
 			t.Errorf("%s: %d %s", path, response.Code, response.Body)
 		}
+	}
+}
+
+func TestRetiredExecutionRuntimesRouteIsUnknown(t *testing.T) {
+	manager := &Manager{deps: Deps{Catalog: &Extensions{}}}
+	response := runtimeRouteRequest(manager.Router(), http.MethodGet, "/execution-runtimes", "")
+	if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), `"code":"not-found"`) {
+		t.Fatalf("旧端点应返回未知路由：%d %s", response.Code, response.Body)
 	}
 }

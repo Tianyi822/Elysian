@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"elysian/server/internal/agent/harness/sessionstore"
 	"elysian/server/internal/agent/mcp"
 	"elysian/server/internal/agent/tools"
+	"elysian/server/internal/seam"
 )
 
 type probeFactory func(context.Context, mcp.Server) (mcp.Duplex, error)
@@ -243,24 +245,6 @@ func TestProbeStartGuardRechecksRevocation(t *testing.T) {
 	}
 }
 
-func TestExecutionRuntimesRouteReturnsEmptyArrayAndHonorsClosedManager(t *testing.T) {
-	executor, err := execution.New(execution.Options{SupervisorPath: "/test-supervisor"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer executor.Close(context.Background())
-	m := &Manager{deps: Deps{Catalog: &Extensions{Executor: executor}}}
-	response := runtimeRouteRequest(m.Router(), http.MethodGet, "/execution-runtimes", "")
-	if response.Code != 200 || strings.TrimSpace(response.Body.String()) != "[]" {
-		t.Fatalf("unexpected runtime projection: %d %s", response.Code, response.Body)
-	}
-	m.closed = true
-	response = runtimeRouteRequest(m.Router(), http.MethodGet, "/execution-runtimes", "")
-	if response.Code != 503 {
-		t.Fatalf("closed manager leaked runtimes: %d", response.Code)
-	}
-}
-
 func TestProbeRealDockerScopedLifecycle(t *testing.T) {
 	image := os.Getenv("ELYSIAN_EXECUTION_TEST_IMAGE")
 	if image == "" {
@@ -283,7 +267,37 @@ func TestProbeRealDockerScopedLifecycle(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	m, e, server := probeManager(t, executor.Open)
+	var openedMu sync.Mutex
+	var opened []string
+	m, e, server := probeManager(t, func(ctx context.Context, server mcp.Server) (mcp.Duplex, error) {
+		duplex, err := executor.Open(ctx, server)
+		if err == nil {
+			openedMu.Lock()
+			opened = append(opened, duplex.Identity())
+			openedMu.Unlock()
+		}
+		return duplex, err
+	})
+	engine := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", "/var/run/docker.sock")
+		},
+	}}
+	t.Cleanup(engine.CloseIdleConnections)
+	assertRemoved := func(containerID string) {
+		t.Helper()
+		if len(containerID) != 64 {
+			t.Fatalf("missing container identity: %q", containerID)
+		}
+		response, err := engine.Get("http://docker" + seam.EngineAPIPrefix + "/containers/" + containerID + "/json")
+		if err != nil {
+			t.Fatalf("container %s removal not confirmed: %v", containerID, err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusNotFound {
+			t.Fatalf("container %s removal not confirmed: HTTP %d", containerID, response.StatusCode)
+		}
+	}
 	script := `import json,os,pathlib,sys
 assert os.getuid() == 65532
 assert not pathlib.Path('/var/run/docker.sock').exists()
@@ -328,9 +342,7 @@ for line in sys.stdin:
 	if err != nil || len(leases) != 1 || leases[0].State != "released" || len(leases[0].ContainerID) != 64 || leases[0].ServerRevision != 2 {
 		t.Fatalf("real probe lifecycle missing: %+v %v", leases, err)
 	}
-	if runtimes := executor.Runtimes(); len(runtimes) != 0 {
-		t.Fatalf("real probe left running containers: %+v", runtimes)
-	}
+	assertRemoved(leases[0].ContainerID)
 	profile := m.deps.Profiles.List()[0]
 	session, err := m.CreateSession(context.Background(), CreateSessionInput{Title: "stdio dispatch", ModelProfileID: profile.ID, ModelRevision: profile.Revision})
 	if err != nil {
@@ -372,7 +384,11 @@ for line in sys.stdin:
 	if authorizations.Load() != 2 {
 		t.Fatalf("CheckCatalog and CallTool did not share one authorized process: authorizations=%d", authorizations.Load())
 	}
-	if runtimes := executor.Runtimes(); len(runtimes) != 0 {
-		t.Fatalf("real stdio dispatch left running containers: %+v", runtimes)
+	openedMu.Lock()
+	identities := append([]string(nil), opened...)
+	openedMu.Unlock()
+	if len(identities) != 2 || identities[0] != leases[0].ContainerID {
+		t.Fatalf("unexpected containers for probe and dispatch: %v", identities)
 	}
+	assertRemoved(identities[1])
 }

@@ -209,7 +209,7 @@ func TestRuntimeAuthorizationCannotCrossScopeOrBypassLegacyRevocation(t *testing
 }
 
 func TestRuntimeAuthorizationChecksExactCommandAndRevokesActiveProcess(t *testing.T) {
-	e, _ := newFakeExecutor(t)
+	e, engine := newFakeExecutor(t)
 	profile := runtimeProfile("bash", "bash@sha256:"+strings.Repeat("a", 64), "bash")
 	grant := RuntimeGrant("approval-one", config.AccessScope{})
 	command := []string{"bash", "-c", "printf allowed"}
@@ -231,8 +231,14 @@ func TestRuntimeAuthorizationChecksExactCommandAndRevokesActiveProcess(t *testin
 	if err := e.RevokeRuntimeAuthorization(context.Background(), "approval-one"); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.Runtimes()) != 0 {
-		t.Fatal("revocation left active execution process")
+	e.mu.Lock()
+	remaining := len(e.active)
+	e.mu.Unlock()
+	engine.mu.Lock()
+	_, containerExists := engine.labels[p.Identity()]
+	engine.mu.Unlock()
+	if remaining != 0 || containerExists {
+		t.Fatal("revocation left an active execution process or container")
 	}
 	if _, err := e.OpenStdio(context.Background(), request); err == nil {
 		t.Fatal("revoked runtime authorization was reused")

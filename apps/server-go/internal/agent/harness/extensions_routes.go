@@ -34,21 +34,13 @@ func registerExtensionRoutes(r chi.Router, manager *Manager, services *Extension
 				}
 			}
 			if manager == nil || services == nil || kind == "skill" && services.Skills == nil ||
-				kind == "mcp" && services.Servers == nil || kind == "execution" && services.Config == nil ||
-				kind == "executor" && services.Executor == nil {
-				code := kind + "-unavailable"
-				if kind == "executor" {
-					code = "execution-unavailable"
-				}
-				writeRuntimeError(w, &Error{Status: http.StatusServiceUnavailable, Code: code, Message: "所需 Agent 扩展尚未装配"})
+				kind == "mcp" && services.Servers == nil || kind == "execution" && services.Config == nil {
+				writeRuntimeError(w, &Error{Status: http.StatusServiceUnavailable, Code: kind + "-unavailable", Message: "所需 Agent 扩展尚未装配"})
 				return
 			}
 			handler(services, w, req)
 		}
 	}
-	r.Get("/execution-runtimes", wrap("executor", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
-		shared.SendJSON(w, http.StatusOK, e.Executor.Runtimes())
-	}))
 	r.Get("/skills", wrap("skill", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		if _, err := runtimeQuery(req, 50); err != nil {
 			writeRuntimeError(w, err)
