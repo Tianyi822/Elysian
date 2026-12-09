@@ -123,7 +123,12 @@ func (m *Manager) invoke(ctx context.Context, run Run, index int, name string, a
 		if m.deps.Tools == nil || !m.deps.Tools.Available() {
 			result.err = errors.New("工具依赖不可用")
 		} else {
-			authorized, err := m.toolAuthority.Authorize(callCtx, tools.AuthorizationBinding{OperationID: call.ID, DispatchID: call.ID, Tool: name, ArgumentsDigest: tools.ArgumentsDigest(parameters)}, nil, func(ctx context.Context) error {
+			binding, err := tools.NewDispatchBinding(run.ID, call.ID, call.ID, name, parameters, tools.GlobalCatalogID)
+			if err != nil {
+				result.err = err
+				return
+			}
+			authorized, err := m.toolAuthority.Authorize(callCtx, binding, nil, func(ctx context.Context) error {
 				var raw string
 				var stored Call
 				if err := readView(ctx, m.store).LatestInstructionResult(ctx, call.ID, &raw); err != nil {
@@ -132,7 +137,7 @@ func (m *Manager) invoke(ctx context.Context, run Run, index int, name string, a
 				if err := json.Unmarshal([]byte(raw), &stored); err != nil {
 					return err
 				}
-				if stored.Status != StateRunning || stored.Tool != name || !reflect.DeepEqual(stored.Args, parameters) {
+				if stored.Status != StateRunning || stored.RunID != run.ID || stored.Tool != name || !reflect.DeepEqual(stored.Args, parameters) {
 					return bad("dispatch-changed", "旧版工具调用与持久化派发不符")
 				}
 				current, err := readView(ctx, m.store).Get(ctx, run.ID)

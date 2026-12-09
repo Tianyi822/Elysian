@@ -97,11 +97,7 @@ func (m *Manager) snapshotWithMode(ctx context.Context, e Environment, modern bo
 	var s CapabilitySnapshot
 	var err error
 	if m.deps.Catalog != nil {
-		if extensions, ok := m.deps.Catalog.(*Extensions); ok {
-			s, err = extensions.snapshot(ctx, e, modern)
-		} else {
-			s, err = m.deps.Catalog.Snapshot(ctx, e)
-		}
+		s, err = m.deps.Catalog.SnapshotForAgent(ctx, e, modern)
 		if err != nil {
 			return s, err
 		}
@@ -343,7 +339,7 @@ func (m *Manager) ToolCatalog(ctx context.Context, sessionID, domain string, ava
 		_ = json.Unmarshal(c.Parameters, &params)
 		entries[name] = ToolCatalogEntry{PublicSchema: tools.PublicSchema{Name: c.Name, Description: c.Description, Parameters: params, Metadata: capabilityMetadata(c)}, Source: c.Source, ReadOnly: c.ReadOnly, Selected: true, Available: true, Ref: c.Ref}
 	}
-	if extensions, ok := m.deps.Catalog.(*Extensions); ok {
+	if extensions := m.extensionServices(); extensions != nil {
 		broader := environment
 		broader.Tools = append([]string(nil), environment.Tools...)
 		if extensions.Servers != nil {
@@ -360,7 +356,7 @@ func (m *Manager) ToolCatalog(ctx context.Context, sessionID, domain string, ava
 				}
 			}
 		}
-		if broaderSnapshot, err := extensions.Snapshot(ctx, broader); err == nil {
+		if broaderSnapshot, err := m.deps.Catalog.SnapshotForAgent(ctx, broader, false); err == nil {
 			for _, c := range broaderSnapshot.Tools {
 				if _, found := entries[c.Name]; found {
 					continue

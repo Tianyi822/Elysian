@@ -124,8 +124,8 @@ func skillReadFailure(err error) (CapabilityResult, error) {
 }
 
 func (m *Manager) executeSkillLoadV2(ctx context.Context, s CapabilitySnapshot, o Operation) (CapabilityResult, error) {
-	e, ok := m.deps.Catalog.(*Extensions)
-	if !ok || e.Skills == nil {
+	e := m.extensionServices()
+	if e == nil || e.Skills == nil {
 		return skillLoadFailure("skill-unavailable", "技能存储未就绪")
 	}
 	run, err := readView(ctx, m.store).Get(ctx, o.RunID)

@@ -217,7 +217,7 @@ func (m *Manager) Revoke(ctx context.Context, kind, id string, revision int, rea
 		return err
 	}
 	// 撤销已持久化后，回收仍持有授权的容器和隧道；不持有 Manager 锁等待进程。
-	if e, ok := m.deps.Catalog.(*Extensions); ok && e.Executor != nil {
+	if e := m.extensionServices(); e != nil && e.Executor != nil {
 		switch kind {
 		case "grant":
 			err = e.Executor.RevokeGrant(ctx, id, revision)
@@ -265,8 +265,8 @@ func (m *Manager) checkProbeLocked(ctx context.Context, server mcp.Server, guard
 
 // 在 Worker 和 HTTP 入口开放前恢复执行器拒绝表，避免重启复活已撤销的容器授权。
 func (m *Manager) restoreExecutionRevocations(ctx context.Context) error {
-	e, ok := m.deps.Catalog.(*Extensions)
-	if !ok || e.Executor == nil {
+	e := m.extensionServices()
+	if e == nil || e.Executor == nil {
 		return nil
 	}
 	rows, err := readView(ctx, m.store).ExecutionRevocations(ctx)

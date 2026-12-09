@@ -18,12 +18,16 @@ import (
 // Administrative probes have no Run or model approval, but starting a stdio
 // server is still external execution. Its durable scope is the executor label
 // identity even if a crash happens before Docker returns a container ID.
-func (m *Manager) probeServer(ctx context.Context, e *Extensions, server mcp.Server) (mcp.Catalog, error) {
+func (m *Manager) probeServer(ctx context.Context, e *ExtensionServices, server mcp.Server) (mcp.Catalog, error) {
 	guardErr := m.checkDispatchGuard()
 	m.mu.Lock()
 	if err := m.checkProbeLocked(ctx, server, guardErr); err != nil {
 		m.mu.Unlock()
 		return mcp.Catalog{}, err
+	}
+	if e == nil || e.Servers == nil || e.MCP == nil {
+		m.mu.Unlock()
+		return mcp.Catalog{}, &Error{Status: 503, Code: "mcp-unavailable", Message: "MCP 探测依赖未就绪"}
 	}
 	lease := ResourceLease{ID: "probe-" + m.deps.NewID(), Source: "mcp-probe", ServerID: server.ID, ServerRevision: server.Revision,
 		State: "held", Claims: []ResourceClaim{{Kind: "global", Authority: "external", Key: "*", Access: "write"}}, CreatedAt: stamp(m.deps.Now())}
@@ -51,7 +55,7 @@ func (m *Manager) probeServer(ctx context.Context, e *Extensions, server mcp.Ser
 	return m.runProbe(ctx, e, server, lease)
 }
 
-func (m *Manager) runProbe(ctx context.Context, e *Extensions, server mcp.Server, lease ResourceLease) (mcp.Catalog, error) {
+func (m *Manager) runProbe(ctx context.Context, e *ExtensionServices, server mcp.Server, lease ResourceLease) (mcp.Catalog, error) {
 	pctx, cancel := context.WithTimeout(mcp.WithScope(ctx, lease.ScopeID), 60*time.Second)
 	stop := context.AfterFunc(m.ctx, cancel)
 	defer stop()
@@ -138,7 +142,7 @@ func (m *Manager) runProbe(ctx context.Context, e *Extensions, server mcp.Server
 	return e.Servers.SaveCatalog(server.ID, server.Revision, catalog)
 }
 
-func (m *Manager) executeProbe(ctx context.Context, e *Extensions, server mcp.Server, lease ResourceLease) (catalog mcp.Catalog, resultErr error) {
+func (m *Manager) executeProbe(ctx context.Context, e *ExtensionServices, server mcp.Server, lease ResourceLease) (catalog mcp.Catalog, resultErr error) {
 	const name = "mcp_admin_probe"
 	args := tools.Arguments{"serverId": server.ID, "revision": server.Revision}
 	descriptor := tools.Descriptor{Name: name, Description: "管理员显式探测固定 MCP 服务目录", Parameters: tools.Schema{Type: tools.SchemaObject, Required: []string{"serverId", "revision"}, Properties: map[string]tools.Schema{"serverId": {Type: tools.SchemaString}, "revision": {Type: tools.SchemaInteger}}}, Metadata: tools.Metadata{Domain: "mcp", Action: "probe", Effect: "execute", Exposure: "admin", Backend: "mcp", Version: "1"}, Handler: func(access *kardia.Context, _ tools.Arguments) (any, error) {
@@ -154,7 +158,11 @@ func (m *Manager) executeProbe(ctx context.Context, e *Extensions, server mcp.Se
 		return catalog, err
 	}
 	defer func() { resultErr = errors.Join(resultErr, m.toolRuntime.ReleaseCatalog(lease.ID)) }()
-	authorized, err := m.toolAuthority.Authorize(ctx, tools.AuthorizationBinding{OperationID: lease.ID, DispatchID: lease.ID, Tool: name, ArgumentsDigest: tools.ArgumentsDigest(args), CatalogID: lease.ID}, probeAuthorizationPayload(lease), func(checkCtx context.Context) error {
+	binding, err := tools.NewDispatchBinding("", lease.ID, lease.ID, name, args, lease.ID)
+	if err != nil {
+		return catalog, err
+	}
+	authorized, err := m.toolAuthority.Authorize(ctx, binding, probeAuthorizationPayload(lease), func(checkCtx context.Context) error {
 		guardErr := m.checkDispatchGuard()
 		m.mu.Lock()
 		defer m.mu.Unlock()

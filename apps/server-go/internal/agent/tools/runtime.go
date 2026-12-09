@@ -107,6 +107,16 @@ func (r *Runtime) SetAuthority(authority *Authority) error {
 	return nil
 }
 
+// HasAuthority verifies the managed registry binding without changing it.
+func (r *Runtime) HasAuthority(authority *Authority) bool {
+	if r == nil || r.registry == nil || authority == nil {
+		return false
+	}
+	r.registry.mu.Lock()
+	defer r.registry.mu.Unlock()
+	return r.registry.managed && r.registry.authority == authority
+}
+
 // RegisterCatalog installs immutable run-scoped descriptors in the same kardia
 // registry as domain plugins. Different revisions may retain the same alias.
 func (r *Runtime) RegisterCatalog(catalog string, descriptors []Descriptor) error {

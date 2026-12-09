@@ -17,8 +17,25 @@ type AuthorizationBinding struct {
 	DispatchID      string
 	Tool            string
 	ArgumentsDigest string
-	SnapshotDigest  string
 	CatalogID       string
+}
+
+// GlobalCatalogID selects the unscoped registry, used by legacy batch dispatch.
+const GlobalCatalogID = ""
+
+func NewDispatchBinding(runID, operationID, dispatchID, tool string, args Arguments, catalogID string) (AuthorizationBinding, error) {
+	binding := AuthorizationBinding{
+		RunID: runID, OperationID: operationID, DispatchID: dispatchID, Tool: tool,
+		ArgumentsDigest: ArgumentsDigest(args), CatalogID: catalogID,
+	}
+	if !binding.valid() {
+		return AuthorizationBinding{}, errors.New("工具派发授权不完整")
+	}
+	return binding, nil
+}
+
+func (b AuthorizationBinding) valid() bool {
+	return b.OperationID != "" && b.DispatchID != "" && b.Tool != "" && b.ArgumentsDigest != ""
 }
 
 type Authority struct{ identity byte }
@@ -58,7 +75,7 @@ func ArgumentsDigest(args Arguments) string {
 // Authorize creates an opaque, one-use ticket after checking durable dispatch.
 // The verifier is checked again when Registry admits the actual invocation.
 func (a *Authority) Authorize(ctx context.Context, binding AuthorizationBinding, payload any, verify func(context.Context) error) (context.Context, error) {
-	if a == nil || ctx == nil || binding.OperationID == "" || binding.DispatchID == "" || binding.Tool == "" || binding.ArgumentsDigest == "" || verify == nil {
+	if a == nil || ctx == nil || !binding.valid() || verify == nil {
 		return nil, errors.New("工具派发授权不完整")
 	}
 	if err := verify(ctx); err != nil {

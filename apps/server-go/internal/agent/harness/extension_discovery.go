@@ -19,10 +19,11 @@ func (m *Manager) snapshotForAgent(ctx context.Context, env Environment, mode st
 			}
 		}
 	}
+	e := m.extensionServices()
 	if len(authorizationModes) > 0 && authorizationModes[0] == AuthorizationOnDemand {
 		ctx = context.WithValue(ctx, runtimeAccessContextKey{}, true)
 		env.ExecutionProfiles, env.Grants = nil, nil
-		if e, ok := m.deps.Catalog.(*Extensions); ok {
+		if e != nil {
 			for _, name := range []string{BashExec, BashScript} {
 				if e.Executor != nil && e.Workspaces != nil && !contains(env.Tools, name) {
 					env.Tools = append(append([]string{}, env.Tools...), name)
@@ -31,7 +32,7 @@ func (m *Manager) snapshotForAgent(ctx context.Context, env Environment, mode st
 		}
 	}
 	selected := env
-	if _, local := m.deps.Catalog.(*Extensions); local && mode == "enabled" {
+	if e != nil && mode == "enabled" {
 		// 技能和工具按最新修订组装；旧服务引用仅用于显式资料和提示模板。
 		if len(env.Skills) > 32 {
 			return CapabilitySnapshot{}, bad("environment-limit", "会话技能条目超过限制")
@@ -73,8 +74,7 @@ func (m *Manager) snapshotForAgent(ctx context.Context, env Environment, mode st
 	unavailable := func(kind string, ref RevisionRef, code, reason string) {
 		automatic.Unavailable = append(automatic.Unavailable, ExtensionUnavailable{Kind: kind, ID: ref.ID, Revision: ref.Revision, Code: code, Reason: reason})
 	}
-	e, ok := m.deps.Catalog.(*Extensions)
-	if !ok {
+	if e == nil {
 		unavailable("skill", RevisionRef{}, "skill-unavailable", "技能存储未就绪")
 		unavailable("mcp", RevisionRef{}, "mcp-unavailable", "MCP 配置未就绪")
 		return s, nil
@@ -111,7 +111,7 @@ func (m *Manager) snapshotForAgent(ctx context.Context, env Environment, mode st
 				}
 				selected := base
 				selected.Skills = []RevisionRef{ref}
-				part, err := e.snapshot(ctx, selected, true)
+				part, err := m.deps.Catalog.SnapshotForAgent(ctx, selected, true)
 				if err != nil {
 					if typed, ok := err.(*Error); ok && (typed.Code == "snapshot-limit" || typed.Code == "environment-limit") {
 						return s, err

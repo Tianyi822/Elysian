@@ -24,6 +24,11 @@ type ToolInvoker interface {
 	Execute(context.Context, string, map[string]any) (any, error)
 }
 
+type ToolHost interface {
+	ToolInvoker
+	Runtime() *tools.Runtime
+}
+
 type Deps struct {
 	DescribeRecreate      func(context.Context, string, string) []string
 	DescribeTarget        func(context.Context, string) (ApprovalTarget, error)
@@ -36,14 +41,15 @@ type Deps struct {
 	WorkflowRecoveryFence string
 	DispatchGuard         func() error
 	Workspaces            *workspace.Store
-	Catalog               CapabilityCatalog
+	Catalog               AgentCatalog
 	Profiles              *model.Store
 	ModelClient           model.Client
 	ModelCatalog          model.CatalogClient
 	AgentLimits           Limits
 	ModelConfigError      string
 	Store                 sessionstore.SessionStore
-	Tools                 ToolInvoker
+	Tools                 ToolHost
+	ToolAuthority         *tools.Authority
 	EnforceFrozenCatalog  bool
 	Limits                Limits
 	Now                   func() time.Time
@@ -81,7 +87,6 @@ type Manager struct {
 	closeErr              error
 	toolRuntime           *tools.Runtime
 	toolAuthority         *tools.Authority
-	ownToolRuntime        bool
 	taskDone              chan struct{}
 	maintenanceDone       chan struct{}
 	taskProgress          map[string]taskProgressObservation
@@ -133,6 +138,16 @@ func New(deps Deps) (*Manager, error) {
 	if s == nil {
 		return nil, errors.New("必须注入 Agent SessionStore")
 	}
+	if tools.IsNil(deps.Tools) {
+		return nil, errors.New("必须注入 Agent 工具运行时")
+	}
+	runtime := deps.Tools.Runtime()
+	if !runtime.Available() || !runtime.HasAuthority(deps.ToolAuthority) {
+		return nil, errors.New("Agent 工具运行时与注入的授权服务不匹配")
+	}
+	if tools.IsNil(deps.Catalog) {
+		deps.Catalog = nil
+	}
 	var err error
 	fence, fenceErr := readWorkflowRecoveryFence(deps.WorkflowRecoveryFence)
 	if fenceErr != nil {
@@ -150,10 +165,8 @@ func New(deps Deps) (*Manager, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{store: s, deps: deps, ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1), done: make(chan struct{}), taskDone: make(chan struct{}), closeDone: make(chan struct{}), workerState: "ready", executions: make(map[string]*executionState)}
-	if err = m.initializeToolRuntime(); err != nil {
-		cancel()
-		return nil, err
-	}
+	m.toolRuntime = runtime
+	m.toolAuthority = deps.ToolAuthority
 	if err = m.restoreExecutionRevocations(ctx); err != nil {
 		cancel()
 		return nil, fmt.Errorf("恢复执行授权撤销状态失败：%w", err)
@@ -321,10 +334,13 @@ func (m *Manager) Info() RuntimeInfo {
 	if dispatchError != nil {
 		i.Approvals.Reason = dispatchError.Error()
 	}
-	if e, ok := m.deps.Catalog.(*Extensions); ok {
-		i.Skills = extensionAvailability(!m.closed && e.Skills != nil, e.SkillsReason, "技能存储未就绪")
-		i.MCP = extensionAvailability(!m.closed && e.Servers != nil && e.MCP != nil, e.MCPReason, "MCP 服务尚未就绪")
-		i.Execution = extensionAvailability(!m.closed && e.Executor != nil && e.Config != nil && e.Workspaces != nil, e.ExecutionReason, "容器执行能力尚未就绪")
+	if m.deps.Catalog != nil {
+		i.Skills, i.MCP, i.Execution = m.deps.Catalog.ExtensionStatus()
+		if m.closed {
+			i.Skills = extensionAvailability(false, i.Skills.Reason, "技能存储未就绪")
+			i.MCP = extensionAvailability(false, i.MCP.Reason, "MCP 服务尚未就绪")
+			i.Execution = extensionAvailability(false, i.Execution.Reason, "容器执行能力尚未就绪")
+		}
 		i.ExecutionRuntimes = i.Execution
 	}
 	if err := m.agentAvailableLocked(); err != nil {
@@ -1105,9 +1121,6 @@ func (m *Manager) Close(ctx context.Context) error {
 			<-m.taskCleanupDone
 			<-m.maintenanceDone
 			m.probes.Wait()
-			if m.ownToolRuntime {
-				m.closeErr = errors.Join(m.closeErr, m.toolRuntime.Close(context.Background()))
-			}
 			close(m.closeDone)
 		}()
 	})

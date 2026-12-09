@@ -8,37 +8,9 @@ import (
 	hstate "elysian/server/internal/agent/harness/state"
 	"elysian/server/internal/agent/jsonvalue"
 	"elysian/server/internal/agent/kardia"
-	"elysian/server/internal/agent/mcp"
 	"elysian/server/internal/agent/tools"
 	"elysian/server/internal/agent/webfetch"
 )
-
-type registryProvider interface{ Runtime() *tools.Runtime }
-
-func (m *Manager) initializeToolRuntime() error {
-	if provider, ok := m.deps.Tools.(registryProvider); ok {
-		m.toolRuntime = provider.Runtime()
-	}
-	if m.toolRuntime == nil {
-		var err error
-		m.toolRuntime, err = tools.NewManagedRuntime(context.Background())
-		if err != nil {
-			return err
-		}
-		m.ownToolRuntime = true
-	}
-	m.toolAuthority = tools.NewAuthority()
-	if err := m.toolRuntime.SetAuthority(m.toolAuthority); err != nil {
-		return err
-	}
-	if extension, ok := m.deps.Catalog.(*Extensions); ok {
-		extension.registry = m.toolRuntime
-		if m.deps.Tools != nil {
-			extension.BuiltinSchemas = m.deps.Tools.Schemas
-		}
-	}
-	return nil
-}
 
 func (m *Manager) authorizeDispatch(ctx context.Context, s CapabilitySnapshot, o Operation) (context.Context, error) {
 	if err := waitRecords(m.store, ctx); err != nil {
@@ -48,7 +20,10 @@ func (m *Manager) authorizeDispatch(ctx context.Context, s CapabilitySnapshot, o
 	if err != nil {
 		return nil, err
 	}
-	binding := tools.AuthorizationBinding{RunID: o.RunID, OperationID: o.ID, DispatchID: o.DispatchID, Tool: o.Capability.Name, ArgumentsDigest: tools.ArgumentsDigest(args), SnapshotDigest: s.Digest, CatalogID: s.Digest}
+	binding, err := tools.NewDispatchBinding(o.RunID, o.ID, o.DispatchID, o.Capability.Name, args, s.Digest)
+	if err != nil {
+		return nil, err
+	}
 	authorized, err := m.toolAuthority.Authorize(ctx, binding, o, func(checkCtx context.Context) error {
 		guardErr := m.checkDispatchGuard()
 		if err := m.store.DispatchError(); err != nil {
@@ -79,12 +54,8 @@ func (m *Manager) authorizeDispatch(ctx context.Context, s CapabilitySnapshot, o
 		if err := m.checkRevocations(checkCtx, s, o); err != nil {
 			return err
 		}
-		if extensions, ok := m.deps.Catalog.(*Extensions); ok && extensions.Config != nil {
-			for _, grant := range s.Grants {
-				if _, err := extensions.Config.GetGrant(grant.ID, grant.Revision, false); err != nil {
-					return err
-				}
-			}
+		if err := m.checkFixedGrants(s); err != nil {
+			return err
 		}
 		return guardErr
 	})
@@ -97,6 +68,22 @@ func (m *Manager) authorizeDispatch(ctx context.Context, s CapabilitySnapshot, o
 		})
 	}
 	return tools.WithFrozenMetadata(authorized, o.Capability.Metadata), nil
+}
+
+func (m *Manager) checkFixedGrants(s CapabilitySnapshot) error {
+	if len(s.Grants) == 0 {
+		return nil
+	}
+	extensions := m.extensionServices()
+	if extensions == nil || extensions.Config == nil {
+		return bad("execution-unavailable", "无法复核固定授权：授权配置未就绪")
+	}
+	for _, grant := range s.Grants {
+		if _, err := extensions.Config.GetGrant(grant.ID, grant.Revision, false); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func capabilityMetadata(c Capability) tools.Metadata {
@@ -140,7 +127,6 @@ func capabilityMetadata(c Capability) tools.Metadata {
 
 func (m *Manager) registerRunCatalog(ctx context.Context, s CapabilitySnapshot) error {
 	descriptors := []tools.Descriptor{}
-	_, native := m.deps.Tools.(registryProvider)
 	for _, capability := range append(append([]Capability{}, s.Tools...), s.Materials...) {
 		c := capability
 		if c.Source == "wiki" {
@@ -161,7 +147,7 @@ func (m *Manager) registerRunCatalog(ctx context.Context, s CapabilitySnapshot) 
 				continue
 			}
 		}
-		if c.Source == "builtin" && native {
+		if c.Source == "builtin" {
 			continue
 		}
 		var schema map[string]any
@@ -172,9 +158,6 @@ func (m *Manager) registerRunCatalog(ctx context.Context, s CapabilitySnapshot) 
 			raw, err := json.Marshal(args)
 			if err != nil {
 				return err
-			}
-			if c.Source == "builtin" {
-				return mcp.Validate(c.Parameters, raw)
 			}
 			if handler.validateArgs != nil {
 				return handler.validateArgs(raw)
@@ -192,32 +175,11 @@ func (m *Manager) registerRunCatalog(ctx context.Context, s CapabilitySnapshot) 
 			if handler.executeInCatalog != nil {
 				return handler.executeInCatalog(m, ctx, s, o)
 			}
-			if _, localSkills := m.deps.Catalog.(*Extensions); localSkills && c.Source == "skill-load" && s.ToolLoading == onDemandToolsV2 {
+			if c.Source == "skill-load" && s.ToolLoading == onDemandToolsV2 {
 				if err := tools.ConsumeBackend(ctx, o.DispatchID); err != nil {
 					return nil, err
 				}
 				return m.executeSkillLoadV2(ctx, s, o)
-			}
-			if c.Source == "builtin" {
-				if m.deps.Tools == nil {
-					return nil, bad("tool-unavailable", "工具依赖不可用")
-				}
-				value, err := m.deps.Tools.Execute(ctx, c.Name, args)
-				result := CapabilityResult{}
-				if err == nil {
-					result.Value, _, err = projectResult(value, DefaultLimits().ResultBytes)
-				} else if business, ok := tools.AsBusinessError(err); ok && ctx.Err() == nil && recoverableBusinessError(c, business) {
-					result.BusinessError = businessFailure(business)
-					err = nil
-				} else if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-					var business *tools.BusinessError
-					if errors.As(err, &business) || ctx.Err() != nil {
-						return result, err
-					}
-					result.BusinessError = &Failure{Code: "tool-failed", Message: "工具执行失败，请检查对应域状态"}
-					err = nil
-				}
-				return result, err
 			}
 			if m.deps.Catalog == nil {
 				return nil, bad("capability-unavailable", "扩展能力不可用")
@@ -232,10 +194,7 @@ func (m *Manager) registerRunCatalog(ctx context.Context, s CapabilitySnapshot) 
 			if err := tools.Revalidate(ctx); err != nil {
 				return nil, err
 			}
-			if extension, ok := m.deps.Catalog.(*Extensions); ok {
-				return extension.executeBackend(ctx, s, o)
-			}
-			return m.deps.Catalog.Execute(ctx, s, o)
+			return m.deps.Catalog.ExecuteBackend(ctx, s, o)
 		}})
 	}
 	return m.toolRuntime.RegisterCatalogContext(ctx, s.Digest, descriptors)

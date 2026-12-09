@@ -38,12 +38,12 @@ func (m *Manager) ProbeAccess(ctx context.Context, id string) (ProbeAccessReques
 	return *lease.Probe, nil
 }
 
-func (m *Manager) RequestProbeAccess(ctx context.Context, e *Extensions, server mcp.Server, requestID string) (ProbeAccessRequest, error) {
+func (m *Manager) RequestProbeAccess(ctx context.Context, e *ExtensionServices, server mcp.Server, requestID string) (ProbeAccessRequest, error) {
 	var result ProbeAccessRequest
 	if !validProbeRequestID(requestID) {
 		return result, bad("invalid-request-id", "探测申请需要有效请求编号")
 	}
-	if server.Stdio == nil || e.Executor == nil || e.MCP == nil {
+	if server.Stdio == nil || e == nil || e.Servers == nil || e.Executor == nil || e.MCP == nil {
 		return result, bad("probe-runtime-unavailable", "容器探测或受管执行器不可用")
 	}
 	if err := m.checkRuntimeProbe(ctx, server); err != nil {
@@ -143,7 +143,7 @@ func (m *Manager) findProbeRequest(ctx context.Context, serverID string, revisio
 	return nil, nil
 }
 
-func (m *Manager) DecideProbeAccess(ctx context.Context, e *Extensions, id string, in ProbeAccessDecision) (ProbeAccessRequest, error) {
+func (m *Manager) DecideProbeAccess(ctx context.Context, e *ExtensionServices, id string, in ProbeAccessDecision) (ProbeAccessRequest, error) {
 	var result ProbeAccessRequest
 	if !validProbeRequestID(in.RequestID) || (in.Decision != "allow-once" && in.Decision != "deny") {
 		return result, bad("invalid-probe-decision", "探测只能仅本次允许或拒绝，并须提供请求编号")
@@ -158,6 +158,10 @@ func (m *Manager) DecideProbeAccess(ctx context.Context, e *Extensions, id strin
 	if err != nil {
 		m.mu.Unlock()
 		return result, err
+	}
+	if e == nil || e.Servers == nil {
+		m.mu.Unlock()
+		return result, &Error{Status: 503, Code: "mcp-unavailable", Message: "MCP 服务存储未就绪"}
 	}
 	server, err := e.Servers.Resolve(lease.ServerID, lease.ServerRevision, false)
 	if err != nil {
@@ -194,6 +198,9 @@ func (m *Manager) DecideProbeAccess(ctx context.Context, e *Extensions, id strin
 			lease.State = "released"
 			lease.EndedAt = stamp(m.deps.Now())
 		} else {
+			if e.Executor == nil || e.MCP == nil {
+				return &Error{Status: 503, Code: "probe-runtime-unavailable", Message: "容器探测或受管执行器不可用"}
+			}
 			available, err := resourceLeaseAvailable(ctx, tx, Operation{Capability: Capability{Source: "mcp-probe"}}, lease)
 			if err != nil {
 				return err
@@ -225,7 +232,7 @@ func (m *Manager) DecideProbeAccess(ctx context.Context, e *Extensions, id strin
 	return result, nil
 }
 
-func (m *Manager) runAuthorizedProbe(ctx context.Context, cancel context.CancelFunc, e *Extensions, server mcp.Server, lease ResourceLease) {
+func (m *Manager) runAuthorizedProbe(ctx context.Context, cancel context.CancelFunc, e *ExtensionServices, server mcp.Server, lease ResourceLease) {
 	defer m.probes.Done()
 	defer cancel()
 	defer func() { m.mu.Lock(); delete(m.probeCancels, lease.ID); m.mu.Unlock() }()

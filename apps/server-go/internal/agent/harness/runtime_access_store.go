@@ -219,7 +219,7 @@ func (m *Manager) RevokeSessionAuthorization(ctx context.Context, sessionID, id 
 		if _, cancelErr := m.Cancel(ctx, o.RunID); cancelErr != nil {
 			cleanupErr = errors.Join(cleanupErr, cancelErr)
 		}
-		if e, ok := m.deps.Catalog.(*Extensions); ok && e.Executor != nil {
+		if e := m.extensionServices(); e != nil && e.Executor != nil {
 			stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			stopErr := e.Executor.RevokeRuntimeAuthorization(stopCtx, o.ID)
 			cancel()

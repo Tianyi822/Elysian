@@ -13,8 +13,8 @@ import (
 )
 
 func (m *Manager) prepareAuthorizedRuntime(ctx context.Context, run Run, o Operation) (Operation, error) {
-	e, ok := m.deps.Catalog.(*Extensions)
-	if !ok || e.Executor == nil {
+	e := m.extensionServices()
+	if e == nil || e.Executor == nil {
 		return o, bad("execution-unavailable", "运行环境执行器不可用")
 	}
 	env := execution.RuntimeEnvironment{Profile: o.Execution.Profile, Platform: o.Access.Runtime.Platform, RequiresDownload: o.Access.Runtime.RequiresDownload}

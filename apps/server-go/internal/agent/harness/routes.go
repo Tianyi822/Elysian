@@ -35,17 +35,17 @@ type runtimeService interface {
 }
 
 // Router 挂载在 /api/agent；会话鉴权由 app 统一覆盖。
-func (m *Manager) Router() http.Handler { return newRuntimeRouter(m, "") }
+func (m *Manager) Router() http.Handler { return newRuntimeRouter(m, "", m) }
 
 // UnavailableRouter 保留可读取的运行能力报告，不创建演示任务。
 func UnavailableRouter(reason string) http.Handler {
 	if reason == "" {
 		reason = "任务运行服务不可用"
 	}
-	return newRuntimeRouter(nil, reason)
+	return newRuntimeRouter(nil, reason, nil)
 }
 
-func newRuntimeRouter(service runtimeService, unavailableReason string) http.Handler {
+func newRuntimeRouter(service runtimeService, unavailableReason string, admin *Manager) http.Handler {
 	r := chi.NewRouter()
 	r.Use(panicGuard)
 	r.Use(func(next http.Handler) http.Handler {
@@ -193,7 +193,11 @@ func newRuntimeRouter(service runtimeService, unavailableReason string) http.Han
 		})
 		registerAgentRoutes(r, service)
 		registerCapabilityRoutes(r, service)
-		registerExtensionRoutes(r, service)
+		var services *ExtensionServices
+		if admin != nil {
+			services = admin.extensionServices()
+		}
+		registerExtensionRoutes(r, admin, services)
 		registerResourceRuleRoutes(r, service)
 	})
 	r.NotFound(func(w http.ResponseWriter, req *http.Request) {

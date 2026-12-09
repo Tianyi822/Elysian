@@ -40,6 +40,27 @@ type Extensions struct {
 	ExecutionReason string
 }
 
+var _ AgentCatalog = (*Extensions)(nil)
+
+func NewExtensions(host ToolHost) *Extensions {
+	return &Extensions{registry: host.Runtime(), BuiltinSchemas: host.Schemas}
+}
+
+func (e *Extensions) ExtensionServices() *ExtensionServices {
+	return &ExtensionServices{
+		Skills: e.Skills, Servers: e.Servers, MCP: e.MCP, Config: e.Config,
+		Executor: e.Executor, Workspaces: e.Workspaces,
+		SkillsReason: e.SkillsReason, MCPReason: e.MCPReason, ExecutionReason: e.ExecutionReason,
+	}
+}
+
+func (e *Extensions) ExtensionStatus() (skills, mcp, execution RuntimeCapability) {
+	skills = extensionAvailability(e.Skills != nil, e.SkillsReason, "技能存储未就绪")
+	mcp = extensionAvailability(e.Servers != nil && e.MCP != nil, e.MCPReason, "MCP 服务尚未就绪")
+	execution = extensionAvailability(e.Config != nil && e.Executor != nil && e.Workspaces != nil, e.ExecutionReason, "容器执行能力尚未就绪")
+	return
+}
+
 func capabilityAlias(prefix, id, name string) string {
 	s := sha256.Sum256([]byte(id + "\x00" + name))
 	return prefix + "_" + hex.EncodeToString(s[:12])
@@ -52,10 +73,10 @@ func emptyParameters() json.RawMessage {
 }
 
 func (e *Extensions) Snapshot(ctx context.Context, env Environment) (CapabilitySnapshot, error) {
-	return e.snapshot(ctx, env, false)
+	return e.SnapshotForAgent(ctx, env, false)
 }
 
-func (e *Extensions) snapshot(ctx context.Context, env Environment, modern bool) (CapabilitySnapshot, error) {
+func (e *Extensions) SnapshotForAgent(ctx context.Context, env Environment, modern bool) (CapabilitySnapshot, error) {
 	s := CapabilitySnapshot{Environment: env, Tools: []Capability{}}
 	if runtimeAccessEnabled(ctx) {
 		s.AuthorizationMode = AuthorizationOnDemand
@@ -338,6 +359,9 @@ func (e *Extensions) Prepare(ctx context.Context, s CapabilitySnapshot, o Operat
 	}
 	if o.Capability.Source != "script" {
 		if o.Capability.Source == "mcp-tool" || o.Capability.Source == "mcp-resource" || o.Capability.Source == "mcp-prompt" {
+			if e.Servers == nil || e.MCP == nil {
+				return o, bad("mcp-unavailable", "MCP 尚未就绪")
+			}
 			server, err := e.Servers.Resolve(o.Capability.Ref.ID, o.Capability.Ref.Revision, true)
 			if err != nil {
 				return o, err
@@ -358,6 +382,9 @@ func (e *Extensions) Prepare(ctx context.Context, s CapabilitySnapshot, o Operat
 			}
 		}
 		return o, nil
+	}
+	if e.Skills == nil {
+		return o, bad("skill-unavailable", "技能存储未就绪")
 	}
 	var args scriptArguments
 	if err := json.Unmarshal([]byte(o.ArgumentsJSON), &args); err != nil {
@@ -430,6 +457,9 @@ func (e *Extensions) Check(ctx context.Context, s CapabilitySnapshot, o Operatio
 		}
 		return nil
 	case "skill-load", "script":
+		if e.Skills == nil {
+			return bad("skill-unavailable", "技能存储未就绪")
+		}
 		p, err := e.Skills.Get(c.Ref.ID, c.Ref.Revision, true)
 		if err != nil {
 			return err
@@ -450,6 +480,9 @@ func (e *Extensions) Check(ctx context.Context, s CapabilitySnapshot, o Operatio
 			}
 		}
 	case "mcp-tool", "mcp-resource", "mcp-prompt":
+		if e.Servers == nil || e.MCP == nil {
+			return bad("mcp-unavailable", "MCP 尚未就绪")
+		}
 		server, err := e.Servers.Resolve(c.Ref.ID, c.Ref.Revision, true)
 		if err != nil {
 			return err
@@ -521,7 +554,7 @@ func (e *Extensions) Execute(ctx context.Context, s CapabilitySnapshot, o Operat
 	return result, nil
 }
 
-func (e *Extensions) executeBackend(ctx context.Context, s CapabilitySnapshot, o Operation) (CapabilityResult, error) {
+func (e *Extensions) ExecuteBackend(ctx context.Context, s CapabilitySnapshot, o Operation) (CapabilityResult, error) {
 	ctx = mcp.WithScope(ctx, o.ID)
 	var result CapabilityResult
 	c := o.Capability
@@ -534,6 +567,9 @@ func (e *Extensions) executeBackend(ctx context.Context, s CapabilitySnapshot, o
 	case BashSource, BashExec, BashScript:
 		return e.executeBash(ctx, o)
 	case "skill-load":
+		if e.Skills == nil {
+			return result, bad("skill-unavailable", "技能存储未就绪")
+		}
 		if err := tools.ConsumeBackend(ctx, o.DispatchID); err != nil {
 			return result, err
 		}
@@ -555,6 +591,9 @@ func (e *Extensions) executeBackend(ctx context.Context, s CapabilitySnapshot, o
 	case "script":
 		return e.executeScript(ctx, o)
 	case "mcp-tool", "mcp-resource", "mcp-prompt":
+		if e.Servers == nil || e.MCP == nil {
+			return result, bad("mcp-unavailable", "MCP 尚未就绪")
+		}
 		server, err := e.Servers.Resolve(c.Ref.ID, c.Ref.Revision, true)
 		if err != nil {
 			return result, err

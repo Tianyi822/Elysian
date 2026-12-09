@@ -13,7 +13,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"elysian/server/internal/agent/execution"
 	execconfig "elysian/server/internal/agent/execution/config"
 	"elysian/server/internal/agent/harness/skills"
 	"elysian/server/internal/agent/mcp"
@@ -22,30 +21,35 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-func registerExtensionRoutes(r chi.Router, service runtimeService) {
-	wrap := func(kind string, handler func(*Extensions, http.ResponseWriter, *http.Request)) http.HandlerFunc {
+func registerExtensionRoutes(r chi.Router, manager *Manager, services *ExtensionServices) {
+	wrap := func(kind string, handler func(*ExtensionServices, http.ResponseWriter, *http.Request)) http.HandlerFunc {
 		return func(w http.ResponseWriter, req *http.Request) {
-			manager, ok := service.(*Manager)
-			if !ok {
-				writeRuntimeError(w, &Error{Status: 503, Code: "extensions-unavailable", Message: "Agent 扩展能力不可用"})
+			if manager != nil {
+				manager.mu.Lock()
+				closed := manager.closed
+				manager.mu.Unlock()
+				if closed {
+					writeRuntimeError(w, closedError())
+					return
+				}
+			}
+			if manager == nil || services == nil || kind == "skill" && services.Skills == nil ||
+				kind == "mcp" && services.Servers == nil || kind == "execution" && services.Config == nil ||
+				kind == "executor" && services.Executor == nil {
+				code := kind + "-unavailable"
+				if kind == "executor" {
+					code = "execution-unavailable"
+				}
+				writeRuntimeError(w, &Error{Status: http.StatusServiceUnavailable, Code: code, Message: "所需 Agent 扩展尚未装配"})
 				return
 			}
-			manager.mu.Lock()
-			closed := manager.closed
-			e, ok := manager.deps.Catalog.(*Extensions)
-			manager.mu.Unlock()
-			if closed {
-				writeRuntimeError(w, closedError())
-				return
-			}
-			if !ok || e == nil || kind == "skills" && e.Skills == nil || kind == "mcp" && e.Servers == nil || kind == "execution" && e.Config == nil {
-				writeRuntimeError(w, &Error{Status: 503, Code: "extensions-unavailable", Message: "所需 Agent 扩展尚未装配"})
-				return
-			}
-			handler(e, w, req)
+			handler(services, w, req)
 		}
 	}
-	r.Get("/skills", wrap("skills", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Get("/execution-runtimes", wrap("executor", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
+		shared.SendJSON(w, http.StatusOK, e.Executor.Runtimes())
+	}))
+	r.Get("/skills", wrap("skill", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		if _, err := runtimeQuery(req, 50); err != nil {
 			writeRuntimeError(w, err)
 			return
@@ -53,7 +57,7 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 		items, err := e.Skills.List()
 		sendExtension(w, 200, items, err)
 	}))
-	r.Get("/skills/{id}", wrap("skills", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Get("/skills/{id}", wrap("skill", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		revision, err := extensionRevision(req, false)
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -62,7 +66,7 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 		item, err := e.Skills.Get(chi.URLParam(req, "id"), revision, true)
 		sendExtension(w, 200, item, err)
 	}))
-	r.Get("/skills/{id}/files", wrap("skills", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Get("/skills/{id}/files", wrap("skill", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		if _, err := runtimeQuery(req, 50, "revision", "path"); err != nil {
 			writeRuntimeError(w, err)
 			return
@@ -102,7 +106,7 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 			"previewable": true, "content": string(content),
 		})
 	}))
-	r.Put("/skills/{id}", wrap("skills", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Put("/skills/{id}", wrap("skill", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		in, err := readEnabledInput(w, req)
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -113,7 +117,7 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 	}))
 	// 删除技能是登记容量触顶后的板内自助恢复入口：删除收回文档条目、产出更小的
 	// 登记文件，因此在写盘上限拒绝增长之后仍可落盘，无需停面板手工编辑 0600 配置。
-	r.Delete("/skills/{id}", wrap("skills", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Delete("/skills/{id}", wrap("skill", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		revision, err := extensionRevision(req, true)
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -122,7 +126,7 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 		item, err := e.Skills.Delete(chi.URLParam(req, "id"), revision)
 		sendExtension(w, 200, item, err)
 	}))
-	r.Get("/skills/imports", wrap("skills", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Get("/skills/imports", wrap("skill", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		q, err := runtimeQuery(req, 50, "cursor", "limit")
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -131,7 +135,7 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 		page, err := e.Skills.ListImports(q.Cursor, q.Limit)
 		sendExtension(w, 200, page, err)
 	}))
-	r.Post("/skills/imports", wrap("skills", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Post("/skills/imports", wrap("skill", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		in, archive, err := readSkillImport(w, req)
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -151,7 +155,7 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 		w.Header().Set("Location", "/api/agent/skills/imports/"+url.PathEscape(task.ID))
 		shared.SendJSON(w, status, task)
 	}))
-	r.Get("/skills/imports/{id}", wrap("skills", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Get("/skills/imports/{id}", wrap("skill", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		if _, err := runtimeQuery(req, 50); err != nil {
 			writeRuntimeError(w, err)
 			return
@@ -159,7 +163,7 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 		task, err := e.Skills.GetImport(chi.URLParam(req, "id"))
 		sendExtension(w, 200, task, err)
 	}))
-	r.Post("/skills/imports/{id}/cancel", wrap("skills", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Post("/skills/imports/{id}/cancel", wrap("skill", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		task, err := e.Skills.CancelImport(chi.URLParam(req, "id"))
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -172,7 +176,7 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 		shared.SendJSON(w, status, task)
 	}))
 	// 删除已达终态的导入记录：配合滚动保留，为登记容量触顶提供直接的清理入口。
-	r.Delete("/skills/imports/{id}", wrap("skills", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Delete("/skills/imports/{id}", wrap("skill", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		if _, err := runtimeQuery(req, 50); err != nil {
 			writeRuntimeError(w, err)
 			return
@@ -180,14 +184,14 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 		task, err := e.Skills.DeleteImport(chi.URLParam(req, "id"))
 		sendExtension(w, 200, task, err)
 	}))
-	r.Get("/mcp-servers", wrap("mcp", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Get("/mcp-servers", wrap("mcp", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		if _, err := runtimeQuery(req, 50); err != nil {
 			writeRuntimeError(w, err)
 			return
 		}
 		shared.SendJSON(w, 200, e.Servers.List())
 	}))
-	r.Post("/mcp-servers", wrap("mcp", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Post("/mcp-servers", wrap("mcp", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		in, err := readAgentInput[mcp.Input](w, req)
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -196,7 +200,7 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 		item, err := e.Servers.Create(in)
 		sendExtension(w, 201, item, err)
 	}))
-	r.Get("/mcp-servers/{id}", wrap("mcp", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Get("/mcp-servers/{id}", wrap("mcp", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		revision, err := extensionRevision(req, true)
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -205,7 +209,7 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 		item, err := e.Servers.Resolve(chi.URLParam(req, "id"), revision, true)
 		sendExtension(w, 200, item.Public(), err)
 	}))
-	r.Put("/mcp-servers/{id}", wrap("mcp", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Put("/mcp-servers/{id}", wrap("mcp", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		in, err := readAgentInput[struct {
 			mcp.Input
 			ExpectedRevision int `json:"expectedRevision"`
@@ -217,7 +221,7 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 		item, err := e.Servers.Update(chi.URLParam(req, "id"), in.ExpectedRevision, in.Input)
 		sendExtension(w, 200, item, err)
 	}))
-	r.Post("/mcp-servers/{id}/probe", wrap("mcp", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Post("/mcp-servers/{id}/probe", wrap("mcp", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		if e.MCP == nil {
 			writeRuntimeError(w, &Error{Status: 503, Code: "mcp-unavailable", Message: "MCP 传输通道尚未装配"})
 			return
@@ -239,15 +243,14 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 			writeRuntimeError(w, err)
 			return
 		}
-		m := service.(*Manager)
 		if server.Stdio != nil {
 			writeRuntimeError(w, &Error{Status: 409, Code: "probe-authorization-required", Message: "容器 MCP 探测须先申请并确认本次运行范围"})
 			return
 		}
-		catalog, err := m.probeServer(req.Context(), e, server)
+		catalog, err := manager.probeServer(req.Context(), e, server)
 		sendExtension(w, 200, publicMCPCatalog(id, catalog), err)
 	}))
-	r.Post("/mcp-servers/{id}/probe-request", wrap("mcp", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Post("/mcp-servers/{id}/probe-request", wrap("mcp", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		in, err := readAgentInput[struct {
 			Revision  int    `json:"revision"`
 			RequestID string `json:"requestId"`
@@ -265,27 +268,27 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 			writeRuntimeError(w, err)
 			return
 		}
-		result, err := service.(*Manager).RequestProbeAccess(req.Context(), e, server, in.RequestID)
+		result, err := manager.RequestProbeAccess(req.Context(), e, server, in.RequestID)
 		sendExtension(w, 200, result, err)
 	}))
-	r.Get("/mcp-probe-requests/{id}", wrap("mcp", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
-		result, err := service.(*Manager).ProbeAccess(req.Context(), chi.URLParam(req, "id"))
+	r.Get("/mcp-probe-requests/{id}", wrap("mcp", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
+		result, err := manager.ProbeAccess(req.Context(), chi.URLParam(req, "id"))
 		sendExtension(w, 200, result, err)
 	}))
-	r.Post("/mcp-probe-requests/{id}/decision", wrap("mcp", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Post("/mcp-probe-requests/{id}/decision", wrap("mcp", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		in, err := readAgentInput[ProbeAccessDecision](w, req)
 		if err != nil {
 			writeRuntimeError(w, err)
 			return
 		}
-		result, err := service.(*Manager).DecideProbeAccess(req.Context(), e, chi.URLParam(req, "id"), in)
+		result, err := manager.DecideProbeAccess(req.Context(), e, chi.URLParam(req, "id"), in)
 		status := 200
 		if result.State == "preparing" || result.State == "running" {
 			status = 202
 		}
 		sendExtension(w, status, result, err)
 	}))
-	r.Post("/mcp-probe-requests/{id}/cancel", wrap("mcp", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Post("/mcp-probe-requests/{id}/cancel", wrap("mcp", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		in, err := readAgentInput[struct {
 			RequestID string `json:"requestId"`
 		}](w, req)
@@ -293,10 +296,10 @@ func registerExtensionRoutes(r chi.Router, service runtimeService) {
 			writeRuntimeError(w, err)
 			return
 		}
-		result, err := service.(*Manager).CancelProbeAccess(req.Context(), chi.URLParam(req, "id"), in.RequestID)
+		result, err := manager.CancelProbeAccess(req.Context(), chi.URLParam(req, "id"), in.RequestID)
 		sendExtension(w, 200, result, err)
 	}))
-	r.Get("/mcp-servers/{id}/catalog", wrap("mcp", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Get("/mcp-servers/{id}/catalog", wrap("mcp", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		if _, err := runtimeQuery(req, 50, "revision", "digest"); err != nil {
 			writeRuntimeError(w, err)
 			return
@@ -352,24 +355,6 @@ func registerResourceRuleRoutes(r chi.Router, service runtimeService) {
 		r.Get(path, leaseList)
 		r.Post(path+"/{id}/reconcile", leaseReconcile)
 	}
-	r.Get("/execution-runtimes", func(w http.ResponseWriter, req *http.Request) {
-		m, ok := service.(*Manager)
-		if !ok {
-			writeRuntimeError(w, &Error{Status: 503, Code: "execution-unavailable", Message: "容器执行服务未就绪"})
-			return
-		}
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		if m.closed {
-			writeRuntimeError(w, closedError())
-			return
-		}
-		if e, ok := m.deps.Catalog.(*Extensions); ok && e.Executor != nil {
-			shared.SendJSON(w, 200, e.Executor.Runtimes())
-			return
-		}
-		shared.SendJSON(w, 200, []execution.Runtime{})
-	})
 	wrap := func(fn func(*Manager, http.ResponseWriter, *http.Request)) http.HandlerFunc {
 		return func(w http.ResponseWriter, req *http.Request) {
 			m, ok := service.(*Manager)
@@ -482,8 +467,8 @@ func extensionRevision(req *http.Request, required bool) (int, error) {
 	return positiveRevision(raw)
 }
 
-func registerExecutionRoutes(r chi.Router, wrap func(string, func(*Extensions, http.ResponseWriter, *http.Request)) http.HandlerFunc) {
-	r.Get("/execution-profiles", wrap("execution", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+func registerExecutionRoutes(r chi.Router, wrap func(string, func(*ExtensionServices, http.ResponseWriter, *http.Request)) http.HandlerFunc) {
+	r.Get("/execution-profiles", wrap("execution", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		if _, err := runtimeQuery(req, 50); err != nil {
 			writeRuntimeError(w, err)
 			return
@@ -491,7 +476,7 @@ func registerExecutionRoutes(r chi.Router, wrap func(string, func(*Extensions, h
 		items, err := e.Config.ListProfiles()
 		sendExtension(w, 200, items, err)
 	}))
-	r.Get("/execution-profiles/{id}", wrap("execution", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Get("/execution-profiles/{id}", wrap("execution", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		revision, err := extensionRevision(req, false)
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -500,7 +485,7 @@ func registerExecutionRoutes(r chi.Router, wrap func(string, func(*Extensions, h
 		item, err := e.Config.GetProfile(chi.URLParam(req, "id"), revision, true)
 		sendExtension(w, 200, item, err)
 	}))
-	r.Post("/execution-profiles", wrap("execution", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Post("/execution-profiles", wrap("execution", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		in, err := readAgentInput[execconfig.ProfileInput](w, req)
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -513,7 +498,7 @@ func registerExecutionRoutes(r chi.Router, wrap func(string, func(*Extensions, h
 		item, err := e.Config.PutProfile(in)
 		sendExtension(w, 201, item, err)
 	}))
-	r.Put("/execution-profiles/{id}", wrap("execution", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Put("/execution-profiles/{id}", wrap("execution", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		in, err := readAgentInput[execconfig.ProfileInput](w, req)
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -528,7 +513,7 @@ func registerExecutionRoutes(r chi.Router, wrap func(string, func(*Extensions, h
 		item, err := e.Config.PutProfile(in)
 		sendExtension(w, 200, item, err)
 	}))
-	r.Put("/execution-profiles/{id}/enabled", wrap("execution", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Put("/execution-profiles/{id}/enabled", wrap("execution", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		in, err := readEnabledInput(w, req)
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -537,7 +522,7 @@ func registerExecutionRoutes(r chi.Router, wrap func(string, func(*Extensions, h
 		item, err := e.Config.SetProfileEnabled(chi.URLParam(req, "id"), in.ExpectedRevision, *in.Enabled)
 		sendExtension(w, 200, item, err)
 	}))
-	r.Get("/grants", wrap("execution", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Get("/grants", wrap("execution", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		if _, err := runtimeQuery(req, 50); err != nil {
 			writeRuntimeError(w, err)
 			return
@@ -545,7 +530,7 @@ func registerExecutionRoutes(r chi.Router, wrap func(string, func(*Extensions, h
 		items, err := e.Config.ListGrants()
 		sendExtension(w, 200, items, err)
 	}))
-	r.Get("/grants/{id}", wrap("execution", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Get("/grants/{id}", wrap("execution", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		revision, err := extensionRevision(req, false)
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -554,7 +539,7 @@ func registerExecutionRoutes(r chi.Router, wrap func(string, func(*Extensions, h
 		item, err := e.Config.GetGrant(chi.URLParam(req, "id"), revision, true)
 		sendExtension(w, 200, item, err)
 	}))
-	r.Post("/grants", wrap("execution", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Post("/grants", wrap("execution", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		in, err := readAgentInput[execconfig.GrantInput](w, req)
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -567,7 +552,7 @@ func registerExecutionRoutes(r chi.Router, wrap func(string, func(*Extensions, h
 		item, err := e.Config.PutGrant(in)
 		sendExtension(w, 201, item, err)
 	}))
-	r.Put("/grants/{id}", wrap("execution", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Put("/grants/{id}", wrap("execution", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		in, err := readAgentInput[execconfig.GrantInput](w, req)
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -582,7 +567,7 @@ func registerExecutionRoutes(r chi.Router, wrap func(string, func(*Extensions, h
 		item, err := e.Config.PutGrant(in)
 		sendExtension(w, 200, item, err)
 	}))
-	r.Put("/grants/{id}/enabled", wrap("execution", func(e *Extensions, w http.ResponseWriter, req *http.Request) {
+	r.Put("/grants/{id}/enabled", wrap("execution", func(e *ExtensionServices, w http.ResponseWriter, req *http.Request) {
 		in, err := readEnabledInput(w, req)
 		if err != nil {
 			writeRuntimeError(w, err)
