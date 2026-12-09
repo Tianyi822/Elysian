@@ -607,15 +607,14 @@ func (s *databaseService) Reveal(ctx context.Context, id string) (databaseSecret
 	if err != nil {
 		return databaseSecret{}, err
 	}
-	for _, row := range rows {
-		if row.Admin.Password != "" {
-			if row.SQLMaintenance != nil && row.SQLMaintenance.LogicalID == "" {
-				return databaseSecret{}, shared.Conflict("管理员密码重设尚未确认，凭据暂不可读取")
-			}
-			return row.Admin, nil
-		}
+	row := instanceAdminRegistration(rows)
+	if row.Admin.Password == "" {
+		return databaseSecret{}, shared.Conflict("没有已保存的管理员凭据")
 	}
-	return databaseSecret{}, shared.Conflict("没有已保存的管理员凭据")
+	if row.SQLMaintenance != nil && row.SQLMaintenance.LogicalID == "" {
+		return databaseSecret{}, shared.Conflict("管理员密码重设尚未确认，凭据暂不可读取")
+	}
+	return row.Admin, nil
 }
 
 // RevealUser 读取面板在实例内登记的某个逻辑库用户的凭据。创建尚未确认的登记不返回密码，
@@ -647,8 +646,7 @@ func (s *databaseService) RevealUser(ctx context.Context, id, database, username
 	return databaseSecret{}, shared.NotFound("该数据库用户不存在于面板登记")
 }
 
-// Reconcile 重新核对容器事实：存在、运行中、镜像与引擎/版本匹配、专属卷挂载；
-// 通过后清除待处理状态并回容器实例行。
+// Reconcile 核对容器身份、专属卷和管理员登录，再清除登记的待核对状态。
 func (s *databaseService) Reconcile(ctx context.Context, id string) (containerInstance, error) {
 	s.mutationMu.Lock()
 	defer s.mutationMu.Unlock()
@@ -656,16 +654,21 @@ func (s *databaseService) Reconcile(ctx context.Context, id string) (containerIn
 	if err != nil {
 		return containerInstance{}, err
 	}
-	anchor := rows[0]
-	if err := s.checkContainerMutation(ctx, anchor.ContainerID, anchor.ContainerName); err != nil {
-		return containerInstance{}, err
-	}
-	info, err := s.deps.docker.assertEngine(ctx, anchor.ContainerID, anchor.Engine, anchor.VersionTag)
+	anchor := instanceAdminRegistration(rows)
+	release, err := s.beginProvisionMutation(ctx, anchor.ContainerID, anchor.ContainerName)
 	if err != nil {
 		return containerInstance{}, err
 	}
-	if anchor.VolumeName != "" && !inspectVolumeMounted(info, anchor.VolumeName) {
-		return containerInstance{}, shared.Conflict("容器没有挂载登记的数据库持久卷")
+	defer release()
+	if err := s.checkContainerMutation(ctx, anchor.ContainerID, anchor.ContainerName); err != nil {
+		return containerInstance{}, err
+	}
+	info, err := s.inspectRegisteredInstance(ctx, anchor)
+	if err != nil {
+		return containerInstance{}, err
+	}
+	if _, err := s.verifyRegisteredAdmin(ctx, anchor); err != nil {
+		return containerInstance{}, err
 	}
 	for _, row := range rows {
 		if row.State != stateActive {

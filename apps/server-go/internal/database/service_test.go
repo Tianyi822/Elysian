@@ -534,7 +534,7 @@ func TestListRetainsCleanupAfterContainerDeletionPartiallySucceeds(t *testing.T)
 	}
 }
 
-func TestReconcileChecksDockerFactsAndClearsAttention(t *testing.T) {
+func TestReconcileRequiresVerifiedLoginBeforeClearingAttention(t *testing.T) {
 	rows := []databaseRecord{{ID: "row-1", Engine: engineMySQL, VersionTag: "8.4", ContainerID: testContainerID,
 		VolumeName: stoppedManagedVolumeName, Source: sourceManaged, AccessScope: scopeAnyHost,
 		Admin: databaseSecret{Username: "root", Password: "admin-secret"}, CreatedAt: "2026-09-28T09:00:00.000Z", State: stateNeedsAttention, ContainerName: "mysql-main"}}
@@ -545,6 +545,21 @@ func TestReconcileChecksDockerFactsAndClearsAttention(t *testing.T) {
 		}
 		return containerBody(id, "mysql:8.4", true, nil, nil, nil, testVolumeMount(stoppedManagedVolumeName)), nil
 	}
+	admin := &fakeAdmin{verifyFn: func(_ context.Context, target adminTarget) error {
+		if target.containerID != testContainerID || target.engine != engineMySQL || target.admin != rows[0].Admin {
+			t.Fatal("核对必须登录已验证身份的登记容器")
+		}
+		return errors.New("internal failure: " + target.admin.Password)
+	}}
+	fixture.service.deps.admin = admin
+	if _, err := fixture.service.Reconcile(t.Context(), testContainerID); err == nil || strings.Contains(err.Error(), rows[0].Admin.Password) {
+		t.Fatal("管理员登录失败应返回不含凭据的错误")
+	}
+	pending, _ := fixture.registry.list()
+	if pending[0].State != stateNeedsAttention {
+		t.Fatal("管理员登录失败不得清除待核对状态")
+	}
+	admin.verifyFn = nil
 	instance, err := fixture.service.Reconcile(context.Background(), testContainerID)
 	if err != nil {
 		t.Fatalf("核对失败：%v", err)
@@ -564,6 +579,9 @@ func TestReconcileChecksDockerFactsAndClearsAttention(t *testing.T) {
 	var invalid *shared.InvalidRequestError
 	if !errors.As(err, &invalid) || invalid.Status != 409 || invalid.Message != "容器没有挂载登记的数据库持久卷" {
 		t.Fatalf("专属卷缺失应 409：%v", err)
+	}
+	if admin.verifyCalls != 2 {
+		t.Fatalf("挂载失败时不得执行管理员登录，实测 %d 次", admin.verifyCalls)
 	}
 }
 
