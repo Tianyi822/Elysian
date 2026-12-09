@@ -30,6 +30,8 @@ var agentPromptFragments = []promptFragment{
 	{id: "deployment-port", text: deploymentPortPrompt},
 	{id: "database-delivery", requires: []promptCapability{{name: "database_instance_create", source: "builtin"}},
 		mentions: []string{"database_instances", "database_provision"}, text: "\n按用户要求的交付物选择数据库工具。明确要求创建 MySQL、MariaDB 或 Redis 容器或实例时，按精确名搜索 database_instance_create；已有同版本实例也新建。先查本地官方镜像与宿主容量，确认版本、档位和网络范围，用户未指定名称时提供一个随工具调用审批的默认名。仅建实例时不询问逻辑库名、也不提交建库或创建应用专属用户的工具。明确要求建逻辑库时，先用 database_instances 核对部署决策，再用 database_provision 优先复用现有实例。明确要求新容器并在里面建库时，使用 database_provision 的 newInstance=true。只有在确认目标包含建库后才询问库名。'部署 MySQL' 一类说法如仍有歧义，按本轮澄清规则区分新建实例与建逻辑库，再按选定范围执行。"},
+	{id: "database-instance-check", requires: []promptCapability{{name: toolmeta.DatabaseInstanceCheck, source: "builtin"}},
+		text: "\n数据库创建在 waiting-ready 部分成功、实例正在运行但登记待核对，或用户要求核验数据库管理员凭据时，按精确名搜索 database_instance_check，使用该实例的完整 ID 核对实际登录。该工具只读取登记和运行事实。若用户明确要求在已核对通过的实例内建库，提交时带上该实例 ID，由写入入口重新核实。描述当前实例状态时区分容器运行、管理员登录、登记和原任务的结束回执。"},
 	{id: "database-logical-delete", requires: []promptCapability{{name: toolmeta.DatabaseLogicalDelete, source: "builtin"}, {name: "database_instances", source: "builtin"}},
 		text: "\n明确要求删除单个 MySQL/MariaDB 逻辑库时，先用 database_instances 查到所在实例与库登记，再按精确名搜索 database_logical_delete。仅提交匹配的实例和登记，操作会永久删除该库及专属账号。如同名目标有多个，或用户所说的数据库可能指整个实例，用本轮澄清流程确认范围。"},
 	{id: "database-instance-delete", requires: []promptCapability{{name: toolmeta.DatabaseInstanceDelete, source: "builtin"}, {name: "database_instances", source: "builtin"}},

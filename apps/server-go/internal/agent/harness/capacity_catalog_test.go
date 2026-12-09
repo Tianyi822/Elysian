@@ -14,7 +14,7 @@ import (
 
 // 容量预检与数据库实例发现是只读的已审核平台读取，新聊天免审批调用。
 func TestCapacityAndDatabaseInstanceDiscoveryAreConfirmedPlatformReads(t *testing.T) {
-	for _, name := range []string{"docker_host_capacity", "database_instances"} {
+	for _, name := range []string{"docker_host_capacity", "database_instances", "database_instance_check"} {
 		capability := Capability{Name: name, Source: "builtin", ReadOnly: true, Metadata: tools.Metadata{Domain: "docker", Exposure: "agent", ReadOnly: true}}
 		if !confirmedPlatformRead(capability) {
 			t.Fatalf("%s 应是免审批的已审核平台读取", name)
@@ -48,7 +48,7 @@ func TestNewDatabaseToolsAreNotRetiredAndDiscoverable(t *testing.T) {
 			t.Errorf("已退役的 %s 必须继续对新聊天隐藏", name)
 		}
 	}
-	for _, name := range []string{"database_instances", "database_instance_create", "database_provision", "database_logical_delete", "database_instance_delete"} {
+	for _, name := range []string{"database_instances", "database_instance_check", "database_instance_create", "database_provision", "database_logical_delete", "database_instance_delete"} {
 		if retiredDatabaseTool(name) {
 			t.Errorf("新工具 %s 不得被前缀匹配误伤", name)
 		}
@@ -74,6 +74,7 @@ func TestNewDatabaseToolsAreNotRetiredAndDiscoverable(t *testing.T) {
 func TestAuditedDatabaseToolsReachContinuedChats(t *testing.T) {
 	m := &Manager{deps: Deps{Tools: &dockerSelectionTools{schemas: []tools.PublicSchema{
 		{Name: "database_instances", Metadata: tools.Metadata{Domain: "database", Exposure: "agent", ReadOnly: true}},
+		{Name: "database_instance_check", Metadata: tools.Metadata{Domain: "database", Exposure: "agent", ReadOnly: true}},
 		{Name: "database_instance_create", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
 		{Name: "database_provision", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
 		{Name: "database_logical_delete", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
@@ -85,7 +86,7 @@ func TestAuditedDatabaseToolsReachContinuedChats(t *testing.T) {
 	}}}}
 	before := Environment{Tools: []string{"already_selected", "database_create"}, TrustedReadOnly: []string{"database_create"}}
 	got := m.withCurrentAgentTools(before)
-	want := []string{"already_selected", "database_instance_create", "database_instance_delete", "database_instances", "database_logical_delete", "database_provision", "docker_images_list"}
+	want := []string{"already_selected", "database_instance_check", "database_instance_create", "database_instance_delete", "database_instances", "database_logical_delete", "database_provision", "docker_images_list"}
 	if !reflect.DeepEqual(got.Tools, want) {
 		t.Fatalf("续聊应补齐已审核的数据库工具并去掉退役名：%v", got.Tools)
 	}

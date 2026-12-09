@@ -48,7 +48,7 @@ func confirmedPlatformRead(c Capability) bool {
 	}
 	switch c.Name {
 	case "file_list", "file_read", "security_snapshot", "security_users", "security_login_records",
-		"firewall_snapshot", "firewall_connections", "firewall_stats", "database_instances",
+		"firewall_snapshot", "firewall_connections", "firewall_stats", "database_instances", toolmeta.DatabaseInstanceCheck,
 		toolmeta.DatabaseList, toolmeta.DatabaseMetadata, toolmeta.DatabaseDiscover, toolmeta.DatabaseMetrics, toolmeta.DatabaseTaskStatus, toolmeta.DatabaseTaskLogs,
 		"logs_read", "platform_memory", "platform_metrics", "platform_sample", "platform_dependencies", "panel_info", "panel_update_check", "panel_update_history", "web_fetch",
 		"registry_host_check", "docker_host_capacity", "docker_registry_list", "docker_registry_probe", "docker_context_view", "docker_container_inspect", "docker_image_inspect", "docker_image_search", "docker_image_tags", "docker_image_pull_get", "docker_image_pull_logs", "docker_container_logs", "docker_container_stats", "docker_container_recreate_preview", "docker_networks_list", "docker_volumes_list", "website_list", "caddy_config_current", "website_runtimes", "website_source_get", "website_source_analysis",

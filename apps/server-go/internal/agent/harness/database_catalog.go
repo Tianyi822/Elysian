@@ -15,7 +15,7 @@ func ordinaryDatabaseTool(s tools.PublicSchema) bool {
 		return false
 	}
 	switch s.Name {
-	case "database_instances", "database_instance_create", "database_provision", toolmeta.DatabaseLogicalDelete, toolmeta.DatabaseInstanceDelete:
+	case "database_instances", "database_instance_create", "database_provision", toolmeta.DatabaseInstanceCheck, toolmeta.DatabaseLogicalDelete, toolmeta.DatabaseInstanceDelete:
 		return true
 	}
 	return false
