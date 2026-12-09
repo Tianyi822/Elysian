@@ -6,23 +6,26 @@ import (
 
 	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/tools"
-	domain "elysian/server/internal/security"
 )
 
 const ServiceName = "security"
 
-type Deps struct{ Facade *domain.AgentFacade }
-type Config struct{}
-type Service struct {
-	kardia.Service
-	deps Deps
+type facade interface {
+	Available() bool
+	Snapshot(context.Context) (any, error)
+	Users(context.Context) (any, error)
+	LoginRecords(context.Context) (any, error)
 }
 
+type Deps struct{ Facade facade }
+type Config struct{}
+type Service struct{ kardia.Service }
+
 func New(c *kardia.Context, deps Deps, _ Config) (*Service, error) {
-	if deps.Facade == nil || !deps.Facade.Available() {
+	if tools.IsNil(deps.Facade) || !deps.Facade.Available() {
 		return nil, errors.New("安全能力缺少共享域服务")
 	}
-	s := &Service{deps: deps}
+	s := &Service{}
 	base, err := kardia.NewService(c, ServiceName, s, nil)
 	if err != nil {
 		return nil, err

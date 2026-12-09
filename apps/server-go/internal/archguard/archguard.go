@@ -73,8 +73,7 @@ var Capabilities = map[string]CapabilityRule{
 	Tools + "/logs":     {Domain: Internal + "logs", RequireTests: true},
 	Tools + "/panel":    {Domain: Internal + "panel", RequireTests: true},
 	Tools + "/platform": {Domain: Internal + "platform", RequireTests: true},
-	// Facade-based tests for security are tracked with the tool contract work.
-	Tools + "/security": {Domain: Internal + "security"},
+	Tools + "/security": {Domain: Internal + "security", RequireTests: true},
 	Tools + "/webfetch": {
 		AgentImports: []string{Agent + "webfetch", Agent + "execution/config"},
 		RequireTests: true,
