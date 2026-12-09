@@ -60,6 +60,12 @@ func TestWorkflowActiveBudgetStartupSettlesCrashReservation(t *testing.T) {
 				if err != nil {
 					return err
 				}
+				if state == StateRunning {
+					run.Status = StateQueued
+					if err := saveRun(ctx, tx, &run); err != nil {
+						return err
+					}
+				}
 				run.Status = state
 				run.WorkflowActiveReserved = 100
 				return persisted.event(ctx, tx, &run, "run/"+state, "", nil, nil)

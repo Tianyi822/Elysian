@@ -163,6 +163,7 @@ func TestAgentRecordsRecoverCommitAndAppendCrashPoints(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			s, path := openRuntimeTestStore(t)
 			run := createRuntimeTestRun(t, s, stage, runtimeStoreTestTime)
+			startRuntimeTestRun(t, s, run.ID)
 			owner := recordOwner{"batch-run", run.ID}
 			s.recordHook = func(at string) error {
 				if at == stage || stage == "partial" && at == "synced" || stage == "missing" && at == "synced" {
@@ -319,6 +320,7 @@ func TestAgentRecordsRetentionAndCleanupRecovery(t *testing.T) {
 	run = acceptSessionTestRun(t, s, task, run, true)
 	finishSessionTestRun(t, s, run.ID, "done", nil)
 	batch := createRuntimeTestRun(t, s, "old-batch", old)
+	batch = startRuntimeTestRun(t, s, batch.ID)
 	if err := s.write(context.Background(), "age-runs", func(tx *sql.Tx) error {
 		session.LastActivityAt = stamp(old)
 		if err := saveSession(context.Background(), tx, session); err != nil {

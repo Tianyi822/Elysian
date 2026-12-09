@@ -325,6 +325,10 @@ func TestWorkflowDurabilityCrashChargesReservationsOnlyOnce(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		run.Status = StateQueued
+		if err := saveRun(ctx, tx, &run); err != nil {
+			return err
+		}
 		run.Status = StateRunning
 		run.ActiveMilliseconds = 1000
 		isolated := &Manager{store: store}

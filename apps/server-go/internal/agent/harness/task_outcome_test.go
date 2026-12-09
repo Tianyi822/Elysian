@@ -22,6 +22,10 @@ func domainOutcomeFixture(t *testing.T, suffix string) (*Manager, Operation, Exe
 	o := Operation{ID: "op-" + suffix, RunID: r.ID, TaskID: r.TaskID, Status: StateWaitingTask, CallID: "call-" + suffix, Task: &tools.TaskReference{Domain: "test-domain", ID: "task-" + suffix, RequestID: "request-" + suffix}, ResourceClaims: []ResourceClaim{{Kind: "docker-container", Authority: "local", Key: strings.Repeat("c", 64), Access: "write"}}}
 	b := ExecutionBarrier{ID: "barrier-" + suffix, OperationID: o.ID, RunID: r.ID, Status: "dispatched"}
 	_, err := s.change(m.ctx, r.ID, "fixture", func(tx sessionstore.Tx, r *Run) error {
+		r.Status = StateRunning
+		if err := saveRun(m.ctx, tx, r); err != nil {
+			return err
+		}
 		r.Status = StateWaitingTask
 		r.Usage.Calls = 1
 		if err := saveOperation(m.ctx, tx, o); err != nil {
@@ -307,6 +311,10 @@ func TestUnknownResourceBlockerInterruptsUndispatchedWaiter(t *testing.T) {
 	waiter := Operation{ID: "waiter", RunID: r.ID, TaskID: r.TaskID, Status: StateWaitingResource, ResourceClaims: append([]ResourceClaim{}, owner.ResourceClaims...), Capability: Capability{Source: "builtin", ReadOnly: true}}
 	waiter.ResourceClaims[0].Access = "read"
 	_, err := fixture(m).change(m.ctx, r.ID, "waiter", func(tx sessionstore.Tx, r *Run) error {
+		r.Status = StateRunning
+		if err := saveRun(m.ctx, tx, r); err != nil {
+			return err
+		}
 		r.Status = StateWaitingResource
 		if err := saveOperation(m.ctx, tx, waiter); err != nil {
 			return err

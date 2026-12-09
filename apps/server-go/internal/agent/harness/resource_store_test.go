@@ -51,6 +51,10 @@ func TestResourceWaiterPromotesWithoutConsumingApprovalOrBudget(t *testing.T) {
 	o := Operation{ID: "waiting-operation", RunID: r.ID, TaskID: r.TaskID, Status: StateWaitingApproval, ApprovalID: "approved-operation", ResourceClaims: []ResourceClaim{claim}, Capability: Capability{Source: "mcp-tool"}}
 	a := Approval{ID: o.ApprovalID, RunID: r.ID, OperationID: o.ID, Status: "approved", Operation: o}
 	_, err := s.change(ctx, r.ID, "resource-fixture", func(tx sessionstore.Tx, current *Run) error {
+		current.Status = StateRunning
+		if err := saveRun(ctx, tx, current); err != nil {
+			return err
+		}
 		current.Status = StateWaitingResource
 		current.Resume = &RecoveryCursor{ResponseID: "saved-model-response", CallIndex: 1}
 		current.Usage.Calls = 2
@@ -117,6 +121,10 @@ func TestCancelResourceWaiterReleasesOnlyWaitingLease(t *testing.T) {
 	m := &Manager{store: s, deps: Deps{Now: func() time.Time { return runtimeStoreTestTime }}, wake: make(chan struct{}, 1)}
 	r := createRuntimeTestRun(t, s, "resource-cancel", runtimeStoreTestTime)
 	_, err := s.change(ctx, r.ID, "resource-fixture", func(tx sessionstore.Tx, current *Run) error {
+		current.Status = StateRunning
+		if err := saveRun(ctx, tx, current); err != nil {
+			return err
+		}
 		current.Status = StateWaitingResource
 		for _, state := range []string{"waiting", "unknown"} {
 			if err := saveResourceLease(ctx, tx, ResourceLease{ID: state, RunID: r.ID, State: state}); err != nil {

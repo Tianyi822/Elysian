@@ -33,6 +33,12 @@ func finishSessionTestRun(t *testing.T, s *store, id, answer string, memory *Wor
 	t.Helper()
 	ctx := context.Background()
 	run, err := s.change(ctx, id, "finish-test", func(tx sessionstore.Tx, r *Run) error {
+		if r.Status == StateQueued {
+			r.Status = StateRunning
+			if err := saveRun(ctx, tx, r); err != nil {
+				return err
+			}
+		}
 		r.Status = StateSucceeded
 		r.EndedAt = stamp(s.now())
 		r.MemoryStatus = "stale"

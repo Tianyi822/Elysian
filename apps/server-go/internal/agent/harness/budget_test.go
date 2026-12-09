@@ -152,10 +152,19 @@ func TestResourceBudgetStopsAndRestores(t *testing.T) {
 
 func budgetSourceFixture(t *testing.T) (*store, Session, Task, Run) {
 	t.Helper()
+	return budgetSourceFixtureFor(t, false)
+}
+
+func budgetSourceFixtureFor(t *testing.T, legacy bool) (*store, Session, Task, Run) {
+	t.Helper()
 	s, _ := openRuntimeTestStore(t)
 	session, task, run := sessionStoreFixture(t, s, "budget-continuation", runtimeStoreTestTime)
-	task.DriverVersion, run.DriverVersion, run.BudgetPolicy = "v2", "v2", resourceBudgetPolicy
-	run.Limits.MaxSteps, run.Limits.MaxModelRequests = 0, 0
+	reason, message := "call-budget", "工具调用次数达到上限"
+	if !legacy {
+		task.DriverVersion, run.DriverVersion, run.BudgetPolicy = "v2", "v2", resourceBudgetPolicy
+		run.Limits.MaxSteps, run.Limits.MaxModelRequests = 0, 0
+		reason, message = "model-budget", "预算不足"
+	}
 	run = acceptSessionTestRun(t, s, task, run, true)
 	m := &Manager{store: s, deps: Deps{Now: func() time.Time { return runtimeStoreTestTime }}}
 	_, err := s.change(context.Background(), run.ID, "budget-fixture", func(tx sessionstore.Tx, r *Run) error {
@@ -166,7 +175,7 @@ func budgetSourceFixture(t *testing.T) (*store, Session, Task, Run) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.finishLocked(run.ID, StateFailed, "model-budget", "预算不足")
+	m.finishLocked(run.ID, StateFailed, reason, message)
 	run, err = s.get(context.Background(), run.ID)
 	if err != nil || m.storageError {
 		t.Fatalf("fixture: %v", err)
@@ -240,7 +249,7 @@ func TestBudgetContinuationRollbackAndGuards(t *testing.T) {
 	for _, mode := range []string{"commit", "unknown", "lease", "foreign-task", "superseded", "cancelled", "legacy"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
-			s, session, task, source := budgetSourceFixture(t)
+			s, session, task, source := budgetSourceFixtureFor(t, mode == "legacy")
 			beforeRun, _ := s.get(ctx, source.ID)
 			if mode == "commit" {
 				s.failNextCommit = errors.New("accept commit failed")
@@ -256,19 +265,13 @@ func TestBudgetContinuationRollbackAndGuards(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if mode == "superseded" || mode == "cancelled" || mode == "legacy" {
+			if mode == "superseded" || mode == "cancelled" {
 				_, err := s.change(ctx, source.ID, "guard-fixture", func(tx sessionstore.Tx, r *Run) error {
 					if mode == "superseded" {
 						r.SupersededByRunID = "edited-run"
 					}
 					if mode == "cancelled" {
 						r.CancelRequestedAt = r.CreatedAt
-					}
-					if mode == "legacy" {
-						r.BudgetPolicy = ""
-						r.BudgetStop = nil
-						r.Status = StateFailed
-						r.Error = &Failure{Code: "call-budget", Message: "工具调用次数达到上限"}
 					}
 					return saveRun(ctx, tx, r)
 				})

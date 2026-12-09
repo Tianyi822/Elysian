@@ -327,12 +327,12 @@ func TestRuntimeStoreSweepRetainsActiveAndRecentRuns(t *testing.T) {
 	active := createRuntimeTestRun(t, s, "old-running", old)
 	startRuntimeTestRun(t, s, active.ID)
 	oldFinished := createRuntimeTestRun(t, s, "old-finished", old)
-	startRuntimeTestRun(t, s, oldFinished.ID)
 	recent := createRuntimeTestRun(t, s, "recent-finished", runtimeStoreTestTime)
 	for _, item := range []struct {
 		id string
 		at time.Time
 	}{{oldFinished.ID, old}, {recent.ID, runtimeStoreTestTime.Add(-time.Hour)}} {
+		startRuntimeTestRun(t, s, item.id)
 		_, err := s.change(ctx, item.id, "finish", func(tx *sql.Tx, run *Run) error {
 			run.Status = StateSucceeded
 			run.EndedAt = stamp(item.at)
