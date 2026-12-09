@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"path/filepath"
@@ -95,5 +96,36 @@ func TestHarnessTestDependencyExceptionsAreFileScoped(t *testing.T) {
 		allowedHarnessTestImport("docker_catalog_test.go", archguard.Internal+"files") ||
 		!allowedHarnessTestImport("docker_catalog_test.go", archguard.Internal+"docker") {
 		t.Fatal("测试依赖豁免必须匹配已登记的文件和域")
+	}
+}
+
+func TestCatalogAssertionsOnlyInAdapter(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		positions := token.NewFileSet()
+		file, err := parser.ParseFile(positions, path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			assertion, ok := node.(*ast.TypeAssertExpr)
+			if !ok {
+				return true
+			}
+			pointer, ok := assertion.Type.(*ast.StarExpr)
+			if !ok {
+				return true
+			}
+			if name, ok := pointer.X.(*ast.Ident); ok && name.Name == "Extensions" {
+				t.Errorf("%s: 通过 AgentCatalog 使用扩展能力", positions.Position(assertion.Pos()))
+			}
+			return true
+		})
 	}
 }
