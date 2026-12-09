@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"elysian/server/internal/agent/kardia"
@@ -71,6 +72,64 @@ func TestSampleScopesConsumeBackendTicketOnce(t *testing.T) {
 		}
 		if err := runtime.Close(ctx); err != nil {
 			t.Fatalf("scope=%q 回收失败：%v", scope, err)
+		}
+	}
+}
+
+func TestFrozenRustSampleProjectsLegacyRSSFields(t *testing.T) {
+	for _, version := range []string{"1", "2"} {
+		ctx := context.Background()
+		facade := domain.NewAgentFacade(domain.Deps{AgentAuthorize: func(ctx context.Context) error {
+			return tools.ConsumeBackend(ctx, tools.DispatchID(ctx))
+		}})
+		runtime, err := tools.NewManagedRuntime(ctx, Plugin(Deps{Facade: facade}, Config{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		authority := tools.NewAuthority()
+		if err := runtime.SetAuthority(authority); err != nil {
+			t.Fatal(err)
+		}
+		args := tools.Arguments{}
+		binding := tools.AuthorizationBinding{OperationID: "operation-" + version, DispatchID: "dispatch-" + version, Tool: "platform_sample", ArgumentsDigest: tools.ArgumentsDigest(args)}
+		authorized, err := authority.Authorize(ctx, binding, nil, func(context.Context) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		authorized = tools.WithFrozenMetadata(authorized, tools.Metadata{Version: version})
+		value, err := runtime.Execute(authorized, "platform_sample", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sample map[string]any
+		if err := json.Unmarshal(encoded, &sample); err != nil {
+			t.Fatalf("version %s returned an invalid sample %T: %v", version, value, err)
+		}
+		if version == "2" {
+			if sample["runtime"] != "go" || sample["sampledAt"] == nil {
+				t.Fatalf("Rust v2 compatibility projection lost its identity or timestamp: %+v", sample)
+			}
+			for _, key := range []string{"rssMb", "rssSource", "systemTotalMb"} {
+				if _, exists := sample[key]; !exists {
+					t.Errorf("Rust v2 compatibility projection is missing %s: %+v", key, sample)
+				}
+			}
+			for _, key := range []string{"heapUsedMb", "heapTotalMb", "gcCount"} {
+				if _, exists := sample[key]; exists {
+					t.Errorf("Rust v2 compatibility projection exposed %s: %+v", key, sample)
+				}
+			}
+		} else if sample["runtime"] != nil {
+			t.Errorf("Go v1 projection unexpectedly added runtime identity: %+v", sample)
+		} else if _, exists := sample["heapUsedMb"]; !exists {
+			t.Errorf("Go v1 projection lost Go runtime fields: %+v", sample)
+		}
+		if err := runtime.Close(ctx); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

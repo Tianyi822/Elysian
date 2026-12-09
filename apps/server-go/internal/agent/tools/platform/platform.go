@@ -56,7 +56,8 @@ func New(c *kardia.Context, deps Deps, _ Config) (*Service, error) {
 			if err != nil {
 				return nil, err
 			}
-			process, host, err := deps.Facade.Sample(tools.Lifetime(c), wantProcess, wantHost)
+			ctx := tools.Lifetime(c)
+			process, host, err := deps.Facade.Sample(ctx, wantProcess, wantHost, tools.FrozenMetadata(ctx).Version == "2")
 			if err != nil {
 				return nil, err
 			}
