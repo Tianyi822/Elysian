@@ -20,7 +20,7 @@ func TestCapacityAndDatabaseInstanceDiscoveryAreConfirmedPlatformReads(t *testin
 			t.Fatalf("%s 应是免审批的已审核平台读取", name)
 		}
 	}
-	for _, name := range []string{"database_provision", "database_instance_create"} {
+	for _, name := range []string{"database_provision", "database_instance_create", "database_logical_delete", "database_instance_delete"} {
 		if confirmedPlatformRead(Capability{Name: name, Source: "builtin", ReadOnly: true, Metadata: tools.Metadata{Domain: "database", Exposure: "agent", ReadOnly: true}}) {
 			t.Fatalf("%s 不得按只读工具放行", name)
 		}
@@ -48,7 +48,7 @@ func TestNewDatabaseToolsAreNotRetiredAndDiscoverable(t *testing.T) {
 			t.Errorf("已退役的 %s 必须继续对新聊天隐藏", name)
 		}
 	}
-	for _, name := range []string{"database_instances", "database_instance_create", "database_provision"} {
+	for _, name := range []string{"database_instances", "database_instance_create", "database_provision", "database_logical_delete", "database_instance_delete"} {
 		if retiredDatabaseTool(name) {
 			t.Errorf("新工具 %s 不得被前缀匹配误伤", name)
 		}
@@ -62,7 +62,7 @@ func TestNewDatabaseToolsAreNotRetiredAndDiscoverable(t *testing.T) {
 	if keywords := discoveryDomainKeywords("database", "builtin"); !strings.Contains(keywords, "数据库") {
 		t.Fatalf("数据库领域缺少搜索别名：%s", keywords)
 	}
-	for _, name := range []string{"database_provision", "database_instance_create"} {
+	for _, name := range []string{"database_provision", "database_instance_create", "database_logical_delete", "database_instance_delete"} {
 		capability := Capability{Name: name, Source: "builtin", Metadata: tools.Metadata{Async: true, Version: "1"}}
 		if !supportsMissingTaskVerification(capability) {
 			t.Fatalf("%s v1 应支持缺任务 ID 的核实", name)
@@ -76,6 +76,8 @@ func TestAuditedDatabaseToolsReachContinuedChats(t *testing.T) {
 		{Name: "database_instances", Metadata: tools.Metadata{Domain: "database", Exposure: "agent", ReadOnly: true}},
 		{Name: "database_instance_create", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
 		{Name: "database_provision", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
+		{Name: "database_logical_delete", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
+		{Name: "database_instance_delete", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
 		{Name: "database_create", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
 		{Name: "database_unreviewed", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
 		{Name: "database_human", Metadata: tools.Metadata{Domain: "database", Exposure: "human"}},
@@ -83,7 +85,7 @@ func TestAuditedDatabaseToolsReachContinuedChats(t *testing.T) {
 	}}}}
 	before := Environment{Tools: []string{"already_selected", "database_create"}, TrustedReadOnly: []string{"database_create"}}
 	got := m.withCurrentAgentTools(before)
-	want := []string{"already_selected", "database_instance_create", "database_instances", "database_provision", "docker_images_list"}
+	want := []string{"already_selected", "database_instance_create", "database_instance_delete", "database_instances", "database_logical_delete", "database_provision", "docker_images_list"}
 	if !reflect.DeepEqual(got.Tools, want) {
 		t.Fatalf("续聊应补齐已审核的数据库工具并去掉退役名：%v", got.Tools)
 	}
@@ -92,6 +94,24 @@ func TestAuditedDatabaseToolsReachContinuedChats(t *testing.T) {
 	}
 	if !reflect.DeepEqual(before.Tools, []string{"already_selected", "database_create"}) {
 		t.Fatalf("补齐改写了保存的环境：%v", before.Tools)
+	}
+}
+
+func TestDatabaseDeletionInventoryAndApproval(t *testing.T) {
+	metadata := tools.Metadata{Domain: "database", Exposure: "agent", Effect: "write", Async: true, ResourceType: "database"}
+	snapshot := CapabilitySnapshot{PermissionMode: PermissionAsk, PolicyVersion: PermissionPolicyVersion}
+	for _, name := range []string{"database_logical_delete", "database_instance_delete"} {
+		c := Capability{Name: name, Source: "builtin", Metadata: metadata}
+		snapshot.Tools = append(snapshot.Tools, c)
+		if direct, source := operationDecision(snapshot, Operation{Capability: c}); direct || source != "human-approval" {
+			t.Fatalf("默认模式下 %s 必须获得操作审批", name)
+		}
+	}
+	note := snapshot.ToolInventory().Notes["database"]
+	for _, want := range []string{"删除 MySQL/MariaDB", "删除已停止的面板受管实例", "不提供任意 SQL"} {
+		if !strings.Contains(note, want) {
+			t.Fatalf("数据库边界未说明 %q：%s", want, note)
+		}
 	}
 }
 

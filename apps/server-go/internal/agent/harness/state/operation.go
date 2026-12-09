@@ -515,6 +515,7 @@ func DefinitionTokens(c Capability) int {
 
 func (s CapabilitySnapshot) ToolInventory() ToolInventory {
 	result := ToolInventory{Domains: map[string]int{}, Notes: map[string]string{}}
+	var logicalDelete, instanceDelete bool
 	for _, c := range s.Tools {
 		if ResidentCapability(c) {
 			continue
@@ -525,11 +526,22 @@ func (s CapabilitySnapshot) ToolInventory() ToolInventory {
 		}
 		result.Total++
 		result.Domains[domain]++
-		if c.Name == "database_instance_create" && c.Source == "builtin" && domain == "database" {
-			result.Notes[domain] = "支持独立新建受管数据库容器，登记管理员凭据，并核实引擎就绪。逻辑库与专属用户仅按建库目标创建。" + DomainBoundaries[domain]
+		if c.Source == "builtin" && domain == "database" {
+			switch c.Name {
+			case "database_instance_create":
+				result.Notes[domain] = databaseInstanceCreationNote
+			case "database_logical_delete":
+				logicalDelete = true
+			case "database_instance_delete":
+				instanceDelete = true
+			}
 		}
 	}
 	for domain := range result.Domains {
+		if domain == "database" {
+			result.Notes[domain] += databaseBoundary(logicalDelete, instanceDelete)
+			continue
+		}
 		if note, ok := DomainBoundaries[domain]; ok && result.Notes[domain] == "" {
 			result.Notes[domain] = note
 		}
@@ -537,12 +549,29 @@ func (s CapabilitySnapshot) ToolInventory() ToolInventory {
 	return result
 }
 
+const databaseInstanceCreationNote = "支持独立新建受管数据库容器，登记管理员凭据，并核实引擎就绪。逻辑库与专属用户仅按建库目标创建。"
+const databaseOverview = "数据库实例发现与逻辑库部署：建逻辑库与专属用户时优先复用运行中、引擎版本匹配且面板持有凭据的实例，缺少可用实例时按部署决策新建受管实例；凭据在数据库页复制，自装容器须先接管"
+
+func databaseBoundary(logicalDelete, instanceDelete bool) string {
+	if !logicalDelete && !instanceDelete {
+		return DomainBoundaries["database"]
+	}
+	note := databaseOverview + "；不提供任意 SQL"
+	if logicalDelete {
+		note += "；可永久删除 MySQL/MariaDB 实例内已登记的单个逻辑库及其专属账号"
+	}
+	if instanceDelete {
+		note += "；可永久删除已停止的面板受管实例及其专属数据卷"
+	}
+	return note
+}
+
 // DomainBoundaries 是各域能力的固定边界说明，供模型判断某项能力是否存在，避免在目录中
 // 反复搜索不提供的能力。只写领域级能力与不提供的能力，不含工具名或描述明细；未登记的域只报数量。
 var DomainBoundaries = map[string]string{
 	"workspace":     "任务工作区文件清单与文本读写",
 	"docker":        "本机镜像与容器（含用户自装）、详情、日志、逐容器统计、网络和卷清单、服务创建（提交前核对宿主容量，官方数据库镜像创建归数据库域）、启停删除、容器内执行及原地更新重启策略和资源上限，以及预览并重建独立容器的端口、环境、镜像和挂载；Compose 配置由所属项目管理",
-	"database":      "数据库实例发现与逻辑库部署：建逻辑库与专属用户时优先复用运行中、引擎版本匹配且面板持有凭据的实例，缺少可用实例时按部署决策新建受管实例；凭据在数据库页复制，自装容器须先接管；不提供任意 SQL、逻辑库删除与实例删除",
+	"database":      databaseOverview + "；不提供任意 SQL、逻辑库删除与实例删除",
 	"files":         "面板文件页的文件与目录读写",
 	"security":      "SSH 状态、账号、登录记录与密钥指纹",
 	"firewall":      "防火墙规则、连接与统计快照、业务端口放行",

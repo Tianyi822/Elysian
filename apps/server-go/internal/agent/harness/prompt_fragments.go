@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"elysian/server/internal/agent/harness/state"
+	"elysian/server/internal/agent/toolmeta"
 )
 
 type promptCapability struct {
@@ -29,6 +30,10 @@ var agentPromptFragments = []promptFragment{
 	{id: "deployment-port", text: deploymentPortPrompt},
 	{id: "database-delivery", requires: []promptCapability{{name: "database_instance_create", source: "builtin"}},
 		mentions: []string{"database_instances", "database_provision"}, text: "\n按用户要求的交付物选择数据库工具。明确要求创建 MySQL、MariaDB 或 Redis 容器或实例时，按精确名搜索 database_instance_create；已有同版本实例也新建。先查本地官方镜像与宿主容量，确认版本、档位和网络范围，用户未指定名称时提供一个随工具调用审批的默认名。仅建实例时不询问逻辑库名、也不提交建库或创建应用专属用户的工具。明确要求建逻辑库时，先用 database_instances 核对部署决策，再用 database_provision 优先复用现有实例。明确要求新容器并在里面建库时，使用 database_provision 的 newInstance=true。只有在确认目标包含建库后才询问库名。'部署 MySQL' 一类说法如仍有歧义，按本轮澄清规则区分新建实例与建逻辑库，再按选定范围执行。"},
+	{id: "database-logical-delete", requires: []promptCapability{{name: toolmeta.DatabaseLogicalDelete, source: "builtin"}, {name: "database_instances", source: "builtin"}},
+		text: "\n明确要求删除单个 MySQL/MariaDB 逻辑库时，先用 database_instances 查到所在实例与库登记，再按精确名搜索 database_logical_delete。仅提交匹配的实例和登记，操作会永久删除该库及专属账号。如同名目标有多个，或用户所说的数据库可能指整个实例，用本轮澄清流程确认范围。"},
+	{id: "database-instance-delete", requires: []promptCapability{{name: toolmeta.DatabaseInstanceDelete, source: "builtin"}, {name: "database_instances", source: "builtin"}},
+		text: "\n明确要求删除整个数据库实例及数据时，先用 database_instances 核对实例归属与状态，再按精确名搜索 database_instance_delete。目标必须是已停止的面板受管实例。若仍运行，只有用户的明确要求涵盖停机时才提议停止，回读停止后再提议删除。删除包括整个专属卷及卷内数据。"},
 	{id: "planning", requires: []promptCapability{{name: state.ToolPlan}}, text: "\n先判断任务规模再决定是否使用 update_plan：问答、只读查询和单一交付目标的简单任务（如部署一个数据库、修改一条规则、查看一类状态，即使中间需要搜索工具、向用户确认、执行并回读）直接执行，不建计划；只有预计需要 3 个及以上可独立检查的步骤、跨多个领域，或要依据中间结果决定后续步骤的复杂任务，才在开始时用 update_plan 拆分为可检查的步骤并直接执行；简单任务执行中发现规模扩大再补建。开始步骤时更新为 in_progress，取得结果并核实后才标为 completed，每次提交完整计划且最多一个进行中。保留步骤的稳定 ID，允许根据新发现调整计划，最终答复前核对进度；停止、失败或结果未知不能冒充完成。计划仅属于本轮，只有用户明确继续任务时才接续来源计划。任务规划不授予权限，实际操作仍遵守审批与执行范围。"},
 	{id: "interactive-clarification", requires: []promptCapability{{name: state.ToolUserInput, source: state.UserInputSource}},
 		when: func(a *agentExecution) bool { return a.userInputAccess() == nil }, text: "\n缺少会实质影响结论或操作的目标、范围或偏好时（包括尚待用户决定的部署端口），单独调用 request_user_input 提供 1–3 个问题，每题 2–3 个明确选项，可指定推荐项。用户可自定义回答，回答后继续当前任务。需要用户回答的问题必须使用该工具，不在最终答复末尾用文字追问代替选择卡片。固定宿主端口按部署端口规则处理。其他已有明确默认值或可用工具能查询的信息应直接处理。不要因服务错误或数据不可得要求用户猜测。不要重复询问已回答问题。选择是任务信息，不是授权或审批，写操作仍须遵守既有规则。"},
