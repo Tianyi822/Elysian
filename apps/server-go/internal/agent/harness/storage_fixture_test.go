@@ -344,7 +344,7 @@ func newFixtureManager(t *testing.T, d Deps) (*Manager, error) {
 	}
 	bindFixtureToolHost(t, &d)
 	if e, ok := d.Catalog.(*Extensions); ok {
-		e.registry, e.BuiltinSchemas = d.Tools.Runtime(), d.Tools.Schemas
+		e.BuiltinSchemas = d.Tools.Schemas
 	}
 	return New(d)
 }

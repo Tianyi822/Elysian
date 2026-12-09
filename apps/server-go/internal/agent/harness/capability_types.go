@@ -39,18 +39,11 @@ type operationScopeCloser interface {
 	CloseOperation(context.Context, Operation) error
 }
 
-// Catalog 固定可用契约并执行派发前撤销检查；所有副作用始终在父进程。
-type CapabilityCatalog interface {
-	Snapshot(context.Context, Environment) (CapabilitySnapshot, error)
-	Validate(Capability, json.RawMessage) error
-	Check(context.Context, CapabilitySnapshot, Operation) error
-	Execute(context.Context, CapabilitySnapshot, Operation) (CapabilityResult, error)
-}
-
 // AgentCatalog exposes the services used by Agent discovery, authorization and dispatch.
 type AgentCatalog interface {
-	CapabilityCatalog
 	SnapshotForAgent(context.Context, Environment, bool) (CapabilitySnapshot, error)
+	Validate(Capability, json.RawMessage) error
+	Check(context.Context, CapabilitySnapshot, Operation) error
 	ExtensionServices() *ExtensionServices
 	ExtensionStatus() (skills, mcp, execution RuntimeCapability)
 	ExecuteBackend(context.Context, CapabilitySnapshot, Operation) (CapabilityResult, error)

@@ -24,11 +24,7 @@ type operationCatalog struct {
 	check   func(context.Context, Operation) error
 }
 
-func (fixture *operationCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
-	return fixture.Snapshot(ctx, env)
-}
-
-func (*operationCatalog) Snapshot(_ context.Context, e Environment) (CapabilitySnapshot, error) {
+func (*operationCatalog) SnapshotForAgent(_ context.Context, e Environment, _ bool) (CapabilitySnapshot, error) {
 	return CapabilitySnapshot{Environment: e, Tools: []Capability{
 		{Name: "test_read", Source: "mcp-tool", Ref: RevisionRef{ID: "fixture-server", Revision: 1, Digest: "fixture-catalog"}, CatalogDigest: "fixture-catalog", ReadOnly: true, Parameters: json.RawMessage(`{"type":"object"}`)},
 		{Name: "test_write", Source: "mcp-tool", Ref: RevisionRef{ID: "fixture-server", Revision: 1, Digest: "fixture-catalog"}, CatalogDigest: "fixture-catalog", Parameters: json.RawMessage(`{"type":"object"}`)},
@@ -44,14 +40,11 @@ func (c *operationCatalog) Check(ctx context.Context, _ CapabilitySnapshot, o Op
 	}
 	return nil
 }
-func (c *operationCatalog) Execute(ctx context.Context, _ CapabilitySnapshot, o Operation) (CapabilityResult, error) {
+func (c *operationCatalog) ExecuteBackend(ctx context.Context, _ CapabilitySnapshot, o Operation) (CapabilityResult, error) {
 	if c.execute != nil {
 		return c.execute(ctx, o)
 	}
 	return CapabilityResult{Value: json.RawMessage(`{"ok":true}`)}, nil
-}
-func (c *operationCatalog) ExecuteBackend(ctx context.Context, s CapabilitySnapshot, o Operation) (CapabilityResult, error) {
-	return c.Execute(ctx, s, o)
 }
 
 func (*operationCatalog) ExtensionServices() *ExtensionServices { return nil }

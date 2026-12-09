@@ -56,7 +56,7 @@ func TestOperationDispatchGuard(t *testing.T) {
 				invoked.Add(1)
 				return CapabilityResult{}, nil
 			}}
-			snapshot, err := catalog.Snapshot(ctx, Environment{TrustedReadOnly: []string{"test_read"}})
+			snapshot, err := catalog.SnapshotForAgent(ctx, Environment{TrustedReadOnly: []string{"test_read"}}, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -340,7 +340,7 @@ func TestDispatchRejectsFixedGrantWithoutConfig(t *testing.T) {
 		invoked.Add(1)
 		return CapabilityResult{}, nil
 	}}
-	snapshot, err := catalog.Snapshot(ctx, Environment{TrustedReadOnly: []string{"test_read"}})
+	snapshot, err := catalog.SnapshotForAgent(ctx, Environment{TrustedReadOnly: []string{"test_read"}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

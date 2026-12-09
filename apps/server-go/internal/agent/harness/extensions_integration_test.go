@@ -202,7 +202,7 @@ func TestExtensionsRejectCatalogDriftAndUnselectedCapabilities(t *testing.T) {
 	f := newExtensionFixture(t)
 	env := f.environment()
 	env.TrustedReadOnly = nil
-	snapshot, err := f.extensions.Snapshot(context.Background(), env)
+	snapshot, err := f.extensions.SnapshotForAgent(context.Background(), env, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,12 +227,12 @@ func TestExtensionsRejectCatalogDriftAndUnselectedCapabilities(t *testing.T) {
 	}
 	badEnv := f.environment()
 	badEnv.Resources = []ResourceRef{{ServerID: "missing-server", URI: "fixture://guide"}}
-	if _, err = f.extensions.Snapshot(context.Background(), badEnv); err == nil {
+	if _, err = f.extensions.SnapshotForAgent(context.Background(), badEnv, false); err == nil {
 		t.Fatal("悬空资料授权被接受")
 	}
 	badEnv = f.environment()
 	badEnv.Skills = append(badEnv.Skills, badEnv.Skills[0])
-	if _, err = f.extensions.Snapshot(context.Background(), badEnv); err == nil {
+	if _, err = f.extensions.SnapshotForAgent(context.Background(), badEnv, false); err == nil {
 		t.Fatal("重复技能修订被接受")
 	}
 }
@@ -241,7 +241,7 @@ func TestExtensionsMaterialRolesAndStructuralRedaction(t *testing.T) {
 	f := newExtensionFixture(t)
 	env := f.environment()
 	env.Resources = []ResourceRef{{ServerID: f.server.ID, URI: "fixture://guide"}}
-	snapshot, err := f.extensions.Snapshot(context.Background(), env)
+	snapshot, err := f.extensions.SnapshotForAgent(context.Background(), env, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,8 +304,15 @@ func executeExtensionTest(t *testing.T, e *Extensions, s CapabilitySnapshot, o O
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.registry = r
-	return e.Execute(ctx, s, o)
+	value, err := r.Execute(ctx, o.Capability.Name, args)
+	if err != nil {
+		return CapabilityResult{}, err
+	}
+	result, ok := value.(CapabilityResult)
+	if !ok {
+		t.Fatalf("unexpected registered result type: %T", value)
+	}
+	return result, nil
 }
 
 func TestExtensionsStdioGrantIsPinnedIntoApprovalPlan(t *testing.T) {
@@ -330,11 +337,11 @@ func TestExtensionsStdioGrantIsPinnedIntoApprovalPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := Environment{Servers: []RevisionRef{{ID: server.ID, Revision: server.Revision, Digest: catalog.Digest}}, Tools: []string{capabilityAlias("mcp", server.ID, "inspect")}}
-	if _, err = f.extensions.Snapshot(context.Background(), env); err == nil {
+	if _, err = f.extensions.SnapshotForAgent(context.Background(), env, false); err == nil {
 		t.Fatal("stdio 隐式取得未选入环境的网络授权")
 	}
 	env.Grants = []RevisionRef{{ID: grant.ID, Revision: grant.Revision}}
-	snapshot, err := f.extensions.Snapshot(context.Background(), env)
+	snapshot, err := f.extensions.SnapshotForAgent(context.Background(), env, false)
 	if err != nil {
 		t.Fatal(err)
 	}

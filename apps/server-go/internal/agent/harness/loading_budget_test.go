@@ -162,12 +162,8 @@ func modelDefinitionTokens(tools []model.Tool) int {
 
 type budgetDiscoveryCatalog struct{ operationCatalog }
 
-func (fixture *budgetDiscoveryCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
-	return fixture.Snapshot(ctx, env)
-}
-
-func (c *budgetDiscoveryCatalog) Snapshot(ctx context.Context, env Environment) (CapabilitySnapshot, error) {
-	s, err := (&discoveryTestCatalog{c.operationCatalog}).Snapshot(ctx, env)
+func (c *budgetDiscoveryCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
+	s, err := (&discoveryTestCatalog{c.operationCatalog}).SnapshotForAgent(ctx, env, false)
 	for i := range s.Tools {
 		if strings.HasPrefix(s.Tools[i].Name, "extra_") {
 			s.Tools[i].Parameters, _ = json.Marshal(map[string]any{"type": "object", "description": strings.Repeat("x", 12000)})

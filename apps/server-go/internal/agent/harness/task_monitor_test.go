@@ -14,12 +14,8 @@ import (
 
 type uncertainTaskCatalog struct{ operationCatalog }
 
-func (fixture *uncertainTaskCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
-	return fixture.Snapshot(ctx, env)
-}
-
-func (c *uncertainTaskCatalog) Snapshot(ctx context.Context, env Environment) (CapabilitySnapshot, error) {
-	s, err := c.operationCatalog.Snapshot(ctx, env)
+func (c *uncertainTaskCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
+	s, err := c.operationCatalog.SnapshotForAgent(ctx, env, false)
 	for i := range s.Tools {
 		if s.Tools[i].Name == "test_write" {
 			s.Tools[i].Metadata = tools.Metadata{Async: true, TaskDomain: "test-domain", TaskRequestArgument: "requestId"}
@@ -314,12 +310,8 @@ func TestDomainTaskWorkflowResultBudgetSettlesOnce(t *testing.T) {
 
 type uncertainCancellationCatalog struct{ operationCatalog }
 
-func (fixture *uncertainCancellationCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
-	return fixture.Snapshot(ctx, env)
-}
-
-func (c *uncertainCancellationCatalog) Snapshot(ctx context.Context, env Environment) (CapabilitySnapshot, error) {
-	snapshot, err := c.operationCatalog.Snapshot(ctx, env)
+func (c *uncertainCancellationCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
+	snapshot, err := c.operationCatalog.SnapshotForAgent(ctx, env, false)
 	for i := range snapshot.Tools {
 		if snapshot.Tools[i].Name == "test_write" {
 			snapshot.Tools[i].Metadata = tools.Metadata{Async: true, TaskDomain: "test-domain", TaskIDArgument: "taskId"}

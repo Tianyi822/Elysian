@@ -16,12 +16,8 @@ import (
 
 type discoveryTestCatalog struct{ operationCatalog }
 
-func (fixture *discoveryTestCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
-	return fixture.Snapshot(ctx, env)
-}
-
-func (c *discoveryTestCatalog) Snapshot(ctx context.Context, env Environment) (CapabilitySnapshot, error) {
-	snapshot, err := c.operationCatalog.Snapshot(ctx, env)
+func (c *discoveryTestCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
+	snapshot, err := c.operationCatalog.SnapshotForAgent(ctx, env, false)
 	for i := 0; i < 20; i++ {
 		snapshot.Tools = append(snapshot.Tools, Capability{Name: fmt.Sprintf("extra_%02d", i), Source: "mcp-tool", Description: "额外扩展查询", ReadOnly: true, Parameters: json.RawMessage(`{"type":"object"}`)})
 	}
@@ -43,7 +39,7 @@ func toolNames(request model.Request) []string {
 }
 
 func TestToolDiscoverySearchLoadsOnlyBoundedAuthorizedMatches(t *testing.T) {
-	snapshot, _ := (&discoveryTestCatalog{}).Snapshot(context.Background(), Environment{})
+	snapshot, _ := (&discoveryTestCatalog{}).SnapshotForAgent(context.Background(), Environment{}, false)
 	snapshot.Digest = "fixed-snapshot"
 	snapshot.Tools = append(snapshot.Tools, toolSearchCapability(), Capability{Name: "database_list", Description: "读取数据库列表", Source: "builtin", ReadOnly: true, Metadata: tools.Metadata{Domain: "database"}}, Capability{Name: "docker_containers_list", Description: "列出 Docker 容器", Source: "builtin", ReadOnly: true, Metadata: tools.Metadata{Domain: "docker"}})
 	for _, test := range []struct {
@@ -293,12 +289,8 @@ func (c *discoveryMaterialsCatalog) ExtensionServices() *ExtensionServices {
 	return c.services
 }
 
-func (fixture *discoveryMaterialsCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
-	return fixture.Snapshot(ctx, env)
-}
-
-func (c *discoveryMaterialsCatalog) Snapshot(ctx context.Context, env Environment) (CapabilitySnapshot, error) {
-	snapshot, err := c.discoveryTestCatalog.Snapshot(ctx, env)
+func (c *discoveryMaterialsCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
+	snapshot, err := c.discoveryTestCatalog.SnapshotForAgent(ctx, env, false)
 	snapshot.SkillSummaries = append(snapshot.SkillSummaries, c.skill)
 	snapshot.Tools = append(snapshot.Tools,
 		Capability{Name: "selected_skill", Source: "skill-load", Ref: c.skill.Ref, ReadOnly: true, Parameters: skillReadParameters()},

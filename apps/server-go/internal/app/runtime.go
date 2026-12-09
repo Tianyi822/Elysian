@@ -148,8 +148,7 @@ func assembleProductionHarness(cfg *config.Config, views seam.DockerViews, optio
 	deps.AgentLimits = harness.DefaultAgentLimits()
 	deps.Limits.Concurrency = concurrency
 	deps.AgentLimits.Concurrency = concurrency
-	extensions := harness.NewExtensions(bridge)
-	extensions.MountRoot = cfg.MountRoot
+	extensions := &harness.Extensions{BuiltinSchemas: bridge.Schemas, MountRoot: cfg.MountRoot}
 	extensions.InspectFileRoot = func(ctx context.Context, root string, write bool) (harness.FileRootIdentity, error) {
 		identity, err := files.InspectAgentRoot(files.AgentRoot{Path: root, Writable: write})
 		return harness.FileRootIdentity{Path: identity.Path, Writable: identity.Writable, Device: identity.Device, Inode: identity.Inode}, err

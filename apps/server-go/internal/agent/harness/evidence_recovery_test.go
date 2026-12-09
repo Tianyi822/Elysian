@@ -146,12 +146,8 @@ func TestMissingTaskVerificationRetriesDurableIntentWithoutRevivingHistory(t *te
 
 type recoverySchemaCatalog struct{ operationCatalog }
 
-func (fixture *recoverySchemaCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
-	return fixture.Snapshot(ctx, env)
-}
-
-func (c *recoverySchemaCatalog) Snapshot(ctx context.Context, env Environment) (CapabilitySnapshot, error) {
-	s, err := c.operationCatalog.Snapshot(ctx, env)
+func (c *recoverySchemaCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
+	s, err := c.operationCatalog.SnapshotForAgent(ctx, env, false)
 	for i := range s.Tools {
 		if s.Tools[i].Name == "test_read" {
 			s.Tools[i].Parameters = json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`)

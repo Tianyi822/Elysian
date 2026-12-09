@@ -99,11 +99,7 @@ type kernelCollisionCatalog struct {
 	snapshot CapabilitySnapshot
 }
 
-func (fixture *kernelCollisionCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
-	return fixture.Snapshot(ctx, env)
-}
-
-func (c *kernelCollisionCatalog) Snapshot(context.Context, Environment) (CapabilitySnapshot, error) {
+func (c *kernelCollisionCatalog) SnapshotForAgent(context.Context, Environment, bool) (CapabilitySnapshot, error) {
 	return c.snapshot, nil
 }
 

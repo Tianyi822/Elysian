@@ -26,7 +26,6 @@ import (
 type Extensions struct {
 	MountRoot       string
 	InspectFileRoot func(context.Context, string, bool) (FileRootIdentity, error)
-	registry        *tools.Runtime
 	BuiltinSchemas  func() []tools.PublicSchema
 	Skills          *skills.Store
 	Servers         *mcp.Store
@@ -41,10 +40,6 @@ type Extensions struct {
 }
 
 var _ AgentCatalog = (*Extensions)(nil)
-
-func NewExtensions(host ToolHost) *Extensions {
-	return &Extensions{registry: host.Runtime(), BuiltinSchemas: host.Schemas}
-}
 
 func (e *Extensions) ExtensionServices() *ExtensionServices {
 	return &ExtensionServices{
@@ -70,10 +65,6 @@ var contains = state.Contains
 
 func emptyParameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)
-}
-
-func (e *Extensions) Snapshot(ctx context.Context, env Environment) (CapabilitySnapshot, error) {
-	return e.SnapshotForAgent(ctx, env, false)
 }
 
 func (e *Extensions) SnapshotForAgent(ctx context.Context, env Environment, modern bool) (CapabilitySnapshot, error) {
@@ -534,24 +525,6 @@ func readableBlocks(blocks []json.RawMessage) []any {
 		}
 	}
 	return out
-}
-func (e *Extensions) Execute(ctx context.Context, s CapabilitySnapshot, o Operation) (CapabilityResult, error) {
-	if e.registry == nil {
-		return CapabilityResult{}, bad("dispatch-required", "扩展能力必须经已授权的工具注册表派发")
-	}
-	args, err := jsonvalue.Object([]byte(o.ArgumentsJSON))
-	if err != nil {
-		return CapabilityResult{}, err
-	}
-	value, err := e.registry.Execute(ctx, o.Capability.Name, args)
-	if err != nil {
-		return CapabilityResult{}, err
-	}
-	result, ok := value.(CapabilityResult)
-	if !ok {
-		return CapabilityResult{}, bad("invalid-result", "扩展能力结果类型无效")
-	}
-	return result, nil
 }
 
 func (e *Extensions) ExecuteBackend(ctx context.Context, s CapabilitySnapshot, o Operation) (CapabilityResult, error) {
