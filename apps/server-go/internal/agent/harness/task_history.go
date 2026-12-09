@@ -15,7 +15,7 @@ import (
 	"elysian/server/internal/agent/tools"
 )
 
-const taskHistoryTool = "task_history"
+const taskHistoryTool = state.ToolTaskHistory
 
 func taskHistoryCapability() Capability {
 	return Capability{Name: taskHistoryTool, Source: taskHistorySource, ReadOnly: true,

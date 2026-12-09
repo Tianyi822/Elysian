@@ -15,7 +15,7 @@ import (
 )
 
 const StateWaitingInput = "waiting-input"
-const userInputTool = "request_user_input"
+const userInputTool = state.ToolUserInput
 
 func (a *agentExecution) userInputAccess() error {
 	if a.run.DriverVersion != "v2" || a.run.WorkflowID != "" {

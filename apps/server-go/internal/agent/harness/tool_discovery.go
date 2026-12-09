@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	toolSearchName      = "tool_search"
+	toolSearchName      = state.ToolSearch
 	toolDiscoverySource = "tool-discovery"
 	onDemandTools       = "on-demand/v1"
 	eagerToolLimit      = 16

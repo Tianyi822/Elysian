@@ -159,8 +159,6 @@ func cancelUserInputs(ctx context.Context, tx *sql.Tx, runID, endedAt string) er
 
 const StateWaitingInput = "waiting-input"
 
-const userInputTool = "request_user_input"
-
 const userInputSchema = `CREATE TABLE user_inputs (
  id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
  model_request_id TEXT NOT NULL, model_call_id TEXT NOT NULL, state TEXT NOT NULL,
@@ -279,7 +277,7 @@ func buildRunReport(ctx context.Context, q reportReader, r Run) (*RunReport, err
 		}
 	}
 	for _, call := range calls {
-		if call.Tool == toolSearchName || call.Tool == planTool || call.Tool == userInputTool || call.Tool == taskHistoryTool {
+		if call.Tool == state.ToolSearch || call.Tool == state.ToolPlan || call.Tool == state.ToolUserInput || call.Tool == state.ToolTaskHistory {
 			continue
 		}
 		fact := state.ProjectToolExecution(r, byCall[call.ID], &call, nil)

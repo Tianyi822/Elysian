@@ -13,7 +13,7 @@ import (
 	"elysian/server/internal/agent/tools"
 )
 
-const planTool = "update_plan"
+const planTool = state.ToolPlan
 
 func planCapability() Capability {
 	return Capability{Name: planTool, Source: planSource, ReadOnly: true,
