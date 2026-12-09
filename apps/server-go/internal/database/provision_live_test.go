@@ -253,6 +253,7 @@ func TestLiveInstanceCreateLeavesOnlyEngineObjects(t *testing.T) {
 				if users.exitCode != 0 || strings.TrimSpace(users.stdout) != "default" {
 					t.Fatalf("Redis 实例只能有引擎默认管理员：%q", users.stdout)
 				}
+				liveDeleteInstance(t, facade, docker, receipt.Instance)
 				return
 			}
 			readback := liveExec(t, docker, receipt.Instance.ID,
@@ -305,18 +306,76 @@ func TestLiveInstanceCreateLeavesOnlyEngineObjects(t *testing.T) {
 			if err := docker.verify(t.Context(), adminTarget{containerID: receipt.Instance.ID, engine: tc.engine, admin: admin}); err == nil {
 				t.Fatal("管理员的旧密码不应再能登录")
 			}
-			if err := facade.maintainSQL(t.Context(), receipt.Instance.ID, sqlMaintenanceView{Action: sqlDeleteDatabase, LogicalID: logicalID}); err != nil {
-				t.Fatalf("删除业务库及账号：%v", err)
+			sibling, err := facade.submitWebLogical(t.Context(), webLogicalInput{
+				InstanceID: receipt.Instance.ID, Database: "keep_shop", RequestID: generateLogicalPassword() + "cccccccccccccccc",
+			})
+			if err != nil || waitProvision(t, &provisionFixture{facade: facade}, sibling.ID).State != ProvisionSucceeded {
+				t.Fatalf("创建用于核实删除范围的第二个库：%v", err)
+			}
+			deleteInput := DeleteInput{ID: receipt.Instance.ID, InstanceName: receipt.Instance.Name, LogicalID: logicalID,
+				Database: "web_shop", RequestID: generateLogicalPassword() + "dddddddddddddddd"}
+			deleted, err := facade.SubmitDelete(t.Context(), deleteInput)
+			if err != nil {
+				t.Fatal(err)
+			}
+			deleted = waitProvision(t, &provisionFixture{facade: facade}, deleted.ID)
+			if deleted.State != ProvisionSucceeded {
+				t.Fatalf("删除业务库及账号：%+v", deleted)
+			}
+			replayed, err := facade.SubmitDelete(t.Context(), deleteInput)
+			if err != nil || replayed.ID != deleted.ID || replayed.State != ProvisionSucceeded {
+				t.Fatalf("同号重试必须返回原删除回执：%+v %v", replayed, err)
 			}
 			remaining, err := registry.list()
-			if err != nil || len(remaining) != 1 || len(remaining[0].Logical) != 0 || remaining[0].Admin.Password != newAdmin.Password {
-				t.Fatal("删除业务库不得移除实例或管理员登记")
+			if err != nil || len(remaining) != 1 || len(remaining[0].Logical) != 1 ||
+				remaining[0].Logical[0].Name != "keep_shop" || remaining[0].Admin.Password != newAdmin.Password {
+				t.Fatal("删除业务库须保留其他库、实例和管理员登记")
 			}
 			remainingFacts, err := docker.inspectLogical(t.Context(), adminTarget{containerID: receipt.Instance.ID, engine: tc.engine, admin: newAdmin}, logicalPlan{database: "web_shop", username: secret.Username, password: newUser.Password})
 			if err != nil || remainingFacts.Database || remainingFacts.User {
 				t.Fatalf("业务库及专属账号应已消失：%+v %v", remainingFacts, err)
 			}
+			database, user, err := docker.mysqlLogicalPresence(t.Context(),
+				adminTarget{containerID: receipt.Instance.ID, engine: tc.engine, admin: newAdmin}, remaining[0].Logical[0])
+			if err != nil || !database || !user {
+				t.Fatalf("其他业务库及专属账号应保留：%t %t %v", database, user, err)
+			}
+			liveDeleteInstance(t, facade, docker, receipt.Instance)
 		})
+	}
+}
+
+func liveDeleteInstance(t *testing.T, facade *AgentFacade, docker *dockerAPI, instance InstanceView) {
+	t.Helper()
+	rows, err := facade.service.rowsByContainer(instance.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	volume := rows[0].VolumeName
+	input := DeleteInput{ID: instance.ID, InstanceName: instance.Name, RequestID: generateLogicalPassword() + "eeeeeeeeeeeeeeee"}
+	task, err := facade.SubmitDelete(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task = waitProvision(t, &provisionFixture{facade: facade}, task.ID)
+	if task.State != ProvisionFailed || task.Effect != ProvisionEffectNotDispatched {
+		t.Fatalf("运行中的实例应在变更前被拒绝：%+v", task)
+	}
+	stop, err := docker.request(t.Context(), "POST", "/containers/"+instance.ID+"/stop", nil, nil)
+	if err != nil || stop.Status != http.StatusNoContent {
+		t.Fatalf("停止测试实例：%d %v", stop.Status, err)
+	}
+	input.RequestID = generateLogicalPassword() + "ffffffffffffffff"
+	task, err = facade.SubmitDelete(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task = waitProvision(t, &provisionFixture{facade: facade}, task.ID)
+	if task.State != ProvisionSucceeded || docker.verifyRemoved(t.Context(), instance.ID, volume) != nil {
+		t.Fatalf("实例和专属卷删除未获确认：%+v", task)
+	}
+	if _, err := facade.service.rowsByContainer(instance.ID); !isDatabaseNotFound(err) {
+		t.Fatalf("实例登记应已清除：%v", err)
 	}
 }
 
