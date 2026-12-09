@@ -16,8 +16,6 @@ import (
 const evidenceRecoveryPolicy = "evidence-recovery/v1"
 const continuousRecoveryPolicy = "evidence-recovery/v2"
 
-const recoveryWindow = 2 * time.Minute
-
 func businessFailure(b *tools.BusinessError) *Failure {
 	e := b.Evidence
 	if e == nil && b.NotDispatched {
@@ -94,7 +92,7 @@ func (m *Manager) executeRegistryWithRetry(ctx context.Context, s CapabilitySnap
 			if err := saveCall(context.Background(), tx, call); err != nil {
 				return err
 			}
-			if attempt < 3 {
+			if attempt < readOnlyAttempts {
 				if r.Status != StateRunning || r.CancelRequestedAt != "" {
 					return context.Canceled
 				}
@@ -113,7 +111,7 @@ func (m *Manager) executeRegistryWithRetry(ctx context.Context, s CapabilitySnap
 		if saveErr != nil {
 			return nil, saveErr
 		}
-		if attempt >= 3 {
+		if attempt >= readOnlyAttempts {
 			return value, err
 		}
 		if err := waitRecoveryRetry(ctx, attempt); err != nil {
@@ -128,9 +126,9 @@ func (m *Manager) executeRegistryWithRetry(ctx context.Context, s CapabilitySnap
 }
 
 func waitRecoveryRetry(ctx context.Context, attempt int) error {
-	delay := time.Second
+	delay := recoveryRetryDelay
 	if attempt > 1 {
-		delay = 3 * time.Second
+		delay = recoverySecondRetryDelay
 	}
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
@@ -214,7 +212,7 @@ func (a *agentExecution) checkRecoveryProgress(ctx context.Context) error {
 				}
 			}
 			counts[key] += attempts
-			if counts[key] >= 3 {
+			if counts[key] >= legacyNoProgressFailures {
 				return bad("no-progress", "相同操作在没有新证据或进展的情况下失败三次，已停止重复尝试；请根据结果总结调整方案后继续")
 			}
 		}
@@ -268,7 +266,7 @@ func (m *Manager) recoveryObservation(expected Operation) (bool, error) {
 		o.Recovery.Checks++
 		delay := time.Duration(min(15, 1<<min(o.Recovery.Checks, 4))) * time.Second
 		if hstate.ContinuousRun(*r) && !now.Before(deadline) {
-			delay = 2 * time.Minute
+			delay = recoveryRecheckInterval
 			o.Recovery.Message = "仍缺少可信结束证据，已保留保护并每两分钟核实；不会重复派发原操作"
 		}
 		o.Recovery.NextCheckAt = stamp(now.Add(delay))
@@ -320,7 +318,7 @@ func (m *Manager) verifyMissingTask(ctx context.Context, expected Operation) (to
 		}
 		v = tools.TaskVerification{OperationID: o.ID, DispatchID: o.DispatchID, Task: *o.Task, Tool: o.Capability.Name, ToolVersion: o.Capability.Metadata.Version, ArgumentsJSON: o.ArgumentsJSON}
 		if o.Recovery == nil {
-			o.Recovery = &RunRecovery{OperationID: o.ID, Tool: o.Capability.Name, StartedAt: stamp(m.deps.Now()), Deadline: stamp(m.deps.Now().Add(recoveryWindow)), Status: "verifying", Message: "正在核实未受理提交并封存原请求"}
+			o.Recovery = &RunRecovery{OperationID: o.ID, Tool: o.Capability.Name, StartedAt: stamp(m.deps.Now()), Deadline: stamp(m.deps.Now().Add(hstate.RecoveryWindow)), Status: "verifying", Message: "正在核实未受理提交并封存原请求"}
 		}
 		return saveOperation(ctx, tx, o)
 	})

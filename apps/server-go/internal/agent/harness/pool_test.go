@@ -56,7 +56,7 @@ func TestWorkerPoolStartsOnlyForClaimedRuns(t *testing.T) {
 func TestWorkerPoolRetiresIdleProcessAndStartsAgain(t *testing.T) {
 	starts := make(chan worker.Process, 2)
 	m := runtimeManager(t, &runtimeTestTools{}, func(d *Deps) {
-		d.workerIdleTimeout = 50 * time.Millisecond
+		d.WorkerIdleTimeout = 50 * time.Millisecond
 		d.Spawn = func(ctx context.Context) (worker.Process, error) {
 			p, err := worker.Spawn(ctx, worker.Options{Path: os.Args[0], Args: []string{"-test.run=^TestRuntimeWorkerHelper$"}, Env: []string{"HOME=/tmp", "ELYSIAN_RUNTIME_TEST_CHILD=1"}})
 			if err == nil {

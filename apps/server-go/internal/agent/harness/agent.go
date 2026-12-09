@@ -65,7 +65,11 @@ func validateAgentLimits(l Limits) error {
 	if err := validateLimits(l); err != nil {
 		return err
 	}
-	if l.MaxModelRequests < 2 || l.MaxModelRequests > 16 || l.ModelTimeoutSeconds < 1 || l.OutputTokens < 0 || l.OutputTokens > outputTokensCeiling || l.TokenBudget < 1 || l.TokenBudget > tokenBudgetCeiling || l.UserBytes < 1 || l.UserBytes > 32768 || l.MemoryBytes < 1 || l.MemoryBytes > 16384 || l.ModelResponseBytes < 1 || l.ModelResponseBytes > 4194304 {
+	if l.MaxModelRequests < minModelRequests || l.MaxModelRequests > maxModelRequests ||
+		l.ModelTimeoutSeconds < 1 || l.OutputTokens < 0 || l.OutputTokens > outputTokensCeiling ||
+		l.TokenBudget < 1 || l.TokenBudget > tokenBudgetCeiling || l.UserBytes < 1 || l.UserBytes > maxUserBytes ||
+		l.MemoryBytes < 1 || l.MemoryBytes > maxMemoryBytes ||
+		l.ModelResponseBytes < 1 || l.ModelResponseBytes > maxModelResponseBytes {
 		return errors.New("Agent 模型、输入和记忆限额无效")
 	}
 	// 新 Agent 配置始终有总字节预算，张数为 0 表示不设置数量限制。

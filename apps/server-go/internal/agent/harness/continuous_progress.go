@@ -60,7 +60,7 @@ func (a *agentExecution) continuousProgress(ctx context.Context, calls []Call) e
 	}
 	blocked := []BlockedMethod{}
 	for key, count := range counts {
-		if count >= 3 {
+		if count >= methodIsolationFailures {
 			blocked = append(blocked, methods[key])
 		}
 	}
@@ -83,7 +83,7 @@ func (a *agentExecution) continuousProgress(ctx context.Context, calls []Call) e
 	if len(blocked) == 0 {
 		rounds = 0
 	}
-	if rounds >= 3 {
+	if rounds >= diagnosisRounds {
 		return bad("no-progress", "已完成三轮诊断，仍未取得相关新证据；已停止重复方法，执行事实与未完成计划已保存")
 	}
 	_, err = m.store.ChangeRun(ctx, a.run.ID, "diagnosis-checkpoint", func(tx sessionstore.Tx, r *Run) error {
@@ -107,7 +107,7 @@ func (a *agentExecution) diagnoseModelFailure(ctx context.Context, key, message 
 			r.Diagnosis = &RunDiagnosis{Methods: []BlockedMethod{}}
 		}
 		r.Diagnosis.Rounds++
-		if r.Diagnosis.Rounds > 3 {
+		if r.Diagnosis.Rounds > diagnosisRounds {
 			return bad("no-progress", "工具提议经过三轮诊断仍未取得新证据，未派发任何被拒绝的调用；"+message)
 		}
 		r.Diagnosis.LastRequest = r.Usage.ModelRequests
@@ -160,7 +160,7 @@ func (a *agentExecution) completionReady(ctx context.Context) (bool, error) {
 	if len(pending) == 0 {
 		return true, nil
 	}
-	if r.CompletionChecks >= 3 {
+	if r.CompletionChecks >= completionChecks {
 		return false, bad("goal-incomplete", "模型多次请求结束，但计划仍有未完成事项："+strings.Join(pending, "；"))
 	}
 	_, err = m.store.ChangeRun(ctx, r.ID, "completion-check", func(tx sessionstore.Tx, r *Run) error {

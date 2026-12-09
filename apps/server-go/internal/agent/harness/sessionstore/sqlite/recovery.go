@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"sort"
 	"strconv"
-	"time"
 
 	"elysian/server/internal/agent/harness/state"
 )
@@ -425,13 +424,9 @@ func unsettledRun(ctx context.Context, q rowReader, id string) (bool, error) {
 
 type RunWait = state.RunWait
 
-const planTool = "update_plan"
-
 type PlanStep = state.PlanStep
 
 type RunPlan = state.RunPlan
-
-const recoveryWindow = 2 * time.Minute
 
 type RunRecovery = state.RunRecovery
 
@@ -442,12 +437,9 @@ const continuousRecoveryPolicy = "evidence-recovery/v2"
 type ToolAttempt = state.ToolAttempt
 
 const (
-	toolSearchName      = "tool_search"
 	toolDiscoverySource = "tool-discovery"
 	onDemandTools       = "on-demand/v1"
 	eagerToolLimit      = 16
 	maxLoadedTools      = 16
 	maxDiscoveryCatalog = 512
 )
-
-const taskHistoryTool = "task_history"

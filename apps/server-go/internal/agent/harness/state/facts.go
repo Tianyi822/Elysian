@@ -27,10 +27,12 @@ const (
 	continuousBudgetPolicy     = "resource-budget/v2"
 	evidenceRecoveryPolicy     = "evidence-recovery/v1"
 	continuousRecoveryPolicy   = "evidence-recovery/v2"
-	recoveryWindow             = 2 * time.Minute
 	maxImageAttachmentSetBytes = 8 * 1024 * 1024
 	toolDiscoverySource        = ToolDiscoverySource
 )
+
+// RecoveryWindow is the initial deadline for automatic outcome verification.
+const RecoveryWindow = 2 * time.Minute
 
 // imageLimitLabel 把字节限额渲染成中文可读文案：整 MiB 用 MiB，否则按字节。
 func ImageLimitLabel(bytes int) string {
@@ -295,7 +297,7 @@ func EvidenceRecoveryRun(r Run) bool {
 
 func BeginRecovery(r *Run, o *Operation, now time.Time) {
 	if o.Recovery == nil {
-		o.Recovery = &RunRecovery{OperationID: o.ID, Tool: o.Capability.Name, StartedAt: Stamp(now), Deadline: Stamp(now.Add(recoveryWindow)), Status: "verifying", Message: "正在核实操作是否结束及实际变更，期间不重复提交"}
+		o.Recovery = &RunRecovery{OperationID: o.ID, Tool: o.Capability.Name, StartedAt: Stamp(now), Deadline: Stamp(now.Add(RecoveryWindow)), Status: "verifying", Message: "正在核实操作是否结束及实际变更，期间不重复提交"}
 	}
 	r.Status, r.Phase = StateWaitingRecovery, StateWaitingRecovery
 	r.Recovery = o.Recovery

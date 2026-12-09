@@ -48,7 +48,7 @@ type Deps struct {
 	Now                   func() time.Time
 	NewID                 func() string
 	Spawn                 func(context.Context) (worker.Process, error)
-	workerIdleTimeout     time.Duration
+	WorkerIdleTimeout     time.Duration
 }
 
 // Manager 是父进程的唯一状态写入者。Worker 的消息只能提出请求，不能指定终态。
@@ -109,8 +109,9 @@ func New(deps Deps) (*Manager, error) {
 	if err := validateLimits(deps.Limits); err != nil {
 		return nil, err
 	}
-	if continuousPolicies == "freeze" {
-		deps.LegacyAgentPolicies = true
+	deps.LegacyAgentPolicies = deps.LegacyAgentPolicies || continuousPolicies == "freeze"
+	if deps.WorkerIdleTimeout <= 0 {
+		deps.WorkerIdleTimeout = defaultWorkerIdleTimeout
 	}
 	if deps.AgentLimits == (Limits{}) {
 		deps.AgentLimits = DefaultAgentLimits()
@@ -136,7 +137,7 @@ func New(deps Deps) (*Manager, error) {
 	if fenceErr != nil {
 		return nil, fenceErr
 	}
-	if err = s.Recover(context.Background(), deps.LegacyAgentPolicies || continuousPolicies == "freeze" || fence); err == nil {
+	if err = s.Recover(context.Background(), deps.LegacyAgentPolicies || fence); err == nil {
 		err = (&Manager{store: s, deps: deps}).recoverWorkflows(context.Background())
 	}
 	if err == nil {
@@ -168,7 +169,11 @@ func New(deps Deps) (*Manager, error) {
 	return m, nil
 }
 func validateLimits(l Limits) error {
-	if (l.Concurrency < 1 || l.Concurrency > 4) || l.QueueCapacity < 1 || l.MaxSteps < 1 || l.MaxSteps > 16 || l.InputBytes < 1 || l.InputBytes > 65536 || l.CallTimeoutSeconds < 1 || l.RunTimeoutSeconds < 1 || l.ResultBytes < 2 || l.ResultBytes > 262144 || l.RunResultBytes < 2 || l.LogBytes < 1 || l.FrameBytes != 524288 || l.RetentionDays < 1 || l.CancelGraceSeconds < 1 {
+	if l.Concurrency < 1 || l.Concurrency > maxConcurrency || l.QueueCapacity < 1 ||
+		l.MaxSteps < 1 || l.MaxSteps > maxSteps || l.InputBytes < 1 || l.InputBytes > maxInputBytes ||
+		l.CallTimeoutSeconds < 1 || l.RunTimeoutSeconds < 1 || l.ResultBytes < 2 || l.ResultBytes > maxResultBytes ||
+		l.RunResultBytes < 2 || l.LogBytes < 1 || l.FrameBytes != worker.MaxFrameBytes ||
+		l.RetentionDays < 1 || l.CancelGraceSeconds < 1 {
 		return errors.New("任务运行限额无效，并发须为 1 到 4 且输入输出必须有界")
 	}
 	// 单文件限额为 0 表示不开放图片；张数为 0 不设置数量限制。
@@ -517,10 +522,7 @@ func (m *Manager) workerLoop(slot *workerSlot) {
 	defer sweep.Stop()
 	approvalTick := time.NewTicker(time.Minute)
 	defer approvalTick.Stop()
-	idleTimeout := m.deps.workerIdleTimeout
-	if idleTimeout <= 0 {
-		idleTimeout = time.Minute
-	}
+	idleTimeout := m.deps.WorkerIdleTimeout
 	var idleDeadline time.Time
 	backoff := time.Second
 	for {
@@ -959,7 +961,7 @@ func (m *Manager) recoverWorkerCheckpointLocked(slot *workerSlot, p worker.Proce
 				r.WorkerRestarts = 0
 				r.WorkerProgress = r.Usage.Calls
 			}
-			if r.WorkerRestarts >= 3 {
+			if r.WorkerRestarts >= workerRestarts {
 				return bad("no-progress", "执行进程已连续恢复三次，仍未取得新的工具执行事实；已保留检查点并停止重复重启，请检查进程故障后继续")
 			}
 			r.WorkerRestarts++

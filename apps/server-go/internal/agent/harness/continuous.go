@@ -11,13 +11,6 @@ import (
 
 // RunWait is a durable scheduling decision, never an authorization to replay a
 // tool. Resume still passes the original operation/approval/barrier checks.
-var continuousPolicies = "enabled" // compatibility rollback: -X elysian/server/internal/agent/harness.continuousPolicies=freeze
-
-func modelBackoff(attempt int) time.Duration {
-	delays := []time.Duration{15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute}
-	return delays[min(max(0, attempt-1), len(delays)-1)]
-}
-
 func (a *agentExecution) suspendForRecovery(state string, failure *Failure, requestID string) error {
 	m := a.manager
 	m.mu.Lock()

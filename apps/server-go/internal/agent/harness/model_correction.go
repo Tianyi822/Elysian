@@ -41,9 +41,9 @@ func (a *agentExecution) pendingToolCorrection(ctx context.Context) (bool, error
 		return false, m.contextStoreErrorLocked(err)
 	}
 	if hstate.EvidenceRecoveryRun(a.run) {
-		return count < 3, nil
+		return count < evidenceToolFailures, nil
 	}
-	return count == 1, nil
+	return count == legacyToolFailures, nil
 }
 
 func (a *agentExecution) requestInference(ctx context.Context) (ModelRequestRecord, error) {
@@ -81,7 +81,7 @@ func (a *agentExecution) requestInference(ctx context.Context) (ModelRequestReco
 				if readErr != nil {
 					return record, readErr
 				}
-				if count < 3 {
+				if count < evidenceToolFailures {
 					a.protocolCorrection = failure.Message
 					if e := a.noteModelRecovery(ctx, record.ID, "correcting", "工具参数未通过校验，整批未执行；正在修正参数", count); e != nil {
 						return record, e
@@ -106,7 +106,7 @@ func (a *agentExecution) requestInference(ctx context.Context) (ModelRequestReco
 				}
 				return record, a.suspendForRecovery(StateWaitingModel, reason, record.ID)
 			}
-			if (transientModelFailure(code) || record.Error != nil && record.Error.Retryable) && transientAttempts < 2 {
+			if (transientModelFailure(code) || record.Error != nil && record.Error.Retryable) && transientAttempts < transientModelRetries {
 				transientAttempts++
 				if e := a.noteModelRecovery(ctx, record.ID, "correcting", "模型通道暂时不可用，正在进行有界重试", transientAttempts); e != nil {
 					return record, e
@@ -115,7 +115,7 @@ func (a *agentExecution) requestInference(ctx context.Context) (ModelRequestReco
 					return record, e
 				}
 				if record.Error != nil && record.Error.RetryAfterSeconds > 0 {
-					timer := time.NewTimer(time.Duration(min(record.Error.RetryAfterSeconds, 30)) * time.Second)
+					timer := time.NewTimer(time.Duration(min(record.Error.RetryAfterSeconds, legacyModelRetryAfterSeconds)) * time.Second)
 					select {
 					case <-ctx.Done():
 						timer.Stop()
