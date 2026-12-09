@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"elysian/server/internal/agent/kardia"
+	"elysian/server/internal/agent/toolmeta"
 	"elysian/server/internal/agent/tools"
 	domain "elysian/server/internal/database"
 	"elysian/server/internal/shared"
@@ -28,6 +29,20 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 				engine, _ := tools.StringArg(args, "engine")
 				version, _ := tools.StringArg(args, "version")
 				value, err := s.deps.Facade.Instances(tools.Lifetime(c), engine, version)
+				return value, agentBusinessError(err)
+			},
+		},
+		{
+			Name:        toolmeta.DatabaseInstanceCheck,
+			Description: "按完整数据库实例 ID 只读核对容器状态、面板登记状态和已登记管理员凭据的实际登录结果。适合实例正在运行但登记待核对、实例创建在 waiting-ready 部分成功，或需要确认凭据能否使用时。登录结果为 verified（只读查询通过）、failed（查询未通过）或 not-checked（不具备核验条件）。核对不修改登记，回执不含凭据。Linux 主机上的实例 ID 可用 database_instances 查询",
+			SearchNames: []string{"核对数据库实例", "检查数据库凭据", "数据库重新核对", "MariaDB 就绪", "管理员凭据核验", "database instance check"},
+			Parameters: tools.Schema{Type: tools.SchemaObject, Required: []string{"id"}, Properties: map[string]tools.Schema{
+				"id": {Type: tools.SchemaString, Pattern: "^[a-f0-9]{64}$", Description: "database_instances 返回的完整实例 ID"},
+			}},
+			Metadata: tools.Metadata{Domain: "database", Backend: "domain", Action: "instance_check", Effect: "read", Exposure: "agent", ReadOnly: true, Default: true, Version: "1"},
+			Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
+				id, _ := tools.StringArg(args, "id")
+				value, err := s.deps.Facade.CheckInstance(tools.Lifetime(c), id)
 				return value, agentBusinessError(err)
 			},
 		},

@@ -159,6 +159,37 @@
       }
     }
   },
+  "database_instance_check": {
+    "digest": "66b809bafd3e9f70fa8bdbdadc70e9528a8e1dbd245a2b4c784dd24d274ddefa",
+    "schema": {
+      "name": "database_instance_check",
+      "description": "按完整数据库实例 ID 只读核对容器状态、面板登记状态和已登记管理员凭据的实际登录结果。适合实例正在运行但登记待核对、实例创建在 waiting-ready 部分成功，或需要确认凭据能否使用时。登录结果为 verified（只读查询通过）、failed（查询未通过）或 not-checked（不具备核验条件）。核对不修改登记，回执不含凭据。Linux 主机上的实例 ID 可用 database_instances 查询",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "database_instances 返回的完整实例 ID",
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "database",
+        "action": "instance_check",
+        "effect": "read",
+        "exposure": "agent",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": true,
+        "default": true
+      }
+    }
+  },
   "docker_container_create_service": {
     "digest": "4482dff076ea1242a204c303a33429d15f63af685b66e14366f2003e453210eb",
     "schema": {

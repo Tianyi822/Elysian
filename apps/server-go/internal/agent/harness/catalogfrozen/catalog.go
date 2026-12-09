@@ -24,7 +24,7 @@ type Historical struct {
 }
 
 var governed = []string{
-	"app_workspace_write", "database_create", "database_discover",
+	"app_workspace_write", "database_create", "database_discover", "database_instance_check",
 	"docker_container_create_service", "docker_container_exec", "docker_container_inspect",
 	"docker_container_logs", "docker_container_power", "docker_container_remove",
 	"docker_container_restart", "docker_container_start", "docker_container_stop",

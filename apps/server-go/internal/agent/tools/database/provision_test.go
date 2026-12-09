@@ -31,7 +31,7 @@ func TestAgentDatabaseToolsRegisterOnlyWithAFacade(t *testing.T) {
 	defer bare.Close(context.Background())
 	for _, schema := range bare.Schemas() {
 		switch schema.Name {
-		case "database_instances", "database_instance_create", "database_provision", "database_logical_delete", "database_instance_delete":
+		case "database_instances", "database_instance_check", "database_instance_create", "database_provision", "database_logical_delete", "database_instance_delete":
 			t.Fatalf("没有域入口时不得登记 %s", schema.Name)
 		}
 	}
@@ -41,6 +41,14 @@ func TestAgentDatabaseToolsRegisterOnlyWithAFacade(t *testing.T) {
 	}
 	defer runtime.Close(context.Background())
 	schemas := runtime.Schemas()
+
+	check := schemaByName(t, schemas, "database_instance_check")
+	if meta := check.Metadata; !meta.ReadOnly || meta.Effect != "read" || meta.Async || meta.Domain != "database" || meta.Exposure != "agent" {
+		t.Fatalf("管理员登录核对必须是只读工具：%+v", meta)
+	}
+	if properties := check.Parameters["properties"].(map[string]any); len(properties) != 1 || properties["id"] == nil {
+		t.Fatalf("核对工具只接受完整实例 ID：%v", properties)
+	}
 
 	for _, name := range []string{"database_logical_delete", "database_instance_delete"} {
 		meta := schemaByName(t, schemas, name).Metadata
