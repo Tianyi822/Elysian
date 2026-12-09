@@ -2,7 +2,7 @@
 // 管理的插件与工具，是 Agent 侧调用运维能力的唯一入口。
 //
 // 本包是库层：不接入 internal/app、不注册 HTTP 路由、不改动 kardia 与任何域包。
-// 宿主（未来的 harness 或装配层）负责构造域对象、装载插件、持有 fiber 并在退出
+// 宿主负责构造域对象、装载插件、持有 fiber 并在退出
 // 时销毁。
 //
 // 装载形态：
@@ -39,15 +39,6 @@
 //  3. 风险与审批不在本层裁决：描述符不带风险等级，本层只透传 tools/pre-execute
 //     的拒绝，参数不合法、服务未提供、依赖缺项一律失败闭合。
 //
-// 每个能力子包（docker、logs、terminals、firewall、accounts、websites、
-// containerapps、auth、panel）导出同一套形状：Deps（宿主注入的域对象）、New、
-// Plugin、From 与 ServiceName；有自身开关的能力另有 Config（terminals、accounts
-// 与 auth 没有）。每个子包至多 import 自己那一个域包，跨域接口一律取 internal/seam，
-// 依赖面由 imports_test.go 用 go list -deps 自查。
-//
-// 本轮未覆盖的域：files（服务未导出）、platform（只有 NewRouter）、database
-// （构造器与请求类型未导出且 fork 特权子进程）。firewall 的 21 方法 Service、
-// websites 的主服务、security 的 ssh/users API 与 panel.Submit 尚未开放。logs
-// 的读侧查询需经域的 Parse*ListQuery 取得私有查询类型，本层只包装写入接缝；
-// containerapps 的两个构建预览需要 Engine 与完整构建请求，一并推迟。见 ADR-0023。
+// 每个能力子包至多依赖自己的业务域，跨域接口由 internal/seam 提供。
+// 新增能力子包须登记到 internal/archguard 的能力表，由 imports_test.go 校验。
 package tools
