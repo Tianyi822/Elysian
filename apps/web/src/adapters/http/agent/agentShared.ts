@@ -35,7 +35,7 @@ export function isAgentUnavailableError(error: unknown): boolean {
 /** 模型设置仅响应内核级 503；扩展/MCP/执行器分项故障不阻断模型配置。 */
 export function isAgentGlobalUnavailableError(error: unknown): boolean {
   return isAgentUnavailableError(error) && error instanceof AgentHttpError &&
-    !['extensions-unavailable', 'mcp-unavailable', 'execution-unavailable', 'resource-rules-unavailable'].includes(error.code ?? '')
+    !['extensions-unavailable', 'skill-unavailable', 'mcp-unavailable', 'execution-unavailable', 'resource-rules-unavailable'].includes(error.code ?? '')
 }
 
 /**

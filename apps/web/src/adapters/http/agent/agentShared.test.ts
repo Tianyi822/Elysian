@@ -35,7 +35,7 @@ describe('requestAgentJson', () => {
   it('以 HTTP 状态识别 503，只有内核级故障影响模型设置', () => {
     expect(isAgentGlobalUnavailableError(new AgentHttpError('内核不可用', 'unavailable', 503))).toBe(true)
     expect(isAgentGlobalUnavailableError(new AgentHttpError('记录副本故障', 'record-storage-unavailable', 503))).toBe(true)
-    for (const code of ['extensions-unavailable', 'mcp-unavailable', 'execution-unavailable', 'resource-rules-unavailable']) {
+    for (const code of ['extensions-unavailable', 'skill-unavailable', 'mcp-unavailable', 'execution-unavailable', 'resource-rules-unavailable']) {
       const error = new AgentHttpError('分项能力不可用', code, 503)
       expect(isAgentUnavailableError(error)).toBe(true)
       expect(isAgentGlobalUnavailableError(error)).toBe(false)

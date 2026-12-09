@@ -4,6 +4,8 @@ import { Profiler, type ProfilerOnRenderCallback } from 'react'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import userEvent from '@testing-library/user-event'
 import { GatewayProvider } from '../../adapters/GatewayProvider'
+import { createHttpAgentExtensionsAdapter } from '../../adapters/http/agent/agentExtensionsHttpAdapter'
+import { createAgentHttpClient } from '../../adapters/http/agent/agentShared'
 import { createMockGateway } from '../../adapters/mock/gateway'
 import { AgentHttpError } from '../../contracts/agentHttpError'
 import { renderApp } from '../../test/renderApp'
@@ -107,6 +109,28 @@ describe('设置中的 MCP 配置', () => {
 })
 
 describe('设置中的 Skill 配置', () => {
+  it('Skill 存储不可用时，只有 Skill 页显示故障', async () => {
+    const gateway = makeGateway()
+    const reason = '所需 Agent 扩展尚未装配'
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ error: reason, code: 'skill-unavailable' }, { status: 503 }))
+    const http = createHttpAgentExtensionsAdapter(undefined, createAgentHttpClient(
+      message => useAgentRuntimeStore.getState().reportUnavailable(message),
+    ))
+    vi.spyOn(gateway.agentExtensions, 'listSkills').mockImplementation(http.listSkills)
+    const { router } = renderApp('/settings?tab=skills', { gateway })
+
+    expect(await screen.findByText('Skill 配置读取失败')).toBeInTheDocument()
+    expect(screen.getByText(reason)).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledWith('/api/agent/skills', expect.anything())
+    expect(useAgentRuntimeStore.getState().unavailableReason).toBeUndefined()
+
+    await act(async () => { await router.navigate('/settings?tab=models') })
+    expect(await screen.findByRole('region', { name: '模型配置列表' })).toBeInTheDocument()
+    await act(async () => { await router.navigate('/settings?tab=mcp') })
+    expect(await screen.findByRole('table', { name: 'MCP 服务列表' })).toBeInTheDocument()
+  })
+
   it('多选删除保留确认与逐项结果，不移除共享包或导入记录', async () => {
     const gateway = makeGateway()
     const remove = vi.spyOn(gateway.agentExtensions, 'deleteSkill')
