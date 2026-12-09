@@ -7,17 +7,11 @@ import (
 	"errors"
 
 	"elysian/server/internal/agent/kardia"
+	"elysian/server/internal/agent/toolmeta"
 	"elysian/server/internal/agent/tools"
 	dockertools "elysian/server/internal/agent/tools/docker"
 	"elysian/server/internal/seam"
 )
-
-var legacyTools = map[string]bool{
-	"docker_containers_list": true,
-	"docker_images_list":     true,
-	"docker_policy_view":     true,
-	"docker_self_container":  true,
-}
 
 // Bridge 持有工具插件与调用作用域；真实域对象仍归宿主所有。
 type Bridge struct {
@@ -86,7 +80,7 @@ func (b *Bridge) Schemas() []tools.PublicSchema {
 	}
 	result := []tools.PublicSchema{}
 	for _, schema := range b.runtime.Schemas() {
-		if (b.legacy && legacyTools[schema.Name]) || (!b.legacy && schema.Metadata.Exposure == "agent") {
+		if (b.legacy && toolmeta.LegacyBatchAllowed(schema.Name)) || (!b.legacy && schema.Metadata.Exposure == "agent") {
 			switch schema.Name {
 			case "docker_containers_list":
 				schema.Description = "列出容器摘要，最多 200 条；超限时标记截断"
@@ -115,7 +109,7 @@ func (b *Bridge) Execute(ctx context.Context, name string, args map[string]any) 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if b != nil && b.legacy && !legacyTools[name] {
+	if b != nil && b.legacy && !toolmeta.LegacyBatchAllowed(name) {
 		return nil, errors.New("该工具不在 Agent 只读允许清单内")
 	}
 	if b == nil || b.runtime == nil {

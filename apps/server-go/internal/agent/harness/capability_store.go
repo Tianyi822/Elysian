@@ -10,6 +10,7 @@ import (
 	execconfig "elysian/server/internal/agent/execution/config"
 	"elysian/server/internal/agent/harness/sessionstore"
 	hstate "elysian/server/internal/agent/harness/state"
+	"elysian/server/internal/agent/toolmeta"
 	"elysian/server/internal/agent/tools"
 )
 
@@ -26,7 +27,7 @@ func (m *Manager) environment(ctx context.Context, id string) (Environment, erro
 			}
 		}
 		if len(names) == 0 && m.deps.Tools != nil {
-			names = []string{"docker_containers_list", "docker_images_list", "docker_policy_view", "docker_self_container"}
+			names = toolmeta.LegacyBatchNames()
 		}
 		if m.deps.Workspaces != nil {
 			names = append(names, TaskWorkspaceList, TaskWorkspaceRead, TaskWorkspaceWrite, TaskWorkspaceCopy, TaskWorkspaceMove, TaskWorkspaceDelete)

@@ -2,11 +2,14 @@ package database
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
+	"elysian/server/internal/agent/toolmeta"
 	"elysian/server/internal/agent/tools"
 )
 
@@ -51,13 +54,25 @@ var retiredToolCases = []struct {
 
 func TestRetiredDatabaseToolsReturnFixedBusinessErrorWithoutSideEffects(t *testing.T) {
 	runtime := newDatabaseRuntime(t)
-	if schemas := runtime.Schemas(); len(schemas) != len(retiredToolCases) {
+	schemas := runtime.Schemas()
+	if len(schemas) != len(retiredToolCases) {
 		t.Fatalf("应恰好注册 %d 个 database_* 描述符，实际 %d", len(retiredToolCases), len(schemas))
+	}
+	frozen, err := json.Marshal(schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "15afe69cd1b488c7f286ac5dd40fec74d3ee5cb2d138fe9b158be9ba6b0e3852"
+	if digest := sha256.Sum256(frozen); hex.EncodeToString(digest[:]) != want {
+		t.Fatalf("退役数据库工具目录摘要发生变化：%x", digest)
 	}
 	for _, testCase := range retiredToolCases {
 		t.Run(testCase.name, func(t *testing.T) {
+			if !toolmeta.RetiredDatabase(testCase.name) {
+				t.Fatalf("registered historical tool missing from the retirement filter: %s", testCase.name)
+			}
 			var metadata *tools.Metadata
-			for _, schema := range runtime.Schemas() {
+			for _, schema := range schemas {
 				if schema.Name == testCase.name {
 					metadata = &schema.Metadata
 					break

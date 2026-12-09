@@ -14,6 +14,7 @@ import (
 	hstate "elysian/server/internal/agent/harness/state"
 	"elysian/server/internal/agent/harness/worker"
 	"elysian/server/internal/agent/harness/workspace"
+	"elysian/server/internal/agent/toolmeta"
 	"elysian/server/internal/agent/tools"
 )
 
@@ -185,11 +186,7 @@ func (m *Manager) signal() {
 	}
 }
 func allowed(name string) bool {
-	switch name {
-	case "docker_containers_list", "docker_images_list", "docker_policy_view", "docker_self_container":
-		return true
-	}
-	return false
+	return toolmeta.LegacyBatchAllowed(name)
 }
 
 var requestPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)

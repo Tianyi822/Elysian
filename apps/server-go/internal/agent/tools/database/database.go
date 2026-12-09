@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"elysian/server/internal/agent/kardia"
+	"elysian/server/internal/agent/toolmeta"
 	"elysian/server/internal/agent/tools"
 	domain "elysian/server/internal/database"
 )
@@ -41,16 +42,16 @@ func New(c *kardia.Context, deps Deps, _ Config) (*Service, error) {
 		name, action, description string
 		write                     bool
 	}{
-		{"database_list", "list", "读取数据库状态与登记版本，不含凭据", false},
-		{"database_metadata", "metadata", "读取固定范围的数据库表名和类型，不执行任意 SQL", false},
-		{"database_metrics", "metrics", "读取指定数据库的固定存储、内存和连接数指标", false},
-		{"database_discover", "discover", "按精确引擎和版本读取可用官方镜像与实例", false},
-		{"database_create", "create", "审批后创建逻辑库或专属实例，凭据由后端生成并仅保存在后端；新实例仅容器网络访问，id 为 new:容器名", true},
-		{"database_reconcile", "reconcile", "审批后对账受管数据库，要求读取到的精确登记版本", true},
-		{"database_remove", "remove", "审批后删除指定受管逻辑库，要求精确登记版本；不可恢复", true},
-		{"database_container_remove", "remove-container", "审批后删除指定受管数据库容器，要求精确登记版本", true},
-		{"database_start", "start", "审批后启动精确受管数据库实例，要求登记版本、容器与专属卷身份一致", true},
-		{"database_stop", "stop", "审批后停止精确受管数据库实例，不允许影响同实例其他登记逻辑库", true},
+		{toolmeta.DatabaseList, "list", "读取数据库状态与登记版本，不含凭据", false},
+		{toolmeta.DatabaseMetadata, "metadata", "读取固定范围的数据库表名和类型，不执行任意 SQL", false},
+		{toolmeta.DatabaseMetrics, "metrics", "读取指定数据库的固定存储、内存和连接数指标", false},
+		{toolmeta.DatabaseDiscover, "discover", "按精确引擎和版本读取可用官方镜像与实例", false},
+		{toolmeta.DatabaseCreate, "create", "审批后创建逻辑库或专属实例，凭据由后端生成并仅保存在后端；新实例仅容器网络访问，id 为 new:容器名", true},
+		{toolmeta.DatabaseReconcile, "reconcile", "审批后对账受管数据库，要求读取到的精确登记版本", true},
+		{toolmeta.DatabaseRemove, "remove", "审批后删除指定受管逻辑库，要求精确登记版本；不可恢复", true},
+		{toolmeta.DatabaseContainerRemove, "remove-container", "审批后删除指定受管数据库容器，要求精确登记版本", true},
+		{toolmeta.DatabaseStart, "start", "审批后启动精确受管数据库实例，要求登记版本、容器与专属卷身份一致", true},
+		{toolmeta.DatabaseStop, "stop", "审批后停止精确受管数据库实例，不允许影响同实例其他登记逻辑库", true},
 	} {
 		spec := spec
 		properties := map[string]tools.Schema{}
@@ -98,8 +99,12 @@ func New(c *kardia.Context, deps Deps, _ Config) (*Service, error) {
 			return nil, retiredDatabaseError()
 		}})
 	}
-	for _, action := range []string{"status", "logs", "cancel"} {
-		action := action
+	for _, spec := range []struct{ name, action string }{
+		{toolmeta.DatabaseTaskStatus, "status"},
+		{toolmeta.DatabaseTaskLogs, "logs"},
+		{toolmeta.DatabaseTaskCancel, "cancel"},
+	} {
+		action := spec.action
 		properties := map[string]tools.Schema{"id": {Type: tools.SchemaString, Description: "原任务提交时使用的数据库资源标识，新建仍为 new:容器名"}, "taskId": {Type: tools.SchemaString}}
 		description := "读取精确数据库任务状态与取消反馈；结果未知不代表失败或可重投"
 		metadata := tools.Metadata{Domain: "database", Backend: "domain", Action: "task_" + action, Effect: "read", Exposure: "agent", ResourceType: "database", ResourceKeyArgument: "id", ReadOnly: true, Version: "1", TaskDomain: "database", TaskIDArgument: "taskId"}
@@ -113,7 +118,7 @@ func New(c *kardia.Context, deps Deps, _ Config) (*Service, error) {
 			metadata.Action, metadata.Effect, metadata.ReadOnly, metadata.Async = "cancel", "write", false, true
 			metadata.TaskDomain, metadata.TaskIDArgument = "database", "taskId"
 		}
-		descriptors = append(descriptors, tools.Descriptor{Name: "database_task_" + action, Description: description, Parameters: tools.Schema{Type: tools.SchemaObject, Required: []string{"id", "taskId"}, Properties: properties}, Metadata: metadata, Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
+		descriptors = append(descriptors, tools.Descriptor{Name: spec.name, Description: description, Parameters: tools.Schema{Type: tools.SchemaObject, Required: []string{"id", "taskId"}, Properties: properties}, Metadata: metadata, Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
 			return nil, retiredDatabaseError()
 		}})
 	}

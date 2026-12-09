@@ -3,6 +3,7 @@ package harness
 import (
 	"sort"
 
+	"elysian/server/internal/agent/toolmeta"
 	"elysian/server/internal/agent/tools"
 )
 
@@ -39,14 +40,4 @@ func (m *Manager) withDatabaseTools(env Environment) Environment {
 	return env
 }
 
-// retiredDatabaseTools 是随数据库页收敛退役的 13 个独立数据库工具：描述符与处理器保留在
-// 宿主注册表供旧 Run 按固定快照派发，新聊天不再发现或继承。退役按精确名单而不是
-// database_ 前缀：当前的实例发现与部署工具和它们共用前缀。
-var retiredDatabaseTools = map[string]bool{
-	"database_list": true, "database_metadata": true, "database_metrics": true, "database_discover": true,
-	"database_create": true, "database_reconcile": true, "database_remove": true, "database_container_remove": true,
-	"database_start": true, "database_stop": true,
-	"database_task_status": true, "database_task_logs": true, "database_task_cancel": true,
-}
-
-func retiredDatabaseTool(name string) bool { return retiredDatabaseTools[name] }
+func retiredDatabaseTool(name string) bool { return toolmeta.RetiredDatabase(name) }
