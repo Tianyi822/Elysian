@@ -13,7 +13,7 @@ import (
 const ServiceName = "database"
 
 // Deps.Facade 注入数据库域的 Agent 入口：有它时额外登记当前聊天的数据库工具
-// （实例发现与部署）。13 个 database_* 旧描述符无论如何都逐字保留供旧 Run 按固定
+// （实例发现、部署与删除）。13 个 database_* 旧描述符无论如何都逐字保留供旧 Run 按固定
 // CatalogDigest 派发，处理器统一返回固定退役业务错误（不派发任务、不触协议）。
 type Deps struct {
 	Facade *domain.AgentFacade

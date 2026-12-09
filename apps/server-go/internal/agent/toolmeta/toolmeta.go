@@ -37,6 +37,9 @@ func PlatformReplacement(name string) (string, bool) {
 }
 
 const (
+	DatabaseLogicalDelete  = "database_logical_delete"
+	DatabaseInstanceDelete = "database_instance_delete"
+
 	DatabaseList            = "database_list"
 	DatabaseMetadata        = "database_metadata"
 	DatabaseMetrics         = "database_metrics"

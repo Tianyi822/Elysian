@@ -9,12 +9,12 @@ import (
 	"elysian/server/internal/shared"
 )
 
-// 当前聊天使用实例发现、实例创建与逻辑库部署。13 个退役的 database_*
+// 当前聊天使用实例发现、创建、部署与删除。13 个退役的 database_*
 // 仍留在 database.go 里供旧 Run 派发。
 
 func (s *Service) agentDescriptors() []tools.Descriptor {
 	requestID := tools.Schema{Type: tools.SchemaString, Pattern: "^[a-f0-9]{64}$", Description: "64 位小写十六进制稳定请求标识；同请求重试必须复用原值与完整参数"}
-	return []tools.Descriptor{
+	descriptors := []tools.Descriptor{
 		{
 			Name:        "database_instances",
 			Description: "只读列出本机数据库实例（MySQL、MariaDB、Redis 官方镜像容器）：引擎、版本、运行状态、连接地址、归属（面板创建／已接管／未接管）、资源档位，以及实例里由面板登记的数据库与用户名，不含密码。可按 engine 与 version 过滤。给出 engine 时同时返回部署决策 plan：reuse 表示有版本匹配、可直接建库的实例；adopt-first 表示只有未接管的自装容器，须先让用户在数据库页接管；instance-stopped 表示匹配的实例已停止；pull-image-first 表示本地缺镜像；insufficient 表示宿主内存放不下；create 表示将新建实例，容量读数附在 plan.capacity。部署前先用它确认，再调用 database_provision",
@@ -88,6 +88,7 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 			},
 		},
 	}
+	return append(descriptors, s.deleteDescriptor(false, requestID), s.deleteDescriptor(true, requestID))
 }
 
 // DecodeInstanceCreateInput is shared with app-level recovery so the original

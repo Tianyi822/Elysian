@@ -30,17 +30,25 @@ func TestAgentDatabaseToolsRegisterOnlyWithAFacade(t *testing.T) {
 	}
 	defer bare.Close(context.Background())
 	for _, schema := range bare.Schemas() {
-		if schema.Name == "database_instances" || schema.Name == "database_instance_create" || schema.Name == "database_provision" {
+		switch schema.Name {
+		case "database_instances", "database_instance_create", "database_provision", "database_logical_delete", "database_instance_delete":
 			t.Fatalf("没有域入口时不得登记 %s", schema.Name)
 		}
 	}
-
 	runtime, err := tools.NewRuntime(context.Background(), Plugin(Deps{Facade: &domain.AgentFacade{}}, Config{}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer runtime.Close(context.Background())
 	schemas := runtime.Schemas()
+
+	for _, name := range []string{"database_logical_delete", "database_instance_delete"} {
+		meta := schemaByName(t, schemas, name).Metadata
+		if meta.ReadOnly || meta.Effect != "write" || !meta.Async || meta.TaskDomain != domain.ProvisionTaskDomain ||
+			meta.TaskRequestArgument != "requestId" || meta.ResourceType != "database" || meta.ResourceKeyArgument != "id" {
+			t.Fatalf("%s 必须是关联完整实例 ID 的数据库异步写工具：%+v", name, meta)
+		}
+	}
 
 	instances := schemaByName(t, schemas, "database_instances")
 	if !instances.Metadata.ReadOnly || !instances.Metadata.Default || instances.Metadata.Effect != "read" ||
@@ -92,7 +100,7 @@ func TestAgentDatabaseToolsRegisterOnlyWithAFacade(t *testing.T) {
 			t.Errorf("仅建实例不应接受 %s", name)
 		}
 	}
-	for name, wants := range map[string][]string{"database_provision": {"部署数据库", "建库"}, "database_instances": {"数据库实例"}, "database_instance_create": {"创建 MySQL 容器", "仅建实例"}} {
+	for name, wants := range map[string][]string{"database_provision": {"部署数据库", "建库"}, "database_instances": {"数据库实例"}, "database_instance_create": {"创建 MySQL 容器", "仅建实例"}, "database_logical_delete": {"删除逻辑库", "drop database"}, "database_instance_delete": {"删除数据库实例"}} {
 		schema := schemaByName(t, schemas, name)
 		joined := strings.Join(schema.SearchNames, " ")
 		for _, want := range wants {
