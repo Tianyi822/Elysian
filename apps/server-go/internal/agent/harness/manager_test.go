@@ -517,7 +517,7 @@ func TestManagerResultBudgetsAndFailureAreFailFast(t *testing.T) {
 				t.Fatal("持久结果泄露工具错误")
 			}
 			if mode == "panic" {
-				assertPanicTestLog(t, logPath, "secret-marker", "harness/invoke.go:")
+				assertPanicTestLog(t, logPath, "secret-marker", "tools/events.go:")
 			}
 		})
 	}

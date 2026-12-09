@@ -3,9 +3,11 @@
 package tools
 
 import (
+	"errors"
 	"fmt"
 
 	"elysian/server/internal/agent/kardia"
+	"elysian/server/internal/applog"
 )
 
 // 事件名。三段瀑布的语义：
@@ -54,7 +56,14 @@ func runCall(site *kardia.Context, descriptor Descriptor, call Call, args Argume
 		return Outcome{Err: &DeniedError{Name: call.Name, Reason: reason}}
 	}
 
-	value, err := site.Waterfall(EventExecute, func(*kardia.EventCtx) (any, error) {
+	value, err := site.Waterfall(EventExecute, func(*kardia.EventCtx) (_ any, handlerErr error) {
+		// Waterfall converts panics to errors. Log the stack here and return a safe error to the caller.
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				applog.Default().RecoveredPanic("Agent 工具处理器", recovered)
+				handlerErr = errors.New("工具执行发生内部错误")
+			}
+		}()
 		return descriptor.Handler(site, kardia.CloneConfig(args).(Arguments))
 	}, call.snapshot())
 	outcome := Outcome{Value: value, Err: err}
