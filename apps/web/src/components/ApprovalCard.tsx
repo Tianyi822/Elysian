@@ -9,10 +9,13 @@ import { Check, ChevronDown, Copy } from './icons'
 const databaseTitles = new Map([
   ['database_instance_create', '创建数据库实例'],
   ['database_provision', '部署数据库'],
+  ['database_logical_delete', '永久删除逻辑库及专属账号'],
+  ['database_instance_delete', '永久删除数据库实例及数据卷'],
 ])
 const databaseFields = [
   ['instanceName', '实例名称'], ['engine', '数据库引擎'], ['version', '版本'],
   ['database', '逻辑库名'], ['username', '专属用户名'], ['instance', '指定实例 ID'],
+  ['id', '实例 ID'], ['logicalId', '逻辑库登记 ID'],
   ['newInstance', '强制新建实例'], ['resourceTier', '资源档位'],
   ['networkScope', '访问范围'], ['hostPort', '宿主机端口'],
 ] as const
