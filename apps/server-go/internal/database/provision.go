@@ -173,6 +173,18 @@ func (s *databaseService) prepareProvision(ctx context.Context, input ProvisionI
 	if err != nil {
 		return spec, err
 	}
+	// An approved, explicit reuse can recover a running pending instance.
+	// A discovery read alone never changes its registration.
+	if plan.Action == planInstanceNeedsCheck && input.Instance != "" && plan.Instance.Ownership != instanceUnmanaged {
+		check, err := s.checkInstance(ctx, input.Instance)
+		if err != nil {
+			return spec, err
+		}
+		if check.AdminLogin != instanceLoginVerified {
+			return spec, shared.Conflict(check.Reason)
+		}
+		plan.Action, plan.Reason = planReuse, "已确认指定实例的管理员登录，可复用"
+	}
 	spec.plan, spec.logical = plan, logicalPlan{database: input.Database, username: username}
 	switch plan.Action {
 	case planReuse:
@@ -280,18 +292,12 @@ func (s *databaseService) assertLogicalNamesFree(ctx context.Context, spec provi
 // 整库权限，所以实例里已有的同名库或用户只有在确实是面板自己的待确认登记时才能续做：
 // 待确认登记里的用户必须能用登记密码登录。别的来源一律拒绝，不碰现有账号。
 func (s *databaseService) assertReuseSafe(ctx context.Context, spec *provisionSpec) error {
-	rows, err := s.deps.registry.list()
+	rows, err := s.rowsByContainer(spec.instanceID)
 	if err != nil {
 		return err
 	}
-	own, admin := false, databaseSecret{}
+	own, admin := false, instanceAdminRegistration(rows).Admin
 	for _, row := range rows {
-		if row.ContainerID != spec.instanceID {
-			continue
-		}
-		if row.Admin.Password != "" {
-			admin = row.Admin
-		}
 		for _, logical := range row.Logical {
 			if logical.Name == spec.logical.database && logical.State == logicalStatePending && len(logical.Users) > 0 {
 				own = true
@@ -514,16 +520,11 @@ func (s *databaseService) executeProvision(ctx context.Context, spec provisionSp
 			firewallPort = &sync
 		}
 	} else {
-		rows, err := s.deps.registry.list()
+		rows, err := s.rowsByContainer(instanceID)
 		if err != nil {
 			return ProvisionReceipt{}, provisionFailureOf(ProvisionEffectNotDispatched, "读取数据库登记失败，未执行任何变更；请稍后重试")
 		}
-		for _, row := range rows {
-			if row.ContainerID == instanceID && row.Admin.Password != "" {
-				admin = row.Admin
-				break
-			}
-		}
+		admin = instanceAdminRegistration(rows).Admin
 		if admin.Password == "" {
 			return ProvisionReceipt{}, provisionFailureOf(effect, "实例的管理员凭据登记缺失，未执行建库建用户")
 		}
@@ -686,13 +687,6 @@ func (s *databaseService) createProvisionInstance(ctx context.Context, plan prov
 		}
 		return row, provisionFailureOf(ProvisionEffectNoChange, "数据库实例启动失败（常见原因是宿主端口被占用），已回滚并删除本次创建的容器与卷")
 	}
-	if plan.instanceOnly {
-		return row, nil
-	}
-	row.State = stateActive
-	if err := s.deps.registry.put(row); err != nil {
-		return row, err
-	}
 	return row, nil
 }
 
@@ -755,6 +749,7 @@ func (s *databaseService) activateLogical(ctx context.Context, instanceID, recor
 		for j := range rows[i].Logical {
 			if rows[i].Logical[j].ID == recordID {
 				rows[i].Logical[j].State = logicalStateActive
+				rows[i].State = stateActive
 				return s.deps.registry.put(rows[i])
 			}
 		}

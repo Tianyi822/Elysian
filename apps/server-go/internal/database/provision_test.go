@@ -466,7 +466,8 @@ func TestSubmitProvisionRecordsCreatedInstanceForOverlapProtection(t *testing.T)
 		if id != hexID("7") || !created {
 			return nil, shared.NotFound("数据库容器已不存在")
 		}
-		return containerBody(id, "mysql:8.0", true, map[string]string{"elysian.managed": "true", "elysian.database.engine": "MySQL", "elysian.database.version": "8.0"}, []string{"elysian-db-shared"}, nil, nil), nil
+		mounts := []any{map[string]any{"Type": "volume", "Name": fixture.docker.createResult.volumeName}}
+		return containerBody(id, "mysql:8.0", true, map[string]string{"elysian.managed": "true", "elysian.database.engine": "MySQL", "elysian.database.version": "8.0"}, []string{"elysian-db-shared"}, nil, mounts), nil
 	}
 	fixture.docker.createFn = func(createInput) (createResult, error) {
 		created = true
@@ -518,9 +519,8 @@ func TestSubmitProvisionRecordsCreatedInstanceForOverlapProtection(t *testing.T)
 		waitProvision(t, fixture, secondTask.ID)
 	}
 	var rejected *AgentProvisionError
-	// 拒绝文案取决于时机：worker 已把实例翻成 active 时是「进行中」，尚未翻转时是
-	// 「待核对」。两者都安全地拒绝了同一实例上的第二个部署。
-	if !errors.As(err, &rejected) || !(strings.Contains(rejected.Message, "进行中") || strings.Contains(rejected.Message, "待核对")) {
+	// 即使指定的待核对实例能通过只读探测，在途部署仍会阻止第二次部署。
+	if !errors.As(err, &rejected) || !strings.Contains(rejected.Message, "进行中") {
 		t.Fatalf("针对同一实例的第二个部署应被拒绝：%v", err)
 	}
 }
