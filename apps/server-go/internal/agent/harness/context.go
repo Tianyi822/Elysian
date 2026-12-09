@@ -540,7 +540,7 @@ func (m *Manager) contextStoreErrorLocked(err error) error {
 		return &Error{Status: 503, Code: "storage-read-transient", Message: "运行记录暂时无法读取，正在等待存储恢复"}
 	}
 	if _, ok := err.(*Error); !ok && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-		m.storageFailedLocked()
+		m.storageFailedLocked(err)
 	}
 	return storageFailure(err)
 }

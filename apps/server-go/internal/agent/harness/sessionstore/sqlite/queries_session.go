@@ -52,7 +52,8 @@ func (v *view) MaintenanceRuns(ctx context.Context) ([]Run, error) {
 	var values []Run
 	err := v.read(ctx, "MaintenanceRuns", func(ctx context.Context) error {
 		var err error
-		values, err = readDocuments[Run](ctx, v.query(ctx), "SELECT document FROM runs WHERE session_id<>'' AND workflow_id='' AND state IN ('queued','running','waiting-input','waiting-approval','waiting-resource','waiting-task','waiting-recovery','waiting-model','waiting-storage','recovery-required')")
+		placeholders, args := occupiedRunSQL()
+		values, err = readDocuments[Run](ctx, v.query(ctx), "SELECT document FROM runs WHERE session_id<>'' AND workflow_id='' AND state IN ("+placeholders+")", args...)
 		return err
 	})
 	return values, normalizeError("MaintenanceRuns", err, v.tx != nil)

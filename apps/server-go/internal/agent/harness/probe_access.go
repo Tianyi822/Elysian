@@ -313,7 +313,7 @@ func (m *Manager) runAuthorizedProbe(ctx context.Context, cancel context.CancelF
 		return saveResourceLease(settleCtx, tx, stored)
 	})
 	if writeErr != nil {
-		m.storageFailedLocked()
+		m.storageFailedLocked(writeErr)
 	}
 	m.signal()
 }

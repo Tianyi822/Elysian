@@ -118,7 +118,7 @@ func (m *Manager) runProbe(ctx context.Context, e *ExtensionServices, server mcp
 	})
 	settleCancel()
 	if err != nil {
-		m.storageFailedLocked()
+		m.storageFailedLocked(err)
 	}
 	m.mu.Unlock()
 	m.signal()

@@ -39,6 +39,12 @@ func finishSessionTestRun(t *testing.T, s *store, id, answer string, memory *Wor
 	t.Helper()
 	ctx := context.Background()
 	run, err := s.change(ctx, id, "finish-test", func(tx *sql.Tx, r *Run) error {
+		if r.Status == StateQueued {
+			r.Status = StateRunning
+			if err := saveRun(ctx, tx, r); err != nil {
+				return err
+			}
+		}
 		r.Status = StateSucceeded
 		r.EndedAt = stamp(s.now())
 		r.MemoryStatus = "stale"
@@ -98,6 +104,13 @@ func TestSessionStoreMigratesV1WithoutLosingIdempotency(t *testing.T) {
 	defer s.close()
 	if _, _, err = s.request(context.Background(), task.RequestID); err != nil {
 		t.Fatal(err)
+	}
+	actual, err = s.change(context.Background(), run.ID, "start-migrated-run", func(tx *sql.Tx, run *Run) error {
+		run.Status = StateRunning
+		return saveRun(context.Background(), tx, run)
+	})
+	if err != nil || actual.Status != StateRunning {
+		t.Fatalf("迁移后的旧 Run 无法启动：%+v %v", actual, err)
 	}
 }
 
@@ -362,6 +375,81 @@ func TestSessionStoreInterruptedRequestInvalidatesAggregateUsage(t *testing.T) {
 				}
 			} else if actual.Usage.ActualTokens != nil || actual.Usage.CachedTokens != nil {
 				t.Fatalf("%s保留了部分usage：%+v", reason, actual.Usage)
+			}
+		})
+	}
+}
+
+func TestRecoveryRequiredRunProtectsSessionAdmissionAndRetention(t *testing.T) {
+	for _, mode := range []string{"with-active-run", "missing-active-run"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			s, _ := openRuntimeTestStore(t)
+			past := runtimeStoreTestTime.Add(-40 * 24 * time.Hour)
+			session, task, input := sessionStoreFixture(t, s, mode, past)
+			const canonical = "original-input"
+			run, duplicate, err := s.acceptAgent(ctx, task, input, canonical, "original-message", true)
+			if err != nil || duplicate {
+				t.Fatalf("准备原运行失败：%t %v", duplicate, err)
+			}
+			_, err = s.change(ctx, run.ID, "recovery-required", func(tx *sql.Tx, r *Run) error {
+				r.Status = StateRecoveryRequired
+				if err := s.event(ctx, tx, r, "recovery/policy-frozen", "", nil, nil); err != nil {
+					return err
+				}
+				if mode == "missing-active-run" {
+					session, err := readSession(ctx, tx, session.ID)
+					if err != nil {
+						return err
+					}
+					session.ActiveRunID = ""
+					return saveSession(ctx, tx, session)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.sweep(ctx, 30); err != nil {
+				t.Fatal(err)
+			}
+			retained, err := s.get(ctx, run.ID)
+			if err != nil || retained.Status != StateRecoveryRequired {
+				t.Fatalf("保留期误删待核实运行：%+v %v", retained, err)
+			}
+			replayInput := input
+			replayInput.ID = "retry-candidate-id"
+			replayed, duplicate, err := s.acceptAgent(ctx, task, replayInput, canonical, "replay-message", true)
+			if err != nil || !duplicate || replayed.ID != run.ID || replayed.Status != StateRecoveryRequired {
+				t.Fatalf("原请求重试未返回原运行：%+v %t %v", replayed, duplicate, err)
+			}
+			next := input
+			next.ID, next.RequestID, next.CreatedAt = "next-run", "next-request", stamp(runtimeStoreTestTime)
+			newTask := task
+			newTask.ID, newTask.RequestID = "next-task", next.RequestID
+			for _, acceptance := range []struct {
+				task    Task
+				newTask bool
+			}{{newTask, true}, {task, false}} {
+				candidate := next
+				candidate.TaskID = acceptance.task.ID
+				_, _, err = s.acceptAgent(ctx, acceptance.task, candidate, "new-input", "next-message", acceptance.newTask)
+				var rejected *Error
+				if !errors.As(err, &rejected) || rejected.Status != 409 || rejected.Code != "session-busy" {
+					t.Fatalf("待核实运行未阻止接收任务，newTask=%t：%v", acceptance.newTask, err)
+				}
+			}
+			_, err = s.change(ctx, run.ID, "cancel", func(tx *sql.Tx, r *Run) error {
+				r.Status = StateCancelled
+				r.EndedAt = stamp(s.now())
+				return s.event(ctx, tx, r, "run/cancelled", "", nil, nil)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			accepted, duplicate, err := s.acceptAgent(ctx, task, next, "new-input", "next-message", false)
+			if err != nil || duplicate || accepted.RunNumber != 2 {
+				t.Fatalf("待核实运行结束后无法继续：%+v %t %v", accepted, duplicate, err)
 			}
 		})
 	}

@@ -69,7 +69,7 @@ func (m *Manager) monitorTasks() {
 		if allowed, err := m.recoveryObservation(operation); err != nil || !allowed {
 			if err != nil {
 				m.mu.Lock()
-				m.storageFailedLocked()
+				m.storageFailedLocked(err)
 				m.mu.Unlock()
 			}
 			continue
@@ -131,7 +131,7 @@ func (m *Manager) monitorTasks() {
 				continue
 			}
 			if err := m.settleDomainTask(operation, status); err != nil {
-				m.storageFailedLocked()
+				m.storageFailedLocked(err)
 			}
 		}
 		m.mu.Unlock()
@@ -350,7 +350,7 @@ func (m *Manager) taskObservationFailed(expected Operation) {
 		err = m.settleDomainTask(current, tools.TaskStatus{Outcome: tools.TaskUnknown, ErrorCode: "task-observation-unavailable", Error: "任务状态无法确认，须核实实际状态，禁止自动重投"})
 	}
 	if err != nil {
-		m.storageFailedLocked()
+		m.storageFailedLocked(err)
 	}
 }
 
@@ -375,7 +375,7 @@ func (m *Manager) clearTaskObservationFailure(expected Operation) {
 		return saveOperation(context.Background(), tx, current)
 	})
 	if err != nil {
-		m.storageFailedLocked()
+		m.storageFailedLocked(err)
 	}
 }
 
@@ -412,6 +412,6 @@ func (m *Manager) rememberLateOperationTask(expected Operation, ref tools.TaskRe
 		return saveOperation(ctx, tx, current)
 	})
 	if err != nil {
-		m.storageFailedLocked()
+		m.storageFailedLocked(err)
 	}
 }

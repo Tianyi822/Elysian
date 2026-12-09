@@ -163,7 +163,7 @@ func (a *agentExecution) consolidatePrepared(ctx context.Context, final bool, pr
 		})
 		if err != nil {
 			if !errors.Is(err, context.Canceled) {
-				m.storageFailedLocked()
+				m.storageFailedLocked(err)
 			}
 			return nil, m.contextStoreErrorLocked(err)
 		}

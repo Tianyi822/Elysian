@@ -131,7 +131,7 @@ func (a *agentExecution) executePlan(ctx context.Context, index int, proposal mo
 	})
 	if err != nil {
 		if _, ok := err.(*Error); !ok && !errors.Is(err, context.Canceled) && ctx.Err() == nil {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 		}
 		return storageFailure(err)
 	}

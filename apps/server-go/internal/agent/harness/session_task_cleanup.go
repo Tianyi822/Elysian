@@ -92,7 +92,7 @@ func (m *Manager) rememberExecutionTask(execution *executionState, ref tools.Tas
 		return
 	}
 	if err := writeStore(m.store, context.Background(), "deleted-session-late-task", func(tx sessionstore.Tx) error { return enqueueTaskCancellation(context.Background(), tx, ref) }); err != nil {
-		m.storageFailedLocked()
+		m.storageFailedLocked(err)
 		return
 	}
 	select {

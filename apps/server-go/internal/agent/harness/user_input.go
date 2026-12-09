@@ -130,7 +130,7 @@ func (a *agentExecution) executeUserInput(ctx context.Context, index int, propos
 	})
 	if err != nil {
 		if _, ok := err.(*Error); !ok && ctx.Err() == nil {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 		}
 		return storageFailure(err)
 	}
@@ -229,7 +229,7 @@ func (m *Manager) AnswerUserInput(ctx context.Context, runID, inputID string, in
 	})
 	if err != nil {
 		if _, ok := err.(*Error); !ok && ctx.Err() == nil {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 		}
 		return UserInputReceipt{}, storageFailure(err)
 	}

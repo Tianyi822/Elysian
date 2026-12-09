@@ -33,6 +33,7 @@ type SessionStore interface {
 	// 回滚失败和提交回执丢失均返回 CommitUnknown，调用方必须保留关联产物。
 	Update(context.Context, string, func(Tx) error) (CommitReceipt, error)
 	// ChangeRun 读取并更新一个 Run；终态同时结清会话占用。
+	// Run 写入拒绝非法状态转移并回滚事务，返回 *state.InvalidTransitionError。
 	ChangeRun(context.Context, string, string, func(Tx, *Run) error) (Run, error)
 	CommittedWatermark(context.Context) (Watermark, error)
 	AwaitReplicated(context.Context, Watermark) error

@@ -357,7 +357,7 @@ func (a *agentExecution) requestModel(ctx context.Context, purpose string, reque
 	}
 	run, err := readView(context.Background(), m.store).Get(context.Background(), a.run.ID)
 	if err != nil {
-		m.storageFailedLocked()
+		m.storageFailedLocked(err)
 		m.mu.Unlock()
 		return empty, storageFailure(err)
 	}
@@ -427,7 +427,7 @@ func (a *agentExecution) requestModel(ctx context.Context, purpose string, reque
 	if err != nil {
 		var typed *Error
 		if !errors.As(err, &typed) {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 		}
 		m.mu.Unlock()
 		return empty, storageFailure(err)
@@ -605,7 +605,7 @@ func (a *agentExecution) requestModel(ctx context.Context, purpose string, reque
 	})
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 		}
 		return record, storageFailure(err)
 	}
@@ -617,13 +617,13 @@ func (a *agentExecution) requestModel(ctx context.Context, purpose string, reque
 	}
 	current, readErr := readView(context.Background(), m.store).Get(context.Background(), run.ID)
 	if readErr != nil {
-		m.storageFailedLocked()
+		m.storageFailedLocked(readErr)
 		return record, storageFailure(readErr)
 	}
 	if run.WorkflowID != "" {
 		workflow, readErr := readWorkflow(context.Background(), m.store, run.WorkflowID)
 		if readErr != nil {
-			m.storageFailedLocked()
+			m.storageFailedLocked(readErr)
 			return record, storageFailure(readErr)
 		}
 		if workflow.Usage.Tokens > workflow.Limits.Tokens {

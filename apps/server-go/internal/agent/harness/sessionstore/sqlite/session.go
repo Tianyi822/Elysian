@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"strings"
 	"time"
 
 	hstate "elysian/server/internal/agent/harness/state"
@@ -155,6 +156,13 @@ func (s *store) acceptAgent(ctx context.Context, task Task, run Run, canonical, 
 		if session.ActiveRunID != "" || session.ActiveWorkflowID != "" {
 			return &Error{Status: 409, Code: "session-busy", Message: "会话仍有任务排队或运行，请结束后再输入"}
 		}
+		var awaitingRecovery bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM runs WHERE session_id=? AND workflow_id='' AND state=?)`, session.ID, hstate.StateRecoveryRequired).Scan(&awaitingRecovery); err != nil {
+			return err
+		}
+		if awaitingRecovery {
+			return &Error{Status: 409, Code: "session-busy", Message: "会话仍有待核实的运行，请核实或结束后再输入"}
+		}
 		if run.Model == nil || run.Model.ID != session.ModelProfileID || run.Model.Revision != session.ModelRevision {
 			return &Error{Status: 409, Code: "model-changed", Message: "会话模型已变化，请重新提交"}
 		}
@@ -295,11 +303,14 @@ func (s *store) releaseSession(ctx context.Context, tx *sql.Tx, r *Run) error {
 	return saveSession(ctx, tx, session)
 }
 
-// sessionDeletableGuardSQL 仅用于自动保留期清理；人工删除由管理员显式强制终止。
-const sessionDeletableGuardSQL = `active_run_id='' AND active_workflow_id=''
- AND NOT EXISTS(SELECT 1 FROM runs WHERE runs.session_id=sessions.id AND state IN ('queued','running','waiting-input','waiting-approval','waiting-resource','waiting-task','waiting-recovery','waiting-model','waiting-storage'))
- AND NOT EXISTS(SELECT 1 FROM resource_leases l JOIN runs r ON r.id=l.run_id WHERE r.session_id=sessions.id AND l.state IN ('held','unknown'))
- AND NOT EXISTS(SELECT 1 FROM execution_barriers b JOIN runs r ON r.id=b.run_id WHERE r.session_id=sessions.id AND b.state IN ('dispatched','unknown'))`
+func occupiedRunSQL() (string, []any) {
+	states := hstate.OccupiedStates()
+	args := make([]any, len(states))
+	for i, status := range states {
+		args[i] = status
+	}
+	return strings.Repeat("?,", len(states)-1) + "?", args
+}
 
 func (s *store) renameSession(ctx context.Context, id, title string) (Session, error) {
 	var session Session
@@ -373,7 +384,12 @@ func (s *store) deleteSessionRows(ctx context.Context, tx *sql.Tx, id string) er
 }
 
 func (s *store) sweepSessions(ctx context.Context, tx *sql.Tx, cutoff string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM sessions WHERE `+sessionDeletableGuardSQL+` AND julianday(last_activity_at)<julianday(?)`, cutoff)
+	placeholders, args := occupiedRunSQL()
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM sessions WHERE active_run_id='' AND active_workflow_id=''
+ AND NOT EXISTS(SELECT 1 FROM runs WHERE runs.session_id=sessions.id AND state IN (`+placeholders+`))
+ AND NOT EXISTS(SELECT 1 FROM resource_leases l JOIN runs r ON r.id=l.run_id WHERE r.session_id=sessions.id AND l.state IN ('held','unknown'))
+ AND NOT EXISTS(SELECT 1 FROM execution_barriers b JOIN runs r ON r.id=b.run_id WHERE r.session_id=sessions.id AND b.state IN ('dispatched','unknown'))
+ AND julianday(last_activity_at)<julianday(?)`, append(args, cutoff)...)
 	if err != nil {
 		return err
 	}

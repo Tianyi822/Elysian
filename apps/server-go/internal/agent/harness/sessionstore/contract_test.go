@@ -12,6 +12,7 @@ import (
 	"elysian/server/internal/agent/harness/model"
 	"elysian/server/internal/agent/harness/sessionstore"
 	storesqlite "elysian/server/internal/agent/harness/sessionstore/sqlite"
+	"elysian/server/internal/agent/harness/state"
 )
 
 var contractTime = time.Date(2026, 11, 17, 8, 0, 0, 0, time.UTC)
@@ -52,6 +53,12 @@ func TestSessionStoreAtomicFactsAndCheckpoint(t *testing.T) {
 	_, run := acceptContractRun(t, store)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if _, err := store.ChangeRun(ctx, run.ID, "start", func(tx sessionstore.Tx, r *sessionstore.Run) error {
+		r.Status = state.StateRunning
+		return tx.SaveRun(ctx, r)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	before, err := store.CommittedWatermark(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +144,12 @@ func TestSessionStoreIdentityAndRecovery(t *testing.T) {
 	if _, _, err = store.AcceptAgent(ctx, task, run, "different-canonical", "conflict", true); err == nil {
 		t.Fatal("requestId 允许更换规范参数")
 	}
+	if _, err = store.ChangeRun(ctx, run.ID, "start", func(tx sessionstore.Tx, r *sessionstore.Run) error {
+		r.Status = state.StateRunning
+		return tx.SaveRun(ctx, r)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	_, err = store.ChangeRun(ctx, run.ID, "wait-checkpoint", func(tx sessionstore.Tx, r *sessionstore.Run) error {
 		r.Status = "waiting-model"
 		r.Wait = &sessionstore.RunWait{Kind: "model", Attempts: 2, RequestID: "model-request", NextAt: contractTime.Add(time.Minute).Format(time.RFC3339Nano)}
@@ -163,6 +176,75 @@ func TestSessionStoreIdentityAndRecovery(t *testing.T) {
 	messages, err := restored.Messages(ctx, run.SessionID, "0", 100)
 	if err != nil || len(messages.Items) != 1 {
 		t.Fatalf("重试重复追加消息：%+v %v", messages, err)
+	}
+}
+
+func TestSessionStoreRejectsIllegalRunTransitionAtomically(t *testing.T) {
+	for _, failRollback := range []bool{false, true} {
+		name := "rollback"
+		if failRollback {
+			name = "rollback-unconfirmed"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			store, _ := openContractStore(t, func(point, op string) error {
+				if failRollback && point == "rollback" && op == "illegal-transition" {
+					return errors.New("注入回滚确认失败")
+				}
+				return nil
+			})
+			_, run := acceptContractRun(t, store)
+			run, err := store.ChangeRun(ctx, run.ID, "cancel", func(tx sessionstore.Tx, r *sessionstore.Run) error {
+				r.Status = state.StateCancelled
+				return tx.Event(ctx, r, "run/cancelled", "", nil, nil)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := store.CommittedWatermark(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipt, err := store.Update(ctx, "illegal-transition", func(tx sessionstore.Tx) error {
+				r, err := tx.ReadRun(ctx, run.ID)
+				if err != nil {
+					return err
+				}
+				if err := tx.Event(ctx, &r, "test/will-roll-back", "", nil, nil); err != nil {
+					return err
+				}
+				r.Status = state.StateQueued
+				return tx.Event(ctx, &r, "test/illegal", "", nil, nil)
+			})
+			var transition *state.InvalidTransitionError
+			if !errors.As(err, &transition) || transition.From != state.StateCancelled || transition.To != state.StateQueued || receipt.Watermark != 0 {
+				t.Fatalf("非法跳转返回值：%+v %v", receipt, err)
+			}
+			if failRollback {
+				if receipt.State != sessionstore.CommitUnknown || !sessionstore.CommitUnconfirmed(err) || store.DispatchError() == nil {
+					t.Fatalf("回滚未确认却未暂停派发：%+v %v", receipt, err)
+				}
+				return
+			}
+			var fault *sessionstore.Fault
+			if receipt.State != sessionstore.NotCommitted || errors.As(err, &fault) || store.DispatchError() != nil {
+				t.Fatalf("状态冲突被视为存储故障：%+v %v", receipt, err)
+			}
+			current, err := store.Get(ctx, run.ID)
+			if err != nil || current.Status != run.Status || current.LastSeq != run.LastSeq {
+				t.Fatalf("非法转移改写了已保存 Run：%+v %v", current, err)
+			}
+			after, err := store.CommittedWatermark(ctx)
+			if err != nil || after != before {
+				t.Fatalf("非法转移残留 outbox：%d -> %d，%v", before, after, err)
+			}
+			_, err = store.ChangeRun(ctx, run.ID, "late-evidence", func(tx sessionstore.Tx, r *sessionstore.Run) error {
+				return tx.Event(ctx, r, "test/late-evidence", "", nil, nil)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

@@ -43,7 +43,7 @@ func (m *Manager) interruptForMaintenanceLocked() {
 	ctx := context.Background()
 	runs, err := readView(ctx, m.store).MaintenanceRuns(ctx)
 	if err != nil {
-		m.storageFailedLocked()
+		m.storageFailedLocked(err)
 		return
 	}
 	for _, run := range runs {
@@ -81,7 +81,7 @@ func (m *Manager) interruptForMaintenanceLocked() {
 			return nil
 		})
 		if err != nil {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 			return
 		}
 		if execution != nil {

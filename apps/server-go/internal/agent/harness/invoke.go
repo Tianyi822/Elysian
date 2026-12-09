@@ -92,7 +92,7 @@ func (m *Manager) invoke(ctx context.Context, run Run, index int, name string, a
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			if _, ok := err.(*Error); !ok {
-				m.storageFailedLocked()
+				m.storageFailedLocked(err)
 			}
 		}
 		m.mu.Unlock()
@@ -237,7 +237,7 @@ func (m *Manager) invoke(ctx context.Context, run Run, index int, name string, a
 	})
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 		}
 		return nil, storageFailure(err)
 	}

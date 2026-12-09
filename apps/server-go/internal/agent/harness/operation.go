@@ -180,7 +180,7 @@ func (a *agentExecution) executeOperation(ctx context.Context, index int, propos
 	}
 	run, err := m.store.Get(dbCtx, a.run.ID)
 	if err != nil {
-		m.storageFailedLocked()
+		m.storageFailedLocked(err)
 		m.mu.Unlock()
 		return storageFailure(err)
 	}
@@ -370,7 +370,7 @@ func (a *agentExecution) resolveInvocationLocked(ctx, dbCtx context.Context, exe
 		o.ResourceClaims, o.ResourceRules = operationResourceClaims(*a.run.Snapshot, *o)
 		o.ClaimsDigest = state.DigestJSON(o.ResourceClaims)
 	} else {
-		m.storageFailedLocked()
+		m.storageFailedLocked(err)
 		return storageFailure(err)
 	}
 	if o.SnapshotDigest != a.run.Snapshot.Digest || o.ArgumentsJSON != string(args) || o.ModelCallID != proposal.ID {
@@ -545,7 +545,7 @@ func (a *agentExecution) consumeApprovalLocked(ctx, dbCtx context.Context, execu
 			return tx.Event(dbCtx, r, "approval/request", "", nil, map[string]string{"approvalId": approval.ID, "operationId": o.ID})
 		})
 		if err != nil {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 			return false, nil, storageFailure(err)
 		}
 		return false, nil, worker.ErrSuspended
@@ -685,7 +685,7 @@ func (a *agentExecution) recordOperationDispatchLocked(ctx, dbCtx context.Contex
 	})
 	if err != nil {
 		if _, ok := err.(*Error); !ok {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 		}
 		return Call{}, ExecutionBarrier{}, err
 	}
@@ -815,7 +815,7 @@ func (a *agentExecution) settleOperationResult(ctx, dbCtx context.Context, execu
 			return tx.Event(dbCtx, r, "operation/task-accepted", call.ID, &call.StepIndex, map[string]any{"operationId": o.ID, "task": o.Task})
 		})
 		if err != nil {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 			return storageFailure(err)
 		}
 		return worker.ErrSuspended
@@ -965,7 +965,7 @@ func (a *agentExecution) settleOperationResult(ctx, dbCtx context.Context, execu
 		return tx.Event(dbCtx, r, "call/finished", call.ID, &call.StepIndex, map[string]any{"operationId": o.ID, "status": call.Status, "error": call.Error})
 	})
 	if err != nil {
-		m.storageFailedLocked()
+		m.storageFailedLocked(err)
 		return storageFailure(err)
 	}
 	execution.nextStep++

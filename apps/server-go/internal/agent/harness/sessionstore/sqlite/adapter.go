@@ -178,6 +178,10 @@ func normalizeError(op string, err error, write bool) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return sessionstore.ErrNotFound
 	}
+	var transition *hstate.InvalidTransitionError
+	if errors.As(err, &transition) {
+		return err
+	}
 	var public *Error
 	if errors.As(err, &public) || errors.Is(err, sessionstore.ErrNotFound) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err

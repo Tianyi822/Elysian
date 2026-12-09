@@ -13,11 +13,47 @@ import (
 	"testing"
 	"time"
 
+	"elysian/server/internal/agent/harness/sessionstore"
 	hstate "elysian/server/internal/agent/harness/state"
 	"elysian/server/internal/agent/harness/worker"
 	"elysian/server/internal/agent/tools"
 	"elysian/server/internal/applog"
 )
+
+func TestRunTransitionConflictDispatchClassification(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openRuntimeTestStore(t)
+	m := &Manager{store: s, deps: Deps{Now: s.now}, wake: make(chan struct{}, 1)}
+	run := createRuntimeTestRun(t, s, "run-transition", runtimeStoreTestTime)
+	if _, err := m.Cancel(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	revive := func() error {
+		_, err := s.ChangeRun(ctx, run.ID, "illegal-revive", func(tx sessionstore.Tx, r *Run) error {
+			r.Status = StateQueued
+			return tx.SaveRun(ctx, r)
+		})
+		return err
+	}
+	err := revive()
+	runtimeErrorCode(t, storageFailure(err), runStateConflictCode)
+	m.storageFailedLocked(err)
+	m.storageFailedLocked(storageFailure(err))
+	if m.storageError || m.blocked != "" || s.DispatchError() != nil {
+		t.Fatal("已回滚的状态冲突冻结了派发")
+	}
+	s.failNextRollback = errors.New("注入回滚确认失败")
+	err = revive()
+	var transition *hstate.InvalidTransitionError
+	if !errors.As(err, &transition) || !commitUnconfirmed(err) {
+		t.Fatalf("回滚失败未保留状态冲突及提交未知：%v", err)
+	}
+	runtimeErrorCode(t, storageFailure(err), "storage-commit-unconfirmed")
+	m.storageFailedLocked(err)
+	if !m.storageError || m.blocked == "" || s.DispatchError() == nil {
+		t.Fatal("回滚未确认时仍允许派发")
+	}
+}
 
 type runtimeTestTools struct {
 	execute func(context.Context, string) (any, error)

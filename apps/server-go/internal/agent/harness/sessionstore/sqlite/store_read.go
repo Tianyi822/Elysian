@@ -9,6 +9,7 @@ import (
 	"log"
 
 	"elysian/server/internal/agent/harness/sessionstore"
+	hstate "elysian/server/internal/agent/harness/state"
 )
 
 type storeQuery interface {
@@ -129,6 +130,11 @@ func (s *store) diagnose(op, stage string, err error) {
 		return
 	}
 	s.diagnostics[key] = true
+	var transition *hstate.InvalidTransitionError
+	if !commitUnconfirmed(err) && errors.As(err, &transition) {
+		log.Printf("Agent 运行状态冲突 operation=%s stage=%s", op, stage)
+		return
+	}
 	stats := s.db.Stats()
 	log.Printf("Agent 存储故障 operation=%s stage=%s error_type=%T sqlite_code=%d open=%d in_use=%d idle=%d wait_count=%d", op, stage, cause, code, stats.OpenConnections, stats.InUse, stats.Idle, stats.WaitCount)
 }

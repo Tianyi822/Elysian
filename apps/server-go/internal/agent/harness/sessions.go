@@ -215,7 +215,7 @@ func (m *Manager) DeleteSession(ctx context.Context, id string) error {
 	}
 	if err = m.store.DeleteSession(ctx, id, tasks...); err != nil {
 		if commitUnconfirmed(err) {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 		}
 		return storageFailure(err)
 	}
@@ -585,7 +585,7 @@ func (m *Manager) submitAgent(ctx context.Context, targetID string, input AgentI
 	run, duplicate, err := m.store.AcceptAgent(ctx, task, run, canonical, m.deps.NewID(), newTask)
 	if err != nil {
 		if _, ok := err.(*Error); !ok && ctx.Err() == nil {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 		}
 		return Run{}, false, storageFailure(err)
 	}
@@ -594,7 +594,7 @@ func (m *Manager) submitAgent(ctx context.Context, targetID string, input AgentI
 }
 
 func publicMemoryStatus(run *Run) string {
-	if run.Status == StateQueued || run.Status == StateRunning || run.Status == StateWaitingInput || run.Status == StateWaitingApproval || run.Status == StateWaitingResource || run.Status == StateWaitingTask || run.Status == StateWaitingRecovery || run.Status == StateWaitingModel || run.Status == StateWaitingStorage {
+	if hstate.IsOccupied(run.Status) {
 		run.MemoryStatus = "stale"
 	}
 	return run.MemoryStatus

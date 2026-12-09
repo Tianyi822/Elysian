@@ -306,6 +306,13 @@ func readRun(ctx context.Context, q interface {
 }
 
 func saveRun(ctx context.Context, tx *sql.Tx, r *Run) error {
+	var previous string
+	if err := tx.QueryRowContext(ctx, "SELECT state FROM runs WHERE id=?", r.ID).Scan(&previous); err != nil {
+		return err
+	}
+	if !hstate.CanTransition(previous, r.Status) {
+		return &hstate.InvalidTransitionError{From: previous, To: r.Status}
+	}
 	if hstate.Terminal(r.Status) {
 		r.Wait = nil
 	}

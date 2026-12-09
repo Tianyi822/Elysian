@@ -403,7 +403,7 @@ func (m *Manager) Submit(ctx context.Context, input SubmitInput) (Run, bool, err
 	r = Run{RequestID: input.RequestID, RunNumber: 1, ID: m.deps.NewID(), TaskID: t.ID, Status: StateQueued, CreatedAt: t.CreatedAt, Limits: m.deps.Limits, LastSeq: "0"}
 	if err = m.store.Create(ctx, t, r, canonical); err != nil {
 		if ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 		}
 		return Run{}, false, storageFailure(err)
 	}
@@ -466,7 +466,13 @@ func (m *Manager) Events(ctx context.Context, id, after string, limit int) (Page
 func closedError() error {
 	return &Error{Status: 503, Code: "runtime-stopped", Message: "任务运行内核已停止"}
 }
-func (m *Manager) storageFailedLocked() {
+func (m *Manager) storageFailedLocked(err error) {
+	if !commitUnconfirmed(err) {
+		var conflict *Error
+		if invalidRunTransition(err) || errors.As(err, &conflict) && conflict.Code == runStateConflictCode {
+			return
+		}
+	}
 	m.storageError = true
 	m.blockedExecution = false
 	m.blocked = "运行状态写入失败，已停止派发任务"
@@ -487,7 +493,7 @@ func (m *Manager) Cancel(ctx context.Context, id string) (Run, error) {
 			return nil
 		}
 		r.CancelRequestedAt = stamp(m.deps.Now())
-		if r.Status == StateQueued || r.Status == StateWaitingInput || r.Status == StateWaitingApproval || r.Status == StateWaitingResource || r.Status == StateWaitingTask || r.Status == StateWaitingRecovery || r.Status == StateWaitingModel || r.Status == StateWaitingStorage || r.Status == StateRecoveryRequired {
+		if r.Status == StateQueued || hstate.IsWaiting(r.Status) {
 			r.Status = StateCancelled
 			r.EndReason = "cancelled"
 			r.EndedAt = r.CancelRequestedAt
@@ -522,7 +528,7 @@ func (m *Manager) Cancel(ctx context.Context, id string) (Run, error) {
 	})
 	if err != nil {
 		if _, ok := err.(*Error); !ok && ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 		}
 		return r, storageFailure(err)
 	}
@@ -617,13 +623,13 @@ func (m *Manager) workerLoop(slot *workerSlot) {
 			continue
 		}
 		if err := m.expireApprovals(m.ctx); err != nil && m.ctx.Err() == nil {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 		}
 		if err := m.promoteWorkflows(m.ctx); err != nil {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 		}
 		if _, err := m.promoteResourceWaiters(m.ctx); err != nil && m.ctx.Err() == nil {
-			m.storageFailedLocked()
+			m.storageFailedLocked(err)
 		}
 		if m.blocked != "" || m.store.DispatchError() != nil {
 			m.mu.Unlock()
@@ -632,7 +638,7 @@ func (m *Manager) workerLoop(slot *workerSlot) {
 		r, err := m.nextWorkerRunLocked()
 		if err != nil {
 			if m.ctx.Err() == nil {
-				m.storageFailedLocked()
+				m.storageFailedLocked(err)
 			}
 			m.mu.Unlock()
 			continue
@@ -711,7 +717,7 @@ func (m *Manager) workerLoop(slot *workerSlot) {
 			if e, ok := err.(*Error); ok {
 				m.finishLocked(r.ID, StateFailed, e.Code, e.Message)
 			} else if m.ctx.Err() == nil {
-				m.storageFailedLocked()
+				m.storageFailedLocked(err)
 			}
 			m.mu.Unlock()
 			continue
@@ -723,7 +729,7 @@ func (m *Manager) workerLoop(slot *workerSlot) {
 				err := (&agentExecution{manager: m, run: r}).suspendForRecovery(StateWaitingStorage, &Failure{Code: "record-storage-unavailable", Message: "启动检查点已保存，记录副本暂时无法同步，恢复后自动继续"}, "")
 				if !errors.Is(err, worker.ErrSuspended) {
 					m.mu.Lock()
-					m.storageFailedLocked()
+					m.storageFailedLocked(err)
 					m.mu.Unlock()
 				}
 				continue
@@ -788,7 +794,7 @@ func (m *Manager) waitWorkerRetry(delay time.Duration) bool {
 func (m *Manager) sweepWorkerQueue() {
 	m.mu.Lock()
 	if err := m.sweep(m.ctx); err != nil && m.ctx.Err() == nil {
-		m.storageFailedLocked()
+		m.storageFailedLocked(err)
 	}
 	m.mu.Unlock()
 }
@@ -882,13 +888,13 @@ func (m *Manager) runWorkerExecution(slot *workerSlot, p worker.Process, runCtx 
 			return saveRun(context.Background(), tx, current)
 		})
 		if e != nil {
-			m.storageFailedLocked()
+			m.storageFailedLocked(e)
 		}
 	}
 	if !m.storageError && !execution.deleted {
 		current, getErr := readView(context.Background(), m.store).Get(context.Background(), r.ID)
 		if getErr != nil {
-			m.storageFailedLocked()
+			m.storageFailedLocked(getErr)
 		} else {
 			if hstate.ContinuousRun(current) && !hstate.Terminal(current.Status) && !current.PolicyFrozen && current.CancelRequestedAt == "" && current.SupersededByRunID == "" && !execution.unresponsive && (m.ctx.Err() != nil || execution.maintenance || errors.As(err, &interrupted)) {
 				handled, recoverErr := m.recoverWorkerCheckpointLocked(slot, p, current, execution, err)
@@ -901,12 +907,12 @@ func (m *Manager) runWorkerExecution(slot *workerSlot, p worker.Process, runCtx 
 					if errors.As(recoverErr, &failure) {
 						err = recoverErr
 					} else {
-						m.storageFailedLocked()
+						m.storageFailedLocked(recoverErr)
 					}
 				}
 			}
 			state, reason, message := StateSucceeded, "completed", ""
-			if (current.Status == StateWaitingInput || current.Status == StateWaitingApproval || current.Status == StateWaitingResource || current.Status == StateWaitingTask || current.Status == StateWaitingRecovery || current.Status == StateWaitingModel || current.Status == StateWaitingStorage || current.Status == StateQueued || current.Status == StateRecoveryRequired) && (errors.Is(err, worker.ErrSuspended) || stoppedDuringShutdown) && current.CancelRequestedAt == "" && !execution.unresponsive && !execution.maintenance {
+			if (current.Status == StateQueued || hstate.IsWaiting(current.Status)) && (errors.Is(err, worker.ErrSuspended) || stoppedDuringShutdown) && current.CancelRequestedAt == "" && !execution.unresponsive && !execution.maintenance {
 				delete(m.executions, r.ID)
 				m.refreshLegacyLocked()
 				m.signal()
@@ -1096,7 +1102,7 @@ func (m *Manager) finishLocked(id, state, reason, message string) {
 		return tx.Event(ctx, r, "run/"+state, "", nil, r.Error)
 	})
 	if err != nil {
-		m.storageFailedLocked()
+		m.storageFailedLocked(err)
 	}
 }
 
