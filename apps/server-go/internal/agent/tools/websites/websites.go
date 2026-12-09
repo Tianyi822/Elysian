@@ -50,7 +50,7 @@ type WebsiteSummary struct {
 
 // Config 是本能力自身的开关。
 type Config struct {
-	// ListLimit 是列举条数上限，<=0 时取 DefaultListLimit。
+	// ListLimit 是列举条数上限。0 时取 DefaultListLimit，负数会被拒绝。
 	ListLimit int
 }
 
