@@ -101,18 +101,10 @@ func (f *AgentFacade) maintainSQL(ctx context.Context, id string, intent sqlMain
 	if err := s.checkContainerMutation(ctx, id, row.ContainerName); err != nil {
 		return err
 	}
-	docker, ok := s.deps.docker.(*dockerAPI)
-	if !ok {
-		return shared.Unavailable("实例内数据库管理不可用")
-	}
-	info, err := docker.assertEngine(ctx, id, row.Engine, row.VersionTag)
+	docker, info, target, err := s.sqlMaintenanceConnection(ctx, row)
 	if err != nil {
 		return err
 	}
-	if !inspectRunning(info) || (row.Source == sourceManaged && !inspectVolumeMounted(info, row.VolumeName)) {
-		return shared.Conflict("请先在 Docker 页启动并核对原数据库容器")
-	}
-	target := adminTarget{containerID: id, engine: row.Engine, admin: row.Admin}
 	operation := row.SQLMaintenance
 	var logical logicalDatabaseRecord
 	if logicalIndex >= 0 {
@@ -151,7 +143,8 @@ func (f *AgentFacade) maintainSQL(ctx context.Context, id string, intent sqlMain
 	if logicalIndex < 0 {
 		row.Admin.Password = operation.Password
 	} else if intent.Action == sqlDeleteDatabase {
-		row.Logical = append(row.Logical[:logicalIndex:logicalIndex], row.Logical[logicalIndex+1:]...)
+		row.SQLMaintenance = nil
+		return s.clearLogicalRegistration(row, logicalIndex)
 	} else {
 		row.Logical = append([]logicalDatabaseRecord(nil), row.Logical...)
 		users := append([]logicalUser(nil), logical.Users...)
@@ -160,6 +153,22 @@ func (f *AgentFacade) maintainSQL(ctx context.Context, id string, intent sqlMain
 	}
 	row.SQLMaintenance = nil
 	return s.deps.registry.put(row)
+}
+
+func (s *databaseService) sqlMaintenanceConnection(ctx context.Context, row databaseRecord) (*dockerAPI, map[string]any, adminTarget, error) {
+	target := adminTarget{containerID: row.ContainerID, engine: row.Engine, admin: row.Admin}
+	docker, ok := s.deps.docker.(*dockerAPI)
+	if !ok {
+		return nil, nil, target, shared.Unavailable("实例内数据库管理不可用")
+	}
+	info, err := docker.assertEngine(ctx, row.ContainerID, row.Engine, row.VersionTag)
+	if err != nil {
+		return nil, nil, target, err
+	}
+	if !inspectRunning(info) || (row.Source == sourceManaged && !inspectVolumeMounted(info, row.VolumeName)) {
+		return nil, nil, target, shared.Conflict("请先在 Docker 页启动并核对原数据库容器")
+	}
+	return docker, info, target, nil
 }
 
 func sqlMaintenanceTarget(rows []databaseRecord, intent sqlMaintenanceView) (databaseRecord, int, error) {
