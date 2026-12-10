@@ -330,9 +330,11 @@ describe('数据库页面', () => {
   it('容器内存读不到时消隐为「不可用」，未登记容器标「未核验」且不给复制与删除入口', async () => {
     const user = userEvent.setup()
     renderApp('/databases', { gateway: pageGateway().gateway })
-    await user.click(within(screen.getByRole('main')).getByRole('button', { name: 'Redis' }))
+    await user.click(await within(screen.getByRole('main')).findByRole('button', { name: 'Redis' }))
 
     const card = await screen.findByRole('article', { name: 'Redis 数据库容器 redis-agent' })
+    expect(screen.queryByRole('link', { name: '在 Docker 中管理 Redis 容器' })).not.toBeInTheDocument()
+    expect(within(card).getByRole('link', { name: '在 Docker 中查看' })).toHaveAttribute('href', '/docker?containerId=ctr-redis-agent')
     expect(within(card).getAllByText('不可用')).toHaveLength(2)
     expect(within(card).getByText('未核验')).toBeInTheDocument()
     expect(within(card).queryByRole('button', { name: '复制用户名' })).not.toBeInTheDocument()
@@ -346,7 +348,7 @@ describe('数据库页面', () => {
   it('已停止的登记容器提供启动入口；内存缺省消隐同样适用于登记行', async () => {
     const user = userEvent.setup()
     renderApp('/databases', { gateway: pageGateway().gateway })
-    await user.click(within(screen.getByRole('main')).getByRole('button', { name: 'MySQL' }))
+    await user.click(await within(screen.getByRole('main')).findByRole('button', { name: 'MySQL' }))
 
     const card = await screen.findByRole('article', { name: 'MySQL 数据库 mysql · mysql-orders' })
     expect(within(card).getByText('已停止')).toBeInTheDocument()
@@ -530,16 +532,17 @@ describe('数据库页面', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
-  it('SQLite 只在自己的页签显示，两个视图都先添加再刷新', async () => {
+  it('添加与刷新在页头，SQLite 文件只在自己的页签显示', async () => {
     const user = userEvent.setup()
     const downloadSqlite = vi.fn()
     const { gateway } = pageGateway({ downloadSqlite })
     renderApp('/databases', { gateway })
     await screen.findByRole('list', { name: 'MariaDB 数据库列表' })
     const containers = screen.getByRole('region', { name: '数据库' })
-    const [addDatabase, refreshContainers] = within(containers).getAllByRole('button')
-    expect(addDatabase).toHaveAccessibleName('添加数据库')
-    expect(refreshContainers).toHaveAccessibleName('刷新')
+    const header = within(screen.getByRole('region', { name: '数据库页头' }))
+    const refresh = header.getByRole('button', { name: '刷新' })
+    expect(refresh.compareDocumentPosition(header.getByRole('button', { name: '添加数据库' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(containers).queryByRole('button', { name: '刷新' })).not.toBeInTheDocument()
     expect(within(containers).queryByRole('heading', { name: 'MariaDB 数据库容器' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'SQLite 文件' })).not.toBeInTheDocument()
 
@@ -547,9 +550,8 @@ describe('数据库页面', () => {
     const section = await screen.findByRole('region', { name: 'SQLite 文件' })
     expect(screen.queryByRole('region', { name: '数据库' })).not.toBeInTheDocument()
     const notes = await within(section).findByRole('article', { name: 'SQLite 数据库 elysian-notes' })
-    const [addFile, refreshFiles] = within(section).getAllByRole('button')
-    expect(addFile).toHaveAccessibleName('添加 SQLite 文件')
-    expect(refreshFiles).toHaveAccessibleName('刷新')
+    expect(header.getByRole('button', { name: '添加 SQLite 文件' })).toBeEnabled()
+    expect(header.getByRole('button', { name: '刷新' })).toBe(refresh)
     expect(notes).toHaveTextContent('数据库文件')
     expect(notes).toHaveTextContent('/root/.Elysian/data/sqlite/elysian-notes.db')
     expect(notes).toHaveTextContent('4.2 MB')

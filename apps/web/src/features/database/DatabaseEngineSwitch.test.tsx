@@ -50,8 +50,9 @@ afterEach(() => {
 })
 
 describe('数据库类型切换', () => {
-  it('平铺三种容器引擎与 SQLite 页签', () => {
+  it('平铺三种容器引擎与 SQLite 页签', async () => {
     renderApp('/databases', { gateway: switchGateway() })
+    await screen.findByRole('region', { name: '数据库页头' })
 
     const items = within(segmentGroup()).getAllByRole('button')
     expect(items.map((item) => item.textContent)).toEqual([
@@ -66,6 +67,7 @@ describe('数据库类型切换', () => {
   it('点击平铺项切换当前引擎，选中态随点击移动', async () => {
     const user = userEvent.setup()
     renderApp('/databases', { gateway: switchGateway() })
+    await screen.findByRole('region', { name: '数据库页头' })
 
     await user.click(within(segmentGroup()).getByRole('button', { name: 'Redis' }))
 
@@ -83,12 +85,14 @@ describe('数据库类型切换', () => {
   it('页面未关闭时往返其他页面仍停在上次引擎，重新打开面板回到第一个', async () => {
     const user = userEvent.setup()
     const { router } = renderApp('/databases', { gateway: switchGateway() })
+    await screen.findByRole('region', { name: '数据库页头' })
 
     await user.click(within(segmentGroup()).getByRole('button', { name: 'MySQL' }))
 
     // 会话内记忆：切到别的页面再回来，store 单例保留上次引擎。
     await act(async () => { await router.navigate('/') })
     await act(async () => { await router.navigate('/databases') })
+    await screen.findByRole('region', { name: '数据库页头' })
     expect(within(segmentGroup()).getByRole('button', { name: 'MySQL' })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -107,6 +111,7 @@ describe('数据库类型切换', () => {
     const user = userEvent.setup()
     stubNarrowViewport()
     renderApp('/databases', { gateway: switchGateway() })
+    await screen.findByRole('region', { name: '数据库页头' })
 
     await user.click(trigger())
 
@@ -128,30 +133,30 @@ describe('数据库类型切换', () => {
     )
   })
 
-  it('内容区放得下四个页签时保持平铺，只藏胶囊菜单', () => {
+  it('内容区放得下四个页签时保持平铺，只藏胶囊菜单', async () => {
     // jsdom 量不出任何宽度、也没有媒体查询，按「宽屏且放得下」处理：平铺参与布局，下拉只在收起时出场。
     renderApp('/databases', { gateway: switchGateway() })
+    await screen.findByRole('region', { name: '数据库页头' })
 
     expect(segmentSlot()).not.toHaveClass('hidden')
     expect(gooeyControl()).toHaveClass('hidden')
   })
 
-  it('页签超出可用宽度时收起，改显胶囊菜单', () => {
-    // 判断依据是真实宽度，jsdom 里一切尺寸都是 0（视口按宽屏算）：把窄屏导航触发器量成工具行装不下的宽度，
-    // 引擎切换的可用宽度不足时应收成下拉。
+  it('平铺页签与刷新按钮无法同行时，页签收进胶囊菜单', async () => {
     const original = Element.prototype.getBoundingClientRect
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: Element,
     ) {
       const rect = original.call(this)
-      if (this.querySelector('[aria-label="打开主导航"]')) {
-        Object.defineProperty(rect, 'width', { value: 5000 })
-      }
+      if (this.querySelector(':scope > [aria-label="刷新"]')) Object.defineProperty(rect, 'width', { value: 32 })
+      if (this.querySelector(':scope > [aria-label="数据库类型"]')) Object.defineProperty(rect, 'width', { value: 280 })
+      if (this.querySelector(':scope > div > [aria-label="刷新"]')) Object.defineProperty(rect, 'width', { value: 300 })
       return rect
     })
 
     try {
       renderApp('/databases', { gateway: switchGateway() })
+      await screen.findByRole('region', { name: '数据库页头' })
 
       expect(segmentSlot()).toHaveClass('hidden')
       expect(gooeyControl()).not.toHaveClass('hidden')
@@ -165,6 +170,7 @@ describe('数据库类型切换', () => {
     stubNarrowViewport()
 
     renderApp('/databases', { gateway: switchGateway() })
+    await screen.findByRole('region', { name: '数据库页头' })
 
     expect(segmentSlot()).toHaveClass('hidden')
     expect(gooeyControl()).not.toHaveClass('hidden')

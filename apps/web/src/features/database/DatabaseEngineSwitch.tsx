@@ -1,49 +1,51 @@
-import { useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { DATABASE_TAB_ENGINES } from '@elysian/contracts'
 import type { DatabaseEngine } from '@elysian/contracts'
 import { HeaderTabs } from '../../app/layout/HeaderTabs'
 import type { HeaderTabItem } from '../../app/layout/HeaderTabs'
-import { useHeaderAccessoryWidth, useIntrinsicWidth } from '../../app/layout/headerAccessoryWidth'
 import { useNarrowViewport } from '../../app/layout/narrowViewport'
 import { GooeySelect } from '../../components/GooeySelect'
+import { RefreshButton } from '../../components/RefreshState'
 import { useDatabaseStore } from '../../stores/databaseStore'
+import { observeElementSize } from '../../utils/observeElementSize'
 
 const ENGINE_TABS: readonly HeaderTabItem<DatabaseEngine>[] = DATABASE_TAB_ENGINES.map((engine) => ({
   value: engine,
   label: engine,
 }))
 
-/**
- * 数据库引擎切换。经路由 handle 挂进顶栏，占据原本的标题位（该页经 handle 声明藏掉可视标题），
- * 选中态与页内共用同一个 store。摊开形态由 app/layout/HeaderTabs.tsx 提供。
- *
- * 两条线决定形态：视口窄于 768px（见 app/layout/narrowViewport.ts）一律只显当前项、其余收进浮层菜单；
- * 宽屏下再看顶栏留给它的宽度——所有项摆放得下就平铺，摆不下同样收起（宽度由外壳量出，
- * 见 app/layout/headerAccessoryWidth.ts，不看视口是因为同一视口宽度下侧边栏收展、内存数值位数
- * 都会改变可用宽度）。摊开所需宽度由隐藏探针量出，探针与可见形态共用同一段渲染。
- *
- * 两种形态都常驻 DOM、只切显示，测量与查询因此都不受当前形态影响。
- * 收起后的菜单复用 EasyUI GooeySelect，不用原生 select。
- */
-export function DatabaseEngineSwitch() {
+export function DatabaseEngineSwitch({ onRefresh, refreshing }: { onRefresh: () => void; refreshing: boolean }) {
   const engine = useDatabaseStore((s) => s.tab)
   const setTab = useDatabaseStore((s) => s.setTab)
-  const probeRef = useRef<HTMLDivElement>(null)
-  const availableWidth = useHeaderAccessoryWidth()
-  const flatWidth = useIntrinsicWidth(probeRef)
+  const groupRef = useRef<HTMLDivElement>(null)
+  const tabsProbeRef = useRef<HTMLDivElement>(null)
+  const refreshRef = useRef<HTMLDivElement>(null)
+  const [fits, setFits] = useState(true)
   const narrow = useNarrowViewport()
 
-  // 窄屏不量宽度，直接收起；宽屏下摊开宽度一时量不出来（首帧、测试环境）按 0 算，先摊开，量到后再收。
-  const expanded = !narrow && flatWidth <= availableWidth
+  useLayoutEffect(() => {
+    const group = groupRef.current
+    const tabs = tabsProbeRef.current
+    const refresh = refreshRef.current
+    if (!group || !tabs || !refresh) return
+    const measure = () => {
+      const gap = Number.parseFloat(getComputedStyle(group).columnGap) || 0
+      const requiredWidth = tabs.getBoundingClientRect().width + gap + refresh.getBoundingClientRect().width
+      setFits(requiredWidth <= group.getBoundingClientRect().width)
+    }
+    measure()
+    return observeElementSize([group, tabs, refresh], measure)
+  }, [])
 
+  const expanded = !narrow && fits
   return (
-    <>
-      {/* 固有宽度探针：脱离布局，量出平铺页签所需的宽度。 */}
+    <div ref={groupRef} className="relative flex min-w-0 flex-1 items-center gap-2">
+      {/* 固有宽度探针不参与布局，页签收起后仍可测量。 */}
       <div
         aria-hidden
         className="pointer-events-none invisible absolute top-0 left-0 overflow-hidden"
       >
-        <div ref={probeRef} className="flex w-max">
+        <div ref={tabsProbeRef} className="flex w-max">
           <HeaderTabs items={ENGINE_TABS} value={engine} onSelect={setTab} groupLabel="数据库类型" />
         </div>
       </div>
@@ -60,6 +62,9 @@ export function DatabaseEngineSwitch() {
         active={!expanded}
         className={expanded ? 'hidden' : 'inline-flex'}
       />
-    </>
+      <div ref={refreshRef} className="flex shrink-0">
+        <RefreshButton onPress={onRefresh} busy={refreshing} />
+      </div>
+    </div>
   )
 }

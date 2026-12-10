@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { Button } from '../../components/Button'
-import { CTL_PRIMARY, CTL_TOOLBAR } from '../../components/formControl'
-import { RefreshButton } from '../../components/RefreshState'
+import { IconButton } from '../../components/IconButton'
+import { Plus } from '../../components/icons'
 import { ErrorState, EmptyState, LoadingState } from '../../components/states/StateViews'
 import { StaleDataBanner } from '../../components/states/StaleDataBanner'
 import { useSilentPolling } from '../../components/useSilentPolling'
@@ -11,6 +10,7 @@ import { useDatabaseStore } from '../../stores/databaseStore'
 import { useDependencyProbeStore } from '../../stores/dependencyProbeStore'
 import { DatabaseContainerCard } from './DatabaseContainerCard'
 import { DatabaseCreateDialog } from './DatabaseCreateDialog'
+import { DatabaseEngineSwitch } from './DatabaseEngineSwitch'
 import { DatabaseLogicalCreateDialog } from './DatabaseLogicalCreateDialog'
 import { DatabaseLogicalTasks } from './DatabaseLogicalTasks'
 import { projectDatabaseCards } from './projectDatabaseCard'
@@ -45,18 +45,29 @@ export function DatabasePage() {
   const filtered = databases.filter((row) => row.engine === engine)
   const cards = projectDatabaseCards(filtered)
   const refresh = () => { void load(gateway, { kind }); setTaskRevision(revision => revision + 1) }
+  const addLabel = sqlite ? '添加 SQLite 文件' : '添加数据库'
 
   return (
     <>
-      <section aria-label={sqlite ? 'SQLite 文件' : sql ? '数据库' : '数据库实例'} className="mb-6">
-        <div className={`${CTL_TOOLBAR} mb-4 flex flex-wrap items-center gap-2`}>
-          {sqlite || sql ? <Button variant="primary" type="button" disabled={status !== 'ready'} onClick={() => {
-            if (sql) setLogicalEngine(engine)
-            else openCreate('file')
-          }} className={CTL_PRIMARY}>{sqlite ? '添加 SQLite 文件' : '添加数据库'}</Button>
-            : <Link to="/docker?view=containers" className="rounded-md px-2 py-1.5 text-sm text-accent-fg hover:underline">在 Docker 中管理 Redis 容器</Link>}
-          <RefreshButton onPress={refresh} busy={refreshing} />
-        </div>
+      <section aria-label="数据库页头"
+        className="flex h-[var(--shell-header-height)] shrink-0 items-center gap-2 pl-[52px] pr-[calc(var(--message-edge)+var(--message-button-size)+0.5rem)] md:pl-6">
+        <DatabaseEngineSwitch onRefresh={refresh} refreshing={refreshing} />
+        {(sqlite || sql) && (
+          <IconButton asChild label={addLabel} tooltipSide="bottom">
+            <Button variant="primary" type="button" aria-label={addLabel} disabled={status !== 'ready'}
+              onClick={() => {
+                if (sql) setLogicalEngine(engine)
+                else openCreate('file')
+              }}
+              className="h-8 shrink-0 whitespace-nowrap max-md:size-8 max-md:rounded-full max-md:px-0">
+              <Plus size={16} aria-hidden className="md:hidden" />
+              <span className="hidden md:inline">{addLabel}</span>
+            </Button>
+          </IconButton>
+        )}
+      </section>
+      <section aria-label={sqlite ? 'SQLite 文件' : sql ? '数据库' : '数据库实例'}
+        className="hover-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-6 md:px-6">
         {status === 'ready' && errorMessage ? <StaleDataBanner className="mb-3" error={errorMessage} onRetry={refresh} /> : null}
         {status === 'error' ? (
           <ErrorState title={sqlite ? 'SQLite 文件加载失败' : '数据库数据加载失败'} description={errorMessage} onRetry={refresh} />

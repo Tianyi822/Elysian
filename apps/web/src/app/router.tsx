@@ -3,7 +3,6 @@ import { createBrowserRouter, createMemoryRouter, Navigate, useSearchParams } fr
 import type { RouteObject } from 'react-router'
 import type { ComponentType } from 'react'
 import { ContainerViewSwitch } from '../features/container/ContainerViewSwitch'
-import { DatabaseEngineSwitch } from '../features/database/DatabaseEngineSwitch'
 import { FilesPathTitle } from '../features/files/FilesPathTitle'
 import { LoginPage } from '../features/auth/LoginPage'
 import { LogsTabSwitch } from '../features/logs/LogsTabSwitch'
@@ -111,11 +110,7 @@ export const routes: RouteObject[] = [
       },
       {
         path: 'databases',
-        handle: {
-          headerAccessory: DatabaseEngineSwitch,
-          headerClassName: 'aligned-header',
-          hideHeaderTitle: true,
-        } satisfies RouteHandle,
+        handle: { hideHeader: true, flushMain: true } satisfies RouteHandle,
         element: (
           <RequireArea area="databases" title="数据库">
             <DatabasePage />
