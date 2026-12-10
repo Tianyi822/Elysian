@@ -134,7 +134,6 @@
 .chat-response .chat-message { margin: 0; }
 .chat-response .chat-markdown { margin-top: 0; }
 .chat-timeline { --chat-disclosure-label-offset: 22px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.chat-tool-group[data-grouped] { outline: 1px solid var(--t-panel-line); outline-offset: -1px; border-radius: 10px; }
 .chat-tool-group[data-grouped] .chat-tool-group-entries { margin-inline: var(--chat-disclosure-label-offset) 9px; }
 .chat-tool-group-toggle { color: var(--t-fg); font-size: 13px; font-weight: 500; }
 .chat-tool-group-title { flex-shrink: 0; }
