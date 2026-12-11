@@ -1,5 +1,8 @@
 .chat-plan { min-width: 0; overflow: hidden; border-radius: 12px; color: var(--t-fg-muted); font-size: 12px; }
 .chat-compose-area > .chat-plan { margin-bottom: 8px; }
+/* 计划卡片收尾一轮时与下一条用户消息拉开到 32px（含气泡自身 8px 上边距），
+   与「用户消息 → 回复过程」的 36px 相称；卡片因此归属上一轮，而不是贴住新消息。 */
+.chat-timeline > .chat-plan:last-child { margin-bottom: 24px; }
 .chat-plan-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 40px; padding: 10px 14px; text-align: left; }
 .chat-plan-toggle:hover { background: var(--t-nav-hover); }
 .chat-plan-toggle > svg, .chat-plan-label, .chat-plan-count { flex-shrink: 0; }
