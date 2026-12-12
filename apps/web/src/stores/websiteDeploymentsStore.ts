@@ -43,11 +43,7 @@ export const useWebsiteDeploymentsStore = create<DeploymentState>((set, get) => 
     try {
       const rows = await api.list()
       if (!current()) return
-      const active = rows.filter((row) => websiteDeploymentIsActive(row.state))
-      const updates = await Promise.all(active.map((row) => api.task(row.id)))
-      if (!current()) return
-      const byId = new Map(updates.map((row) => [row.id, row]))
-      const tasks = rows.map((row) => byId.get(row.id) ?? row).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      const tasks = [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       for (const task of tasks) notifyTransition(get().tasks.find((row) => row.id === task.id), task)
       set({ tasks, status: 'ready', errorMessage: undefined })
     } catch (error) {

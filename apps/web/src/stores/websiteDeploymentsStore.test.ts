@@ -58,23 +58,33 @@ describe('部署任务登录会话边界', () => {
     expect(useMessageStore.getState().messages).toEqual([])
   })
 
-  it('登出时在途的任务详情不恢复任务或发终态通知', async () => {
+  it('登出时在途的列表不恢复任务或发终态通知', async () => {
     const gateway = createMockGateway({ eventStream: 'memory' })
-    const api = gateway.websites.deployment!
-    const detail = deferred<WebsiteDeploymentTask>()
-    vi.spyOn(api, 'list').mockResolvedValue([task])
-    const readTask = vi.spyOn(api, 'task').mockReturnValueOnce(detail.promise)
+    const list = deferred<readonly WebsiteDeploymentTask[]>()
+    vi.spyOn(gateway.websites.deployment!, 'list').mockReturnValueOnce(list.promise)
     const store = useWebsiteDeploymentsStore.getState()
     store.put(task)
     const pending = store.load(gateway)
-    await vi.waitFor(() => expect(readTask).toHaveBeenCalledExactlyOnceWith(task.id))
     await useSessionStore.getState().logout(gateway)
-    detail.resolve({ ...task, state: 'failed', error: '旧部署失败' })
+    list.resolve([{ ...task, state: 'failed', error: '旧部署失败' }])
     await pending
 
     expect(useWebsiteDeploymentsStore.getState()).toMatchObject({ tasks: [], status: 'idle', errorMessage: undefined })
     expect(useMessageStore.getState().messages).toEqual([])
   })
+})
+
+it('多个活动任务只读取一次完整列表，详情不可用不影响按时间倒序展示', async () => {
+  const gateway = createMockGateway({ eventStream: 'memory' })
+  const api = gateway.websites.deployment!
+  const queued = { ...task, id: 'queued', state: 'queued', createdAt: '2026-10-04T07:31:00Z' } as const
+  const publishing = { ...task, id: 'publishing', state: 'publishing', createdAt: '2026-10-04T07:29:00Z' } as const
+  const list = vi.spyOn(api, 'list').mockResolvedValue(Object.freeze([task, publishing, queued]))
+  const detail = vi.spyOn(api, 'task').mockRejectedValue(new Error('详情不可用'))
+  await useWebsiteDeploymentsStore.getState().load(gateway)
+  expect(list).toHaveBeenCalledTimes(1)
+  expect(detail).not.toHaveBeenCalled()
+  expect(useWebsiteDeploymentsStore.getState()).toMatchObject({ status: 'ready', tasks: [queued, task, publishing] })
 })
 
 it('部署任务刷新失败保留快照，重试时合并在途刷新并清除旧提示', async () => {
