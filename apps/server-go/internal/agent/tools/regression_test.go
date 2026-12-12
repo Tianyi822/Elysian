@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -40,6 +41,26 @@ func TestInstallRejectsUnreadyAndCancelled(t *testing.T) {
 			t.Fatalf("应返回取消错误：%v", err)
 		}
 	})
+}
+
+func TestStringArrayArgRequiresEveryItem(t *testing.T) {
+	for _, test := range []struct {
+		args Arguments
+		want []string
+		ok   bool
+	}{
+		{Arguments{}, nil, true},
+		{Arguments{"env": []any{}}, []string{}, true},
+		{Arguments{"env": []any{"A=1", "B=2"}}, []string{"A=1", "B=2"}, true},
+		{Arguments{"env": nil}, nil, false},
+		{Arguments{"env": "A=1"}, nil, false},
+		{Arguments{"env": []any{"A=1", false, "B=2"}}, nil, false},
+	} {
+		got, ok := StringArrayArg(test.args, "env")
+		if ok != test.ok || !reflect.DeepEqual(got, test.want) {
+			t.Errorf("StringArrayArg(%v) = %#v, %v", test.args, got, ok)
+		}
+	}
 }
 
 func TestSchemaAndIntegerExtractionAgree(t *testing.T) {

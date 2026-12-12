@@ -17,24 +17,25 @@ func StringArg(args Arguments, key string) (string, bool) {
 	return value, ok
 }
 
-// StringArrayArg 取字符串数组参数，逐项收窄为 string；缺失或类型不符时返回
-// nil，由调用方失败闭合。非字符串元素跳过，不伪造部分成功。
-func StringArrayArg(args Arguments, key string) []string {
+// StringArrayArg 取可选的字符串数组。缺失合法，类型错误拒绝整个数组。
+func StringArrayArg(args Arguments, key string) ([]string, bool) {
 	raw, ok := args[key]
 	if !ok {
-		return nil
+		return nil, true
 	}
 	rows, ok := raw.([]any)
 	if !ok {
-		return nil
+		return nil, false
 	}
-	values := make([]string, 0, len(rows))
-	for _, row := range rows {
-		if text, ok := row.(string); ok {
-			values = append(values, text)
+	values := make([]string, len(rows))
+	for i, row := range rows {
+		text, ok := row.(string)
+		if !ok {
+			return nil, false
 		}
+		values[i] = text
 	}
-	return values
+	return values, true
 }
 
 // BoolArg 取布尔参数。

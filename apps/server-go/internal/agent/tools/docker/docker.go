@@ -303,9 +303,24 @@ func (s *Service) descriptors() []tools.Descriptor {
 			input.NetworkScope, _ = tools.StringArg(args, "networkScope")
 			input.Port, _ = tools.IntArg(args, "port")
 			input.HostPort, _ = tools.IntArg(args, "hostPort")
-			input.Credentials = tools.StringArrayArg(args, "credentials")
-			input.Env = tools.StringArrayArg(args, "env")
-			input.Volumes = tools.StringArrayArg(args, "volumes")
+			for _, field := range []struct {
+				name string
+				dest *[]string
+			}{
+				{"credentials", &input.Credentials},
+				{"env", &input.Env},
+				{"volumes", &input.Volumes},
+			} {
+				values, ok := tools.StringArrayArg(args, field.name)
+				if !ok {
+					return nil, &tools.BusinessError{
+						Code:          "tool-arguments-rejected",
+						Message:       field.name + " 必须是字符串数组。本次业务操作未执行，请修正参数后重新提议",
+						NotDispatched: true,
+					}
+				}
+				*field.dest = values
+			}
 			ctx := tools.Lifetime(c)
 			if tools.FrozenMetadata(ctx).Version == "1" {
 				value, err := s.deps.Agent.CreateService(ctx, input)

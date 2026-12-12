@@ -1,12 +1,34 @@
 package docker
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	"elysian/server/internal/agent/tools"
 	domaindocker "elysian/server/internal/docker"
 )
+
+func TestServiceCreateRejectsMalformedStringArraysBeforeDispatch(t *testing.T) {
+	service := &Service{deps: Deps{Agent: &domaindocker.AgentFacade{}, Views: &fakeViews{}}}
+	for _, descriptor := range service.descriptors() {
+		if descriptor.Name != "docker_container_create_service" {
+			continue
+		}
+		for _, field := range []string{"credentials", "env", "volumes"} {
+			for _, value := range []any{nil, "wrong shape", []any{"valid item", 1}} {
+				_, err := descriptor.Handler(nil, tools.Arguments{field: value})
+				var rejection *tools.BusinessError
+				if !errors.As(err, &rejection) || rejection.Code != "tool-arguments-rejected" ||
+					!rejection.NotDispatched || !strings.Contains(rejection.Message, field) {
+					t.Errorf("%s 应在派发前拒绝错误参数：%v", field, err)
+				}
+			}
+		}
+		return
+	}
+	t.Fatal("未登记 docker_container_create_service")
+}
 
 // 容量预检是只读工具：新聊天可见、免审批读取、无参数，调用它不创建任何资源。
 func TestHostCapacityDescriptorIsReadOnlyAndNeedsNoArguments(t *testing.T) {
