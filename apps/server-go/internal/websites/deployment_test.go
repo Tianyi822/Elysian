@@ -27,6 +27,28 @@ func putFixture(t *testing.T, root string, files map[string]string) {
 		}
 	}
 }
+func TestPublishRequiresTaskAndSourceBeforeSiteChanges(t *testing.T) {
+	f := fixture(t, nil, nil, nil, nil)
+	manager := &deploymentManager{service: f.service, tasks: map[string]*deploymentTask{
+		"create":   {ID: "create", SourceID: "expired"},
+		"redeploy": {ID: "redeploy", SourceID: "expired", ProjectID: "existing"},
+	}}
+	for id, want := range map[string]string{
+		"missing":  "部署任务不存在",
+		"create":   "来源不存在或已过期",
+		"redeploy": "来源不存在或已过期",
+	} {
+		err := manager.publish(context.Background(), id, "", "", projectCandidate{})
+		if err == nil || err.Error() != want {
+			t.Errorf("发布 %s 应返回 %q，得到 %v", id, want, err)
+		}
+	}
+	rows, err := f.registry.List(context.Background())
+	if err != nil || len(rows) != 0 || len(f.docker.snapshotCalls()) != 0 || len(*f.calls) != 0 {
+		t.Fatalf("发布前置检查失败后发生变更：%v %v %v %v", rows, err, f.docker.snapshotCalls(), *f.calls)
+	}
+}
+
 func TestArchiveSafety(t *testing.T) {
 	for _, name := range []string{"../outside", "/absolute", "a/../../outside", "a\\..\\outside"} {
 		t.Run(name, func(t *testing.T) {

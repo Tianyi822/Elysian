@@ -106,7 +106,14 @@ func (s *websiteService) assertRecordContainer(ctx context.Context, r WebsiteRec
 	return errors.New("站点容器挂载身份核对失败")
 }
 func (m *deploymentManager) publish(ctx context.Context, id, app, artifact string, c projectCandidate) error {
-	t, _ := m.getTask(id)
+	t, err := m.getTask(id)
+	if err != nil {
+		return err
+	}
+	src, err := m.getSource(t.SourceID)
+	if err != nil {
+		return err
+	}
 	if t.ProjectID == "" {
 		if !m.service.inProgress.acquire(createMutexKey) {
 			return errors.New("网站项目正在创建，请重试部署")
@@ -116,7 +123,6 @@ func (m *deploymentManager) publish(ctx context.Context, id, app, artifact strin
 	var row WebsiteRecord
 	var previous *WebsiteRecord
 	previousRunning := false
-	var err error
 	if t.ProjectID != "" {
 		r, e := m.service.record(ctx, t.ProjectID)
 		if e != nil {
@@ -161,10 +167,6 @@ func (m *deploymentManager) publish(ctx context.Context, id, app, artifact strin
 		if t.Input.Access.Mode == "domain" {
 			row.Domain = stringPtr(t.Input.Access.Domain)
 		}
-		src, _ := m.getSource(t.SourceID)
-		if src.GitURL != "" {
-			row.GitURL = stringPtr(src.GitURL)
-		}
 	}
 	resolvedRoot, rootErr := filepath.EvalSymlinks(row.RootDir)
 	if rootErr != nil || resolvedRoot != row.RootDir {
@@ -193,7 +195,6 @@ func (m *deploymentManager) publish(ctx context.Context, id, app, artifact strin
 	if err = m.prepareRelease(ctx, app, artifact, releaseDir, c, t.Config); err != nil {
 		return err
 	}
-	src, _ := m.getSource(t.SourceID)
 	row.GitURL = nil
 	if src.GitURL != "" {
 		row.GitURL = stringPtr(src.GitURL)
