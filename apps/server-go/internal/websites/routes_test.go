@@ -83,7 +83,7 @@ func (s *fakeService) ReconcileProxy(context.Context) (websiteProxyStatus, error
 // newMountedRouter 可用态路由：直接挂 fake service（等价 TS createWebsitesApp({available:true, service})）。
 func newMountedRouter(service *fakeService) http.Handler {
 	router := chi.NewRouter()
-	mountService(router, service)
+	mountService(router, service, nil)
 	return router
 }
 
@@ -126,6 +126,23 @@ func TestRouterUnavailableAlways503(t *testing.T) {
 		if got := errorOf(recorder); got != "真实网站管理仅在 Docker 环境可用" {
 			t.Fatalf("503 文案不符：%s", got)
 		}
+	}
+}
+
+func TestRouterSharesAgentDeployments(t *testing.T) {
+	service := fixture(t, nil, nil, nil, nil).service
+	task := &deploymentTask{ID: newDeploymentID(), State: "building"}
+	service.deployments = &deploymentManager{service: service, tasks: map[string]*deploymentTask{task.ID: task}}
+	facade := &AgentFacade{service: service}
+	router := NewRouter(Deps{EngineAvailable: true, AgentFacade: facade})
+	status, err := facade.InspectTask(context.Background(), task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := doRequest(router, http.MethodGet, "/deployments/"+task.ID, "", "", "")
+	var got deploymentTask
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &got) != nil || got.ID != task.ID || got.State != status.State {
+		t.Fatalf("HTTP 与 Agent 应读取同一个部署任务，得到 %d %s", response.Code, response.Body.String())
 	}
 }
 

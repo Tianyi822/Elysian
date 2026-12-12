@@ -22,8 +22,7 @@ func NewAgentFacade(deps Deps) *AgentFacade {
 	if !deps.EngineAvailable || deps.Engine == nil || deps.Views == nil {
 		return nil
 	}
-	service, _ := newProductionService(deps).(*websiteService)
-	return &AgentFacade{service: service, authorize: deps.AgentAuthorize}
+	return &AgentFacade{service: newProductionService(deps), authorize: deps.AgentAuthorize}
 }
 
 // Close 回收 HTTP 与 Agent 共用的部署清理循环。

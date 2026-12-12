@@ -32,9 +32,6 @@ import (
 // unavailableMsg 整片不可用的固定文案（非 Docker 模式与容器闸门不满足同文案）。
 const unavailableMsg = "真实网站管理仅在 Docker 环境可用"
 
-// serviceUnavailableMsg 防御性兜底（现有装配下不可达，文案登记错误表）。
-const serviceUnavailableMsg = "网站服务不可用"
-
 // Deps 网站片的依赖注入。前七个字段是 go-plan §3.8 冻结的跨域形状；其余为域内
 // 可注入项（测试用；nil/空落生产实现）。
 type Deps struct {
@@ -93,28 +90,24 @@ type websiteServiceInterface interface {
 	ReconcileProxy(ctx context.Context) (websiteProxyStatus, error)
 }
 
-// NewRouter 网站管理子路由器工厂（app 装配按 shared.WebsitesMount 挂载，
-// go-plan §3.8 冻结签名）。EngineAvailable 为假（本地非 Docker 演示、容器闸门
-// 不满足或 socket 未就绪）时任意方法任意路径恒 503，同源守卫与读体都不挂。
+// NewRouter 复用装配层创建的网站服务和部署管理器。引擎不可用时
+// NewAgentFacade 不创建服务，所有路径直接返回 503。
 func NewRouter(deps Deps) chi.Router {
 	r := chi.NewRouter()
-	if !deps.EngineAvailable || deps.Engine == nil || deps.Views == nil {
+	if deps.AgentFacade == nil || deps.AgentFacade.service == nil {
 		// chi 的 NotFound 不经过 Use 中间件，503 短路须以全捕获路由承载。
 		unavailable := middleware.Unavailable(unavailableMsg)
 		r.Handle("/", unavailable)
 		r.Handle("/*", unavailable)
 		return r
 	}
-	if deps.AgentFacade != nil {
-		mountService(r, deps.AgentFacade.service)
-	} else {
-		mountService(r, newProductionService(deps))
-	}
+	service := deps.AgentFacade.service
+	mountService(r, service, service.deployments)
 	return r
 }
 
 // newProductionService 按真实接线组装编排服务。
-func newProductionService(deps Deps) websiteServiceInterface {
+func newProductionService(deps Deps) *websiteService {
 	caddySocket := CaddyDefaultSocketPath
 	mountRoot := "/srv"
 	if deps.Cfg != nil {
@@ -182,18 +175,13 @@ func newProductionService(deps Deps) websiteServiceInterface {
 		}, now, NewFileRuntimeCatalogCache(cachePath), catalogCacheTTL)
 	}
 	service := NewWebsiteService(serviceDeps{
-		registry:     registry,
-		docker:       docker,
-		caddy:        caddy,
-		certificates: certificates,
-		trustedRoots: deps.TrustedRoots,
-		mountRoot:    mountRoot,
-		reservedPorts: func() []int {
-			if deps.Views != nil {
-				return deps.Views.Policy().ReservedPorts
-			}
-			return nil
-		}(),
+		registry:         registry,
+		docker:           docker,
+		caddy:            caddy,
+		certificates:     certificates,
+		trustedRoots:     deps.TrustedRoots,
+		mountRoot:        mountRoot,
+		reservedPorts:    deps.Views.Policy().ReservedPorts,
 		runtimeCatalog:   catalog,
 		listPortBindings: portBindings,
 		selfContainerID:  deps.SelfID,
@@ -222,23 +210,14 @@ func (a caddyChannelAdapter) Load(ctx context.Context, config []byte) *seam.Cadd
 }
 
 // mountService 可用态的端点注册（同源守卫 → 错误映射 → 九个端点 → 404 兜底）。
-func mountService(r chi.Router, service websiteServiceInterface) {
+func mountService(r chi.Router, service websiteServiceInterface, deployments *deploymentManager) {
 	r.Use(middleware.SameOriginGuard())
 	r.Use(middleware.EndpointErrorHandler)
-	if concrete, ok := service.(*websiteService); ok && concrete.deployments != nil {
-		mountDeploymentRoutes(r, concrete.deployments)
-	}
-
-	guard := func(w http.ResponseWriter) {
-		// 防御性兜底：现有装配下 service 恒可用，分支不可达，文案登记错误表。
-		shared.SendError(w, http.StatusServiceUnavailable, serviceUnavailableMsg)
+	if deployments != nil {
+		mountDeploymentRoutes(r, deployments)
 	}
 
 	r.Get("/", func(w http.ResponseWriter, req *http.Request) {
-		if service == nil {
-			guard(w)
-			return
-		}
 		report, err := service.List(req.Context())
 		if err != nil {
 			middleware.WriteError(w, err)
@@ -247,10 +226,6 @@ func mountService(r chi.Router, service websiteServiceInterface) {
 		shared.SendJSON(w, http.StatusOK, report)
 	})
 	r.Get("/runtimes", func(w http.ResponseWriter, req *http.Request) {
-		if service == nil {
-			guard(w)
-			return
-		}
 		report, err := service.RuntimeCatalog(req.Context())
 		if err != nil {
 			middleware.WriteError(w, err)
@@ -260,10 +235,6 @@ func mountService(r chi.Router, service websiteServiceInterface) {
 		shared.SendJSON(w, http.StatusOK, report)
 	})
 	r.Post("/", func(w http.ResponseWriter, req *http.Request) {
-		if service == nil {
-			guard(w)
-			return
-		}
 		body, err := middleware.ReadJSONBody(w, req, 256*1024)
 		if err != nil {
 			middleware.WriteError(w, err)
@@ -282,10 +253,6 @@ func mountService(r chi.Router, service websiteServiceInterface) {
 		shared.SendJSON(w, http.StatusCreated, result)
 	})
 	r.Put("/{id}", func(w http.ResponseWriter, req *http.Request) {
-		if service == nil {
-			guard(w)
-			return
-		}
 		body, err := middleware.ReadJSONBody(w, req, 0)
 		if err != nil {
 			middleware.WriteError(w, err)
@@ -304,10 +271,6 @@ func mountService(r chi.Router, service websiteServiceInterface) {
 		shared.SendJSON(w, http.StatusOK, project)
 	})
 	r.Put("/{id}/access", func(w http.ResponseWriter, req *http.Request) {
-		if service == nil {
-			guard(w)
-			return
-		}
 		body, err := middleware.ReadJSONBody(w, req, 256*1024)
 		if err != nil {
 			middleware.WriteError(w, err)
@@ -326,10 +289,6 @@ func mountService(r chi.Router, service websiteServiceInterface) {
 		shared.SendJSON(w, http.StatusOK, result)
 	})
 	r.Post("/{id}/running", func(w http.ResponseWriter, req *http.Request) {
-		if service == nil {
-			guard(w)
-			return
-		}
 		body, err := middleware.ReadJSONBody(w, req, 0)
 		if err != nil {
 			middleware.WriteError(w, err)
@@ -348,10 +307,6 @@ func mountService(r chi.Router, service websiteServiceInterface) {
 		shared.SendJSON(w, http.StatusOK, project)
 	})
 	r.Get("/{id}/logs", func(w http.ResponseWriter, req *http.Request) {
-		if service == nil {
-			guard(w)
-			return
-		}
 		lines, err := service.Logs(req.Context(), chi.URLParam(req, "id"))
 		if err != nil {
 			middleware.WriteError(w, err)
@@ -362,10 +317,6 @@ func mountService(r chi.Router, service websiteServiceInterface) {
 		shared.SendJSON(w, http.StatusOK, logsBody{Logs: lines})
 	})
 	r.Post("/proxy/reconcile", func(w http.ResponseWriter, req *http.Request) {
-		if service == nil {
-			guard(w)
-			return
-		}
 		proxy, err := service.ReconcileProxy(req.Context())
 		if err != nil {
 			middleware.WriteError(w, err)
@@ -377,10 +328,6 @@ func mountService(r chi.Router, service websiteServiceInterface) {
 		})
 	})
 	r.Delete("/{id}", func(w http.ResponseWriter, req *http.Request) {
-		if service == nil {
-			guard(w)
-			return
-		}
 		body, err := middleware.ReadJSONBody(w, req, 0)
 		if err != nil {
 			middleware.WriteError(w, err)
