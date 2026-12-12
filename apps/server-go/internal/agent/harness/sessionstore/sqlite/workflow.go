@@ -590,12 +590,6 @@ func (s *store) failWorkflowV2Node(ctx context.Context, tx *sql.Tx, w *WorkflowI
 		return s.failWorkflowV2Budget(ctx, tx, w, nil, failure)
 	}
 	w.GateClosed, w.Status, w.Error, w.CurrentStepID, w.ActiveRunID = true, StateRecoveryRequired, failure, node.ID, node.RunID
-	if w.CancelRequestedAt != "" {
-		w.Status, w.EndedAt = StateCancelled, stamp(s.now())
-	}
-	if failure.Code == "approval-denied" || failure.Code == "workflow-budget" {
-		w.Status, w.EndedAt = StateFailed, stamp(s.now())
-	}
 	return s.workflowEvent(ctx, tx, w, "workflow/"+w.Status, failure.Message)
 }
 
