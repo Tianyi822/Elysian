@@ -1,18 +1,24 @@
-import { useEffect, useMemo } from 'react'
-import { useStore } from 'zustand'
-import type { AgentChatGovernance } from '../../contracts/agentChat'
+import type { AgentApproval } from '@elysian/contracts'
 import { Check, ShieldAlert, Square, X } from '../../components/icons'
 import { useFeedbackMessage } from '../../components/useFeedbackMessage'
 import { RuntimeAccessCard } from '../../components/RuntimeAccessCard'
 import { ApprovalCard, ApprovalDetails } from '../../components/ApprovalCard'
 import { Button } from '../../components/Button'
-import { createChatApprovalsStore } from '../../stores/chatApprovalsStore'
+import type { ChatApprovalHandoff, createChatApprovalsStore } from '../../stores/chatApprovalsStore'
 
-export function ChatApprovals({ api, runId, onChanged, onCancel }: { api?: AgentChatGovernance; runId: string; onChanged(): void; onCancel(): void }) {
-  const store = useMemo(() => createChatApprovalsStore(api, runId), [api, runId])
-  const { approvals, errorMessage, acting, status, pending, load, decide, decideAccess } = useStore(store)
+export type ChatApprovalState = ReturnType<ReturnType<typeof createChatApprovalsStore>['getState']>
+
+export function showChatApproval(approval: AgentApproval, handoff?: ChatApprovalHandoff) {
+  if (approval.kind === 'workflow-gate') return false
+  if (approval.status === 'pending') return !handoff
+  const preparation = approval.operation.preparation
+  return approval.status === 'approved' && !!preparation && preparation.state !== 'ready'
+}
+
+export function ChatApprovals({ state, onChanged, onCancel }: { state: ChatApprovalState; onChanged(): void; onCancel(): void }) {
+  const { errorMessage, acting, status, handoffs, pending, load, decide, decideAccess } = state
+  const approvals = state.approvals.filter(approval => showChatApproval(approval, handoffs[approval.id]))
   const loading = status === 'loading'
-  useEffect(() => store.getState().observe(), [store])
   useFeedbackMessage(errorMessage)
   return <section aria-label="待审批操作" className="hover-scrollbar mb-3 max-h-[min(65dvh,36rem)] min-w-0 space-y-2 overflow-y-auto py-1 text-xs">
     <h2 className="flex items-center gap-2 px-1 text-sm font-medium text-fg-muted"><ShieldAlert size={16} aria-hidden />待审批操作</h2>
@@ -25,7 +31,7 @@ export function ChatApprovals({ api, runId, onChanged, onCancel }: { api?: Agent
       const grant = operation.execution?.grant
       const targetLabel = approval.target && [approval.target.label, ...approval.target.notes].join(' · ')
       if (approval.access) return <RuntimeAccessCard key={approval.id} title={operation.capability.source === 'mcp' ? operation.capability.originalName ?? operation.capability.name : operation.capability.name} access={approval.access} operation={operation} targetLabel={targetLabel}
-        busy={acting || loading || !!errorMessage} confirmed={approval.status === 'approved'} pending={pending[approval.id]} onDecision={decision => void decideAccess(approval, decision, onChanged)} onCancel={onCancel} />
+        busy={acting || loading || !!errorMessage} confirmed={approval.status === 'approved'} pending={!acting && status === 'ready' ? pending[approval.id] : undefined} onDecision={decision => void decideAccess(approval, decision, onChanged)} onCancel={onCancel} />
       return <ApprovalCard key={approval.id} title={operation.capability.name} operation={operation} targetLabel={targetLabel}>
         {!!operation.resourceClaims?.length && <ul aria-label="操作目标" className="space-y-1 font-mono">{operation.resourceClaims.map((claim, index) => <li key={index} className="wrap-anywhere">{claim.kind} / {claim.authority} / {claim.key} · {claim.access}{claim.subtree && ' · 含子项'}</li>)}</ul>}
         {grant && !!(grant.directories.length || grant.network.length) && <div className="space-y-1 text-sm leading-5 wrap-anywhere">
@@ -50,8 +56,8 @@ export function ChatApprovals({ api, runId, onChanged, onCancel }: { api?: Agent
           })}</div>
         </div>)}
         <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-          <Button variant="primary" type="button" disabled={acting || approval.status !== 'pending'} onClick={() => void decide(approval.id, 'approved', onChanged)} leftIcon={<Check size={14} aria-hidden />}>{approval.status === 'approved' ? '已批准，等待执行' : '批准'}</Button>
-          <Button variant="destructive" type="button" disabled={acting || approval.status !== 'pending'} onClick={() => void decide(approval.id, 'denied', onChanged)} leftIcon={<X size={14} aria-hidden />}>拒绝</Button>
+          <Button variant="primary" type="button" disabled={acting || loading || !!errorMessage || approval.status !== 'pending'} onClick={() => void decide(approval, 'approved', onChanged)} leftIcon={<Check size={14} aria-hidden />}>批准</Button>
+          <Button variant="destructive" type="button" disabled={acting || loading || !!errorMessage || approval.status !== 'pending'} onClick={() => void decide(approval, 'denied', onChanged)} leftIcon={<X size={14} aria-hidden />}>拒绝</Button>
           <Button variant="outline" type="button" disabled={acting} onClick={onCancel} leftIcon={<Square size={12} aria-hidden />} className="sm:ml-auto">取消本轮</Button>
         </div>
       </ApprovalCard>

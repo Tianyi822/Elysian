@@ -5,6 +5,7 @@ import { Bot, Image as ImageIcon, Pencil, X } from '../../components/icons'
 import type { useImeEnterGuard } from '../../components/useImeEnterGuard'
 import type { AgentConversationAdapter } from '../../contracts/agentChat'
 import type { useAgentChatStore } from '../../stores/agentChatStore'
+import type { ChatApprovalHandoff } from '../../stores/chatApprovalsStore'
 import { ChatMessageAttachments } from './ChatMessageAttachments'
 import { ChatEditorFrame, ChatSendButton } from './ChatEffects'
 import { ChatMessageCopy } from './ChatMessageCopy'
@@ -16,6 +17,8 @@ import type { ChatModelOption } from './useChatModels'
 
 type Props = {
   api: AgentConversationAdapter
+  approvalRunId: string
+  approvalHandoffs: Readonly<Record<string, ChatApprovalHandoff>>
   chat: Pick<ReturnType<typeof useAgentChatStore.getState>,
     'session' | 'messages' | 'outgoingMessage' | 'syncErrorMessage' | 'restoringAttachments' | 'run' | 'timelines' |
     'liveOutput' | 'sending' | 'cancelEdit' | 'setEditText' | 'editMessage' | 'reasoning'>
@@ -40,7 +43,7 @@ type Props = {
   }
 }
 
-export function ChatMessageList({ api, chat, model, history, following, followContent, liveRunId,
+export function ChatMessageList({ api, chat, approvalRunId, approvalHandoffs, model, history, following, followContent, liveRunId,
   waitingForMessage, waitingInput, busy, restoring, finalizing, stopping, editor }: Props) {
   const { guardProps, isImeKey, editInput, dragFiles, dropFiles, pasteFiles, canResend, resend } = editor
   const session = chat.session
@@ -63,7 +66,12 @@ export function ChatMessageList({ api, chat, model, history, following, followCo
       {chat.messages.filter(message => message.role === 'user').map((message, index, users) => {
         const answer = chat.messages.find(item => item.runId === message.runId && item.role === 'assistant' && item.origin === 'runtime') ?? chat.messages.find(item => item.runId === message.runId && item.role === 'assistant')
         const active = liveRunId === message.runId
-        const stopped = (chat.run?.id === message.runId ? chat.run.status : message.runStatus) === 'cancelled' && !chat.timelines[message.runId]?.terminalResult && answer?.origin !== 'runtime'
+        const runStatus = chat.run?.id === message.runId ? chat.run.status : message.runStatus
+        const snapshot = chat.timelines[message.runId]
+        const handoffs = message.runId === approvalRunId ? Object.values(approvalHandoffs) : undefined
+        const timeline = snapshot && (snapshot.entries.length || snapshot.done || snapshot.plan) ? snapshot :
+          handoffs?.length ? snapshot ?? { runId: message.runId, status: runStatus ?? 'waiting-approval', done: false, entries: [] } : undefined
+        const stopped = runStatus === 'cancelled' && !snapshot?.terminalResult && answer?.origin !== 'runtime'
         const editing = session?.editing?.messageId === message.id
         const live = (active || stopped) && chat.liveOutput?.runId === message.runId ? chat.liveOutput : null
         const switchText = chatSwitchNotice(users[index - 1], message)
@@ -112,7 +120,7 @@ export function ChatMessageList({ api, chat, model, history, following, followCo
                 onPress={() => chat.editMessage(message.id)}><Pencil size={13} aria-hidden /></IconButton>}
             </>}
           </article>
-          {(chat.timelines[message.runId]?.entries.length || chat.timelines[message.runId]?.done || chat.timelines[message.runId]?.plan) ? <ChatTimeline key={message.runId} timeline={chat.timelines[message.runId]!} answer={answer} showPlan={message.runId !== session?.remote?.runId}
+          {timeline ? <ChatTimeline key={message.runId} timeline={timeline} answer={answer} handoffs={handoffs} showPlan={message.runId !== session?.remote?.runId}
             active={active && !finalizing && !waitingInput} stopped={stopped} stopping={active && stopping} api={api} onProgress={followContent} />
             : answer?.origin === 'runtime' && !stopped ? <ChatRuntimeResult key={message.runId} content={answer.content} /> : <ChatResponse key={message.runId} content={(chat.timelines[message.runId] || chat.syncErrorMessage ? answer?.content : undefined) ?? live?.content ?? ''} reasoning={chat.reasoning[message.runId] ?? ''}
               active={active && !finalizing} stopped={stopped} stopping={active && stopping} copyable={!!answer} quarantined={answer?.quarantined} onProgress={followContent} />}

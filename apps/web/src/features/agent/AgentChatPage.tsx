@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, type ClipboardEvent, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, type ClipboardEvent, type DragEvent } from 'react'
+import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { useShellLayout } from '../../app/layout/ShellLayoutContext'
 import { useGateway } from '../../adapters/GatewayProvider'
@@ -7,6 +8,7 @@ import { Plus } from '../../components/icons'
 import { useFeedbackMessage } from '../../components/useFeedbackMessage'
 import { useImeEnterGuard } from '../../components/useImeEnterGuard'
 import { hasActiveChatRun, isChatReplyActive, isChatRunActive, useAgentChatStore } from '../../stores/agentChatStore'
+import { createChatApprovalsStore } from '../../stores/chatApprovalsStore'
 import { observeElementSize } from '../../utils/observeElementSize'
 import { ChatComposer } from './ChatComposer'
 import { ChatMessageList } from './ChatMessageList'
@@ -105,6 +107,16 @@ export function AgentChatPage() {
   }, [model, reasoningLevel, session?.reasoningLevel, preferencesLocked, chat.setReasoningLevel])
 
   const liveRunId = isChatRunActive(chat.run) ? chat.run!.id : undefined
+  const governance = api.governance
+  const approvalRunId = chat.run?.id ?? ''
+  const approvalStore = useMemo(() => createChatApprovalsStore(governance, approvalRunId), [governance, approvalRunId, session?.id])
+  const approvals = useStore(approvalStore)
+  const needsApproval = !finalizing && (chat.run?.status === 'waiting-approval' || chat.run?.phase === 'preparing-runtime')
+  const checkingApproval = Object.values(approvals.handoffs).some(handoff => handoff.stage === 'checking')
+  const observeApprovals = needsApproval || approvals.acting || checkingApproval
+  useEffect(() => {
+    if (observeApprovals) return approvalStore.getState().observe()
+  }, [approvalStore, observeApprovals])
   const streamingRunId = waitingInput || chat.run?.status === 'waiting-approval' ? undefined : liveRunId
   const waitingForMessage = chat.sending || (!!liveRunId && !finalizing && !chat.messages.some(message => message.role === 'user' && message.runId === liveRunId))
   useChatPolling(api, chat, streamingRunId)
@@ -193,11 +205,11 @@ export function AgentChatPage() {
         </div>
         <Button variant="outline" type="button" className="chat-new" disabled={chat.sending} onClick={newConversation}><Plus size={14} aria-hidden /><span>新会话</span></Button>
       </header>
-      <ChatMessageList api={api} chat={chat} model={model} history={history} following={following}
+      <ChatMessageList api={api} chat={chat} approvalRunId={approvalRunId} approvalHandoffs={approvals.handoffs} model={model} history={history} following={following}
         followContent={followContent} liveRunId={liveRunId} waitingForMessage={waitingForMessage} waitingInput={waitingInput}
         busy={busy} restoring={restoring} finalizing={finalizing} stopping={stopping}
         editor={{ ...ime, editInput, dragFiles, dropFiles, pasteFiles, canResend, resend }} />
-      <ChatComposer api={api} chat={chat} input={input} model={model} models={models} status={status}
+      <ChatComposer api={api} chat={chat} approvals={needsApproval ? approvals : undefined} input={input} model={model} models={models} status={status}
         reasoningLevels={reasoningLevels} reasoningLevel={reasoningLevel} readError={readError} retryReadLabel={retryReadLabel}
         retryReads={retryReads} liveRunId={liveRunId} waitingInput={waitingInput} stopping={stopping} finalizing={finalizing}
         restoring={restoring} attachmentsLocked={attachmentsLocked}

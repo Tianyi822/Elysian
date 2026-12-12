@@ -1,9 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useEffect, useMemo } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useStore } from 'zustand'
 import type { AgentApproval, AgentExecutionGrant, AgentExecutionProfile, AgentRuntimeAccess } from '@elysian/contracts'
 import type { AgentChatGovernance } from '../../contracts/agentChat'
-import { ChatApprovals } from './ChatApprovals'
+import { ChatApprovals as ChatApprovalsPanel } from './ChatApprovals'
+import { createChatApprovalsStore } from '../../stores/chatApprovalsStore'
 import { useMessageStore } from '../../stores/messageStore'
 
 const profile: AgentExecutionProfile = { id: 'bash', revision: 3, enabled: true, name: '受限 Bash', image: `bash@sha256:${'a'.repeat(64)}`, runtime: 'bash', command: ['/bin/bash'], timeoutSeconds: 60, cpuMillis: 1000, memoryBytes: 134217728, pids: 64, createdAt: '2026-10-16T00:00:00Z' }
@@ -15,6 +18,13 @@ const approval: AgentApproval = { id: 'approval', runId: 'run', operationId: 'op
 } }
 const access: AgentRuntimeAccess = { revision: 1, digest: 'scope-digest', scopeKey: 'scope', kind: 'script', directories: grant.directories, network: [], privateCidrs: [], resources: grant.resources, sessionAllowed: true, runtime: { name: 'Bash', image: profile.image, platform: 'linux/amd64', requiresDownload: true } }
 const governance = (): AgentChatGovernance => ({ decideAccess: vi.fn(async () => ({ ...approval, status: 'approved' as const, access })), approvals: vi.fn(async () => [approval]), decide: vi.fn(async (_id, decision) => ({ ...approval, status: decision, decision })) })
+
+function ChatApprovals({ api, runId, onChanged, onCancel }: { api: AgentChatGovernance; runId: string; onChanged(): void; onCancel(): void }) {
+  const store = useMemo(() => createChatApprovalsStore(api, runId), [api, runId])
+  const state = useStore(store)
+  useEffect(() => store.getState().observe(), [store])
+  return <ChatApprovalsPanel state={state} onChanged={onChanged} onCancel={onCancel} />
+}
 
 beforeEach(async () => { useMessageStore.getState().clear(); sessionStorage.clear() })
 
@@ -174,11 +184,16 @@ describe('聊天审批和执行范围', () => {
 
   it('结果未知先回读，人工重试复用原请求和选择', async () => {
     const api = governance(), user = userEvent.setup()
-    vi.mocked(api.approvals).mockResolvedValue([{ ...approval, access }])
+    const row = { ...approval, access }
+    let finishRead!: (rows: readonly AgentApproval[]) => void
+    vi.mocked(api.approvals).mockResolvedValue([row])
+      .mockResolvedValueOnce([row]).mockImplementationOnce(() => new Promise(done => { finishRead = done }))
     vi.mocked(api.decideAccess).mockRejectedValueOnce(new Error('连接中断'))
     render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
     await user.click(await screen.findByRole('button', { name: '确认并继续' }))
     const input = vi.mocked(api.decideAccess).mock.calls[0]![1]
+    expect(screen.queryByRole('button', { name: '按原选择重试' })).not.toBeInTheDocument()
+    await act(async () => finishRead([row]))
     await user.click(await screen.findByRole('button', { name: '按原选择重试' }))
     expect(api.decideAccess).toHaveBeenNthCalledWith(2, 'approval', input)
   })

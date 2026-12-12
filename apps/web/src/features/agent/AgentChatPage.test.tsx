@@ -14,7 +14,8 @@ import { agentChatSessionKey } from '../../contracts/agentChat'
 import { ButtonPressFeedback } from '../../components/Button'
 import { MessageCenter } from '../../components/MessageCenter'
 import { chatTestApi, chatTestUserInput, chatTestCacheHitUsage, chatTestContextUsage, chatTestModel, chatTestUsage, chatVisionTestModel } from '../../test/agentChatFixtures'
-import type { AgentRunPlan, AgentChatOutput } from '@elysian/contracts'
+import type { AgentRunPlan, AgentChatOutput, AgentChatTimelineEntry, AgentOperationApproval, RuntimeCall } from '@elysian/contracts'
+import type { AgentChatGovernance } from '../../contracts/agentChat'
 import { AgentChatPage } from './AgentChatPage'
 import { ShellLayoutContext, useShellLayout } from '../../app/layout/ShellLayoutContext'
 
@@ -66,6 +67,80 @@ beforeEach(async () => {
 })
 
 describe('基本聊天界面', () => {
+  it('确认后在原工具行等待，回读真实数据库回执后自动显示结构化结果', async () => {
+    sessionStorage.clear()
+    const backend = chatTestApi()
+    backend.hold()
+    await backend.api.createTask('server-session', { requestId: 'create-db', content: '创建 MariaDB 实例' })
+    const run = backend.runs.get('run-1')!
+    run.status = 'waiting-approval'
+    const tool = 'database_instance_create'
+    const entry: Extract<AgentChatTimelineEntry, { kind: 'tool' }> = {
+      id: 'request:tool:proposal', kind: 'tool', modelRequestId: 'request', requestIndex: 0, modelCallId: 'proposal',
+      callIndex: 0, startedAt: '', tool, argumentsJson: '{"engine":"MariaDB","version":"11.4","instanceName":"mariadb-test"}',
+      status: 'waiting-approval', truncated: false,
+    }
+    backend.timelines.set(run.id, { runId: run.id, status: run.status, done: false, entries: [entry] })
+    const approval: AgentOperationApproval = {
+      id: 'approval', operationId: 'operation', runId: run.id, status: 'pending', createdAt: '', expiresAt: '',
+      access: { kind: 'platform', revision: 1, digest: 'digest', scopeKey: 'scope', directories: [], network: [], privateCidrs: [], sessionAllowed: false },
+      operation: { id: 'operation', approvalId: 'approval', runId: run.id, taskId: run.taskId, modelRequestId: entry.modelRequestId,
+        modelCallId: entry.modelCallId, callId: 'confirmed-call', callIndex: entry.callIndex, argumentsJson: entry.argumentsJson,
+        capability: { name: tool, source: 'builtin', description: '', ref: { id: tool, revision: 1 }, parameters: {}, readOnly: false },
+        status: 'waiting-approval', policy: 'approval-required', snapshotDigest: '', workspaceRevision: 0, createdAt: '' },
+    }
+    const decision = deferred<AgentOperationApproval>()
+    const receiptRead = deferred<readonly RuntimeCall[]>()
+    const governance = {
+      approvals: vi.fn<AgentChatGovernance['approvals']>().mockResolvedValue([approval]),
+      decideAccess: vi.fn<AgentChatGovernance['decideAccess']>().mockReturnValue(decision.promise),
+      decide: vi.fn<AgentChatGovernance['decide']>(),
+    }
+    Object.assign(backend.api, { governance })
+    backend.api.calls.mockReturnValue(receiptRead.promise)
+    renderChat(backend, '/agent?session=server-session')
+    const button = await screen.findByRole('button', { name: '确认并继续' })
+    const log = within(screen.getByRole('log', { name: '会话消息' }))
+    const toolButton = await log.findByRole('button', { name: `展开工具 ${tool} 详情` })
+    expect(toolButton).toHaveTextContent('等待批准')
+    fireEvent.click(button)
+    expect(toolButton).toHaveTextContent('正在等待读取结果')
+    expect(screen.queryByRole('region', { name: '待审批操作' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '按原选择重试' })).not.toBeInTheDocument()
+
+    const approved = { ...approval, status: 'approved' } as const
+    governance.approvals.mockResolvedValue([approved])
+    run.status = 'waiting-task'
+    backend.timelines.set(run.id, { runId: run.id, status: run.status, done: false, entries: [{ ...entry, status: 'waiting-task', callId: 'confirmed-call' }] })
+    await act(async () => decision.resolve(approved))
+    expect(toolButton).toHaveTextContent('正在等待读取结果')
+    expect(backend.api.calls).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: '按原选择重试' })).not.toBeInTheDocument()
+
+    backend.complete('数据库实例已就绪')
+    backend.timelines.set(run.id, { runId: run.id, status: 'succeeded', done: true,
+      entries: [{ ...entry, status: 'succeeded', endedAt: '2026-12-11T16:00:00Z', callId: 'confirmed-call' }] })
+    await act(async () => { await useAgentChatStore.getState().refresh(backend.api) })
+    expect(log.getByRole('button', { name: `收起工具 ${tool} 详情` })).toBe(toolButton)
+    expect(toolButton).toHaveTextContent('正在等待读取结果')
+    expect(backend.api.calls).toHaveBeenCalledOnce()
+    const call = { id: 'confirmed-call', runId: run.id, modelRequestId: entry.modelRequestId, modelCallId: entry.modelCallId, tool,
+      status: 'succeeded', stepIndex: 0, args: {}, truncated: false,
+      result: { id: 'task-ref', state: 'succeeded', stage: 'completed',
+        result: { action: 'create', instance: { id: 'instance-id', name: 'mariadb-test', engine: 'MariaDB', version: '11.4',
+          status: 'running', ownership: 'managed', resourceTier: 'small', address: { host: '0.0.0.0', port: 13306 }, official: true },
+        credentialsNote: '管理员凭据可在数据库页该实例卡片复制', firewallPort: { port: 13306, state: 'opened' } } },
+    } satisfies RuntimeCall
+    await act(async () => receiptRead.resolve([{ ...call, modelCallId: 'different', result: '错误回执' }, call]))
+    const result = log.getByRole('region', { name: '结果' })
+    for (const value of ['实例名称', 'mariadb-test', '数据库引擎', 'MariaDB', '运行中', '小型', '连接端口', '13306', '已放行', '凭据获取']) {
+      expect(result).toHaveTextContent(value)
+    }
+    expect(result.querySelector('pre')).toBeNull()
+    expect(result).not.toHaveTextContent('错误回执')
+    expect(toolButton).toHaveTextContent('成功')
+  })
+
   it('会话列表的分页游标变化不会重渲染聊天页', async () => {
     const rendered = vi.fn<ProfilerOnRenderCallback>()
     renderChat(chatTestApi(), '/agent', undefined, [chatTestModel], rendered)

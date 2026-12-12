@@ -9,7 +9,7 @@ import { RefreshButton } from '../../components/RefreshState'
 import type { useImeEnterGuard } from '../../components/useImeEnterGuard'
 import type { AgentChatPermissionMode, AgentConversationAdapter } from '../../contracts/agentChat'
 import type { useAgentChatStore } from '../../stores/agentChatStore'
-import { ChatApprovals } from './ChatApprovals'
+import { ChatApprovals, showChatApproval, type ChatApprovalState } from './ChatApprovals'
 import { ChatAttachment } from './ChatAttachment'
 import { ChatAttachButton, ChatEditorFrame, ChatSendButton } from './ChatEffects'
 import { ChatPlan } from './ChatPlan'
@@ -25,6 +25,7 @@ const PERMISSION_MODES: readonly { value: AgentChatPermissionMode; label: string
 
 type Props = {
   api: AgentConversationAdapter
+  approvals?: ChatApprovalState
   chat: Pick<ReturnType<typeof useAgentChatStore.getState>,
     'session' | 'timelines' | 'run' | 'inputError' | 'uploadingAttachments' | 'refreshing' | 'sending' | 'restoringAttachments' |
     'remoteSession' | 'refresh' | 'stop' | 'setUserInputAnswer' | 'answerUserInput' | 'removeAttachment' |
@@ -56,7 +57,7 @@ type Props = {
   }
 }
 
-export function ChatComposer({ api, chat, input, model, models, status, reasoningLevels, reasoningLevel, readError, retryReadLabel,
+export function ChatComposer({ api, chat, approvals, input, model, models, status, reasoningLevels, reasoningLevel, readError, retryReadLabel,
   retryReads, liveRunId, waitingInput, stopping, finalizing, restoring, attachmentsLocked, controls }: Props) {
   const session = chat.session
   const run = chat.run
@@ -82,6 +83,10 @@ export function ChatComposer({ api, chat, input, model, models, status, reasonin
     session?.attachments.length && model && !model.supportsImage ? '当前模型不支持图片输入，请移除附件或切换支持图片的模型。' : null,
     session?.attachments.some(attachment => !attachment.serverId) ? '存在旧版本添加、尚未上传的附件，请移除后重新添加。' : null,
   ].filter(Boolean)
+  const showApprovals = approvals && (
+    !!approvals.errorMessage || approvals.approvals.some(approval => showChatApproval(approval, approvals.handoffs[approval.id])) ||
+    (!Object.keys(approvals.handoffs).length && !approvals.acting)
+  )
   return <div className="chat-compose-area">
     {chat.inputError && <p role="alert" className="mb-3 text-xs text-danger">{chat.inputError}</p>}
     {inputHints.length > 0 && <div role="status" className="mb-3 space-y-1 text-xs text-fg-muted">{[...new Set(inputHints)].map(hint => <p key={hint}>{hint}</p>)}</div>}
@@ -95,7 +100,7 @@ export function ChatComposer({ api, chat, input, model, models, status, reasonin
 
     <ChatPlan key={`${session?.id}:${session?.remote?.runId}`} plan={usageTimeline?.plan ?? (run?.id === session?.remote?.runId ? run?.plan : undefined)}
       budgetStopped={!!(usageTimeline?.budgetStop ?? run?.budgetStop)} status={usageTimeline?.status ?? run?.status ?? 'queued'} stopping={stopping} onProgress={followContent} />
-    {run && !finalizing && (run.status === 'waiting-approval' || run.phase === 'preparing-runtime') ? <ChatApprovals key={run.id} api={api.governance} runId={run.id} onChanged={() => void chat.refresh(api)} onCancel={() => void chat.stop(api)} /> : inputRequest ? <ChatUserInput key={`${session?.id}:${inputRequest.id}`} request={inputRequest} answers={inputDraft?.answers ?? {}}
+    {showApprovals ? <ChatApprovals key={run?.id} state={approvals} onChanged={() => void chat.refresh(api)} onCancel={() => void chat.stop(api)} /> : inputRequest ? <ChatUserInput key={`${session?.id}:${inputRequest.id}`} request={inputRequest} answers={inputDraft?.answers ?? {}}
       submitting={chat.sending || stopping} pending={!!inputDraft?.pending}
       onAnswer={(questionId, answer) => chat.setUserInputAnswer(inputRequest, questionId, answer)}
       onSubmit={() => void chat.answerUserInput(api, inputRequest)} onCancel={() => void chat.stop(api)} /> :
