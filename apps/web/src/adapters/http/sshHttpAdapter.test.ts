@@ -106,6 +106,8 @@ describe('parseSshRootAuthResponse', () => {
       passwordResetAt: null,
     })
     expect(generated.key?.privateKey).toContain('BEGIN OPENSSH PRIVATE KEY')
+    expect(() => parseSshRootAuthResponse({ ...generated, key: { ...generated.key!, privateKey: 123 } }))
+      .toThrow('SSH 密钥材料响应无效')
     // 同一解析器对查看响应（无私钥）也放行：字段可缺省。
     expect(parseSshRootAuthResponse({ ...generated, key: { ...generated.key!, privateKey: undefined } }).key?.privateKey).toBeUndefined()
   })
@@ -162,6 +164,8 @@ describe('parseSshKeyListResponse 与 parseSshKeyResponse', () => {
     const created = parseSshKeyResponse({ key: { ...keyRow, privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\n' } })
     expect(created.privateKey).toContain('BEGIN OPENSSH PRIVATE KEY')
     expect(parseSshKeyResponse({ key: keyRow }).privateKey).toBeUndefined()
+    expect(() => parseSshKeyResponse({ key: { ...keyRow, privateKey: null } })).toThrow('SSH 密钥材料响应无效')
+    expect(() => parseSshKeyListResponse({ keys: [{ ...keyRow, privateKey: [] }] })).toThrow('SSH 密钥材料响应无效')
     expect(() => parseSshKeyResponse({})).toThrow('SSH 响应格式无效')
   })
 })

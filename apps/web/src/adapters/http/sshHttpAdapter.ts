@@ -120,7 +120,8 @@ function parseKeyMaterial(value: unknown): SshKeyMaterial {
     typeof row.algorithm !== 'string' ||
     typeof row.fingerprint !== 'string' ||
     typeof row.createdAt !== 'string' ||
-    typeof row.publicKey !== 'string'
+    typeof row.publicKey !== 'string' ||
+    (row.privateKey !== undefined && typeof row.privateKey !== 'string')
   ) {
     throw new Error('SSH 密钥材料响应无效')
   }
@@ -129,7 +130,7 @@ function parseKeyMaterial(value: unknown): SshKeyMaterial {
     fingerprint: row.fingerprint,
     createdAt: row.createdAt,
     publicKey: row.publicKey,
-    privateKey: typeof row.privateKey === 'string' ? row.privateKey : undefined,
+    privateKey: row.privateKey,
   }
 }
 
