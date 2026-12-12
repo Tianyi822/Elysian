@@ -1,10 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { RUNTIME_RUN_STATUS_LABELS, type AgentChatTimelineEntry, type AgentChatTimelineSnapshot, type AgentChatToolStatus, type AgentMessage, type RuntimeCall } from '@elysian/contracts'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { DATABASE_CONTAINER_STATUS_LABELS, RUNTIME_RUN_STATUS_LABELS, type AgentChatTimelineEntry, type AgentChatTimelineSnapshot, type AgentChatToolStatus, type AgentMessage, type RuntimeCall, type RuntimeJSONValue } from '@elysian/contracts'
 import type { AgentConversationAdapter } from '../../contracts/agentChat'
 import { Check, Terminal, X } from '../../components/icons'
+import { isJsonArray, isJsonFields, JsonFieldValue, readJsonFields, type JsonField } from '../../components/JsonFields'
 import { LoadingOrb } from '../../components/LoadingOrb'
 import { RefreshButton } from '../../components/RefreshState'
 import { useAgentChatStore } from '../../stores/agentChatStore'
+import type { ChatApprovalHandoff } from '../../stores/chatApprovalsStore'
 import { ChatMarkdown } from '../../components/ChatMarkdown'
 import { ChatMessageCopy } from './ChatMessageCopy'
 import { ChatReasoning } from './ChatReasoning'
@@ -26,19 +28,87 @@ const pending = (status: AgentChatToolStatus) => ['planned', 'waiting-approval',
 const failed = (status: AgentChatToolStatus) => ['failed', 'denied', 'expired', 'revoked'].includes(status)
 const showsProgress = (entry: ToolEntry) => entry.status === 'waiting-task' || !!entry.progress && (entry.status === 'running' || entry.status === 'unknown')
 const toolStatus = (entry: ToolEntry) => showsProgress(entry) && entry.progress?.state === 'unknown' ? 'unknown' : entry.status
+const readingResultLabel = '正在等待读取结果'
 
-function ChatTool({ entry, runId, api, onProgress, visible }: {
-  entry: ToolEntry; runId: string; api: AgentConversationAdapter; onProgress(): void; visible: boolean
+const databaseResultLabels = new Map([
+  ['name', '实例名称'], ['engine', '数据库引擎'], ['version', '版本'], ['status', '实例状态'],
+  ['resourceTier', '资源档位'], ['address', '连接地址'], ['id', '实例 ID'], ['ownership', '实例归属'],
+  ['official', '官方镜像'], ['reusable', '可复用'], ['adoptable', '可接管'], ['databases', '逻辑库'],
+  ['reason', '说明'], ['credentialsNote', '凭据获取'], ['firewallPort', '防火墙'],
+])
+const databaseResultValues: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  status: DATABASE_CONTAINER_STATUS_LABELS,
+  resourceTier: { small: '小型', medium: '中型', large: '大型' },
+  ownership: { managed: '面板管理', adopted: '已接管', unmanaged: '未接管' },
+}
+const firewallResultLabels = new Map([['opened', '已放行'], ['skipped', '未新增规则'], ['failed', '放行失败']])
+
+function databaseInstanceResult(data: JsonField) {
+  const object = (value: JsonField | undefined) => isJsonFields(value) && !isJsonArray(value) ? value : undefined
+  const task = object(data)
+  const receipt = object(task?.result) ?? task
+  const instance = object(receipt?.instance)
+  if (!receipt || !instance) return
+  const fields: [string, JsonField][] = []
+  if (receipt.action !== undefined) fields.push(['操作', receipt.action === 'create' ? '创建数据库实例' : receipt.action])
+  for (const [key, label] of databaseResultLabels) {
+    const raw = Object.hasOwn(instance, key) ? instance[key] : receipt[key]
+    if (raw === undefined) continue
+    const labels = databaseResultValues[key]
+    const value = typeof raw === 'string' && labels && Object.hasOwn(labels, raw) ? labels[raw]! : raw
+    const address = key === 'address' ? object(value) : undefined
+    const firewall = key === 'firewallPort' ? object(value) : undefined
+    if (typeof address?.host === 'string' && address.port !== undefined && Object.keys(address).length === 2) {
+      fields.push([label, address.host], ['连接端口', address.port])
+    } else if (typeof firewall?.state === 'string' && firewall.port !== undefined && Object.keys(firewall).every(field => ['port', 'state', 'detail'].includes(field))) {
+      fields.push(['防火墙端口', firewall.port], ['防火墙状态', firewallResultLabels.get(firewall.state) ?? firewall.state])
+      if (typeof firewall.detail === 'string' && firewall.detail) fields.push(['防火墙说明', firewall.detail])
+    } else fields.push([label, value])
+  }
+  const extraInstance = Object.entries(instance).filter(([key]) => !databaseResultLabels.has(key))
+  if (extraInstance.length) fields.push(['其他实例字段', Object.fromEntries(extraInstance)])
+  const extraReceipt = Object.entries(receipt).filter(([key]) => key !== 'action' && key !== 'instance' && key !== 'credentialsNote' && key !== 'firewallPort')
+  if (extraReceipt.length) fields.push(['其他结果字段', Object.fromEntries(extraReceipt)])
+  if (task !== receipt) fields.push(['任务回执详情', Object.fromEntries(Object.entries(task!).filter(([key]) => key !== 'result'))])
+  return fields
+}
+
+function ChatToolData({ label, value, resultFor }: { label: string; value: RuntimeJSONValue; resultFor?: string }) {
+  const labelId = useId()
+  const result = resultFor !== undefined
+  const data = useMemo(() => typeof value === 'string' ? readJsonFields(value, !result) ?? value : value, [value, result])
+  const array = isJsonFields(data) && isJsonArray(data)
+  const databaseFields = resultFor === 'database_instance_create' ? databaseInstanceResult(data) : undefined
+  const fields = databaseFields ?? (isJsonFields(data) ? Object.entries<JsonField>(data) :
+    result ? [[typeof data === 'string' ? '文本输出' : '返回值', data] as const] : [])
+  return <section className="min-w-0 space-y-1.5" aria-labelledby={labelId}>
+    <h4 id={labelId} className="text-xs font-medium text-fg-muted">{label}</h4>
+    {fields.length ? <dl className="chat-tool-data chat-tool-fields hover-scrollbar" tabIndex={0}>
+      {fields.map(([name, field]) => <div key={name}>
+        <dt>{array && result ? `第 ${Number(name) + 1} 项` : name || '空字段名'}</dt>
+        <dd><JsonFieldValue value={field} name={name} technical={!result} /></dd>
+      </div>)}
+    </dl> : result ? <p className="chat-tool-data">{array ? '无条目' : '无字段'}</p> :
+      <pre className="chat-tool-data chat-tool-text hover-scrollbar" tabIndex={0}>{typeof value === 'string' ? value || '无参数' : JSON.stringify(value)}</pre>}
+  </section>
+}
+
+function ChatTool({ entry, runId, api, onProgress, visible, handoff }: {
+  entry: ToolEntry; runId: string; api: AgentConversationAdapter; onProgress(): void; visible: boolean; handoff?: ChatApprovalHandoff
 }) {
-  const [expanded, setExpanded] = useState(false)
+  const [expandedPreference, setExpanded] = useState<boolean>()
   const [result, setResult] = useState<RuntimeCall | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(false)
   const [retry, setRetry] = useState(0)
   const regionId = useId()
+  const status = toolStatus(entry)
+  const waitingForResult = !!handoff && pending(status)
+  const expanded = expandedPreference ?? (handoff?.stage === 'accepted' && !pending(status))
+  const readingResult = !!handoff && !!entry.callId && expanded && !result && !error
   const report = useAgentChatStore(state => state.reportOperation)
   useEffect(() => {
-    if (!visible || !expanded || !entry.callId) return
+    if (!visible || !expanded || !entry.callId || waitingForResult) return
     const controller = new AbortController()
     setLoading(true)
     setError(false)
@@ -55,19 +125,21 @@ function ChatTool({ entry, runId, api, onProgress, visible }: {
       }
     }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [api, runId, expanded, visible, entry.callId, entry.modelRequestId, entry.modelCallId, entry.status, entry.endedAt, retry, report])
+  }, [api, runId, expanded, visible, waitingForResult, entry.callId, entry.modelRequestId, entry.modelCallId, entry.status, entry.endedAt, retry, report])
   useLayoutEffect(() => {
     if (visible) onProgress()
-  }, [expanded, visible, result, loading, error, entry.progress, onProgress])
-  const status = toolStatus(entry)
+  }, [expanded, visible, result, loading, error, entry.progress, waitingForResult, onProgress])
   const evidence = result?.evidence ?? (result?.error ?? entry.error)?.evidence
   const Icon = status === 'succeeded' ? Check : failed(status) ? X : Terminal
-  return <div className="chat-tool" data-status={status}>
+  return <div className="chat-tool" data-status={status} data-reading-result={readingResult || undefined}>
     <ChatDisclosureTrigger className="chat-tool-toggle" expanded={expanded} controls={regionId}
-      aria-label={`${expanded ? '收起' : '展开'}工具 ${entry.tool} 详情`} onClick={() => setExpanded(value => !value)}>
-      {pending(status) ? <LoadingOrb size={14} paused={!visible || (status !== 'running' && status !== 'waiting-task')} />
+      aria-label={`${expanded ? '收起' : '展开'}工具 ${entry.tool} 详情`} onClick={() => setExpanded(!expanded)}>
+      {pending(status) || readingResult ? <LoadingOrb size={14} paused={!visible || (!readingResult && !waitingForResult && status !== 'running' && status !== 'waiting-task')} />
         : <Icon size={14} aria-hidden className="chat-tool-status-icon" />}
-      <span className="chat-tool-name">{entry.tool}</span><span className="chat-tool-status">{toolLabels[status]}</span>
+      <span className="chat-tool-name">{entry.tool}</span>
+      <span className="chat-tool-status" aria-live={handoff ? 'polite' : undefined}>
+        {waitingForResult || readingResult ? readingResultLabel : toolLabels[status]}
+      </span>
     </ChatDisclosureTrigger>
     {entry.resourceWait && <div className="text-xs text-fg-muted" role="status">
       <p>{entry.resourceWait.message} · 已等待 {entry.resourceWait.elapsedSeconds} 秒</p>
@@ -75,11 +147,10 @@ function ChatTool({ entry, runId, api, onProgress, visible }: {
     </div>}
     {showsProgress(entry) && <ChatToolProgress tool={entry.tool} progress={entry.progress} unknown={status === 'unknown'} />}
     {expanded && <div id={regionId} role="region" aria-label={`${entry.tool} 详情`} className="chat-tool-details">
-      <p className="text-xs text-fg-muted">参数</p>
-      <pre className="chat-tool-data hover-scrollbar" tabIndex={0}>{entry.argumentsJson}</pre>
-      {loading && <LoadingOrb size={14} label="读取工具结果" paused={!visible} />}
-      {error && <RefreshButton label="重试读取工具详情" onPress={() => setRetry(value => value + 1)} busy={loading} />}
-      {result?.result !== undefined && <><p className="text-xs text-fg-muted">结果</p><pre className="chat-tool-data hover-scrollbar" tabIndex={0}>{typeof result.result === 'string' ? result.result : JSON.stringify(result.result, null, 2)}</pre></>}
+      <ChatToolData label="参数" value={entry.argumentsJson} />
+      {!handoff && loading && <LoadingOrb size={14} label="读取工具结果" paused={!visible} />}
+      {!waitingForResult && error && <RefreshButton label="重试读取工具详情" onPress={() => setRetry(value => value + 1)} busy={loading} />}
+      {!waitingForResult && result?.result !== undefined && <ChatToolData label="结果" value={result.result} resultFor={entry.tool} />}
       {(entry.truncated || result?.truncated) && <p className="text-xs text-fg-muted">结果已截断</p>}
       {(result?.error ?? entry.error) && <p className="text-xs text-danger">{(result?.error ?? entry.error)?.message}</p>}
       {evidence?.execution === 'not-started' && <p className="text-xs text-fg-muted">业务变更未执行</p>}
@@ -89,18 +160,20 @@ function ChatTool({ entry, runId, api, onProgress, visible }: {
   </div>
 }
 
-function ChatToolGroup({ entries, runId, api, onProgress }: {
-  entries: readonly ToolEntry[]; runId: string; api: AgentConversationAdapter; onProgress(): void
+function ChatToolGroup({ entries, handoffs, runId, api, onProgress }: {
+  entries: readonly ToolEntry[]; handoffs: ReadonlyMap<string, ChatApprovalHandoff>; runId: string; api: AgentConversationAdapter; onProgress(): void
 }) {
-  const [expanded, setExpanded] = useState(false)
+  const [expandedPreference, setExpanded] = useState<boolean>()
   const regionId = useId()
   const toggle = useRef<HTMLButtonElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const grouped = entries.length > 1
+  const expanded = expandedPreference ?? entries.some(entry => handoffs.has(entry.id))
   const visible = !grouped || expanded
   const counts = new Map<string, number>()
   for (const entry of entries) {
-    const label = toolLabels[toolStatus(entry)]
+    const status = toolStatus(entry)
+    const label = handoffs.has(entry.id) && pending(status) ? readingResultLabel : toolLabels[status]
     counts.set(label, (counts.get(label) ?? 0) + 1)
   }
   const summary = Array.from(counts, ([label, count]) => `${label} ${count}`)
@@ -115,13 +188,13 @@ function ChatToolGroup({ entries, runId, api, onProgress }: {
     {grouped && <ChatDisclosureTrigger ref={toggle} className="chat-tool-group-toggle"
       expanded={expanded} controls={regionId} onClick={event => {
         if (expanded) event.currentTarget.focus({ preventScroll: true })
-        setExpanded(value => !value)
+        setExpanded(!expanded)
       }}>
       <span className="chat-tool-group-title">工具调用（{entries.length}）</span>
       <span className="chat-tool-count">{summary.map(item => <span key={item}>{item}</span>)}</span>
     </ChatDisclosureTrigger>}
     <div ref={body} id={regionId} className="chat-tool-group-entries" hidden={!visible}>
-      {entries.map(entry => <ChatTool key={entry.id} entry={entry} runId={runId} api={api} onProgress={onProgress} visible={visible} />)}
+      {entries.map(entry => <ChatTool key={entry.id} entry={entry} handoff={handoffs.get(entry.id)} runId={runId} api={api} onProgress={onProgress} visible={visible} />)}
     </div>
   </div>
 }
@@ -157,18 +230,35 @@ function ChatTextSegment({ entry, text, active, thinking, copyable, quarantined,
   </div>
 }
 
-export function ChatTimeline({ timeline, answer, active, stopped, stopping, api, onProgress, showPlan = true }: {
+export function ChatTimeline({ timeline, answer, active, stopped, stopping, api, onProgress, showPlan = true, handoffs }: {
   timeline: AgentChatTimelineSnapshot; showPlan?: boolean; answer?: AgentMessage; active: boolean; stopped: boolean; stopping?: boolean; api: AgentConversationAdapter; onProgress(): void
+  handoffs?: readonly ChatApprovalHandoff[]
 }) {
   const hasFinal = timeline.entries.some(entry => entry.kind === 'content' && entry.modelRequestId === timeline.finalResponseId)
   const result = timeline.done && timeline.terminalResult && (!stopped || timeline.terminalResult.report) ? timeline.terminalResult.content : !stopped && answer?.origin === 'runtime' ? answer.content : undefined
   const modelAnswer = answer?.origin === 'runtime' || result ? undefined : answer
-  const groups = groupTimelineEntries(timeline.entries)
+  const entries = [...timeline.entries]
+  const handoffByEntry = new Map<string, ChatApprovalHandoff>()
+  for (const handoff of handoffs ?? []) {
+    const operation = handoff.operation
+    const id = `${operation.modelRequestId}:tool:${operation.modelCallId}`
+    const existing = entries.find(entry => entry.kind === 'tool' &&
+      entry.modelRequestId === operation.modelRequestId && entry.modelCallId === operation.modelCallId)
+    if (existing) handoffByEntry.set(existing.id, handoff)
+    else if (!timeline.done) {
+      // 确认卡和时间线独立回读。时间线尚未出现该提议时，沿用服务端的条目身份。
+      entries.push({ id, kind: 'tool', modelRequestId: operation.modelRequestId, modelCallId: operation.modelCallId,
+        callIndex: operation.callIndex, requestIndex: 0, tool: operation.capability.name, startedAt: operation.createdAt,
+        argumentsJson: operation.argumentsJson, status: 'waiting-approval', truncated: false })
+      handoffByEntry.set(id, handoff)
+    }
+  }
+  const groups = groupTimelineEntries(entries)
   const current = groups.at(-1)
   useLayoutEffect(onProgress, [timeline.done, result, onProgress])
   return <div className="chat-timeline" aria-label="回复过程">
     {groups.map(entry => {
-      if (Array.isArray(entry)) return <ChatToolGroup key={entry[0]!.id} entries={entry} runId={timeline.runId} api={api} onProgress={onProgress} />
+      if (Array.isArray(entry)) return <ChatToolGroup key={entry[0]!.id} entries={entry} handoffs={handoffByEntry} runId={timeline.runId} api={api} onProgress={onProgress} />
       if (entry.kind === 'user-input') return <ChatUserInputSummary key={entry.id} request={entry.userInput} />
       const final = entry.kind === 'content' && entry.modelRequestId === timeline.finalResponseId && modelAnswer
       const hasBody = timeline.entries.some(item => item.kind === 'content' && item.modelRequestId === entry.modelRequestId)

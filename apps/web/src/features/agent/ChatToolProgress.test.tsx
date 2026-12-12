@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentChatTimelineEntry, AgentChatTimelineSnapshot } from '@elysian/contracts'
 import { chatTestApi } from '../../test/agentChatFixtures'
@@ -76,7 +76,7 @@ describe('异步工具进度', () => {
     api.calls.mockResolvedValue([{ id: 'c', runId: 'r', tool: tool.tool, modelRequestId: 'm', modelCallId: 't', status: 'succeeded', stepIndex: 0, args: {}, truncated: false, result: { state: 'succeeded' } }])
     view.rerender(draw({ ...first, status: 'succeeded' }))
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
-    expect(await screen.findByText(/"succeeded"/)).toBeInTheDocument()
+    expect(within(await screen.findByRole('region', { name: '结果' })).getByText('succeeded')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: `收起工具 ${tool.tool} 详情` })).toHaveAttribute('aria-expanded', 'true')
   })
 

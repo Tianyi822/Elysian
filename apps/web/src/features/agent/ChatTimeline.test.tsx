@@ -11,7 +11,7 @@ const base = { startedAt: '', status: 'succeeded' as const, incomplete: false }
 const text = (requestIndex: number, kind: 'reasoning' | 'content', value: string): AgentChatTimelineEntry => ({ ...base, id: `m${requestIndex}:${kind}`, modelRequestId: `m${requestIndex}`, requestIndex, kind, text: value })
 const tool: Extract<AgentChatTimelineEntry, { kind: 'tool' }> = { ...base, id: 'm0:tool:p', modelRequestId: 'm0', requestIndex: 0, kind: 'tool', tool: 'docker_images_list', modelCallId: 'p', callIndex: 0, argumentsJson: '{"n":9007199254740993}', callId: 'c1', truncated: true }
 const snapshot = (entries: readonly AgentChatTimelineEntry[], done = false): AgentChatTimelineSnapshot => ({ runId: 'run-1', status: done ? 'succeeded' : 'running', done, finalResponseId: done ? 'm2' : undefined, entries })
-const call: RuntimeCall = { id: 'c1', runId: 'run-1', modelRequestId: 'm0', modelCallId: 'p', tool: tool.tool, status: 'succeeded', stepIndex: 0, args: {}, result: { items: ['结果内容'] }, truncated: true }
+const call: RuntimeCall = { id: 'c1', runId: 'run-1', modelRequestId: 'm0', modelCallId: 'p', tool: tool.tool, status: 'succeeded', stepIndex: 0, args: {}, result: { message: '结果内容' }, truncated: true }
 const answer: AgentMessage = { id: 'answer', role: 'assistant', content: '最终结果已确认', runId: 'run-1', taskId: 'task-1', sessionId: 'session-1', seq: '2', createdAt: '' }
 const runtimeContent = '本轮任务未能完成。\n\n原因：执行容器通道不可用'
 beforeEach(() => useMessageStore.getState().clear())
@@ -109,13 +109,53 @@ describe('分段回复过程', () => {
     render(<Tooltip.Provider><ChatTimeline timeline={snapshot([tool])} api={api} active={false} stopped={false} onProgress={vi.fn()} /></Tooltip.Provider>)
     expect(api.calls).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: `展开工具 ${tool.tool} 详情` }))
-    expect(screen.getByText(tool.argumentsJson)).toBeInTheDocument()
+    const parameters = within(screen.getByRole('region', { name: '参数' }))
+    expect(parameters.getByText('n')).toBeInTheDocument()
+    expect(parameters.getByText('9007199254740993')).toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: '重试读取工具详情' }))
     expect(await screen.findByText(/结果内容/)).toBeInTheDocument()
     expect(useMessageStore.getState().messages).toEqual([expect.objectContaining({ message: '详情读取失败', tone: 'danger' })])
     expect(screen.getByText('结果已截断')).toBeInTheDocument()
     expect(api.calls).toHaveBeenCalledTimes(2)
     expect(screen.queryByRole('button', { name: /复制/ })).not.toBeInTheDocument()
+  })
+
+  it('结构化参数和结果共用字段展示，嵌套对象与数组按需展开', async () => {
+    const user = userEvent.setup()
+    const { api } = chatTestApi()
+    const entry = { ...tool, argumentsJson: '{"engine":"MariaDB","hostPort":13306}' }
+    api.calls.mockResolvedValue([{ ...call, result: '{"state":"succeeded","result":{"instance":[{"serial":9007199254740993,"verified":false,"port":0,"note":null}]}}' }])
+    render(<Tooltip.Provider><ChatTimeline timeline={snapshot([entry])} api={api} active={false} stopped={false} onProgress={vi.fn()} /></Tooltip.Provider>)
+    await user.click(screen.getByRole('button', { name: `展开工具 ${tool.tool} 详情` }))
+    const parameters = within(screen.getByRole('region', { name: '参数' }))
+    expect(parameters.getByText('engine')).toBeVisible()
+    expect(parameters.getByText('"MariaDB"')).toBeVisible()
+    expect(parameters.getByText('13306')).toBeVisible()
+
+    const result = within(await screen.findByRole('region', { name: '结果' }))
+    expect(result.getByText('succeeded')).toBeVisible()
+    expect(result.queryByText('serial')).not.toBeInTheDocument()
+    await user.click(result.getByText('对象 · 1 项'))
+    await user.click(await result.findByText('数组 · 1 项'))
+    await user.click(await result.findByText('对象 · 4 项'))
+    expect(await result.findByText('serial', { selector: 'dt' })).toBeVisible()
+    for (const value of ['9007199254740993', '否', '0', '未提供']) {
+      expect(result.getByText(value, { selector: 'dd > span, dd > code' })).toBeVisible()
+    }
+  })
+
+  it('未完整编码的参数保留原文，多行结果放在有标签的文本字段内', async () => {
+    const { api } = chatTestApi()
+    const entry = { ...tool, argumentsJson: '{"engine":' }
+    const output = '第一行\n  第二行'
+    api.calls.mockResolvedValue([{ ...call, result: output }])
+    render(<Tooltip.Provider><ChatTimeline timeline={snapshot([entry])} api={api} active={false} stopped={false} onProgress={vi.fn()} /></Tooltip.Provider>)
+    fireEvent.click(screen.getByRole('button', { name: `展开工具 ${tool.tool} 详情` }))
+    expect(screen.getByRole('region', { name: '参数' }).querySelector('pre')?.textContent).toBe(entry.argumentsJson)
+    const result = await screen.findByRole('region', { name: '结果' })
+    expect(within(result).getByText('文本输出', { selector: 'dt' })).toBeVisible()
+    expect(result.querySelector('dd')?.textContent).toBe(output)
+    expect(result.querySelector('pre')).toBeNull()
   })
 
   it('工具状态更新保留展开面板，执行完成后重新读取结果', async () => {

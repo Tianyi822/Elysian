@@ -1,5 +1,5 @@
 import { createStore } from 'zustand'
-import type { AgentAccessDecisionInput, AgentApproval } from '@elysian/contracts'
+import type { AgentAccessDecisionInput, AgentApproval, AgentOperation } from '@elysian/contracts'
 import type { AgentChatGovernance } from '../contracts/agentChat'
 import { subscribeWhileVisible } from '../adapters/subscribeWhileVisible'
 import { messageOf } from '../utils/errorMessage'
@@ -7,6 +7,11 @@ import { randomId } from '../utils/randomId'
 import { readAuthorizationPending, saveAuthorizationPending } from './authorizationPending'
 import { useMessageStore } from './messageStore'
 import { createRequestGuard } from './requestGuard'
+
+export type ChatApprovalHandoff = {
+  operation: AgentOperation
+  stage: 'submitting' | 'checking' | 'accepted'
+}
 
 type ChatApprovalsState = {
   approvals: readonly AgentApproval[]
