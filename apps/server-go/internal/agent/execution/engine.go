@@ -176,17 +176,12 @@ func (e *Executor) Open(ctx context.Context, server mcp.Server) (mcp.Duplex, err
 		if e.options.ResolveGrant == nil {
 			return nil, problem(503, "execution-grant-unavailable", "MCP 容器网络授权未装配")
 		}
-		var err error
-		legacy, resolveErr := e.options.ResolveGrant(server.Stdio.GrantID, server.Stdio.GrantRevision)
-		err = resolveErr
+		grant, err = e.options.ResolveGrant(server.Stdio.GrantID, server.Stdio.GrantRevision)
 		if err != nil {
 			return nil, err
 		}
-		if legacy == nil || legacy.ID != server.Stdio.GrantID || legacy.Revision != server.Stdio.GrantRevision {
+		if grant == nil || grant.ID != server.Stdio.GrantID || grant.Revision != server.Stdio.GrantRevision {
 			return nil, problem(409, "execution-grant-changed", "MCP 容器授权修订不符")
-		}
-		if authorization == nil {
-			grant = legacy
 		}
 	}
 	id := server.ID
