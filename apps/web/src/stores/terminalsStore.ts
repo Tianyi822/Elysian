@@ -5,6 +5,7 @@ import { isTransientTerminalClose, TERMINAL_RECONNECT_DELAYS } from '../terminal
 import { deactivateRawTerminal, disposeRawTerminal, rawTerminalRuntime } from '../terminal/rawTerminalRuntime'
 import { captureAuthGeneration } from '../utils/authGeneration'
 import { useMessageStore } from './messageStore'
+import { createRequestGuard } from './requestGuard'
 import type { ElysianGateway, HostTerminalCloseInfo, HostTerminalFrame, HostTerminalHandlers, HostTerminalSessionInfo, TerminalAttachInfo, TerminalSessionSummary } from '../contracts/adapters'
 import { messageOf } from '../utils/errorMessage'
 
@@ -134,6 +135,7 @@ type State = {
 
 export const useTerminalsStore = create<State>((set, get) => {
   const stale = (operation: number, generation: number) => operation !== revision || generation !== captureAuthGeneration()
+  const listReads = createRequestGuard()
 
   function patch(id: string, changes: Partial<HostTerminalSession>) {
     set(state => ({ sessions: state.sessions.map(session => session.id === id ? { ...session, ...changes } : session) }))
@@ -142,15 +144,48 @@ export const useTerminalsStore = create<State>((set, get) => {
   function removeTab(id: string) {
     cancelReconnect(id)
     disposeRawTerminal(runtimeKey(id))
+    // 关闭前的列表仍可能包含该会话，不能据此重新接管。
+    listReads.invalidate()
     set(state => {
       const sessions = state.sessions.filter(candidate => candidate.id !== id)
       return {
         sessions,
+        listing: false,
         activeId: state.activeId === id ? sessions.at(-1)?.id : state.activeId,
         hasUserDismissed: sessions.length === 0 ? true : state.hasUserDismissed,
         opening: state.opening && sessions.some(candidate => candidate.status === 'connecting'),
       }
     })
+  }
+
+  async function closeSessions(gateway: ElysianGateway, ids: readonly string[]) {
+    activeGateway = gateway
+    const generation = captureAuthGeneration()
+    const operation = revision
+    let refresh = false
+    for (const id of ids) {
+      const session = get().sessions.find(candidate => candidate.id === id)
+      if (!session) continue
+      if (session.status === 'ended' || id.startsWith(PENDING_ID_PREFIX)) {
+        if (session.status === 'connecting') gateway.terminals.cancelConnect?.()
+        removeTab(id)
+        continue
+      }
+      cancelReconnect(id)
+      void gateway.terminals.disconnect(id).catch(() => {})
+      deactivateRawTerminal(runtimeKey(id))
+      try {
+        await gateway.terminals.endSession(id)
+      } catch (error) {
+        if (stale(operation, generation)) return
+        patch(id, { endError: `结束终端会话失败：${messageOf(error, '结束终端会话失败')}`, status: 'disconnected' })
+        continue
+      }
+      if (stale(operation, generation)) return
+      removeTab(id)
+      refresh = true
+    }
+    if (refresh) void get().loadSessions(gateway)
   }
 
   /** 结算前的帧先缓冲（不按 ID 过滤：open 的帧携带结算后才知晓的会话 ID），绑定后按同一顺序应用。 */
@@ -297,6 +332,7 @@ export const useTerminalsStore = create<State>((set, get) => {
     sessions: [], opening: false, listing: false, hasUserDismissed: false, seedGeneration: 0,
     resetLocal() {
       revision++
+      listReads.invalidate()
       cancelAllReconnects()
       for (const session of get().sessions) {
         disposeRawTerminal(runtimeKey(session.id))
@@ -333,19 +369,15 @@ export const useTerminalsStore = create<State>((set, get) => {
     async loadSessions(gateway) {
       if (get().listing) return
       activeGateway = gateway
-      const generation = captureAuthGeneration()
-      const operation = revision
+      const current = listReads.capture()
       set({ listing: true })
       try {
         const listed = await gateway.terminals.listSessions()
-        if (stale(operation, generation)) return
-        reconcileList(gateway, listed)
+        if (current()) reconcileList(gateway, listed)
       } catch {
-        if (stale(operation, generation)) return
-        // 读取失败显示「读取终端会话列表失败」与重试，保留已有标签。
-        set({ listError: '读取终端会话列表失败' })
+        if (current()) set({ listError: '读取终端会话列表失败' })
       } finally {
-        if (operation === revision) set(state => (state.listing ? { listing: false } : {}))
+        if (current()) set({ listing: false })
       }
     },
     async openSession(gateway) {
@@ -398,36 +430,10 @@ export const useTerminalsStore = create<State>((set, get) => {
       patch(id, { status: 'attaching', errorMessage: undefined, endError: undefined })
       await attachSession(gateway, id)
     },
-    async closeSession(gateway, id) {
-      activeGateway = gateway
-      const session = get().sessions.find(candidate => candidate.id === id)
-      if (!session) return
-      // ended 标签点「关闭」直接移除，不再弹确认、不再调用 endSession。
-      if (session.status === 'ended' || id.startsWith(PENDING_ID_PREFIX)) {
-        if (session.status === 'connecting') gateway.terminals.cancelConnect?.()
-        removeTab(id)
-        return
-      }
-      cancelReconnect(id)
-      void gateway.terminals.disconnect(id).catch(() => {})
-      deactivateRawTerminal(runtimeKey(id))
-      try {
-        await gateway.terminals.endSession(id)
-        if (!get().sessions.some(candidate => candidate.id === id)) return
-        removeTab(id)
-        // 结束会话之后静默刷新，让页首提示与标签保持与面板一致。
-        void get().loadSessions(activeGateway ?? gateway)
-      } catch (error) {
-        // 结束请求失败时标签保留，显示「结束终端会话失败：{原因}」与重试。
-        if (!get().sessions.some(candidate => candidate.id === id)) return
-        patch(id, { endError: `结束终端会话失败：${messageOf(error, '结束终端会话失败')}`, status: 'disconnected' })
-      }
-    },
-    async endForeignSessions(gateway) {
-      activeGateway = gateway
+    closeSession(gateway, id) { return closeSessions(gateway, [id]) },
+    endForeignSessions(gateway) {
       const targets = get().sessions.filter(session => !session.own && session.status !== 'ended')
-      for (const session of targets) await get().closeSession(gateway, session.id)
-      void get().loadSessions(activeGateway ?? gateway)
+      return closeSessions(gateway, targets.map(session => session.id))
     },
     markRedrawNeeded(id) { patch(id, { needsRedraw: true }) },
     clearRedraw(id) { patch(id, { needsRedraw: false }) },

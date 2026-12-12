@@ -236,8 +236,10 @@ describe('输入权', () => {
 describe('关闭与结束', () => {
   it('关闭标签调用 endSession 并移除标签', async () => {
     const { adapter, gateway, id } = await openPtySession()
+    adapter.listSessions.mockClear()
     await useTerminalsStore.getState().closeSession(gateway, id)
     expect(adapter.endSession).toHaveBeenCalledExactlyOnceWith(id)
+    expect(adapter.listSessions).toHaveBeenCalledTimes(1)
     expect(useTerminalsStore.getState().sessions).toEqual([])
     expect(useTerminalsStore.getState().hasUserDismissed).toBe(true)
   })
@@ -262,20 +264,78 @@ describe('关闭与结束', () => {
     expect(useTerminalsStore.getState().sessions).toEqual([])
   })
 
-  it('「结束这些会话」逐条结束非本次登录创建的会话，本次登录创建的保留', async () => {
+  async function openWithForeignSessions() {
     const { adapter } = fakePtyTerminal()
     const gateway = { ...createMockGateway(), terminals: adapter }
-    adapter.listSessions.mockResolvedValue([SUMMARY({ id: 'mine' }), SUMMARY({ id: 'left-1', own: false, lastActivityAt: 9 }), SUMMARY({ id: 'left-2', own: false, lastActivityAt: 5 })])
+    const rows = [SUMMARY({ id: 'mine' }), SUMMARY({ id: 'left-1', own: false, lastActivityAt: 9 }), SUMMARY({ id: 'left-2', own: false, lastActivityAt: 5 })]
+    adapter.listSessions.mockResolvedValue(rows)
     adapter.attach.mockImplementation(async (sessionId: string) => ({
       id: sessionId, kind: 'host', user: 'root', hostLabel: 'linux', from: 0, end: 0, truncated: false,
       prefixBytes: 0, cols: 100, rows: 30, attached: 1, input: false, own: sessionId === 'mine',
     }))
     await useTerminalsStore.getState().loadSessions(gateway)
-    // 结束之后服务端列表里不再有它们（真实服务端如此；静态假列表同步更新）。
+    adapter.listSessions.mockClear()
+    adapter.attach.mockClear()
+    return { adapter, gateway, rows }
+  }
+
+  it('逐条结束非本次登录创建的会话，最后只刷新一次并保留本次登录的会话', async () => {
+    const { adapter, gateway } = await openWithForeignSessions()
     adapter.listSessions.mockResolvedValue([SUMMARY({ id: 'mine' })])
     await useTerminalsStore.getState().endForeignSessions(gateway)
     expect(adapter.endSession.mock.calls.map(call => call[0])).toEqual(['left-1', 'left-2'])
+    expect(adapter.listSessions).toHaveBeenCalledTimes(1)
     expect(useTerminalsStore.getState().sessions.map(session => session.id)).toEqual(['mine'])
+  })
+
+  it('关闭前的慢列表不能补接已关会话，也不能提前结束关闭后的刷新', async () => {
+    const { adapter, gateway, rows } = await openWithForeignSessions()
+    let old!: (items: TerminalSessionSummary[]) => void
+    let latest!: (items: TerminalSessionSummary[]) => void
+    adapter.listSessions
+      .mockImplementationOnce(() => new Promise(resolve => { old = resolve }))
+      .mockImplementationOnce(() => new Promise(resolve => { latest = resolve }))
+    const store = useTerminalsStore.getState()
+    const pending = store.loadSessions(gateway)
+    await store.endForeignSessions(gateway)
+    expect(adapter.listSessions).toHaveBeenCalledTimes(2)
+    old(rows)
+    await pending
+    expect(adapter.attach).not.toHaveBeenCalled()
+    expect(useTerminalsStore.getState().listing).toBe(true)
+    latest([SUMMARY({ id: 'mine', attached: 4 })])
+    await vi.waitFor(() => expect(useTerminalsStore.getState().listing).toBe(false))
+    expect(useTerminalsStore.getState().sessions).toMatchObject([{ id: 'mine', attached: 4 }])
+  })
+
+  it('批量结束遇到失败仍继续，保留失败标签供单独重试', async () => {
+    const { adapter, gateway } = await openWithForeignSessions()
+    adapter.endSession.mockRejectedValueOnce(new Error('面板正忙'))
+    adapter.listSessions.mockResolvedValueOnce([SUMMARY({ id: 'mine' }), SUMMARY({ id: 'left-1', own: false })])
+      .mockResolvedValue([SUMMARY({ id: 'mine' })])
+    const store = useTerminalsStore.getState()
+    await store.endForeignSessions(gateway)
+    expect(adapter.endSession.mock.calls.flat()).toEqual(['left-1', 'left-2'])
+    expect(adapter.listSessions).toHaveBeenCalledTimes(1)
+    expect(sessionOf('left-1')).toMatchObject({ status: 'disconnected', endError: '结束终端会话失败：面板正忙' })
+    await store.closeSession(gateway, 'left-1')
+    expect(useTerminalsStore.getState().sessions).toMatchObject([{ id: 'mine' }])
+  })
+
+  it('切换登录后旧批次不继续结束会话、移除同名标签或触发刷新', async () => {
+    const { adapter, gateway, rows } = await openWithForeignSessions()
+    let finish!: () => void
+    adapter.endSession.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const store = useTerminalsStore.getState()
+    const closing = store.endForeignSessions(gateway)
+    advanceAuthGeneration()
+    store.resetLocal()
+    await store.loadSessions(gateway)
+    finish()
+    await closing
+    expect(adapter.endSession).toHaveBeenCalledExactlyOnceWith('left-1')
+    expect(adapter.listSessions).toHaveBeenCalledTimes(1)
+    expect(useTerminalsStore.getState().sessions).toHaveLength(rows.length)
   })
 
   it('登出只断开连接不结束会话', async () => {
