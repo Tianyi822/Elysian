@@ -1,11 +1,8 @@
-import { useMemo, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { AgentOperation } from '@elysian/contracts'
-import { useIsPresent } from 'framer-motion'
-import { Button } from './Button'
-import { useClipboardCopy } from './CopyButton'
+import { CopyButton } from './CopyButton'
 import { SmoothAccordion, type AccordionItem } from './easyui/SmoothAccordion'
-import { Check, Copy } from './icons'
-import { isJsonArray, JsonFieldValue, readJsonFields, type JsonField, type JsonObject } from './JsonFields'
+import { ToolParameterFields } from './ToolParameterFields'
 
 const databaseTitles = new Map([
   ['database_instance_create', '创建数据库实例'],
@@ -13,18 +10,6 @@ const databaseTitles = new Map([
   ['database_logical_delete', '永久删除逻辑库及专属账号'],
   ['database_instance_delete', '永久删除数据库实例及数据卷'],
 ])
-const databaseFields = [
-  ['instanceName', '实例名称'], ['engine', '数据库引擎'], ['version', '版本'],
-  ['database', '逻辑库名'], ['username', '专属用户名'], ['instance', '指定实例 ID'],
-  ['id', '实例 ID'], ['logicalId', '逻辑库登记 ID'],
-  ['newInstance', '强制新建实例'], ['resourceTier', '资源档位'],
-  ['networkScope', '访问范围'], ['hostPort', '宿主机端口'],
-] as const
-const networkScopes = new Map([
-  ['container-network', '容器网络内'], ['localhost', '仅宿主回环'], ['any-host', '任意主机'],
-])
-const resourceTiers = new Map([['small', '小型'], ['medium', '中型'], ['large', '大型']])
-
 function databaseTitle(operation?: AgentOperation) {
   return operation?.capability.source === 'builtin' ? databaseTitles.get(operation.capability.name) : undefined
 }
@@ -43,46 +28,10 @@ export function ApprovalCard({ title, operation, targetLabel, children }: {
   </section>
 }
 
-type Field = { name: string; label: string; value: JsonField; technical?: boolean }
-
-function parameterFields(values: JsonObject, database: boolean): Field[] {
-  if (!database) return Object.entries(values).map(([name, value]) => ({ name, label: name, value, technical: true }))
-  const known = new Set<string>(databaseFields.map(([name]) => name))
-  const fields = databaseFields.filter(([name]) => Object.hasOwn(values, name)).map(([name, label]) => {
-    let value = values[name]!
-    if (name === 'networkScope' && typeof value === 'string') value = networkScopes.get(value) ?? value
-    if (name === 'resourceTier' && typeof value === 'string') value = resourceTiers.get(value) ?? value
-    if (name === 'newInstance' && typeof value === 'boolean') value = value ? '是' : '否'
-    return { name, label, value }
-  })
-  return [...fields, ...Object.entries(values).filter(([name]) => name !== 'requestId' && !known.has(name))
-    .map(([name, value]) => ({ name, label: name, value, technical: true }))]
-}
-
-function OriginalParameters({ raw }: { raw: string }) {
-  const isPresent = useIsPresent()
-  const { copied, copy, error } = useClipboardCopy()
-  return <div inert={!isPresent} className="space-y-2">
-    <pre aria-label="完整操作参数" tabIndex={0} className="hover-scrollbar max-h-48 overflow-auto rounded-lg bg-(--t-code-bg) px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[color:var(--t-code-fg)] wrap-anywhere focus-visible:outline-2 focus-visible:outline-focus">{raw}</pre>
-    <Button type="button" variant="outline" size="sm" onClick={() => void copy(raw, '原始 JSON')}
-      leftIcon={copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}>
-      {copied ? '已复制原始 JSON' : '复制原始 JSON'}
-    </Button>
-    {error && <p role="status" className="text-xs text-danger">{error}</p>}
-  </div>
-}
-
 export function ApprovalDetails({ operation, runtimeDetails }: { operation?: AgentOperation; runtimeDetails?: ReactNode }) {
   const raw = operation?.argumentsJson
-  const values = useMemo(() => {
-    const fields = raw === undefined ? undefined : readJsonFields(raw)
-    return fields && !isJsonArray(fields) ? fields : undefined
-  }, [raw])
-  const database = !!databaseTitle(operation)
-  const fields = values ? parameterFields(values, database) : []
   const description = operation?.capability.source === 'builtin' ? operation.capability.description : undefined
   const items: AccordionItem[] = []
-  if (raw !== undefined) items.push({ id: 'raw-parameters', title: '原始 JSON', content: <OriginalParameters raw={raw} /> })
   if (description || runtimeDetails) items.push({
     id: 'operation-details', title: operation ? '操作详情' : '运行环境与授权详情',
     content: <div className="space-y-3 wrap-anywhere">
@@ -95,17 +44,15 @@ export function ApprovalDetails({ operation, runtimeDetails }: { operation?: Age
   })
 
   return <>
-    {values && <section aria-label="操作参数" className="@container min-w-0 space-y-1.5">
-      <h4 className="text-sm font-medium">操作参数</h4>
-      {fields.length ? <dl className={`grid min-w-0 gap-x-5 rounded-lg bg-surface-raised px-3 py-1 text-sm ${database ? 'grid-cols-2' : ''}`}>
-        {fields.map(({ name, label, value, technical }) => <div key={name} className={database
-          ? `grid min-w-0 items-baseline gap-x-2 py-1.5 @lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] ${technical || name === 'instance' ? 'col-span-2' : ''}`
-          : 'grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-baseline gap-2 py-1.5'}>
-          <dt className={`text-xs text-fg-muted wrap-anywhere ${technical ? 'font-mono' : ''}`}>{label || '""'}</dt>
-          <dd className="min-w-0 wrap-anywhere"><JsonFieldValue value={value} name={name} technical={technical ?? false} /></dd>
-        </div>)}
-      </dl> : <p className="text-xs text-fg-muted">{Object.keys(values).length ? '完整参数见原始 JSON。' : '无操作参数。'}</p>}
+    {raw !== undefined && <section aria-label="操作参数" className="min-w-0 space-y-1.5">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-sm font-medium">操作参数</h4>
+        {!!raw && <CopyButton value={raw} label="复制参数原文" tooltip="复制工具提交的完整参数原文" />}
+      </header>
+      <div className="min-w-0 rounded-lg border border-line bg-surface text-sm">
+        <ToolParameterFields raw={raw} tool={operation?.capability.source === 'builtin' ? operation.capability.name : undefined} />
+      </div>
     </section>}
-    {!!items.length && <SmoothAccordion items={items} allowMultiple defaultOpen={raw !== undefined && !values ? ['raw-parameters'] : []} className="rounded-lg" />}
+    {!!items.length && <SmoothAccordion items={items} className="rounded-lg" />}
   </>
 }

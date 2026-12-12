@@ -40,10 +40,9 @@ describe('聊天审批和执行范围', () => {
     const target = await screen.findByText('目标：frp · 非面板创建的用户容器 · 特权')
     const parameters = screen.getByRole('region', { name: '操作参数' })
     expect(target.compareDocumentPosition(parameters) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.queryByLabelText('完整操作参数')).not.toBeInTheDocument()
-    await userEvent.setup().click(screen.getByRole('button', { name: '原始 JSON' }))
-    const args = screen.getByLabelText('完整操作参数')
-    expect(target.compareDocumentPosition(args) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(parameters).toHaveTextContent('rm -f old.txt; mv new.txt live.txt')
+    expect(parameters).not.toHaveTextContent(approval.operation!.argumentsJson)
+    expect(screen.queryByRole('button', { name: '原始 JSON' })).not.toBeInTheDocument()
   })
 
   it.each([false, true])('默认显示数据库审批的关键参数并可逐字复制原文，按需授权为 %s', async onDemand => {
@@ -57,14 +56,11 @@ describe('聊天审批和执行范围', () => {
     render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
     expect(await screen.findByRole('heading', { name: '创建数据库实例' })).toBeInTheDocument()
     const parameters = screen.getByRole('region', { name: '操作参数' })
-    for (const value of ['实例名称', 'mysql-8-0-9662e2', 'MySQL', '8.0', '小型', '任意主机', '宿主机端口', '3306']) expect(parameters).toHaveTextContent(value)
-    expect(parameters).not.toHaveTextContent(requestId)
-    expect(screen.queryByLabelText('完整操作参数')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '原始 JSON' }))
-    expect(screen.getByLabelText('完整操作参数').textContent).toBe(raw)
-    await user.click(screen.getByRole('button', { name: '复制原始 JSON' }))
+    for (const value of ['实例名称', 'mysql-8-0-9662e2', 'MySQL', '8.0', '小型', '任意主机', '宿主机端口', '3306', '请求 ID', requestId]) expect(parameters).toHaveTextContent(value)
+    expect(parameters.querySelector('pre')).toBeNull()
+    await user.click(screen.getByRole('button', { name: '复制参数原文' }))
     expect(await navigator.clipboard.readText()).toBe(raw)
-    expect(screen.getByRole('button', { name: '已复制原始 JSON' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '已复制' })).toBeInTheDocument()
   })
 
   it('结构化参数保留原始数字、空值和 argv 顺序，并可展开嵌套字段', async () => {
@@ -75,11 +71,11 @@ describe('聊天审批和执行范围', () => {
     const parameters = await screen.findByRole('region', { name: '操作参数' })
     expect(parameters).toHaveTextContent('9007199254740993')
     expect(parameters).toHaveTextContent('4.2000e-500')
-    expect(Array.from(parameters.querySelectorAll('ol li'), item => item.textContent)).toEqual(['"echo"', '""', '"a b"'])
-    await user.click(screen.getByText('对象 · 4 项'))
-    for (const value of ['enabled', 'false', 'port', '0', 'label', 'null']) expect(await screen.findByText(value)).toBeInTheDocument()
-    await user.click(screen.getByText('数组 · 2 项'))
-    expect(await screen.findByText('"first"')).toBeVisible()
+    expect(Array.from(parameters.querySelectorAll('ol li'), item => item.textContent)).toEqual(['echo', '空文本', 'a b'])
+    await user.click(screen.getByText('4 个字段'))
+    for (const value of ['enabled', '否', 'port', '0', 'label', '未提供']) expect(await screen.findByText(value)).toBeInTheDocument()
+    await user.click(screen.getByText('2 个条目'))
+    expect(await screen.findByText('first')).toBeVisible()
   })
 
   it('逻辑库审批只展示已提交的选项', async () => {
@@ -95,13 +91,16 @@ describe('聊天审批和执行范围', () => {
     expect(parameters).not.toHaveTextContent(/实例名称|资源档位|访问范围|宿主机端口|专属用户名/)
   })
 
-  it('审批参数无效时直接展示原文', async () => {
-    const api = governance()
+  it('审批参数无效时提示原因，仍可按需复制原文', async () => {
+    const api = governance(), user = userEvent.setup()
     const argumentsJson = '{"broken":'
     vi.mocked(api.approvals).mockResolvedValue([{ ...approval, operation: { ...approval.operation!, argumentsJson } }])
     render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
-    expect((await screen.findByLabelText('完整操作参数')).textContent).toBe(argumentsJson)
-    expect(screen.queryByRole('region', { name: '操作参数' })).not.toBeInTheDocument()
+    const parameters = await screen.findByRole('region', { name: '操作参数' })
+    expect(parameters).toHaveTextContent('参数格式无效或内容不完整')
+    expect(parameters).not.toHaveTextContent(argumentsJson)
+    await user.click(screen.getByRole('button', { name: '复制参数原文' }))
+    expect(await navigator.clipboard.readText()).toBe(argumentsJson)
   })
 
   it('读取失败显示重试，重试过程中不误显示空列表', async () => {
@@ -261,7 +260,8 @@ describe('聊天审批和执行范围', () => {
     expect(await screen.findByRole('heading', { name: 'read_config' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'mcp_53e2b4_read' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '操作详情' }))
-    expect(screen.getByLabelText('运行环境启动命令')).toHaveTextContent('["node","/app/mcp.js","--project","/grants/0"]')
+    const command = screen.getByRole('list', { name: '运行环境启动命令' })
+    expect(Array.from(command.querySelectorAll('li'), item => item.textContent)).toEqual(['node', '/app/mcp.js', '--project', '/grants/0'])
     expect(screen.getByText('工具别名：mcp_53e2b4_read')).toBeInTheDocument()
   })
 

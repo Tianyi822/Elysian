@@ -3,6 +3,7 @@ import type { AgentAccessDecisionInput, AgentExecutionProfile, AgentOperation, A
 import { Check, Square, X } from './icons'
 import { Button } from './Button'
 import { ApprovalCard, ApprovalDetails } from './ApprovalCard'
+import { JsonFieldList } from './JsonFields'
 
 function RuntimeAccessDetails({ access, operation, profile = operation?.execution?.profile }: { access: AgentRuntimeAccess; operation?: AgentOperation; profile?: AgentExecutionProfile }) {
   const hasScope = !!(access.reason || access.runtime || access.directories.length || access.resources?.length || access.network.length || access.privateCidrs.length || access.kind === 'mcp')
@@ -21,7 +22,12 @@ function RuntimeAccessDetails({ access, operation, profile = operation?.executio
     <ApprovalDetails operation={operation} runtimeDetails={(hasRuntime || operation) &&
       <div className="space-y-2">
         {operation?.capability.source === 'mcp' && <p>工具别名：{operation.capability.name}</p>}
-        {!!profile?.command.length && <div><p className="mb-1">运行环境启动命令（按参数顺序）</p><pre aria-label="运行环境启动命令" tabIndex={0} className="hover-scrollbar max-h-32 overflow-auto rounded-md bg-surface-raised p-2 font-mono whitespace-pre-wrap wrap-anywhere focus-visible:outline-2 focus-visible:outline-focus">{JSON.stringify(profile.command)}</pre></div>}
+        {!!profile?.command.length && <div>
+          <p className="mb-1">运行环境启动命令（按参数顺序）</p>
+          <div className="hover-scrollbar max-h-32 overflow-auto rounded-md border border-line bg-surface" tabIndex={0}>
+            <JsonFieldList values={profile.command} label="运行环境启动命令" />
+          </div>
+        </div>}
         {access.runtime && <><code className="block">{access.runtime.image}</code><p>{access.runtime.platform}</p></>}
         {access.directories.map((directory, index) => <code key={directory.path} className="block">{directory.path}{(access.kind === 'script' || access.kind === 'mcp') ? ` → /grants/${index}` : '（宿主业务目录）'} · {directory.access}</code>)}
         {profile && <p>{profile.cpuMillis / 1000} CPU · {Math.round(profile.memoryBytes / 1048576)} MiB · {profile.pids} PID · 最长 {profile.timeoutSeconds} 秒</p>}

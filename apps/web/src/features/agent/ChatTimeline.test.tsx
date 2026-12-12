@@ -129,33 +129,83 @@ describe('分段回复过程', () => {
     await user.click(screen.getByRole('button', { name: `展开工具 ${tool.tool} 详情` }))
     const parameters = within(screen.getByRole('region', { name: '参数' }))
     expect(parameters.getByText('engine')).toBeVisible()
-    expect(parameters.getByText('"MariaDB"')).toBeVisible()
+    expect(parameters.getByText('MariaDB')).toBeVisible()
     expect(parameters.getByText('13306')).toBeVisible()
 
     const result = within(await screen.findByRole('region', { name: '结果' }))
     expect(result.getByText('succeeded')).toBeVisible()
     expect(result.queryByText('serial')).not.toBeInTheDocument()
-    await user.click(result.getByText('对象 · 1 项'))
-    await user.click(await result.findByText('数组 · 1 项'))
-    await user.click(await result.findByText('对象 · 4 项'))
+    await user.click(result.getByText('1 个字段'))
+    await user.click(await result.findByText('1 个条目'))
+    await user.click(await result.findByText('4 个字段'))
     expect(await result.findByText('serial', { selector: 'dt' })).toBeVisible()
     for (const value of ['9007199254740993', '否', '0', '未提供']) {
       expect(result.getByText(value, { selector: 'dd > span, dd > code' })).toBeVisible()
     }
   })
 
-  it('未完整编码的参数保留原文，多行结果放在有标签的文本字段内', async () => {
+  it('参数不完整时提示原因，多行结果放在有标签的文本字段内', async () => {
     const { api } = chatTestApi()
     const entry = { ...tool, argumentsJson: '{"engine":' }
     const output = '第一行\n  第二行'
     api.calls.mockResolvedValue([{ ...call, result: output }])
     render(<Tooltip.Provider><ChatTimeline timeline={snapshot([entry])} api={api} active={false} stopped={false} onProgress={vi.fn()} /></Tooltip.Provider>)
     fireEvent.click(screen.getByRole('button', { name: `展开工具 ${tool.tool} 详情` }))
-    expect(screen.getByRole('region', { name: '参数' }).querySelector('pre')?.textContent).toBe(entry.argumentsJson)
+    const parameters = screen.getByRole('region', { name: '参数' })
+    expect(parameters).toHaveTextContent('参数格式无效或内容不完整')
+    expect(parameters).not.toHaveTextContent(entry.argumentsJson)
     const result = await screen.findByRole('region', { name: '结果' })
     expect(within(result).getByText('文本输出', { selector: 'dt' })).toBeVisible()
     expect(result.querySelector('dd')?.textContent).toBe(output)
     expect(result.querySelector('pre')).toBeNull()
+  })
+
+  it('数据库删除的历史回执直接展示实例、数据卷和删除状态', async () => {
+    const { api } = chatTestApi()
+    const user = userEvent.setup()
+    const instanceId = 'a'.repeat(64)
+    const entry = { ...tool, tool: 'database_instance_delete', argumentsJson: JSON.stringify({ id: instanceId, instanceName: 'mariadb-test', requestId: 'req-1' }) }
+    const receipt = { id: 'task-1', state: 'succeeded', instanceName: 'mariadb-test',
+      result: { instanceId, volume: 'elysian-db-test', deleted: true } }
+    api.calls.mockResolvedValue([{ ...call, tool: entry.tool, result: JSON.stringify(JSON.stringify(receipt)) }])
+    render(<Tooltip.Provider><ChatTimeline timeline={snapshot([entry])} api={api} active={false} stopped={false} onProgress={vi.fn()} /></Tooltip.Provider>)
+    await user.click(screen.getByRole('button', { name: `展开工具 ${entry.tool} 详情` }))
+    const parameters = screen.getByRole('region', { name: '参数' })
+    expect(parameters).toHaveTextContent('请求 ID')
+    expect(parameters).toHaveTextContent('实例名称mariadb-test')
+    expect(parameters).not.toHaveTextContent('"mariadb-test"')
+    const result = within(await screen.findByRole('region', { name: '结果' }))
+    for (const value of ['已删除', '是', '实例 ID', instanceId, '数据卷', 'elysian-db-test']) expect(result.getByText(value)).toBeVisible()
+    expect(result.queryByText('task-1')).not.toBeInTheDocument()
+    await user.click(result.getByText('2 个字段'))
+    expect(await result.findByText('task-1')).toBeVisible()
+  })
+
+  it.each(['意外的原始回执', { state: 'succeeded', result: '意外的原始回执' }])('数据库回执无法结构化时显示格式提示（%j）', async value => {
+    const { api } = chatTestApi()
+    const entry = { ...tool, tool: 'database_instance_create' }
+    api.calls.mockResolvedValue([{ ...call, tool: entry.tool, result: value }])
+    render(<Tooltip.Provider><ChatTimeline timeline={snapshot([entry])} api={api} active={false} stopped={false} onProgress={vi.fn()} /></Tooltip.Provider>)
+    fireEvent.click(screen.getByRole('button', { name: `展开工具 ${entry.tool} 详情` }))
+    const result = await screen.findByRole('region', { name: '结果' })
+    expect(result).toHaveTextContent('回执格式无法识别。')
+    expect(result).not.toHaveTextContent('意外的原始回执')
+  })
+
+  it('历史调用可从已记录的参数字段恢复，结果列表内的结构化文本继续按字段展开', async () => {
+    const { api } = chatTestApi()
+    const user = userEvent.setup()
+    api.calls.mockResolvedValue([{ ...call, args: { argv: ['echo', '', 'a b'] }, result: [{ text: '{ "count": 0, "valid": false }' }] }])
+    render(<Tooltip.Provider><ChatTimeline timeline={snapshot([{ ...tool, argumentsJson: '' }])} api={api} active={false} stopped={false} onProgress={vi.fn()} /></Tooltip.Provider>)
+    await user.click(screen.getByRole('button', { name: `展开工具 ${tool.tool} 详情` }))
+    const result = within(await screen.findByRole('region', { name: '结果' }))
+    const parameters = within(screen.getByRole('region', { name: '参数' }))
+    expect(parameters.getAllByRole('listitem').map(item => item.textContent)).toEqual(['echo', '空文本', 'a b'])
+    expect(result.getByRole('list')).toBeVisible()
+    await user.click(result.getByText('1 个字段'))
+    await user.click(await result.findByText('2 个字段'))
+    expect(await result.findByText('count')).toBeVisible()
+    expect(result.getByText('否')).toBeVisible()
   })
 
   it('工具状态更新保留展开面板，执行完成后重新读取结果', async () => {

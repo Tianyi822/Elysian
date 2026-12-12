@@ -1,8 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { DATABASE_CONTAINER_STATUS_LABELS, RUNTIME_RUN_STATUS_LABELS, type AgentChatTimelineEntry, type AgentChatTimelineSnapshot, type AgentChatToolStatus, type AgentMessage, type RuntimeCall, type RuntimeJSONValue } from '@elysian/contracts'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { RUNTIME_RUN_STATUS_LABELS, type AgentChatTimelineEntry, type AgentChatTimelineSnapshot, type AgentChatToolStatus, type AgentMessage, type RuntimeCall } from '@elysian/contracts'
 import type { AgentConversationAdapter } from '../../contracts/agentChat'
 import { Check, Terminal, X } from '../../components/icons'
-import { isJsonArray, isJsonFields, JsonFieldValue, readJsonFields, type JsonField } from '../../components/JsonFields'
 import { LoadingOrb } from '../../components/LoadingOrb'
 import { RefreshButton } from '../../components/RefreshState'
 import { useAgentChatStore } from '../../stores/agentChatStore'
@@ -15,6 +14,7 @@ import { ChatPlan } from './ChatPlan'
 import { ChatUserInputSummary } from './ChatUserInput'
 import { ChatRuntimeResult } from './ChatRuntimeResult'
 import { ChatToolProgress } from './ChatToolProgress'
+import { ChatToolParameters, ChatToolResult } from './ChatToolData'
 import { ChatRecovery } from './ChatRecovery'
 import { ChatDisclosureTrigger } from './ChatDisclosureTrigger'
 import { messageOf } from '../../utils/errorMessage'
@@ -30,67 +30,6 @@ const showsProgress = (entry: ToolEntry) => entry.status === 'waiting-task' || !
 const toolStatus = (entry: ToolEntry) => showsProgress(entry) && entry.progress?.state === 'unknown' ? 'unknown' : entry.status
 const readingResultLabel = '正在等待读取结果'
 
-const databaseResultLabels = new Map([
-  ['name', '实例名称'], ['engine', '数据库引擎'], ['version', '版本'], ['status', '实例状态'],
-  ['resourceTier', '资源档位'], ['address', '连接地址'], ['id', '实例 ID'], ['ownership', '实例归属'],
-  ['official', '官方镜像'], ['reusable', '可复用'], ['adoptable', '可接管'], ['databases', '逻辑库'],
-  ['reason', '说明'], ['credentialsNote', '凭据获取'], ['firewallPort', '防火墙'],
-])
-const databaseResultValues: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  status: DATABASE_CONTAINER_STATUS_LABELS,
-  resourceTier: { small: '小型', medium: '中型', large: '大型' },
-  ownership: { managed: '面板管理', adopted: '已接管', unmanaged: '未接管' },
-}
-const firewallResultLabels = new Map([['opened', '已放行'], ['skipped', '未新增规则'], ['failed', '放行失败']])
-
-function databaseInstanceResult(data: JsonField) {
-  const object = (value: JsonField | undefined) => isJsonFields(value) && !isJsonArray(value) ? value : undefined
-  const task = object(data)
-  const receipt = object(task?.result) ?? task
-  const instance = object(receipt?.instance)
-  if (!receipt || !instance) return
-  const fields: [string, JsonField][] = []
-  if (receipt.action !== undefined) fields.push(['操作', receipt.action === 'create' ? '创建数据库实例' : receipt.action])
-  for (const [key, label] of databaseResultLabels) {
-    const raw = Object.hasOwn(instance, key) ? instance[key] : receipt[key]
-    if (raw === undefined) continue
-    const labels = databaseResultValues[key]
-    const value = typeof raw === 'string' && labels && Object.hasOwn(labels, raw) ? labels[raw]! : raw
-    const address = key === 'address' ? object(value) : undefined
-    const firewall = key === 'firewallPort' ? object(value) : undefined
-    if (typeof address?.host === 'string' && address.port !== undefined && Object.keys(address).length === 2) {
-      fields.push([label, address.host], ['连接端口', address.port])
-    } else if (typeof firewall?.state === 'string' && firewall.port !== undefined && Object.keys(firewall).every(field => ['port', 'state', 'detail'].includes(field))) {
-      fields.push(['防火墙端口', firewall.port], ['防火墙状态', firewallResultLabels.get(firewall.state) ?? firewall.state])
-      if (typeof firewall.detail === 'string' && firewall.detail) fields.push(['防火墙说明', firewall.detail])
-    } else fields.push([label, value])
-  }
-  const extraInstance = Object.entries(instance).filter(([key]) => !databaseResultLabels.has(key))
-  if (extraInstance.length) fields.push(['其他实例字段', Object.fromEntries(extraInstance)])
-  const extraReceipt = Object.entries(receipt).filter(([key]) => key !== 'action' && key !== 'instance' && key !== 'credentialsNote' && key !== 'firewallPort')
-  if (extraReceipt.length) fields.push(['其他结果字段', Object.fromEntries(extraReceipt)])
-  if (task !== receipt) fields.push(['任务回执详情', Object.fromEntries(Object.entries(task!).filter(([key]) => key !== 'result'))])
-  return fields
-}
-
-function ChatToolData({ label, value, resultFor }: { label: string; value: RuntimeJSONValue; resultFor?: string }) {
-  const labelId = useId()
-  const result = resultFor !== undefined
-  const data = useMemo(() => typeof value === 'string' ? readJsonFields(value, !result) ?? value : value, [value, result])
-  const array = isJsonFields(data) && isJsonArray(data)
-  const databaseFields = resultFor === 'database_instance_create' ? databaseInstanceResult(data) : undefined
-  const fields = databaseFields ?? (isJsonFields(data) ? Object.entries<JsonField>(data) :
-    result ? [[typeof data === 'string' ? '文本输出' : '返回值', data] as const] : [])
-  return <section className="min-w-0 space-y-1.5" aria-labelledby={labelId}>
-    <h4 id={labelId} className="text-xs font-medium text-fg-muted">{label}</h4>
-    {fields.length ? <dl className="chat-tool-data chat-tool-fields hover-scrollbar" tabIndex={0}>
-      {fields.map(([name, field]) => <div key={name}>
-        <dt>{array && result ? `第 ${Number(name) + 1} 项` : name || '空字段名'}</dt>
-        <dd><JsonFieldValue value={field} name={name} technical={!result} /></dd>
-      </div>)}
-    </dl> : result ? <p className="chat-tool-data">{array ? '无条目' : '无字段'}</p> :
-      <pre className="chat-tool-data chat-tool-text hover-scrollbar" tabIndex={0}>{typeof value === 'string' ? value || '无参数' : JSON.stringify(value)}</pre>}
-  </section>
 }
 
 function ChatTool({ entry, runId, api, onProgress, visible, handoff }: {
@@ -147,10 +86,10 @@ function ChatTool({ entry, runId, api, onProgress, visible, handoff }: {
     </div>}
     {showsProgress(entry) && <ChatToolProgress tool={entry.tool} progress={entry.progress} unknown={status === 'unknown'} />}
     {expanded && <div id={regionId} role="region" aria-label={`${entry.tool} 详情`} className="chat-tool-details">
-      <ChatToolData label="参数" value={entry.argumentsJson} />
+      <ChatToolParameters tool={entry.tool} raw={entry.argumentsJson} call={result} />
       {!handoff && loading && <LoadingOrb size={14} label="读取工具结果" paused={!visible} />}
       {!waitingForResult && error && <RefreshButton label="重试读取工具详情" onPress={() => setRetry(value => value + 1)} busy={loading} />}
-      {!waitingForResult && result?.result !== undefined && <ChatToolData label="结果" value={result.result} resultFor={entry.tool} />}
+      {!waitingForResult && result?.result !== undefined && <ChatToolResult tool={entry.tool} value={result.result} />}
       {(entry.truncated || result?.truncated) && <p className="text-xs text-fg-muted">结果已截断</p>}
       {(result?.error ?? entry.error) && <p className="text-xs text-danger">{(result?.error ?? entry.error)?.message}</p>}
       {evidence?.execution === 'not-started' && <p className="text-xs text-fg-muted">业务变更未执行</p>}
