@@ -74,9 +74,6 @@ func (f *AgentFacade) SubmitInstanceCreate(ctx context.Context, input InstanceCr
 }
 
 func (s *databaseService) prepareInstanceCreate(ctx context.Context, input InstanceCreateInput, target string) (provisionSpec, error) {
-	if s.deps.admin == nil {
-		return provisionSpec{}, shared.InvalidRequest("数据库实例就绪核验未装配，未创建实例")
-	}
 	tags, err := s.localImageTags(ctx, input.Engine)
 	if err != nil {
 		return provisionSpec{}, err

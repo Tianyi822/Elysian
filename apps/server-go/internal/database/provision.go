@@ -529,9 +529,6 @@ func (s *databaseService) executeProvision(ctx context.Context, spec provisionSp
 			return ProvisionReceipt{}, provisionFailureOf(effect, "实例的管理员凭据登记缺失，未执行建库建用户")
 		}
 	}
-	if s.deps.admin == nil {
-		return ProvisionReceipt{}, provisionFailureOf(effect, "实例内管理操作未装配，未执行建库建用户")
-	}
 	target := adminTarget{containerID: instanceID, engine: engine, admin: admin}
 	stage("waiting-ready")
 	if err := s.deps.admin.waitReady(ctx, target); err != nil {

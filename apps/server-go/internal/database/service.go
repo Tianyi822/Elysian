@@ -75,7 +75,7 @@ type serviceDeps struct {
 	now             func() time.Time
 	// hostCapacity 读取宿主容量（Agent 部署新建实例前核对）；nil 表示读数不可得。
 	hostCapacity seam.HostCapacity
-	// admin 是实例内管理操作的执行面（就绪等待、建库建用户）；nil 表示未装配。
+	// admin 由 NewAgentFacade 与 docker 一同装配，负责实例内管理操作。
 	admin adminBackend
 	// reservedPorts 是面板保留的宿主端口，Agent 部署 any-host 实例时在受理前核对。
 	reservedPorts []int

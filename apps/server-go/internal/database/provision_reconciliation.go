@@ -213,7 +213,7 @@ func (f *AgentFacade) verifyInstanceCreateResolution(ctx context.Context, task P
 		if decision == "confirmed-stopped" && (!inspectRunning(info) || row.AccessScope == scopeAnyHost && !firewallSynced) {
 			return ProvisionEffectPartial, nil
 		}
-		if decision != "confirmed-completed" || row.AccessScope == scopeAnyHost && !firewallSynced || s.deps.admin == nil {
+		if decision != "confirmed-completed" || row.AccessScope == scopeAnyHost && !firewallSynced {
 			return "", shared.Conflict("实例或端口同步尚无与核实决定一致的证据")
 		}
 		if _, err := s.inspectCreatedInstance(ctx, row); err != nil {
@@ -238,7 +238,7 @@ func (f *AgentFacade) verifyInstanceCreateResolution(ctx context.Context, task P
 
 func (f *AgentFacade) verifyRegisteredProvision(ctx context.Context, task ProvisionTask, row databaseRecord, logical logicalDatabaseRecord, decision string, created, redisPersisted bool) (string, error) {
 	admin := f.service.deps.admin
-	if admin == nil || row.Admin.Password == "" {
+	if row.Admin.Password == "" {
 		return "", errors.New("实例管理凭据不可核验")
 	}
 	target := adminTarget{containerID: task.InstanceID, engine: row.Engine, admin: row.Admin}

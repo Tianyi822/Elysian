@@ -63,9 +63,6 @@ func (s *databaseService) verifyRegisteredAdmin(ctx context.Context, row databas
 	if row.Admin.Username == "" || row.Admin.Password == "" {
 		return instanceLoginNotChecked, shared.Conflict("实例缺少已登记的管理员凭据")
 	}
-	if s.deps.admin == nil {
-		return instanceLoginNotChecked, shared.Unavailable("实例内管理员核对不可用")
-	}
 	if err := s.deps.admin.verify(ctx, adminTarget{containerID: row.ContainerID, engine: row.Engine, admin: row.Admin}); err != nil {
 		if ctx.Err() != nil {
 			return instanceLoginFailed, ctx.Err()

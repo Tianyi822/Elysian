@@ -41,9 +41,6 @@ func (s *databaseService) Adopt(ctx context.Context, containerID, username, pass
 	if err != nil {
 		return containerInstance{}, err
 	}
-	if s.deps.admin == nil {
-		return containerInstance{}, shared.Unavailable("实例内管理操作未装配，无法核验凭据")
-	}
 	if username == "" {
 		// 各引擎官方镜像的管理员账号不同：MySQL／MariaDB 是 root，Redis 是 default。
 		username = defaultAdminUsername(engine, nil)
