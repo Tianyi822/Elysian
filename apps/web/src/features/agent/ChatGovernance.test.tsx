@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect, useMemo } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,6 +8,8 @@ import type { AgentChatGovernance } from '../../contracts/agentChat'
 import { ChatApprovals as ChatApprovalsPanel } from './ChatApprovals'
 import { createChatApprovalsStore } from '../../stores/chatApprovalsStore'
 import { useMessageStore } from '../../stores/messageStore'
+import { chatTestApi } from '../../test/agentChatFixtures'
+import { ChatTimeline } from './ChatTimeline'
 
 const profile: AgentExecutionProfile = { id: 'bash', revision: 3, enabled: true, name: '受限 Bash', image: `bash@sha256:${'a'.repeat(64)}`, runtime: 'bash', command: ['/bin/bash'], timeoutSeconds: 60, cpuMillis: 1000, memoryBytes: 134217728, pids: 64, createdAt: '2026-10-16T00:00:00Z' }
 const grant: AgentExecutionGrant = { id: 'business', revision: 2, enabled: true, name: '网站目录', directories: [{ path: '/srv/projects/shop', access: 'rw' }], network: [], privateCidrs: [], resources: [{ domain: 'website', id: 'shop', access: 'write' }], createdAt: profile.createdAt }
@@ -21,15 +23,21 @@ const governance = (): AgentChatGovernance => ({ decideAccess: vi.fn(async () =>
 
 function ChatApprovals({ api, runId, onChanged, onCancel }: { api: AgentChatGovernance; runId: string; onChanged(): void; onCancel(): void }) {
   const store = useMemo(() => createChatApprovalsStore(api, runId), [api, runId])
+  const conversation = useMemo(() => chatTestApi().api, [])
   const state = useStore(store)
   useEffect(() => store.getState().observe(), [store])
-  return <ChatApprovalsPanel state={state} onChanged={onChanged} onCancel={onCancel} />
+  return <>
+    <ChatApprovalsPanel state={state} onChanged={onChanged} onCancel={onCancel} />
+    {!!Object.keys(state.handoffs).length && <ChatTimeline api={conversation} timeline={{ runId, status: 'waiting-approval', done: false, entries: [] }}
+      handoffs={Object.values(state.handoffs)} approvalActions={{ recheck: state.recheck, retry: id => void state.retry(id, onChanged) }}
+      active stopped={false} onProgress={() => {}} />}
+  </>
 }
 
 beforeEach(async () => { useMessageStore.getState().clear(); sessionStorage.clear() })
 
 describe('聊天审批和执行范围', () => {
-  it.each([false, true])('在原始参数前显示 Docker 目标，按需授权为 %s', async (onDemand) => {
+  it.each([false, true])('在操作参数前显示 Docker 目标，按需授权为 %s', async (onDemand) => {
     const api = governance()
     vi.mocked(api.approvals).mockResolvedValueOnce([{
       ...approval,
@@ -193,7 +201,12 @@ describe('聊天审批和执行范围', () => {
     const input = vi.mocked(api.decideAccess).mock.calls[0]![1]
     expect(screen.queryByRole('button', { name: '按原选择重试' })).not.toBeInTheDocument()
     await act(async () => finishRead([row]))
-    await user.click(await screen.findByRole('button', { name: '按原选择重试' }))
+    const timeline = within(screen.getByLabelText('回复过程'))
+    expect(timeline.queryByRole('button', { name: '按原选择重试' })).not.toBeInTheDocument()
+    expect(api.decideAccess).toHaveBeenCalledOnce()
+    await user.click(timeline.getByRole('button', { name: '重新核实' }))
+    expect(api.decideAccess).toHaveBeenCalledOnce()
+    await user.click(await timeline.findByRole('button', { name: '按原选择重试' }))
     expect(api.decideAccess).toHaveBeenNthCalledWith(2, 'approval', input)
   })
 
@@ -217,6 +230,8 @@ describe('聊天审批和执行范围', () => {
       await act(async () => { finishRead([]) })
       await act(async () => { failDecision(new Error('确认结果未知')) })
       await act(async () => {})
+      expect(screen.queryByRole('button', { name: '按原选择重试' })).not.toBeInTheDocument()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: '重新核实' })))
       fireEvent.click(screen.getByRole('button', { name: '按原选择重试' }))
       expect(api.decideAccess).toHaveBeenNthCalledWith(2, 'approval', input)
     } finally {
@@ -233,14 +248,59 @@ describe('聊天审批和执行范围', () => {
     expect(cancel).not.toHaveBeenCalled()
   })
 
-  it('准备镜像期间显示下载进度，并可独立停止任务', async () => {
-    const api = governance(), cancel = vi.fn(), user = userEvent.setup()
+  it('恢复已审批的镜像准备进度时，将进度放在工具行', async () => {
+    const api = governance()
     vi.mocked(api.approvals).mockResolvedValue([{ ...approval, status: 'approved', access, operation: { ...approval.operation!, preparation: { state: 'pulling', current: 30, total: 100 } } }])
-    render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={cancel} />)
-    expect(await screen.findByRole('progressbar', { name: '镜像下载进度' })).toHaveAttribute('value', '30')
-    await user.click(screen.getByRole('button', { name: '停止任务' }))
-    expect(cancel).toHaveBeenCalledOnce()
+    render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
+    const timeline = within(await screen.findByLabelText('回复过程'))
+    expect(timeline.getByRole('progressbar', { name: '镜像下载进度' })).toHaveAttribute('value', '30')
+    expect(screen.queryByRole('button', { name: '确认并继续' })).not.toBeInTheDocument()
     expect(api.decideAccess).not.toHaveBeenCalled()
+  })
+
+  it('人工核实读到新修订时，需要审阅新申请，旧请求不能重试', async () => {
+    const api = governance(), user = userEvent.setup()
+    const row = { ...approval, access }
+    vi.mocked(api.approvals).mockResolvedValue([row])
+    vi.mocked(api.decideAccess).mockRejectedValueOnce(new Error('连接中断'))
+    render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
+    await user.click(await screen.findByRole('button', { name: '确认并继续' }))
+    const recheck = await screen.findByRole('button', { name: '重新核实' })
+    vi.mocked(api.approvals).mockResolvedValue([{ ...row, access: { ...access, revision: 2, digest: 'new' } }])
+    await user.click(recheck)
+    expect(await screen.findByRole('button', { name: '确认并继续' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '按原选择重试' })).not.toBeInTheDocument()
+    expect(api.decideAccess).toHaveBeenCalledOnce()
+  })
+
+  it.each(['denied', 'cancelled'] as const)('收到 %s 执行终态后，迟到的待审批回读不能恢复确认重试', async status => {
+    const api = governance()
+    const row = { ...approval, access }
+    let finishRead!: (rows: readonly AgentApproval[]) => void
+    vi.mocked(api.approvals).mockResolvedValue([row])
+    vi.mocked(api.decideAccess).mockRejectedValueOnce(new Error('连接中断'))
+    const store = createChatApprovalsStore(api, row.runId)
+    const stop = store.getState().observe()
+    try {
+      await waitFor(() => expect(store.getState().approvals).toEqual([row]))
+      await store.getState().decideAccess(row, 'once', vi.fn())
+      vi.mocked(api.approvals).mockImplementationOnce(() => new Promise(done => { finishRead = done }))
+      store.getState().recheck(row.id)
+      expect(store.getState().handoffs[row.id]?.stage).toBe('verifying')
+      store.getState().syncTimeline({
+        runId: row.runId, status: status === 'cancelled' ? 'cancelled' : 'failed', done: true,
+        entries: [{ kind: 'tool', id: 'request:tool:call', modelRequestId: row.operation!.modelRequestId, modelCallId: row.operation!.modelCallId,
+          requestIndex: 0, callIndex: 0, startedAt: '', tool: row.operation!.capability.name, argumentsJson: row.operation!.argumentsJson,
+          status, truncated: false }],
+      })
+      finishRead([row])
+      await waitFor(() => expect(store.getState().status).toBe('ready'))
+      expect(store.getState().handoffs[row.id]).toMatchObject({ stage: 'closed', outcome: status })
+      await store.getState().retry(row.id, vi.fn())
+      expect(api.decideAccess).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+    }
   })
 
   it('准备结果未知的新申请保留原因，键盘确认只核实并继续', async () => {

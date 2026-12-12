@@ -84,7 +84,7 @@ export function ChatComposer({ api, chat, approvals, input, model, models, statu
     session?.attachments.some(attachment => !attachment.serverId) ? '存在旧版本添加、尚未上传的附件，请移除后重新添加。' : null,
   ].filter(Boolean)
   const showApprovals = approvals && (
-    !!approvals.errorMessage || approvals.approvals.some(approval => showChatApproval(approval, approvals.handoffs[approval.id])) ||
+    approvals.approvals.some(approval => showChatApproval(approval, approvals.handoffs[approval.id])) ||
     (!Object.keys(approvals.handoffs).length && !approvals.acting)
   )
   return <div className="chat-compose-area">

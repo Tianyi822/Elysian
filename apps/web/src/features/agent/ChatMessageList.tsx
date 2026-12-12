@@ -5,7 +5,6 @@ import { Bot, Image as ImageIcon, Pencil, X } from '../../components/icons'
 import type { useImeEnterGuard } from '../../components/useImeEnterGuard'
 import type { AgentConversationAdapter } from '../../contracts/agentChat'
 import type { useAgentChatStore } from '../../stores/agentChatStore'
-import type { ChatApprovalHandoff } from '../../stores/chatApprovalsStore'
 import { ChatMessageAttachments } from './ChatMessageAttachments'
 import { ChatEditorFrame, ChatSendButton } from './ChatEffects'
 import { ChatMessageCopy } from './ChatMessageCopy'
@@ -13,15 +12,16 @@ import { ChatResponse } from './ChatResponse'
 import { ChatRuntimeResult } from './ChatRuntimeResult'
 import { ChatSwitchNotice, chatSwitchNotice } from './ChatSwitchNotice'
 import { ChatTimeline } from './ChatTimeline'
+import type { ChatApprovalState } from './ChatApprovals'
 import type { ChatModelOption } from './useChatModels'
 
 type Props = {
   api: AgentConversationAdapter
   approvalRunId: string
-  approvalHandoffs: Readonly<Record<string, ChatApprovalHandoff>>
+  approvals: Pick<ChatApprovalState, 'handoffs' | 'recheck' | 'retry'>
   chat: Pick<ReturnType<typeof useAgentChatStore.getState>,
     'session' | 'messages' | 'outgoingMessage' | 'syncErrorMessage' | 'restoringAttachments' | 'run' | 'timelines' |
-    'liveOutput' | 'sending' | 'cancelEdit' | 'setEditText' | 'editMessage' | 'reasoning'>
+    'liveOutput' | 'sending' | 'cancelEdit' | 'setEditText' | 'editMessage' | 'reasoning' | 'refresh'>
   model?: ChatModelOption
   history: RefObject<HTMLDivElement | null>
   following: RefObject<boolean>
@@ -43,7 +43,7 @@ type Props = {
   }
 }
 
-export function ChatMessageList({ api, chat, approvalRunId, approvalHandoffs, model, history, following, followContent, liveRunId,
+export function ChatMessageList({ api, chat, approvalRunId, approvals, model, history, following, followContent, liveRunId,
   waitingForMessage, waitingInput, busy, restoring, finalizing, stopping, editor }: Props) {
   const { guardProps, isImeKey, editInput, dragFiles, dropFiles, pasteFiles, canResend, resend } = editor
   const session = chat.session
@@ -68,7 +68,7 @@ export function ChatMessageList({ api, chat, approvalRunId, approvalHandoffs, mo
         const active = liveRunId === message.runId
         const runStatus = chat.run?.id === message.runId ? chat.run.status : message.runStatus
         const snapshot = chat.timelines[message.runId]
-        const handoffs = message.runId === approvalRunId ? Object.values(approvalHandoffs) : undefined
+        const handoffs = message.runId === approvalRunId ? Object.values(approvals.handoffs) : undefined
         const timeline = snapshot && (snapshot.entries.length || snapshot.done || snapshot.plan) ? snapshot :
           handoffs?.length ? snapshot ?? { runId: message.runId, status: runStatus ?? 'waiting-approval', done: false, entries: [] } : undefined
         const stopped = runStatus === 'cancelled' && !snapshot?.terminalResult && answer?.origin !== 'runtime'
@@ -121,6 +121,7 @@ export function ChatMessageList({ api, chat, approvalRunId, approvalHandoffs, mo
             </>}
           </article>
           {timeline ? <ChatTimeline key={message.runId} timeline={timeline} answer={answer} handoffs={handoffs} showPlan={message.runId !== session?.remote?.runId}
+            approvalActions={active ? { recheck: approvals.recheck, retry: id => void approvals.retry(id, () => void chat.refresh(api)) } : undefined}
             active={active && !finalizing && !waitingInput} stopped={stopped} stopping={active && stopping} api={api} onProgress={followContent} />
             : answer?.origin === 'runtime' && !stopped ? <ChatRuntimeResult key={message.runId} content={answer.content} /> : <ChatResponse key={message.runId} content={(chat.timelines[message.runId] || chat.syncErrorMessage ? answer?.content : undefined) ?? live?.content ?? ''} reasoning={chat.reasoning[message.runId] ?? ''}
               active={active && !finalizing} stopped={stopped} stopping={active && stopping} copyable={!!answer} quarantined={answer?.quarantined} onProgress={followContent} />}

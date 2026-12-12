@@ -51,8 +51,9 @@ function renderChat(backend = chatTestApi(), initialEntry = '/agent', modelError
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void
-  const promise = new Promise<T>(done => { resolve = done })
-  return { promise, resolve }
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 
 beforeEach(async () => {
@@ -67,7 +68,7 @@ beforeEach(async () => {
 })
 
 describe('基本聊天界面', () => {
-  it('确认后在原工具行等待，回读真实数据库回执后自动显示结构化结果', async () => {
+  it.each(['正常回执', '确认断线'] as const)('%s后在原工具行等待并显示数据库回执', async mode => {
     sessionStorage.clear()
     const backend = chatTestApi()
     backend.hold()
@@ -80,7 +81,8 @@ describe('基本聊天界面', () => {
       callIndex: 0, startedAt: '', tool, argumentsJson: '{"engine":"MariaDB","version":"11.4","instanceName":"mariadb-test"}',
       status: 'waiting-approval', truncated: false,
     }
-    backend.timelines.set(run.id, { runId: run.id, status: run.status, done: false, entries: [entry] })
+    const disconnected = mode === '确认断线'
+    backend.timelines.set(run.id, { runId: run.id, status: run.status, done: false, entries: disconnected ? [] : [entry] })
     const approval: AgentOperationApproval = {
       id: 'approval', operationId: 'operation', runId: run.id, status: 'pending', createdAt: '', expiresAt: '',
       access: { kind: 'platform', revision: 1, digest: 'digest', scopeKey: 'scope', directories: [], network: [], privateCidrs: [], sessionAllowed: false },
@@ -101,29 +103,57 @@ describe('基本聊天界面', () => {
     renderChat(backend, '/agent?session=server-session')
     const button = await screen.findByRole('button', { name: '确认并继续' })
     const log = within(screen.getByRole('log', { name: '会话消息' }))
-    const toolButton = await log.findByRole('button', { name: `展开工具 ${tool} 详情` })
-    expect(toolButton).toHaveTextContent('等待批准')
+    const label = `展开工具 ${tool} 详情`
+    const existing = disconnected ? null : await log.findByRole('button', { name: label })
+    if (existing) expect(existing).toHaveTextContent('等待批准')
     fireEvent.click(button)
+    const toolButton = await log.findByRole('button', { name: label })
+    if (existing) expect(toolButton).toBe(existing)
     expect(toolButton).toHaveTextContent('正在等待读取结果')
     expect(screen.queryByRole('region', { name: '待审批操作' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '按原选择重试' })).not.toBeInTheDocument()
 
+    if (disconnected) {
+      await act(async () => decision.reject(new Error('确认请求连接中断')))
+      expect(governance.approvals).toHaveBeenCalledTimes(2)
+      expect(log.getByRole('button', { name: '重新核实' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '按原选择重试' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: '待审批操作' })).not.toBeInTheDocument()
+      expect(governance.decideAccess).toHaveBeenCalledOnce()
+    }
     const approved = { ...approval, status: 'approved' } as const
-    governance.approvals.mockResolvedValue([approved])
+    const preparing = { ...approved, operation: { ...approved.operation, preparation: { state: 'pulling', current: 20, total: 100 } } } as const
+    governance.approvals.mockResolvedValue([preparing])
+    run.status = 'running'
+    run.phase = 'preparing-runtime'
+    backend.timelines.set(run.id, { runId: run.id, status: run.status, done: false, entries: [entry] })
+    if (!disconnected) await act(async () => decision.resolve(approved))
+    await act(async () => { await useAgentChatStore.getState().refresh(backend.api) })
+    expect(await log.findByRole('progressbar', { name: '镜像下载进度' }, { timeout: 3000 })).toHaveAttribute('value', '20')
+    expect(log.queryByRole('button', { name: '重新核实' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '停止回复' })).toBeEnabled()
     run.status = 'waiting-task'
+    run.phase = 'waiting-task'
     backend.timelines.set(run.id, { runId: run.id, status: run.status, done: false, entries: [{ ...entry, status: 'waiting-task', callId: 'confirmed-call' }] })
-    await act(async () => decision.resolve(approved))
+    await act(async () => { await useAgentChatStore.getState().refresh(backend.api) })
     expect(toolButton).toHaveTextContent('正在等待读取结果')
+    expect(log.queryByRole('progressbar', { name: '镜像下载进度' })).not.toBeInTheDocument()
     expect(backend.api.calls).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: '按原选择重试' })).not.toBeInTheDocument()
 
     backend.complete('数据库实例已就绪')
     backend.timelines.set(run.id, { runId: run.id, status: 'succeeded', done: true,
       entries: [{ ...entry, status: 'succeeded', endedAt: '2026-12-11T16:00:00Z', callId: 'confirmed-call' }] })
+    if (disconnected) backend.api.calls.mockRejectedValueOnce(new Error('回执暂时无法读取'))
     await act(async () => { await useAgentChatStore.getState().refresh(backend.api) })
     expect(log.getByRole('button', { name: `收起工具 ${tool} 详情` })).toBe(toolButton)
-    expect(toolButton).toHaveTextContent('正在等待读取结果')
     expect(backend.api.calls).toHaveBeenCalledOnce()
+    if (disconnected) {
+      expect(log.getByText('回执暂时无法读取')).toBeVisible()
+      fireEvent.click(log.getByRole('button', { name: '重试读取工具详情' }))
+      expect(backend.api.calls).toHaveBeenCalledTimes(2)
+    }
+    expect(toolButton).toHaveTextContent('正在等待读取结果')
     const call = { id: 'confirmed-call', runId: run.id, modelRequestId: entry.modelRequestId, modelCallId: entry.modelCallId, tool,
       status: 'succeeded', stepIndex: 0, args: {}, truncated: false,
       result: { id: 'task-ref', state: 'succeeded', stage: 'completed',
@@ -131,7 +161,8 @@ describe('基本聊天界面', () => {
           status: 'running', ownership: 'managed', resourceTier: 'small', address: { host: '0.0.0.0', port: 13306 }, official: true },
         credentialsNote: '管理员凭据可在数据库页该实例卡片复制', firewallPort: { port: 13306, state: 'opened' } } },
     } satisfies RuntimeCall
-    await act(async () => receiptRead.resolve([{ ...call, modelCallId: 'different', result: '错误回执' }, call]))
+    const receipt = disconnected ? { ...call, result: JSON.stringify({ ...call.result, result: JSON.stringify(call.result.result) }) } : call
+    await act(async () => receiptRead.resolve([{ ...call, modelCallId: 'different', result: '错误回执' }, receipt]))
     const result = log.getByRole('region', { name: '结果' })
     for (const value of ['实例名称', 'mariadb-test', '数据库引擎', 'MariaDB', '运行中', '小型', '连接端口', '13306', '已放行', '凭据获取']) {
       expect(result).toHaveTextContent(value)
@@ -139,6 +170,7 @@ describe('基本聊天界面', () => {
     expect(result.querySelector('pre')).toBeNull()
     expect(result).not.toHaveTextContent('错误回执')
     expect(toolButton).toHaveTextContent('成功')
+    expect(governance.decideAccess).toHaveBeenCalledOnce()
   })
 
   it('会话列表的分页游标变化不会重渲染聊天页', async () => {

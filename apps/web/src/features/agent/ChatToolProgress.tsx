@@ -1,4 +1,4 @@
-import type { AgentTaskProgress } from '@elysian/contracts'
+import type { AgentOperation, AgentTaskProgress } from '@elysian/contracts'
 import { formatBytes } from '../../utils/formatBytes'
 
 export function ChatToolProgress({ tool, progress, unknown }: { tool: string; progress?: AgentTaskProgress; unknown: boolean }) {
@@ -17,5 +17,17 @@ export function ChatToolProgress({ tool, progress, unknown }: { tool: string; pr
       <span key={progress?.layerId ?? 'task'} className={percent === undefined ? 'chat-tool-progress-indeterminate' : undefined}
         style={percent === undefined ? undefined : { width: `${percent}%` }} />
     </div>}
+  </div>
+}
+
+export function ChatRuntimePreparation({ preparation }: { preparation: NonNullable<AgentOperation['preparation']> }) {
+  if (preparation.state === 'ready') return null
+  const pulling = preparation.state === 'pulling'
+  const message = preparation.error ?? (pulling ? '正在准备运行镜像' :
+    preparation.state === 'unknown' ? '镜像准备结果尚未确认' : '镜像准备失败')
+  return <div className="chat-tool-progress">
+    <p role="status" className="chat-tool-progress-label">{message}</p>
+    {pulling && <progress className="mt-1 w-full accent-[var(--color-accent)]" aria-label="镜像下载进度"
+      max={preparation.total || undefined} value={preparation.total ? preparation.current ?? 0 : undefined} />}
   </div>
 }

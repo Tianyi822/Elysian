@@ -8,7 +8,7 @@ import { Plus } from '../../components/icons'
 import { useFeedbackMessage } from '../../components/useFeedbackMessage'
 import { useImeEnterGuard } from '../../components/useImeEnterGuard'
 import { hasActiveChatRun, isChatReplyActive, isChatRunActive, useAgentChatStore } from '../../stores/agentChatStore'
-import { createChatApprovalsStore } from '../../stores/chatApprovalsStore'
+import { createChatApprovalsStore, isCheckingApproval } from '../../stores/chatApprovalsStore'
 import { observeElementSize } from '../../utils/observeElementSize'
 import { ChatComposer } from './ChatComposer'
 import { ChatMessageList } from './ChatMessageList'
@@ -112,11 +112,15 @@ export function AgentChatPage() {
   const approvalStore = useMemo(() => createChatApprovalsStore(governance, approvalRunId), [governance, approvalRunId, session?.id])
   const approvals = useStore(approvalStore)
   const needsApproval = !finalizing && (chat.run?.status === 'waiting-approval' || chat.run?.phase === 'preparing-runtime')
-  const checkingApproval = Object.values(approvals.handoffs).some(handoff => handoff.stage === 'checking')
+  const checkingApproval = Object.values(approvals.handoffs).some(isCheckingApproval)
   const observeApprovals = needsApproval || approvals.acting || checkingApproval
+  const approvalTimeline = chat.timelines[approvalRunId]
   useEffect(() => {
     if (observeApprovals) return approvalStore.getState().observe()
   }, [approvalStore, observeApprovals])
+  useEffect(() => {
+    if (approvalTimeline) approvalStore.getState().syncTimeline(approvalTimeline)
+  }, [approvalStore, approvalTimeline, approvals.handoffs])
   const streamingRunId = waitingInput || chat.run?.status === 'waiting-approval' ? undefined : liveRunId
   const waitingForMessage = chat.sending || (!!liveRunId && !finalizing && !chat.messages.some(message => message.role === 'user' && message.runId === liveRunId))
   useChatPolling(api, chat, streamingRunId)
@@ -205,7 +209,7 @@ export function AgentChatPage() {
         </div>
         <Button variant="outline" type="button" className="chat-new" disabled={chat.sending} onClick={newConversation}><Plus size={14} aria-hidden /><span>新会话</span></Button>
       </header>
-      <ChatMessageList api={api} chat={chat} approvalRunId={approvalRunId} approvalHandoffs={approvals.handoffs} model={model} history={history} following={following}
+      <ChatMessageList api={api} chat={chat} approvalRunId={approvalRunId} approvals={approvals} model={model} history={history} following={following}
         followContent={followContent} liveRunId={liveRunId} waitingForMessage={waitingForMessage} waitingInput={waitingInput}
         busy={busy} restoring={restoring} finalizing={finalizing} stopping={stopping}
         editor={{ ...ime, editInput, dragFiles, dropFiles, pasteFiles, canResend, resend }} />
