@@ -58,7 +58,7 @@ type Service struct {
 
 // validate 在装载前裁决依赖是否齐备，缺项即失败（失败闭合）。
 func (d Deps) validate() error {
-	if tools.IsNil(d.Logs) && (d.Facade == nil || !d.Facade.Available()) {
+	if tools.IsNil(d.Logs) && !d.Facade.Available() {
 		return errors.New("日志能力缺少 seam.Logs 实现：日志服务由宿主构造并注入")
 	}
 	return nil

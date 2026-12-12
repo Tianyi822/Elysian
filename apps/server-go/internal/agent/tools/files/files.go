@@ -19,7 +19,7 @@ type Service struct {
 }
 
 func New(c *kardia.Context, deps Deps, _ Config) (*Service, error) {
-	if deps.Facade == nil || !deps.Facade.Available() {
+	if !deps.Facade.Available() {
 		return nil, errors.New("业务文件能力缺少授权校验入口")
 	}
 	s := &Service{deps: deps}

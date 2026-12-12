@@ -264,7 +264,7 @@ func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, fact
 		appLogs.Runtime("error", "server.agent", "Agent 文件范围不可用")
 	}
 	filesDeps.AgentFacade = filesAgent
-	if filesAgent != nil && filesAgent.Available() {
+	if filesAgent.Available() {
 		plugins = append(plugins, toolfiles.Plugin(toolfiles.Deps{Facade: filesAgent}, toolfiles.Config{}))
 	}
 	if stack.Views != nil {

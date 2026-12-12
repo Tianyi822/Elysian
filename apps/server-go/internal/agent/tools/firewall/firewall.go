@@ -48,7 +48,7 @@ type Service struct {
 }
 
 func (d Deps) validate() error {
-	if tools.IsNil(d.Opener) && (d.Facade == nil || !d.Facade.Available()) {
+	if tools.IsNil(d.Opener) && !d.Facade.Available() {
 		return errors.New("防火墙能力缺少 seam.PortOpener 实现：放行器由宿主构造并注入，不可用时请显式注入 seam.NoopPortOpener()")
 	}
 	return nil
