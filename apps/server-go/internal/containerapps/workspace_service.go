@@ -41,16 +41,12 @@ func (s workspaceService) lockEditable(ctx context.Context, slug string) (func()
 	return release, nil
 }
 
+// removeLocked 由持有 lockEditable 工作区锁的调用方执行。
 func (s workspaceService) removeLocked(slug string) error {
-	// 工作区有进行中的构建任务时拒绝删除：任务还引用着目录里的上下文。
-	if s.builds != nil && s.builds.HasActive(slug) {
-		return shared.Conflict("工作区有进行中的构建任务，请先取消或等待完成")
-	}
 	if err := s.registry.Delete(slug); err != nil {
 		return err
 	}
-	// 删除成功后清残留活跃任务：并发窗口内已开跑的任务直接落 failed 终态并停流，
-	// 窗口内更晚创建的任务由打包阶段自然失败，不做联合锁。
+	// 删除成功后清理残留任务。
 	if s.builds != nil {
 		s.builds.InterruptActive(slug, workspaceDeletedMessage)
 	}
