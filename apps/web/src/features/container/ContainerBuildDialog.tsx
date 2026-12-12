@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import type { ContainerApp, ContainerBuildSubmitInput } from '@elysian/contracts'
+import type { ContainerApp, ContainerBuildPlan } from '@elysian/contracts'
 import { Button } from '../../components/Button'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { CTL_PRIMARY, CTL_SECONDARY } from '../../components/formControl'
@@ -25,9 +25,10 @@ const CONTEXT_SNAPSHOT_NOTICE =
 export function ContainerBuildDialog({ app, onClose }: { app: ContainerApp; onClose: () => void }) {
   const docker = isDockerRuntime()
   const {
-    plan, selectedServices, overLimit, canStart, previewing, confirmOpen, submitting, previewDisabled,
-    openConfirmation, closeConfirmation, runPreview, submitInput, confirmSubmit, requestClose, fields,
+    overLimit, canStart, previewing, confirmation, submitting, previewDisabled,
+    openConfirmation, closeConfirmation, runPreview, confirmSubmit, requestClose, fields,
   } = useContainerBuildForm(app, onClose)
+  const plan = confirmation?.plan
 
   return (
     <Dialog.Root
@@ -100,10 +101,10 @@ export function ContainerBuildDialog({ app, onClose }: { app: ContainerApp; onCl
           </div>
         </Dialog.Content>
 
-        {confirmOpen && plan ? (
+        {confirmation && plan ? (
           <ConfirmBuildDialog
             app={app}
-            input={submitInput()}
+            plan={plan}
             notice={ENGINE_RUN_NOTICE}
             submitting={submitting}
             onCancel={closeConfirmation}
@@ -120,7 +121,7 @@ export function ContainerBuildDialog({ app, onClose }: { app: ContainerApp; onCl
                   ]
                 : [
                     ...plan.services
-                      .filter((service) => selectedServices.includes(service.service))
+                      .filter((service) => confirmation.services.includes(service.service))
                       .map((service) => ({
                         label: `服务 ${service.service}`,
                         value: service.imageRepository,
@@ -138,7 +139,7 @@ export function ContainerBuildDialog({ app, onClose }: { app: ContainerApp; onCl
 /** 二次确认弹窗：逐字列出工作区、模式、路径、上下文统计与目标仓库，确认后才提交。 */
 function ConfirmBuildDialog({
   app,
-  input,
+  plan,
   contextLines,
   notice,
   submitting,
@@ -146,7 +147,7 @@ function ConfirmBuildDialog({
   onConfirm,
 }: {
   app: ContainerApp
-  input: ContainerBuildSubmitInput
+  plan: ContainerBuildPlan
   contextLines: readonly { label: string; value: string; detail: string }[]
   notice: string
   submitting: boolean
@@ -170,10 +171,10 @@ function ConfirmBuildDialog({
         <p>
           工作区：<span className="font-mono">{app.slug}</span>
         </p>
-        <p>模式：{input.mode === 'dockerfile' ? 'Dockerfile 构建' : 'compose 服务构建'}</p>
-        {input.mode === 'compose' ? (
+        <p>模式：{plan.mode === 'dockerfile' ? 'Dockerfile 构建' : 'compose 服务构建'}</p>
+        {plan.mode === 'compose' ? (
           <p>
-            compose 文件：<span className="font-mono">{input.compose}</span>
+            compose 文件：<span className="font-mono">{plan.compose}</span>
           </p>
         ) : null}
         <ul className="space-y-1">

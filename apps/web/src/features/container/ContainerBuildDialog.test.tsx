@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -123,6 +123,62 @@ describe('构建镜像弹窗', () => {
       ])),
     )
     await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(useContainerAppsStore.getState().buildPreview).toBeNull()
+  })
+
+  it('预览中修改目标后，旧响应不能重新启用构建', async () => {
+    let finish!: (plan: ContainerBuildPlan) => void
+    const pending = new Promise<ContainerBuildPlan>((resolve) => { finish = resolve })
+    const gateway = await dialogGateway(() => ({ previewAppBuild: () => pending }))
+    const { user } = renderDialog(gateway)
+    await user.click(screen.getByRole('button', { name: '预览构建' }))
+    await user.type(screen.getByLabelText(/镜像目标名/), '-changed')
+    await act(async () => { finish(dockerfilePlan) })
+    expect(screen.getByRole('button', { name: '开始构建' })).toBeDisabled()
+    expect(useContainerAppsStore.getState().buildPreview).toBeNull()
+  })
+
+  it('确认期间同工作区出现新预览时退回表单，必须重新预览', async () => {
+    const submitAppBuild = vi.fn()
+    const gateway = await dialogGateway(() => ({
+      previewAppBuild: async () => structuredClone(dockerfilePlan),
+      submitAppBuild,
+    }))
+    const { user } = renderDialog(gateway)
+    await user.click(screen.getByRole('button', { name: '预览构建' }))
+    await user.click(screen.getByRole('button', { name: '开始构建' }))
+    const confirm = await screen.findByRole('dialog', { name: '确认开始构建？' })
+    await act(async () => {
+      await useContainerAppsStore.getState().previewBuild(gateway, app.slug, { mode: 'dockerfile', dockerfile: 'Dockerfile' })
+    })
+    await user.click(within(confirm).getByRole('button', { name: '确认并开始构建' }))
+    expect(submitAppBuild).not.toHaveBeenCalled()
+    expect(confirm).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('构建预览已失效，请重新预览')
+    expect(screen.getByRole('button', { name: '开始构建' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '预览构建' }))
+    expect(screen.getByRole('button', { name: '开始构建' })).toBeEnabled()
+  })
+
+  it('连续确认只提交一份预览', async () => {
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => { finish = resolve })
+    const gateway = await dialogGateway((base) => ({
+      previewAppBuild: async () => structuredClone(dockerfilePlan),
+      submitAppBuild: vi.fn(async (slug, input) => {
+        await pending
+        return base.containers.submitAppBuild(slug, input)
+      }),
+    }))
+    const { user, onClose } = renderDialog(gateway)
+    await user.click(screen.getByRole('button', { name: '预览构建' }))
+    await user.click(screen.getByRole('button', { name: '开始构建' }))
+    const button = await screen.findByRole('button', { name: '确认并开始构建' })
+    await user.dblClick(button)
+    expect(button).toBeDisabled()
+    expect(gateway.containers.submitAppBuild).toHaveBeenCalledTimes(1)
+    await act(async () => { finish() })
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
   })
 
   it('嵌套确认阻止外部关闭，Escape 只取消确认且不提交构建', async () => {
