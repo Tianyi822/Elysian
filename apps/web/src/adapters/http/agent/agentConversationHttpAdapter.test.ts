@@ -10,6 +10,11 @@ const attachment = (index: number) => ({ id: `attach-${index}`, name: `${index}.
 const images = (count: number) => Array.from({ length: count }, (_, index) => new File(['x'], `${index}.png`, { type: 'image/png' }))
 
 describe('聊天 HTTP 接口', () => {
+  it.each(['preparing-runtime', 'running'])('保留确认后运行状态的 %s 阶段', async phase => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ id: 'run-1', taskId: 'task-1', status: 'running', phase })))
+    await expect(createHttpAgentConversationAdapter().getRun('run-1')).resolves.toMatchObject({ status: 'running', phase })
+  })
+
   it('公开消息保留运行时来源，并拒绝错误来源或用户消息冒用运行时结果', async () => {
     const value = { ...fixture.message, sessionId: 'session-1', seq: '1', role: 'assistant', origin: 'runtime', runStatus: 'failed', content: '本轮任务未能完成。\n\n原因：执行容器通道不可用' }
     const fetcher = vi.fn().mockResolvedValueOnce(json({ items: [value], nextCursor: '1', hasMore: false }))

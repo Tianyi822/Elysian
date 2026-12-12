@@ -44,7 +44,7 @@ function parseRun(value: unknown): AgentChatRun {
   const row = object(value)
   if (!(RUNTIME_RUN_STATUSES as readonly unknown[]).includes(row.status)) throw invalid()
   const failure = parseRecoveryFailure
-  const phases = ['queued', 'inference', 'checkpoint', 'final-memory', 'workflow-output', 'waiting-input', 'waiting-approval', 'waiting-resource', 'waiting-task', 'waiting-recovery', 'waiting-model','waiting-storage','recovering','policy-frozen','failure-summary', 'completed']
+  const phases = ['queued', 'running', 'preparing-runtime', 'inference', 'checkpoint', 'final-memory', 'workflow-output', 'waiting-input', 'waiting-approval', 'waiting-resource', 'waiting-task', 'waiting-recovery', 'waiting-model','waiting-storage','recovering','policy-frozen','failure-summary', 'completed']
   if (row.phase !== undefined && !phases.includes(string(row.phase))) throw invalid()
   return {
     id: string(row.id), requestId: optional(row.requestId), taskId: string(row.taskId), sessionId: optional(row.sessionId), status: row.status as AgentChatRun['status'],
