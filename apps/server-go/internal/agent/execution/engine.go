@@ -136,6 +136,16 @@ func validateCommand(command []string, env map[string]string) error {
 	return nil
 }
 
+// MCP 的操作作用域与单次派发身份相互独立。
+func (e *Executor) mcpDispatchID(ctx context.Context) (string, error) {
+	if e.options.MCPDispatchID != nil {
+		if id := e.options.MCPDispatchID(ctx); id != "" {
+			return id, nil
+		}
+	}
+	return "", problem(403, "execution-authorization", "MCP 执行缺少匹配的单次派发身份")
+}
+
 // Open 实现 MCP 的专属容器工厂。服务器配置不能解除固定的隔离限制。
 func (e *Executor) Open(ctx context.Context, server mcp.Server) (mcp.Duplex, error) {
 	if !identityPattern.MatchString(server.ID) || server.Revision < 1 {
@@ -146,9 +156,9 @@ func (e *Executor) Open(ctx context.Context, server mcp.Server) (mcp.Duplex, err
 	}
 	var grant *config.Grant
 	profile := defaultProfile(server.Stdio.Image)
-	dispatch := ""
-	if e.options.MCPDispatchID != nil {
-		dispatch = e.options.MCPDispatchID(ctx)
+	dispatch, err := e.mcpDispatchID(ctx)
+	if err != nil {
+		return nil, err
 	}
 	authorization, err := e.runtimeAuthorization(ctx, dispatch)
 	if err != nil {
@@ -194,16 +204,15 @@ func (e *Executor) start(ctx context.Context, id string, p config.Profile, grant
 		return nil, problem(400, "execution-id", "执行编号无效")
 	}
 	authorizationID := id
-	if e.options.Authorize != nil {
-		if start.Mode == "stdio" && start.serverID != "" && e.options.MCPDispatchID != nil {
-			authorizationID = e.options.MCPDispatchID(ctx)
+	if start.Mode == "stdio" && start.serverID != "" {
+		var err error
+		authorizationID, err = e.mcpDispatchID(ctx)
+		if err != nil {
+			return nil, err
 		}
-		if authorizationID == "" {
-			return nil, problem(403, "execution-authorization", "MCP 执行缺少匹配的单次派发身份")
-		}
-		if err := e.options.Authorize(ctx, authorizationID); err != nil {
-			return nil, problem(403, "execution-authorization", "执行缺少匹配的一次性派发授权")
-		}
+	}
+	if e.options.Authorize == nil || e.options.Authorize(ctx, authorizationID) != nil {
+		return nil, problem(403, "execution-authorization", "执行缺少匹配的一次性派发授权")
 	}
 	runtimeAuth, err := e.runtimeAuthorization(ctx, authorizationID)
 	if err != nil {

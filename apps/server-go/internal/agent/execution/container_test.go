@@ -342,6 +342,7 @@ func TestRealStdioGrantAndIndependentLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer e.Close(context.Background())
+	e.options.MCPDispatchID = func(context.Context) string { return "dispatch-stdio-grant-test" }
 	startup, cancel := context.WithCancel(context.Background())
 	process, err := e.Open(startup, mcp.Server{ID: "stdio-grant-test", Revision: 1, Stdio: &mcp.ContainerSpec{Image: image, GrantID: grant.ID, GrantRevision: 1, Command: []string{"python3", "-u", "-c", `import os,sys,urllib.request
 assert os.getcwd() == '/tmp'

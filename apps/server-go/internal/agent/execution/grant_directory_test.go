@@ -66,6 +66,12 @@ func TestGrantDirectoryScanRejectsSecretsLinksAndSpecialFiles(t *testing.T) {
 
 func TestMCPUsesDispatchAuthorizationAndPreservesOperationScope(t *testing.T) {
 	e, _ := newFakeExecutor(t)
+	ctx := mcp.WithScope(context.Background(), "operation-identity")
+	server := mcp.Server{ID: "mcp-server", Revision: 1, Stdio: &mcp.ContainerSpec{Image: testProfile().Image, Command: []string{"python3", "server.py"}}}
+	var rejection *Error
+	if _, err := e.Open(ctx, server); !errors.As(err, &rejection) || rejection.Status != 403 || rejection.Code != "execution-authorization" {
+		t.Fatalf("缺少派发身份解析器时应拒绝启动：%v", err)
+	}
 	used := false
 	e.options.MCPDispatchID = func(context.Context) string { return "dispatch-identity" }
 	e.options.Authorize = func(_ context.Context, id string) error {
@@ -75,8 +81,6 @@ func TestMCPUsesDispatchAuthorizationAndPreservesOperationScope(t *testing.T) {
 		used = true
 		return nil
 	}
-	ctx := mcp.WithScope(context.Background(), "operation-identity")
-	server := mcp.Server{ID: "mcp-server", Revision: 1, Stdio: &mcp.ContainerSpec{Image: testProfile().Image, Command: []string{"python3", "server.py"}}}
 	process, err := e.Open(ctx, server)
 	if err != nil {
 		t.Fatal(err)

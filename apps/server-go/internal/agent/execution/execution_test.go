@@ -36,6 +36,21 @@ type fakeEngine struct {
 	connections  []net.Conn
 }
 
+func TestStartRequiresDispatchAuthorizer(t *testing.T) {
+	executor, engine := newFakeExecutor(t)
+	executor.options.Authorize = nil
+	_, err := executor.OpenStdio(context.Background(), StdioRequest{ID: "dispatch-without-authorizer"})
+	var rejection *Error
+	if !errors.As(err, &rejection) || rejection.Status != http.StatusForbidden || rejection.Code != "execution-authorization" {
+		t.Fatalf("缺少派发授权应返回 403，得到 %v", err)
+	}
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	if len(engine.creates) != 0 || len(engine.volumes) != 0 {
+		t.Fatal("拒绝派发后出现了 Docker 资源")
+	}
+}
+
 func newFakeExecutor(t *testing.T) (*Executor, *fakeEngine) {
 	t.Helper()
 	root := t.TempDir()
@@ -412,6 +427,7 @@ func TestScriptTimeoutIsUnknownAndStopsContainer(t *testing.T) {
 
 func TestStdioRevocationUsesExactServerRevision(t *testing.T) {
 	e, f := newFakeExecutor(t)
+	e.options.MCPDispatchID = func(context.Context) string { return "dispatch-revision-test" }
 	f.hang = true
 	request := StdioRequest{ID: "server-run", ServerID: "mcp-fixed", ServerRevision: 2, Profile: testProfile(), Command: []string{"python3", "server.py"}}
 	p, err := e.OpenStdio(context.Background(), request)
