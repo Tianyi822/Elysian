@@ -1,4 +1,5 @@
 .agent-chat {
+  container: agent-chat / inline-size;
   display: flex;
   position: relative;
   flex: 1;
@@ -200,7 +201,7 @@
 .chat-select:hover:not(:disabled) { color: var(--t-gooey-fg); }
 .chat-select:disabled { cursor: default; }
 .chat-model { display: flex; min-width: 0; align-items: center; gap: 4px; margin-left: auto; }
-.chat-model-select { max-width: 260px; min-width: 0; color: var(--t-fg); }
+.chat-model-select { max-width: min(260px, 100%); min-width: 0; color: var(--t-fg); }
 .chat-permission { display: flex; align-items: center; gap: 1px; flex-shrink: 0; color: var(--t-fg-muted); }
 .chat-permission[data-mode="full"] .chat-permission-select { color: var(--t-danger); }
 .chat-send-slot { position: relative; display: grid; place-items: center; width: 36px; height: 36px; flex: none; }
@@ -227,11 +228,16 @@
   .chat-composer-tools { padding: 4px 8px 10px; gap: 2px; }
   .chat-model-select { max-width: min(190px, 100%); }
 }
-/* 权限按钮只在极窄屏收成图标：宽度放得下时保留「请求批准」文字，避免过早丢失语义。 */
-@media (max-width: 520px) {
+/* 两侧栏占用空间后，按聊天区的可用宽度收起权限文字。 */
+@container agent-chat (max-width: 520px) {
   .chat-permission-select { width: 32px; padding: 0; justify-content: center; }
   .chat-permission-select > span,
   .chat-permission-select > svg:last-child { display: none; }
+}
+@container agent-chat (max-width: 400px) {
+  .chat-reasoning-select { width: 32px; padding: 0; justify-content: center; }
+  .chat-reasoning-select > span,
+  .chat-reasoning-select > svg:last-child { display: none; }
 }
 @media (max-width: 400px) {
   .chat-title { max-width: 92px; }
@@ -247,10 +253,11 @@
 }
 
 .agent-workspace { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
-/* 外层过渡占位宽度并裁切，列表保持 240px，按钮与标题不会随收展挤压换行。
+/* 外层过渡占位宽度并裁切，列表保持设定宽度，按钮与标题不会随收展挤压换行。
    折叠时立即 inert 阻止焦点进入，过渡结束后再隐藏；展开时立即可见。 */
-.chat-session-sidebar { display: flex; flex: 0 0 auto; width: 0; min-width: 0; min-height: 0; overflow: hidden; flex-direction: column; visibility: hidden; transition: width 200ms ease-out, visibility 0ms 200ms; }
-.chat-session-sidebar[data-open] { width: 240px; visibility: visible; transition: width 200ms ease-out, visibility 0ms; }
+.chat-session-sidebar { position: relative; display: flex; flex: 0 0 auto; width: 0; min-width: 0; min-height: 0; overflow: hidden; flex-direction: column; visibility: hidden; transition: width 200ms ease-out, visibility 0ms 200ms; }
+.chat-session-sidebar[data-open] { width: var(--chat-session-width); visibility: visible; transition: width 200ms ease-out, visibility 0ms; }
+.chat-session-sidebar[data-resizing] { transition: none; user-select: none; }
 .chat-session-list {
   --session-action-size: 32px;
   display: flex;
@@ -263,7 +270,7 @@
   background: var(--t-sidebar-bg);
   color: var(--t-sidebar-fg);
 }
-.chat-session-sidebar > .chat-session-list { width: 240px; min-width: 240px; }
+.chat-session-sidebar > .chat-session-list { width: var(--chat-session-width); }
 .chat-session-heading {
   display: flex;
   flex: 0 0 auto;
@@ -394,7 +401,7 @@
   .chat-session-edit { opacity: 1; pointer-events: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .chat-session-sidebar { transition: none; }
+  .chat-session-sidebar, .chat-session-sidebar[data-open] { transition: none; }
 }
 /* 主导航在 <768px 收为浮动触发器，页头内容让到它右侧。 */
 @media (max-width: 767.98px) {

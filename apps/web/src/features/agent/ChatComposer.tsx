@@ -143,7 +143,7 @@ export function ChatComposer({ api, chat, approvals, input, model, models, statu
           items={reasoningLevels.map(level => ({ value: level, label: reasoningLabel(level) }))}
           onSelect={chat.setReasoningLevel}
           disabled={modelSelectionLocked} leadingIcon={<Brain size={16} aria-hidden />}
-          triggerClassName="chat-select" className="shrink-0" />}
+          triggerClassName="chat-select chat-reasoning-select" className="shrink-0" />}
         {chat.sending
           ? <IconButton label="正在发送消息" disabled busy className="chat-send chat-pending"><LoadingOrb size={18} /></IconButton>
           : liveRunId && !finalizing && !chat.remoteSession?.activeWorkflowId

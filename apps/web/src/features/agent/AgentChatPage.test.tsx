@@ -627,6 +627,40 @@ describe('基本聊天界面', () => {
     await waitFor(() => expect(screen.getByRole('textbox')).toBeEnabled())
   })
 
+  it('桌面会话栏支持拖动和键盘调宽，只保存完成的调整', async () => {
+    const key = 'elysian.chat-sidebar-width.v1'
+    const handle = () => screen.getByRole('separator', { name: '会话列表宽度' })
+    const open = () => fireEvent.click(screen.getByRole('button', { name: '打开会话列表' }))
+    const drag = (clientX: number) => {
+      fireEvent.pointerDown(handle(), { pointerId: 1, isPrimary: true, button: 0, clientX: 238 })
+      fireEvent.pointerMove(handle(), { pointerId: 1, clientX })
+    }
+    try {
+      const view = renderChat()
+      open()
+      expect(handle()).toHaveAttribute('aria-valuenow', '240')
+      drag(338)
+      expect(handle()).toHaveAttribute('aria-valuenow', '340')
+      expect(localStorage.getItem(key)).toBeNull()
+      fireEvent.pointerCancel(handle(), { pointerId: 1 })
+      expect(handle()).toHaveAttribute('aria-valuenow', '240')
+
+      drag(600)
+      fireEvent.pointerUp(handle(), { pointerId: 1, clientX: 600 })
+      expect(localStorage.getItem(key)).toBe('400')
+      fireEvent.keyDown(handle(), { key: 'ArrowLeft' })
+      expect(localStorage.getItem(key)).toBe('392')
+      fireEvent.click(screen.getByRole('button', { name: '收起会话列表' }))
+      expect(screen.queryByRole('separator', { name: '会话列表宽度' })).not.toBeInTheDocument()
+      open()
+      expect(handle()).toHaveAttribute('aria-valuenow', '392')
+      view.unmount()
+      renderChat()
+      open()
+      expect(handle()).toHaveAttribute('aria-valuenow', '392')
+    } finally { localStorage.removeItem(key) }
+  })
+
   it('会话列表与主导航互不联动：开关不改写主导航，主导航收展不影响列表', () => {
     renderChat()
     const nav = document.querySelector('[data-sidebar-collapsed]')!
@@ -664,6 +698,7 @@ describe('基本聊天界面', () => {
     await user.click(trigger)
     const drawer = screen.getByRole('dialog', { name: '会话列表' })
     expect(screen.queryByRole('complementary', { name: '会话列表' })).not.toBeInTheDocument()
+    expect(within(drawer).queryByRole('separator', { name: '会话列表宽度' })).not.toBeInTheDocument()
     await user.click(within(drawer).getByRole('button', { name: '关闭会话列表' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()

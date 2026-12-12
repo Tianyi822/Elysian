@@ -1,12 +1,24 @@
-import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useShellLayout } from '../../app/layout/ShellLayoutContext'
+import { browserPreferenceStorage } from '../../app/theme/themePreferences'
 import { Button } from '../../components/Button'
 import { List } from '../../components/icons'
+import { useSidebarResize } from '../../components/useSidebarResize'
 import type { AgentConversationAdapter } from '../../contracts/agentChat'
 import type { useAgentChatStore } from '../../stores/agentChatStore'
 import { mediaQuery, observeMediaQuery } from '../../utils/mediaQuery'
 import { ChatSessionList } from './ChatSessionList'
+
+const WIDTH_KEY = 'elysian.chat-sidebar-width.v1'
+const MIN_WIDTH = 240
+const MAX_WIDTH = 400
+const DESKTOP_VIEWPORT = '(min-width: 1100px)'
+
+function readWidth() {
+  const width = Number(browserPreferenceStorage.getItem(WIDTH_KEY))
+  return Number.isInteger(width) && width >= MIN_WIDTH && width <= MAX_WIDTH ? width : MIN_WIDTH
+}
 
 /** 会话列表开关固定在聊天页头内，仅保留读屏标签。 */
 function SessionToggle({ expanded, controls, onClick, buttonRef }: {
@@ -33,11 +45,22 @@ type Props = {
 export function ChatSessionPane({ api, loadSessions, onNew, onSelect, children }: Props) {
   const shell = useShellLayout()
   const [listCollapsed, setListCollapsed] = useState(true)
-  const [wide, setWide] = useState(() => mediaQuery('(min-width: 1100px)')?.matches ?? false)
+  const [wide, setWide] = useState(() => mediaQuery(DESKTOP_VIEWPORT)?.matches ?? false)
+  const [width, setWidth] = useState(readWidth)
   const listTrigger = useRef<HTMLButtonElement>(null)
   const listDrawer = useRef<HTMLDivElement>(null)
   const restoreListFocus = useRef(false)
   const focusListTrigger = () => listTrigger.current?.focus()
+  // 会话栏默认收起，与主导航互不联动；手动展开后两栏可同开。
+  const showSidebar = wide && !listCollapsed
+  const saveWidth = useCallback((next: number) => {
+    if (next === width) return
+    setWidth(next)
+    browserPreferenceStorage.setItem(WIDTH_KEY, String(next))
+  }, [width])
+  const { currentWidth, resizing, handleProps } = useSidebarResize({
+    enabled: showSidebar, width, min: MIN_WIDTH, max: MAX_WIDTH, onWidthChange: saveWidth,
+  })
 
   useEffect(() => {
     if (!listCollapsed || !restoreListFocus.current) return
@@ -45,7 +68,7 @@ export function ChatSessionPane({ api, loadSessions, onNew, onSelect, children }
     focusListTrigger()
   }, [listCollapsed])
   useEffect(() => {
-    const media = mediaQuery('(min-width: 1100px)')
+    const media = mediaQuery(DESKTOP_VIEWPORT)
     if (!media) return
     const update = () => setWide(media.matches)
     update()
@@ -63,8 +86,6 @@ export function ChatSessionPane({ api, loadSessions, onNew, onSelect, children }
     onRetry={() => { void loadSessions(api, { userInitiated: true }) }}
     onMore={() => { void loadSessions(api, { more: true, userInitiated: true }) }}
     onClose={closeList} />
-  // 会话栏默认收起，与主导航互不联动；手动展开后两栏可同开。
-  const showSidebar = wide && !listCollapsed
   const expanded = showSidebar || shell.conversationDrawerOpen
   const toggle = <SessionToggle expanded={expanded} buttonRef={listTrigger}
     controls={wide ? 'chat-session-sidebar' : 'chat-session-drawer'} onClick={() => {
@@ -75,8 +96,12 @@ export function ChatSessionPane({ api, loadSessions, onNew, onSelect, children }
 
   return <div className="agent-workspace">
     {wide && <aside id="chat-session-sidebar" aria-label="会话列表"
-      className="chat-session-sidebar" data-open={showSidebar || undefined}
-      aria-hidden={!showSidebar || undefined} inert={!showSidebar}>{list}</aside>}
+      className="chat-session-sidebar" data-open={showSidebar || undefined} data-resizing={resizing || undefined}
+      style={{ '--chat-session-width': `${currentWidth}px` } as CSSProperties}
+      aria-hidden={!showSidebar || undefined} inert={!showSidebar}>
+      {list}
+      {showSidebar && <div {...handleProps} aria-label="会话列表宽度" aria-controls="chat-session-sidebar" />}
+    </aside>}
     <Dialog.Root open={shell.conversationDrawerOpen} onOpenChange={shell.setConversationDrawerOpen}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-overlay motion-reduce:animate-none data-[state=open]:animate-drawer-overlay-in data-[state=closed]:animate-drawer-overlay-out" />
