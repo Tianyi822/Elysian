@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ContainerAppFile, ContainerBuildTask } from '@elysian/contracts'
+import type { ContainerAppFile, ContainerBuildPlan, ContainerBuildTask } from '@elysian/contracts'
 import type { ElysianGateway } from '../contracts/adapters'
 import { createMockGateway } from '../adapters/mock/gateway'
 import {
@@ -171,6 +171,46 @@ describe('工作区文件状态', () => {
 })
 
 describe('工作区构建状态', () => {
+  it('清空预览后丢弃迟到的成功回执，新预览也不会被旧错误覆盖', async () => {
+    const gateway = createMockGateway({ eventStream: 'memory' })
+    await seedWorkspace(gateway)
+    const input = { mode: 'dockerfile', dockerfile: 'Dockerfile' } as const
+    const plan = await gateway.containers.previewAppBuild('demo-app', input)
+    const first = deferred<ContainerBuildPlan>()
+    const second = deferred<ContainerBuildPlan>()
+    vi.spyOn(gateway.containers, 'previewAppBuild')
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+    const store = useContainerAppsStore.getState()
+    const cleared = store.previewBuild(gateway, 'demo-app', input)
+    store.clearBuildPreview()
+    first.resolve(plan)
+    expect(await cleared).toBeNull()
+    expect(useContainerAppsStore.getState().buildPreview).toBeNull()
+
+    const superseded = store.previewBuild(gateway, 'demo-app', input)
+    const latest = await store.previewBuild(gateway, 'demo-app', { ...input, target: 'latest' })
+    second.reject(new Error('旧错误'))
+    expect(await superseded).toBeNull()
+    expect(latest).toMatchObject({ target: 'latest' })
+    expect(useContainerAppsStore.getState().buildPreview).toMatchObject({ status: 'ready', plan: latest })
+  })
+
+  it('预览回执必须匹配请求的工作区和模式', async () => {
+    const gateway = createMockGateway({ eventStream: 'memory' })
+    await seedWorkspace(gateway)
+    const input = { mode: 'dockerfile', dockerfile: 'Dockerfile' } as const
+    const plan = await gateway.containers.previewAppBuild('demo-app', input)
+    vi.spyOn(gateway.containers, 'previewAppBuild')
+      .mockResolvedValueOnce({ ...plan, slug: 'other' })
+      .mockResolvedValueOnce({ mode: 'compose', slug: 'demo-app', compose: 'compose.yml', services: [], warnings: [] })
+    const store = useContainerAppsStore.getState()
+    for (let index = 0; index < 2; index++) {
+      expect(await store.previewBuild(gateway, 'demo-app', input)).toBeNull()
+      expect(useContainerAppsStore.getState().buildPreview).toMatchObject({ status: 'error', plan: null })
+    }
+  })
+
   it('submitBuild 成功后任务入列并通知「已提交构建任务」', async () => {
     const gateway = createMockGateway({ eventStream: 'memory', eventIntervalMs: 60_000 })
     await seedWorkspace(gateway)

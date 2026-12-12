@@ -350,25 +350,29 @@ export const useContainerAppsStore = create<ContainerAppsState>((set, get) => ({
 
   async previewBuild(gateway, slug, input) {
     const current = workspaceRequests.capture()
-    set({ buildPreview: { slug, status: 'loading', plan: null, submitting: false, submitError: null } })
+    const pending: ContainerBuildPreviewState = { slug, status: 'loading', plan: null, submitting: false, submitError: null }
+    set({ buildPreview: pending })
     try {
       const plan = await gateway.containers.previewAppBuild(slug, input)
-      if (!current()) return null
-      set({ buildPreview: { slug, status: 'ready', plan, submitting: false, submitError: null } })
+      if (!current() || get().buildPreview !== pending) return null
+      if (plan.slug !== slug || plan.mode !== input.mode) throw new Error('构建预览与请求的工作区或模式不匹配，请重新预览')
+      set({ buildPreview: { ...pending, status: 'ready', plan } })
       return plan
     } catch (cause) {
-      if (current()) set({ buildPreview: { slug, status: 'error', errorMessage: detail(cause), plan: null, submitting: false, submitError: null } })
+      if (current() && get().buildPreview === pending) {
+        set({ buildPreview: { ...pending, status: 'error', errorMessage: detail(cause) } })
+      }
       return null
     }
   },
 
   async submitBuild(gateway, slug, input, options) {
     const current = workspaceRequests.capture()
-    set((state) => ({
-      buildPreview: state.buildPreview?.slug === slug
-        ? { ...state.buildPreview, submitting: true, submitError: null }
-        : state.buildPreview,
-    }))
+    const preview = get().buildPreview
+    const submittingPreview = preview?.slug === slug && preview.status === 'ready'
+      ? { ...preview, submitting: true, submitError: null }
+      : null
+    if (submittingPreview) set({ buildPreview: submittingPreview })
     try {
       const task = await gateway.containers.submitAppBuild(slug, input)
       if (!current()) return false
@@ -384,8 +388,8 @@ export const useContainerAppsStore = create<ContainerAppsState>((set, get) => ({
               refreshing: entry?.refreshing ?? false,
             },
           },
-          buildPreview: state.buildPreview?.slug === slug
-            ? { ...state.buildPreview, submitting: false }
+          buildPreview: submittingPreview && state.buildPreview === submittingPreview
+            ? { ...submittingPreview, submitting: false }
             : state.buildPreview,
         }
       })
@@ -395,8 +399,8 @@ export const useContainerAppsStore = create<ContainerAppsState>((set, get) => ({
       if (!current()) return false
       const message = detail(cause)
       set((state) => ({
-        buildPreview: state.buildPreview?.slug === slug
-          ? { ...state.buildPreview, submitting: false, submitError: message }
+        buildPreview: submittingPreview && state.buildPreview === submittingPreview
+          ? { ...submittingPreview, submitting: false, submitError: message }
           : state.buildPreview,
       }))
       if (options?.notifyOnError) {
