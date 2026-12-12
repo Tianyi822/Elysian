@@ -6,14 +6,12 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 
 	"elysian/server/internal/middleware"
-	"elysian/server/internal/paths"
 	"elysian/server/internal/seam"
 	"elysian/server/internal/shared"
 )
@@ -43,19 +41,8 @@ const sqliteWorkerUID = 2001
 // 非容器/裸机环境整片 503，容器内 socket 未就绪仅剩 SQLite 片。
 func NewRouter(deps Deps) chi.Router {
 	var svc Service
-	if deps.AgentFacade != nil {
-		if deps.AgentFacade.service != nil {
-			svc = deps.AgentFacade.service
-		}
-	} else if deps.EngineAvailable && deps.Engine != nil && deps.Views != nil {
-		svc = newDatabaseService(serviceDeps{
-			registry:        newFileDatabaseRegistry(filepath.Join(paths.ConfigDir, "databases.json")),
-			docker:          newDockerAPI(deps.Engine, deps.Views.ListImages, deps.Views.Policy().ReservedPorts),
-			listContainers:  deps.Views.ListContainers,
-			listImages:      deps.Views.ListImages,
-			selfContainerID: deps.SelfID,
-			portOpener:      deps.PortOpener,
-		})
+	if deps.AgentFacade.Available() {
+		svc = deps.AgentFacade.service
 	}
 	var sqliteSvc SqliteService
 	if deps.SqliteAvailable {

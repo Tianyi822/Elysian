@@ -354,10 +354,15 @@ func TestUnavailableDomainReturns503(t *testing.T) {
 }
 
 func TestServiceMissingReturns503(t *testing.T) {
-	router := newRouterFixture(nil, &fakeSqlite{})
+	// 即使 Docker 可用，也只有装配层提供的共享服务能处理容器数据库请求。
+	router := NewRouter(Deps{SqliteAvailable: true, EngineAvailable: true, Engine: unusedEngineTransport{}, Views: stubViews{}})
 	recorder := doRequest(t, router, "GET", "/", nil, nil)
 	if recorder.Code != 503 || !strings.Contains(recorder.Body.String(), "容器数据库服务不可用") {
 		t.Fatalf("仅挂 sqlite 时容器端点应 503，实际 %d %s", recorder.Code, recorder.Body.String())
+	}
+	denied := doRequest(t, router, "DELETE", "/sqlite/sqlite-123", sameOriginHeaders(), []byte(`{"confirm":false}`))
+	if denied.Code != 400 || !strings.Contains(denied.Body.String(), "必须确认删除 SQLite 文件") {
+		t.Fatalf("SQLite 端点应可独立处理请求，实际 %d %s", denied.Code, denied.Body.String())
 	}
 }
 
