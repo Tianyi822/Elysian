@@ -21,6 +21,8 @@ const (
 	epochUnverifiableReason = "面板凭据无法核验，终端会话已全部结束"
 	epochUnverifiableOpen   = "面板凭据不可用，无法建立终端会话"
 	attachInvalidReason     = "终端接管请求无效"
+	invalidTargetReason     = "终端打开目标无效"
+	containerUnavailable    = "容器终端启动依赖未装配"
 )
 
 // RegistryDeps 登记簿装配入参；零值字段取生产缺省（测试按需注入假钟与节拍）。
@@ -126,19 +128,27 @@ func (k kit) NewConnEvents(ctx context.Context, target seam.TerminalTarget, spaw
 // 不留任何登记；打开者随即成为输入连接，ready 由会话在进程就绪时写出。
 func (r *Registry) open(ctx context.Context, events sessionEvents, creator loginTag, target seam.TerminalTarget,
 	spawn seam.TerminalHostDeps, identity func() seam.TerminalIdentity) (*subscriber, int, string) {
-	kind := target.Kind
-	if kind != "host" && kind != "container" {
-		kind = "host"
-	}
-	host, identityFn := spawn, identity
-	if host.SpawnPty == nil {
-		host = r.deps.Host
-	}
-	if identityFn == nil {
-		identityFn = r.deps.HostIdentity
-	}
-	resolvedIdentity := identityFn()
 	sess, opener, code, reason := func() (*session, *subscriber, int, string) {
+		kind := target.Kind
+		var limit int
+		switch {
+		case kind == "host":
+			limit = r.deps.HostMax
+			if spawn.SpawnPty == nil {
+				spawn = r.deps.Host
+			}
+			if identity == nil {
+				identity = r.deps.HostIdentity
+			}
+		case kind == "container" && target.ContainerID != "":
+			limit = r.deps.ContainerMax
+			if spawn.SpawnPty == nil || identity == nil {
+				return nil, nil, 1011, containerUnavailable
+			}
+		default:
+			return nil, nil, 1008, invalidTargetReason
+		}
+		resolvedIdentity := identity()
 		r.epochMu.Lock()
 		defer r.epochMu.Unlock()
 		epoch, err := r.epoch()
@@ -154,10 +164,6 @@ func (r *Registry) open(ctx context.Context, events sessionEvents, creator login
 		if !authorized || ctx.Err() != nil {
 			return nil, nil, seam.SessionRevokedCloseCode, seam.SessionRevokedCloseReason
 		}
-		limit := r.deps.HostMax
-		if kind == "container" {
-			limit = r.deps.ContainerMax
-		}
 		count := 0
 		for _, sess := range r.sessions {
 			if sess.kind == kind {
@@ -167,7 +173,7 @@ func (r *Registry) open(ctx context.Context, events sessionEvents, creator login
 		if count >= limit {
 			return nil, nil, 1008, TERMINAL_LIMIT_REASON
 		}
-		sess := newSession(randomid.UUIDv4(), host, resolvedIdentity, r.clk, creator, kind, target.ContainerID, epoch, r.now)
+		sess := newSession(randomid.UUIDv4(), spawn, resolvedIdentity, r.clk, creator, kind, target.ContainerID, epoch, r.now)
 		// 打开者是第一个订阅者，随即持有输入权；ready 由会话在进程就绪时写出。
 		opener := sess.registerLocked(ctx, events, creator)
 		sess.opener = opener

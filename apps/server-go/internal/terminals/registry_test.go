@@ -82,15 +82,21 @@ func newRegistryFixture(t *testing.T, containerSpawn bool) *registryFixture {
 	return f
 }
 
+func fixtureContainerIdentity() seam.TerminalIdentity {
+	return seam.TerminalIdentity{User: "root", HostLabel: "container", HomeDir: "/root"}
+}
+
 // open 注册簿直开一条会话（绕过连接胶水的首帧分流；连接层行为归 connection_test）。
 func (f *registryFixture) open(t *testing.T, rec *frameRecorder, kind string, tag seam.TerminalLoginTag) (*session, *subscriber) {
 	t.Helper()
-	target := seam.TerminalTarget{Kind: kind, ContainerID: strings.Repeat("c", 64)}
-	if kind == "host" {
-		target.ContainerID = ""
+	target := seam.TerminalTarget{Kind: kind}
+	var identity func() seam.TerminalIdentity
+	if kind == "container" {
+		target.ContainerID = strings.Repeat("c", 64)
+		identity = fixtureContainerIdentity
 	}
 	// 会话种类的启动依赖由夹具给出（本机共享 p，容器各用私有假 PTY）。
-	sub, code, reason := f.reg.open(context.Background(), rec, tag, target, f.spawnFor(kind), nil)
+	sub, code, reason := f.reg.open(context.Background(), rec, tag, target, f.spawnFor(kind), identity)
 	if sub == nil {
 		t.Fatalf("open 被拒：%d %s", code, reason)
 	}
@@ -117,10 +123,14 @@ func TestRegistryLimitsHostAndContainer(t *testing.T) {
 	for _, kind := range []string{"host", "container"} {
 		rec := &frameRecorder{}
 		target := seam.TerminalTarget{Kind: kind}
+		var spawn seam.TerminalHostDeps
+		var identity func() seam.TerminalIdentity
 		if kind == "container" {
 			target.ContainerID = strings.Repeat("c", 64)
+			spawn = f.spawnFor(kind)
+			identity = fixtureContainerIdentity
 		}
-		sub, code, reason := f.reg.open(context.Background(), rec, f.tag, target, seam.TerminalHostDeps{}, nil)
+		sub, code, reason := f.reg.open(context.Background(), rec, f.tag, target, spawn, identity)
 		if sub != nil || code != 1008 || reason != TERMINAL_LIMIT_REASON {
 			t.Fatalf("%s 第 6 条未被拒：%v %d %q", kind, sub, code, reason)
 		}
@@ -139,8 +149,44 @@ func TestRegistryLimitsHostAndContainer(t *testing.T) {
 		t.Fatal("释放的本机名额不可复用")
 	}
 	rec = &frameRecorder{}
-	if _, code, _ := f.reg.open(context.Background(), rec, f.tag, seam.TerminalTarget{Kind: "container", ContainerID: strings.Repeat("c", 64)}, seam.TerminalHostDeps{}, nil); code == 0 {
+	if _, code, reason := f.reg.open(context.Background(), rec, f.tag, seam.TerminalTarget{Kind: "container", ContainerID: strings.Repeat("c", 64)}, f.spawnFor("container"), fixtureContainerIdentity); code != 1008 || reason != TERMINAL_LIMIT_REASON {
 		t.Fatal("容器名额不应被本机释放影响")
+	}
+}
+
+func TestRegistryRejectsInvalidTargetsBeforeRegistration(t *testing.T) {
+	f := newRegistryFixture(t, false)
+	container := seam.TerminalTarget{Kind: "container", ContainerID: strings.Repeat("c", 64)}
+	identity := func() seam.TerminalIdentity {
+		t.Error("拒绝打开时不应解析身份")
+		return seam.TerminalIdentity{}
+	}
+	spawn := seam.TerminalHostDeps{SpawnPty: func(context.Context, seam.ShellSessionSpec, seam.TerminalIdentity) (seam.PtyProcess, error) {
+		t.Error("拒绝打开时不应启动进程")
+		return nil, context.Canceled
+	}}
+	for _, test := range []struct {
+		name     string
+		target   seam.TerminalTarget
+		spawn    seam.TerminalHostDeps
+		identity func() seam.TerminalIdentity
+		code     int
+		reason   string
+	}{
+		{"未知类型", seam.TerminalTarget{Kind: "unknown"}, spawn, identity, 1008, invalidTargetReason},
+		{"容器 ID 缺失", seam.TerminalTarget{Kind: "container"}, spawn, identity, 1008, invalidTargetReason},
+		{"容器启动依赖缺失", container, seam.TerminalHostDeps{}, identity, 1011, containerUnavailable},
+		{"容器身份依赖缺失", container, spawn, nil, 1011, containerUnavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rec := &frameRecorder{}
+			sub, code, reason := f.reg.open(context.Background(), rec, f.tag, test.target, test.spawn, test.identity)
+			closes := rec.closesSnapshot()
+			if sub != nil || f.reg.count() != 0 || code != test.code || reason != test.reason ||
+				len(closes) != 1 || closes[0] != (closeRecord{test.code, test.reason}) {
+				t.Fatalf("拒绝打开：订阅 %v，关闭 %d %q，帧 %+v，会话数 %d", sub, code, reason, closes, f.reg.count())
+			}
+		})
 	}
 }
 
@@ -179,7 +225,7 @@ func TestRegistryListShape(t *testing.T) {
 	other := seam.TerminalLoginTagOf("login-other")
 	host, _ := f.open(t, &frameRecorder{}, "host", f.tag)
 	containerRec := &frameRecorder{}
-	sub, code, reason := f.reg.open(context.Background(), containerRec, other, seam.TerminalTarget{Kind: "container", ContainerID: strings.Repeat("c", 64)}, seam.TerminalHostDeps{}, nil)
+	sub, code, reason := f.reg.open(context.Background(), containerRec, other, seam.TerminalTarget{Kind: "container", ContainerID: strings.Repeat("c", 64)}, f.spawnFor("container"), fixtureContainerIdentity)
 	if sub == nil {
 		t.Fatalf("容器 open 被拒：%d %s", code, reason)
 	}
@@ -261,12 +307,12 @@ func TestRegistryLimitsAreIndependent(t *testing.T) {
 	}
 	if sub, _, _ := reg.open(context.Background(), &frameRecorder{}, tag, seam.TerminalTarget{Kind: "container", ContainerID: strings.Repeat("c", 64)}, seam.TerminalHostDeps{SpawnPty: func(context.Context, seam.ShellSessionSpec, seam.TerminalIdentity) (seam.PtyProcess, error) {
 		return newFakePty(), nil
-	}}, nil); sub == nil {
+	}}, fixtureContainerIdentity); sub == nil {
 		t.Fatal("容器名额不应受本机满影响")
 	}
 	if _, code, _ := reg.open(context.Background(), &frameRecorder{}, tag, seam.TerminalTarget{Kind: "container", ContainerID: strings.Repeat("e", 64)}, seam.TerminalHostDeps{SpawnPty: func(context.Context, seam.ShellSessionSpec, seam.TerminalIdentity) (seam.PtyProcess, error) {
 		return newFakePty(), nil
-	}}, nil); code != 1008 {
+	}}, fixtureContainerIdentity); code != 1008 {
 		t.Fatal("第 2 条容器会话未被拒（容器上限独立）")
 	}
 }
