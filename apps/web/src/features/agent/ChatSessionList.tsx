@@ -112,20 +112,20 @@ export function ChatSessionList({ onSelect, onNew, onRetry, onMore, onClose }: {
           {rows.map(row => {
             const current = row.id === selected
             const pending = !!local.get(row.id)?.pending
+            const status = pending ? '发送待确认' : row.active ? '运行中' : undefined
             return <li className="chat-session-item" key={row.id} data-editable={row.server || undefined}>
               <Tooltip.Root>
                 <Tooltip.Trigger asChild>
                   <Button unstyled type="button" className="chat-session-row" disabled={chat.sending}
+                    aria-label={status ? `${row.title}，${status}` : undefined}
                     aria-current={current ? 'page' : undefined} onClick={() => onSelect(row.id)}>
                     {current && <motion.span aria-hidden className="chat-session-selection"
                       layoutId={reduceMotion ? undefined : selectionId}
                       transition={motionTransitions.controlEase} />}
                     <MessageSquare aria-hidden size={16} className="chat-session-row-icon" />
-                    <span className="chat-session-copy">
-                      <span className="truncate">{row.title}</span>
-                      {(pending || row.active) && <Badge className="h-[18px] px-1.5 text-[11px]" dot animateChanges={false}
-                        tone={pending ? 'warning' : 'neutral'}>{pending ? '发送待确认' : '运行中'}</Badge>}
-                    </span>
+                    <span className="chat-session-title truncate">{row.title}</span>
+                    {status && <Badge className="h-[18px] shrink-0 gap-1 px-1.5 text-[11px]" dot animateChanges={false}
+                      tone={pending ? 'warning' : 'info'}>{status}</Badge>}
                   </Button>
                 </Tooltip.Trigger>
                 <Tooltip.Portal>

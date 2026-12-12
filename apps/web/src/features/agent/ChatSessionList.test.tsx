@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Profiler, type ProfilerOnRenderCallback } from 'react'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -48,6 +48,21 @@ it('首次读取失败显示错误及重试，恢复后才显示成功空列表'
   fireEvent.click(screen.getByRole('button', { name: '重试读取会话列表' }))
   await screen.findByText('暂无会话')
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('运行状态与标题同属会话按钮，运行结束时移除状态', async () => {
+  const backend = chatTestApi()
+  const session = { ...backend.session, title: '创建 MariaDB 实例' }
+  backend.api.listSessions.mockResolvedValueOnce({ items: [{ ...session, activeRunId: 'run-1' }], nextCursor: '', hasMore: false })
+  await useAgentChatStore.getState().loadSessions(backend.api)
+  renderList(backend)
+  const row = screen.getByRole('button', { name: '创建 MariaDB 实例，运行中' })
+  expect(within(row).getByText('运行中').parentElement).toBe(row)
+
+  backend.api.listSessions.mockResolvedValueOnce({ items: [session], nextCursor: '', hasMore: false })
+  await act(async () => { await useAgentChatStore.getState().loadSessions(backend.api, { userInitiated: true }) })
+  expect(screen.getByRole('button', { name: '创建 MariaDB 实例' })).toBe(row)
+  expect(within(row).queryByText('运行中')).not.toBeInTheDocument()
 })
 
 it('刷新失败保留已有会话，重试成功更新列表并清除错误', async () => {

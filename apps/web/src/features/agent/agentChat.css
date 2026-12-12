@@ -295,7 +295,7 @@
 .chat-session-row {
   position: relative;
   display: flex;
-  min-height: 36px;
+  height: 36px;
   width: 100%;
   min-width: 0;
   align-items: center;
@@ -315,8 +315,7 @@
 /* EasyUI Sidebar 的选中底块在同一列表的会话行之间共享布局。 */
 .chat-session-selection { position: absolute; inset: 0; border-radius: inherit; background: var(--t-sidebar-active); pointer-events: none; }
 .chat-session-row-icon { position: relative; flex: 0 0 auto; }
-.chat-session-copy { position: relative; display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 3px; }
-.chat-session-copy > .truncate { max-width: 100%; }
+.chat-session-title { position: relative; flex: 1; min-width: 0; }
 .chat-session-icon {
   display: inline-grid;
   flex: 0 0 auto;
@@ -397,7 +396,8 @@
 .chat-session-drawer .chat-session-list { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 @media (any-pointer: coarse) {
   .chat-session-list { --session-action-size: 44px; }
-  .chat-session-new, .chat-session-row, .chat-session-menu-item { min-height: 44px; }
+  .chat-session-new, .chat-session-menu-item { min-height: 44px; }
+  .chat-session-row { height: 44px; }
   .chat-session-edit { opacity: 1; pointer-events: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
