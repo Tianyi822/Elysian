@@ -246,7 +246,7 @@ func fixture(t *testing.T, registry Registry, trustedRoots []*x509.Certificate, 
 	}
 	docker := newFakeDockerOps()
 	calls := []string{}
-	caddy := &fakeCaddyChannel{listen: testAdminListen, config: parseJSONValue(BuildCaddyConfig(nil, testAdminListen)), calls: &calls}
+	caddy := &fakeCaddyChannel{listen: testAdminListen, config: parseJSONValue(mustCaddyConfig(t, nil)), calls: &calls}
 	if catalog == nil {
 		catalog = &fakeCatalogSource{report: runtimeReportFixture()}
 	}
@@ -759,7 +759,7 @@ func TestCreateMutexBlocksConcurrent(t *testing.T) {
 func TestForeignConfigRejected(t *testing.T) {
 	chain := makeTestChain(t)
 	f := fixture(t, nil, parseTrustedRoots(t, chain.RootPEM), nil, nil)
-	f.caddy.setConfig(parseJSONValue(BuildCaddyConfig([]CaddyManagedSite{{Domain: "foreign.example.com", Port: 8089}}, testAdminListen)))
+	f.caddy.setConfig(parseJSONValue(mustCaddyConfig(t, []CaddyManagedSite{{Domain: "foreign.example.com", Port: 8089}})))
 	_, err := f.service.Create(context.Background(), domainRequest(t, KindHTML, 8088, "docs", "example.com", chain))
 	requireError(t, err, "面板外的配置")
 }
@@ -944,12 +944,12 @@ func TestReconcileProxyStates(t *testing.T) {
 	f.caddy.mu.Lock()
 	f.caddy.down = false
 	f.caddy.mu.Unlock()
-	f.caddy.setConfig(parseJSONValue(BuildCaddyConfig([]CaddyManagedSite{{Domain: "foreign.example.com", Port: 9}}, testAdminListen)))
+	f.caddy.setConfig(parseJSONValue(mustCaddyConfig(t, []CaddyManagedSite{{Domain: "foreign.example.com", Port: 9}})))
 	if _, err := f.service.ReconcileProxy(context.Background()); err == nil || err.Error() != "宿主 Caddy 存在面板外的配置，拒绝覆盖" {
 		t.Fatalf("外部配置应拒绝，得到 %v", err)
 	}
 	// 正常：全量重新推导下发，applied 派生布尔为真（先复位为面板自产空配置）。
-	f.caddy.setConfig(parseJSONValue(BuildCaddyConfig(nil, testAdminListen)))
+	f.caddy.setConfig(parseJSONValue(mustCaddyConfig(t, nil)))
 	if _, err := f.service.Create(context.Background(), nodeDirectRequest(t, KindNode, 3000, "site")); err != nil {
 		t.Fatalf("创建失败：%v", err)
 	}

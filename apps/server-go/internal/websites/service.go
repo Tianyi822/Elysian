@@ -540,7 +540,10 @@ func (s *websiteService) pushCaddyConfig(ctx context.Context, rows []WebsiteReco
 	if err != nil {
 		return caddyPushResult{}, err
 	}
-	config := BuildCaddyConfig(sites, s.deps.caddy.AdminListen())
+	config, err := BuildCaddyConfig(sites, s.deps.caddy.AdminListen())
+	if err != nil {
+		return caddyPushResult{}, err
+	}
 	currentRaw, cerr := s.deps.caddy.CurrentConfig(ctx)
 	if cerr != nil {
 		return caddyPushResult{applied: false, detail: caddyChannelStatus(cerr).Detail}, nil

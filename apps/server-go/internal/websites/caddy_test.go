@@ -69,7 +69,7 @@ func TestCaddyLoadRequestShape(t *testing.T) {
 	capture := &capturingCaddy{handler: func(*http.Request) (*http.Response, error) {
 		return jsonResponse(200, ""), nil
 	}}
-	config := BuildCaddyConfig(nil, testAdminListen)
+	config := mustCaddyConfig(t, nil)
 	if err := capture.client().Load(context.Background(), config); err != nil {
 		t.Fatalf("load 应成功：%v", err)
 	}
@@ -99,7 +99,7 @@ func TestCaddyLoadHidesEngineBody(t *testing.T) {
 		capture := &capturingCaddy{handler: func(*http.Request) (*http.Response, error) {
 			return jsonResponse(item.status, item.body), nil
 		}}
-		err := capture.client().Load(context.Background(), BuildCaddyConfig(nil, testAdminListen))
+		err := capture.client().Load(context.Background(), mustCaddyConfig(t, nil))
 		if err == nil {
 			t.Fatalf("非 2xx 应报错")
 		}

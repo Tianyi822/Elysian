@@ -10,10 +10,19 @@ import (
 
 const testAdminListen = "unix//run/caddy/admin.sock"
 
+func mustCaddyConfig(t *testing.T, sites []CaddyManagedSite) []byte {
+	t.Helper()
+	config, err := BuildCaddyConfig(sites, testAdminListen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return config
+}
+
 func TestBuildCaddyConfigShape(t *testing.T) {
 	cert := "证书"
 	key := "私钥"
-	config := parseJSONValue(BuildCaddyConfig([]CaddyManagedSite{{Domain: "example.com", Port: 8080, CertificatePEM: &cert, PrivateKeyPEM: &key}}, testAdminListen))
+	config := parseJSONValue(mustCaddyConfig(t, []CaddyManagedSite{{Domain: "example.com", Port: 8080, CertificatePEM: &cert, PrivateKeyPEM: &key}}))
 	root, ok := config.(map[string]any)
 	if !ok {
 		t.Fatalf("配置应为对象")
@@ -67,7 +76,7 @@ func TestBuildCaddyConfigShape(t *testing.T) {
 		t.Fatalf("load_pem 内容不符")
 	}
 	// 键序对齐 TS 插入序：admin → logging → apps。
-	raw := string(BuildCaddyConfig([]CaddyManagedSite{{Domain: "example.com", Port: 8080}}, testAdminListen))
+	raw := string(mustCaddyConfig(t, []CaddyManagedSite{{Domain: "example.com", Port: 8080}}))
 	adminIndex := strings.Index(raw, `"admin"`)
 	loggingIndex := strings.Index(raw, `"logging"`)
 	appsIndex := strings.Index(raw, `"apps"`)
@@ -78,7 +87,7 @@ func TestBuildCaddyConfigShape(t *testing.T) {
 
 func TestAppliedManagedHostsDrift(t *testing.T) {
 	site := CaddyManagedSite{Domain: "example.com", Port: 8080}
-	config := parseJSONValue(BuildCaddyConfig([]CaddyManagedSite{site}, testAdminListen))
+	config := parseJSONValue(mustCaddyConfig(t, []CaddyManagedSite{site}))
 	if _, ok := AppliedManagedHosts([]CaddyManagedSite{site}, config)["example.com"]; !ok {
 		t.Fatalf("目标配置应识别为已应用")
 	}
@@ -100,7 +109,7 @@ func TestAppliedManagedHostsDrift(t *testing.T) {
 
 func TestHasForeignConfigRejects(t *testing.T) {
 	site := CaddyManagedSite{Domain: "example.com", Port: 8080}
-	config := parseJSONValue(BuildCaddyConfig([]CaddyManagedSite{site}, testAdminListen))
+	config := parseJSONValue(mustCaddyConfig(t, []CaddyManagedSite{site}))
 	if HasForeignConfig(config, hostSet("example.com"), testAdminListen) {
 		t.Fatalf("面板自产配置不应视为外部")
 	}
@@ -120,7 +129,7 @@ func TestHasForeignConfigRejects(t *testing.T) {
 
 func TestHasForeignConfigUnknownHost(t *testing.T) {
 	site := CaddyManagedSite{Domain: "example.com", Port: 8080}
-	config := parseJSONValue(BuildCaddyConfig([]CaddyManagedSite{site}, testAdminListen))
+	config := parseJSONValue(mustCaddyConfig(t, []CaddyManagedSite{site}))
 	if !HasForeignConfig(config, map[string]struct{}{}, testAdminListen) {
 		t.Fatalf("同一 admin socket 下的未知域名路由应视为外部配置")
 	}
@@ -131,7 +140,7 @@ func TestHasForeignConfigUnknownHost(t *testing.T) {
 
 func TestMissingHosts(t *testing.T) {
 	expected := hostSet("a.example.com", "b.example.com")
-	config := parseJSONValue(BuildCaddyConfig([]CaddyManagedSite{{Domain: "a.example.com", Port: 80}}, testAdminListen))
+	config := parseJSONValue(mustCaddyConfig(t, []CaddyManagedSite{{Domain: "a.example.com", Port: 80}}))
 	missing := MissingHosts(expected, config)
 	if len(missing) != 1 {
 		t.Fatalf("应缺一个域名，得到 %v", missing)

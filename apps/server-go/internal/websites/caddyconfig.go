@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"sort"
 	"strconv"
 )
@@ -117,7 +118,7 @@ type caddyConfigRoot struct {
 // BuildCaddyConfig 从登记投影生成 Caddy 原生 JSON 配置：域名站一律 reverse_proxy 到
 // 127.0.0.1:<port>（容器端口发布的宿主回环）。无域名站点不生成路由；80 全量重定向
 // 443；两个 server 都关自动签发。
-func BuildCaddyConfig(sites []CaddyManagedSite, adminListen string) []byte {
+func BuildCaddyConfig(sites []CaddyManagedSite, adminListen string) ([]byte, error) {
 	ordered := make([]CaddyManagedSite, len(sites))
 	copy(ordered, sites)
 	// 路由按域名 `<` 比较、certificates/redirect 按 localeCompare 排序——域名经
@@ -125,10 +126,13 @@ func BuildCaddyConfig(sites []CaddyManagedSite, adminListen string) []byte {
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Domain < ordered[j].Domain })
 	routes := make([]caddyRoute, 0, len(ordered))
 	for _, site := range ordered {
-		handle, _ := marshalJSONCompact(caddyProxyHandle{
+		handle, err := marshalJSONCompact(caddyProxyHandle{
 			Handler:   caddyProxyHandler,
 			Upstreams: []caddyUpstream{{Dial: "127.0.0.1:" + strconv.Itoa(site.Port)}},
 		})
+		if err != nil {
+			return nil, fmt.Errorf("生成 Caddy 反向代理配置失败：%w", err)
+		}
 		routes = append(routes, caddyRoute{
 			Match:  []caddyHostMatcher{{Host: []string{site.Domain}}},
 			Handle: []json.RawMessage{handle},
@@ -137,11 +141,14 @@ func BuildCaddyConfig(sites []CaddyManagedSite, adminListen string) []byte {
 	redirectRoutes := make([]caddyRoute, 0, len(ordered))
 	certificates := make([]caddyLoadedPEM, 0, len(ordered))
 	for _, site := range ordered {
-		handle, _ := marshalJSONCompact(caddyRedirectHandle{
+		handle, err := marshalJSONCompact(caddyRedirectHandle{
 			Handler:    caddyRedirectHandler,
 			StatusCode: "308",
 			Headers:    caddyRedirectHeaders{Location: []string{"https://" + site.Domain + "{http.request.uri}"}},
 		})
+		if err != nil {
+			return nil, fmt.Errorf("生成 Caddy 重定向配置失败：%w", err)
+		}
 		redirectRoutes = append(redirectRoutes, caddyRoute{
 			Match:  []caddyHostMatcher{{Host: []string{site.Domain}}},
 			Handle: []json.RawMessage{handle},
@@ -172,10 +179,9 @@ func BuildCaddyConfig(sites []CaddyManagedSite, adminListen string) []byte {
 	}
 	data, err := marshalJSONCompact(config)
 	if err != nil {
-		// 配置骨架不含不可编码值，此处仅为签名完备。
-		return nil
+		return nil, fmt.Errorf("生成 Caddy 完整配置失败：%w", err)
 	}
-	return data
+	return data, nil
 }
 
 // ManagedHosts 从当前配置提取面板管理 server（apps.http.servers.elysian）的路由 host

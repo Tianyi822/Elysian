@@ -32,7 +32,10 @@ func (s *websiteService) applyAccessToProxy(ctx context.Context, before, after [
 	if err != nil {
 		return nil, nil, err
 	}
-	configBytes := BuildCaddyConfig(sites, s.deps.caddy.AdminListen())
+	configBytes, err := BuildCaddyConfig(sites, s.deps.caddy.AdminListen())
+	if err != nil {
+		return nil, nil, err
+	}
 	config := parseJSONValue(configBytes)
 	if err := s.deps.caddy.Load(ctx, configBytes); err != nil {
 		return nil, nil, err
