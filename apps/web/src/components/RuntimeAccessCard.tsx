@@ -36,8 +36,8 @@ function RuntimeAccessDetails({ access, operation, profile = operation?.executio
   </>
 }
 
-export function RuntimeAccessCard({ title, access, operation, profile, targetLabel, busy = false, confirmed = false, pending, onDecision, onCancel, children }: {
-  title: string; access: AgentRuntimeAccess; operation?: AgentOperation; busy?: boolean; confirmed?: boolean
+export function RuntimeAccessCard({ title, access, operation, profile, targetLabel, busy = false, pending, onDecision, onCancel, children }: {
+  title: string; access: AgentRuntimeAccess; operation?: AgentOperation; busy?: boolean
   profile?: AgentExecutionProfile; targetLabel?: string
   pending?: AgentAccessDecisionInput; onDecision(decision: AgentAccessDecisionInput['decision']): void; onCancel(): void; children?: ReactNode
 }) {
@@ -49,16 +49,11 @@ export function RuntimeAccessCard({ title, access, operation, profile, targetLab
       return <div key={side} className="min-w-0"><p className="mb-1 text-fg-muted">{side === 'before' ? '修改前' : '修改后'}</p>{!content ? <p className="text-fg-muted">不存在</p> : <><code className="block break-all text-fg-muted">{content.digest}</code>{content.text === undefined ? <p className="text-fg-muted">按版本摘要核对。</p> : <pre className="hover-scrollbar mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all bg-surface-raised p-2">{content.text || '空文件'}</pre>}</>}</div>
     })}</div></details>)}
     {children}
-    {confirmed ? <><p role="status" className="text-xs text-fg-muted">{operation?.preparation?.state === 'unknown' ? '镜像准备结果尚未确认，请先核实，当前操作不会重复派发。' : operation?.preparation?.state === 'failed' ? '镜像准备失败，请按提示重试。' : '已确认，正在准备并继续执行…'}</p>
-      {operation?.preparation?.state === 'pulling' && <progress className="w-full accent-[var(--color-accent)]" aria-label="镜像下载进度" max={operation.preparation.total || undefined} value={operation.preparation.total ? operation.preparation.current ?? 0 : undefined} />}
-      <Button variant="outline" type="button" disabled={busy} onClick={onCancel} leftIcon={<Square size={12} aria-hidden />}>停止任务</Button>
-    </> : <>
-      {pending && <p role="status" className="text-xs text-warning">结果尚未确认。重新读取后，可按原选择重试。</p>}
-      <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-        <Button variant="primary" type="button" disabled={busy} onClick={() => onDecision(pending?.decision ?? 'once')} leftIcon={<Check size={14} aria-hidden />}>{pending ? '按原选择重试' : operation?.preparation?.state === 'unknown' ? '重新核实并继续' : operation?.preparation?.state === 'failed' ? '确认并重试准备' : '确认并继续'}</Button>
-        <Button variant="destructive" type="button" disabled={busy || !!pending} onClick={() => onDecision('denied')} leftIcon={<X size={14} aria-hidden />}>拒绝</Button>
-        <Button variant="outline" type="button" disabled={busy} onClick={onCancel} leftIcon={<Square size={12} aria-hidden />} className="sm:ml-auto">停止任务</Button>
-      </div>
-    </>}
+    {pending && <p role="status" className="text-xs text-warning">结果尚未确认。重新读取后，可按原选择重试。</p>}
+    <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+      <Button variant="primary" type="button" disabled={busy} onClick={() => onDecision(pending?.decision ?? 'once')} leftIcon={<Check size={14} aria-hidden />}>{pending ? '按原选择重试' : operation?.preparation?.state === 'unknown' ? '重新核实并继续' : operation?.preparation?.state === 'failed' ? '确认并重试准备' : '确认并继续'}</Button>
+      <Button variant="destructive" type="button" disabled={busy || !!pending} onClick={() => onDecision('denied')} leftIcon={<X size={14} aria-hidden />}>拒绝</Button>
+      <Button variant="outline" type="button" disabled={busy} onClick={onCancel} leftIcon={<Square size={12} aria-hidden />} className="sm:ml-auto">停止任务</Button>
+    </div>
   </ApprovalCard>
 }

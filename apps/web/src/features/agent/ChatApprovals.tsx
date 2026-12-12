@@ -9,10 +9,7 @@ import type { ChatApprovalHandoff, createChatApprovalsStore } from '../../stores
 export type ChatApprovalState = ReturnType<ReturnType<typeof createChatApprovalsStore>['getState']>
 
 export function showChatApproval(approval: AgentApproval, handoff?: ChatApprovalHandoff) {
-  if (approval.kind === 'workflow-gate') return false
-  if (approval.status === 'pending') return !handoff
-  const preparation = approval.operation.preparation
-  return approval.status === 'approved' && !!preparation && preparation.state !== 'ready'
+  return approval.kind !== 'workflow-gate' && approval.status === 'pending' && !handoff
 }
 
 export function ChatApprovals({ state, onChanged, onCancel }: { state: ChatApprovalState; onChanged(): void; onCancel(): void }) {
@@ -26,12 +23,11 @@ export function ChatApprovals({ state, onChanged, onCancel }: { state: ChatAppro
     {errorMessage && <Button variant="link" type="button" className="underline" disabled={acting} onClick={load}>重新读取审批</Button>}
     {!loading && !errorMessage && !approvals.length && <p className="text-fg-muted">暂无待审批操作。</p>}
     {approvals.map(approval => {
-      if (approval.kind === 'workflow-gate') return null
       const operation = approval.operation
       const grant = operation.execution?.grant
       const targetLabel = approval.target && [approval.target.label, ...approval.target.notes].join(' · ')
       if (approval.access) return <RuntimeAccessCard key={approval.id} title={operation.capability.source === 'mcp' ? operation.capability.originalName ?? operation.capability.name : operation.capability.name} access={approval.access} operation={operation} targetLabel={targetLabel}
-        busy={acting || loading || !!errorMessage} confirmed={approval.status === 'approved'} pending={!acting && status === 'ready' ? pending[approval.id] : undefined} onDecision={decision => void decideAccess(approval, decision, onChanged)} onCancel={onCancel} />
+        busy={acting || loading || !!errorMessage} pending={!acting && status === 'ready' ? pending[approval.id] : undefined} onDecision={decision => void decideAccess(approval, decision, onChanged)} onCancel={onCancel} />
       return <ApprovalCard key={approval.id} title={operation.capability.name} operation={operation} targetLabel={targetLabel}>
         {!!operation.resourceClaims?.length && <ul aria-label="操作目标" className="space-y-1 font-mono">{operation.resourceClaims.map((claim, index) => <li key={index} className="wrap-anywhere">{claim.kind} / {claim.authority} / {claim.key} · {claim.access}{claim.subtree && ' · 含子项'}</li>)}</ul>}
         {grant && !!(grant.directories.length || grant.network.length) && <div className="space-y-1 text-sm leading-5 wrap-anywhere">
