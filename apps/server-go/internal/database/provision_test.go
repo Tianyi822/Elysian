@@ -525,6 +525,22 @@ func TestSubmitProvisionRecordsCreatedInstanceForOverlapProtection(t *testing.T)
 	}
 }
 
+func TestReuseSafetyRejectsMissingAdminCredentials(t *testing.T) {
+	row := reusableMySQLRows[0]
+	row.Admin.Password = ""
+	fixture := newProvisionFixture(t, reusableMySQL, []databaseRecord{row}, mysqlImages("8.0"), ampleMemory())
+	fixture.admin.inspectFn = func(context.Context, adminTarget, logicalPlan) (logicalExistence, error) {
+		t.Fatal("缺少凭据时不应调用实例管理员")
+		return logicalExistence{}, nil
+	}
+	spec := provisionSpec{instanceID: row.ContainerID, logical: logicalPlan{database: "shop", username: "shop"}}
+	err := provisionRejected(fixture.facade.service.assertReuseSafe(context.Background(), &spec))
+	var rejected *AgentProvisionError
+	if !errors.As(err, &rejected) || !rejected.NotDispatched || !strings.Contains(rejected.Message, "管理员凭据") {
+		t.Fatalf("缺少凭据应在受理前拒绝：%v", err)
+	}
+}
+
 // 复用实例时，实例里已有的同名库或用户如果不是面板自己的待确认登记，不得接管：续做的幂等脚本
 // 会改掉那个用户的密码并授出整库权限，现有应用的连接会立即失效。
 func TestSubmitProvisionRefusesToTakeOverForeignObjectsInReusedInstance(t *testing.T) {

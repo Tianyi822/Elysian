@@ -306,8 +306,8 @@ func (s *databaseService) assertReuseSafe(ctx context.Context, spec *provisionSp
 			}
 		}
 	}
-	if admin.Password == "" || s.deps.admin == nil {
-		return nil
+	if admin.Password == "" {
+		return shared.InvalidRequest("实例缺少已登记的管理员凭据，无法核对同名的库或用户；未执行任何变更")
 	}
 	existence, err := s.deps.admin.inspectLogical(ctx, adminTarget{containerID: spec.instanceID, engine: spec.plan.Engine, admin: admin}, spec.logical)
 	if err != nil {
