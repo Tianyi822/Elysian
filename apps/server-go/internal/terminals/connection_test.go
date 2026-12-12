@@ -191,20 +191,23 @@ func TestFirstFrameMustBeOpenOrAttach(t *testing.T) {
 			return false
 		}, "attached 帧缺失")
 	})
-	t.Run("容器端点不接受 attach", func(t *testing.T) {
+	t.Run("仅宿主端点接受 attach", func(t *testing.T) {
 		e := newConnEnv(t, realClock{}, nil, "")
 		e.upgradeAndOpen(t)
 		id := sessionIDFromReady(t, e.conn)
-		containerEvents := e.kit.NewConnEvents(context.Background(), seam.TerminalTarget{Kind: "container", ContainerID: strings.Repeat("c", 64)}, seam.TerminalHostDeps{}, nil, nil, "")
-		conn := newFakeWsConn()
-		containerEvents.OnOpen(conn)
-		containerEvents.OnMessage(conn, []byte(`{"type":"attach","session":"`+id+`"}`))
-		closes := conn.closesSnapshot()
-		if len(closes) != 1 || closes[0] != (closeRecord{1008, "终端接管请求无效"}) {
-			t.Fatalf("容器端点的 attach：%+v", closes)
+		for _, kind := range []string{"container", "unknown"} {
+			target := seam.TerminalTarget{Kind: kind, ContainerID: strings.Repeat("c", 64)}
+			events := e.kit.NewConnEvents(context.Background(), target, seam.TerminalHostDeps{}, nil, nil, "")
+			conn := newFakeWsConn()
+			events.OnOpen(conn)
+			events.OnMessage(conn, []byte(`{"type":"attach","session":"`+id+`"}`))
+			closes := conn.closesSnapshot()
+			if len(closes) != 1 || closes[0] != (closeRecord{1008, "终端接管请求无效"}) {
+				t.Fatalf("%s 端点的 attach：%+v", kind, closes)
+			}
 		}
 		if e.reg.count() != 1 {
-			t.Fatal("容器端点的 attach 影响了会话")
+			t.Fatal("被拒绝的 attach 影响了会话")
 		}
 	})
 }

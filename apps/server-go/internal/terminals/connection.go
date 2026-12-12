@@ -37,23 +37,12 @@ type connEvents struct {
 func newConnEvents(ctx context.Context, reg *Registry, target seam.TerminalTarget, spawn seam.TerminalHostDeps,
 	identity func() seam.TerminalIdentity, revocation seam.SessionConnections, sessionID string) *connEvents {
 	ctx, cancel := context.WithCancel(ctx)
-	e := &connEvents{
+	return &connEvents{
 		ctx: ctx, cancel: cancel,
 		reg: reg, target: target, spawn: spawn, identity: identity,
 		revocation: revocation, sessionID: sessionID, clk: reg.clk,
+		allowAttach: target.Kind == "host",
 	}
-	if target.Kind == "container" {
-		e.allowAttach = false
-	} else {
-		e.allowAttach = true
-		if spawn.SpawnPty == nil {
-			e.spawn = reg.deps.Host
-		}
-		if identity == nil {
-			e.identity = reg.deps.HostIdentity
-		}
-	}
-	return e
 }
 
 func (e *connEvents) OnOpen(conn seam.WsConn) {
