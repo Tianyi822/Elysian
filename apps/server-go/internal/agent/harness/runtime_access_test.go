@@ -23,7 +23,11 @@ func (c *demandTestCatalog) Prepare(_ context.Context, s CapabilitySnapshot, o O
 		return o, nil
 	}
 	o.Access = &AccessRequest{Revision: 1, Kind: "mcp", Directories: []execconfig.Directory{}, Network: []execconfig.NetworkEndpoint{}, PrivateCIDRs: []string{}, Resources: []execconfig.Resource{}, SessionAllowed: true}
-	o.Access.ScopeKey = accessScopeKey(o)
+	key, err := accessScopeKey(o)
+	if err != nil {
+		return o, err
+	}
+	o.Access.ScopeKey = key
 	o.Access.Digest = hstate.AccessDigest(o)
 	return o, nil
 }
@@ -121,56 +125,80 @@ func TestRuntimeAccessDenialCannotBeReaskedInSameRun(t *testing.T) {
 }
 func TestRuntimeAccessScopeSeparatesActionsResourcesAndScripts(t *testing.T) {
 	base := Operation{Capability: Capability{Name: "restart", Source: "builtin"}, ArgumentsJSON: `{"id":"A"}`, Access: &AccessRequest{Kind: "platform", Resources: []execconfig.Resource{{Domain: "docker-container", ID: "A", Access: "write"}}, SessionAllowed: true}}
-	key := accessScopeKey(base)
+	key := mustAccessScopeKey(t, base)
 	changed := base
 	changed.Capability.Name = "delete"
-	if accessScopeKey(changed) == key {
+	if mustAccessScopeKey(t, changed) == key {
 		t.Fatal("不同动作共享授权")
 	}
 	copyAccess := *base.Access
 	changed = base
 	changed.Access = &copyAccess
 	changed.Access.Resources = []execconfig.Resource{{Domain: "docker-container", ID: "B", Access: "write"}}
-	if accessScopeKey(changed) == key {
+	if mustAccessScopeKey(t, changed) == key {
 		t.Fatal("不同资源共享授权")
 	}
 	script := Operation{Capability: Capability{Name: BashExec, Source: BashSource}, ArgumentsJSON: `{"command":"echo first"}`, Access: &AccessRequest{Kind: "script", Runtime: &AccessRuntime{Name: "bash", Image: "repo@sha256:one", Platform: "linux/amd64"}, Directories: []execconfig.Directory{{Path: "/srv/app", Access: "ro"}}, SessionAllowed: true}}
 	script.Execution = &ExecutionPlan{Profile: execconfig.Profile{Runtime: "bash", Command: []string{"bash"}, CPUMillis: 500, MemoryBytes: 256 << 20, PIDs: 64, TimeoutSeconds: 300}}
-	scriptKey := accessScopeKey(script)
+	scriptKey := mustAccessScopeKey(t, script)
 	script.Execution.Profile.CPUMillis = 1000
-	if accessScopeKey(script) == scriptKey {
+	if mustAccessScopeKey(t, script) == scriptKey {
 		t.Fatal("提高 CPU 限额仍复用")
 	}
 	script.Execution.Profile.CPUMillis = 500
 	script.Execution.Profile.TimeoutSeconds = 200
-	if accessScopeKey(script) != scriptKey {
+	if mustAccessScopeKey(t, script) != scriptKey {
 		t.Fatal("剩余时限改变了权限范围而非授权上限")
 	}
 	script.Capability.Ref = RevisionRef{ID: "skill", Revision: 2, Digest: "skill-body"}
-	if accessScopeKey(script) != scriptKey {
+	if mustAccessScopeKey(t, script) != scriptKey {
 		t.Fatal("同环境内不同脚本不能复用")
 	}
 
 	script.ArgumentsJSON = `{"command":"echo second"}`
-	if accessScopeKey(script) != scriptKey {
+	if mustAccessScopeKey(t, script) != scriptKey {
 		t.Fatal("范围内不同命令无法复用")
 	}
 	script.Access.Directories[0].Access = "rw"
-	if accessScopeKey(script) == scriptKey {
+	if mustAccessScopeKey(t, script) == scriptKey {
 		t.Fatal("提高权限仍复用")
 	}
 	mcp := base
 	mcp.Access = &AccessRequest{Kind: "mcp"}
 	mcp.Capability = Capability{Name: "mcp", Ref: RevisionRef{ID: "server", Revision: 1}, CatalogDigest: "one"}
-	mcpKey := accessScopeKey(mcp)
+	mcpKey := mustAccessScopeKey(t, mcp)
 	mcp.ArgumentsJSON = `{"id":"B"}`
-	if accessScopeKey(mcp) == mcpKey {
+	if mustAccessScopeKey(t, mcp) == mcpKey {
 		t.Fatal("未知 MCP 目标参数共享授权")
 	}
 	mcp.ArgumentsJSON = base.ArgumentsJSON
 	mcp.Capability.CatalogDigest = "two"
-	if accessScopeKey(mcp) == mcpKey {
+	if mustAccessScopeKey(t, mcp) == mcpKey {
 		t.Fatal("MCP 目录变化仍复用")
+	}
+}
+
+func mustAccessScopeKey(t *testing.T, o Operation) string {
+	t.Helper()
+	key, err := accessScopeKey(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func TestRuntimeAccessScopeRejectsInvalidMCPArguments(t *testing.T) {
+	o := Operation{Access: &AccessRequest{Kind: "mcp"}, ArgumentsJSON: `{"id":"one","id":"two"}`}
+	key, err := accessScopeKey(o)
+	runtimeErrorCode(t, err, "invalid-arguments")
+	if key != "" {
+		t.Fatal("无效参数生成了授权作用域键")
+	}
+	o.ArgumentsJSON = `{"id":"one","count":2}`
+	valid := mustAccessScopeKey(t, o)
+	o.ArgumentsJSON = `{"count":2,"id":"one"}`
+	if mustAccessScopeKey(t, o) != valid {
+		t.Fatal("等价参数生成了不同的作用域键")
 	}
 }
 

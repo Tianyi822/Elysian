@@ -358,7 +358,10 @@ func (a *agentExecution) resolveInvocationLocked(ctx, dbCtx context.Context, exe
 			if o.Execution.Profile.TimeoutSeconds > seconds {
 				o.Execution.Profile.TimeoutSeconds = seconds
 			}
-			o.Access.ScopeKey = accessScopeKey(*o)
+			o.Access.ScopeKey, err = accessScopeKey(*o)
+			if err != nil {
+				return err
+			}
 			o.Access.Digest = state.AccessDigest(*o)
 		}
 		o.FileChanges, err = m.prepareOperationChanges(ctx, *o)

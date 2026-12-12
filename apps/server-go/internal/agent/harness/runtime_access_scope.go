@@ -205,11 +205,14 @@ func (e *Extensions) prepareDemandOperation(ctx context.Context, s CapabilitySna
 	a.PrivateCIDRs = append(a.PrivateCIDRs, grant.PrivateCIDRs...)
 	a.Resources = append(a.Resources, grant.Resources...)
 	o.Access = a
-	a.ScopeKey = accessScopeKey(o)
+	a.ScopeKey, err = accessScopeKey(o)
+	if err != nil {
+		return o, err
+	}
 	a.Digest = hstate.AccessDigest(o)
 	return o, nil
 }
-func accessScopeKey(o Operation) string {
+func accessScopeKey(o Operation) (string, error) {
 	a := *o.Access
 	a.Digest = ""
 	a.ScopeKey = ""
@@ -230,9 +233,10 @@ func accessScopeKey(o Operation) string {
 	argsDigest := ""
 	if a.Kind == "mcp" {
 		raw, err := jsonvalue.Canonical([]byte(o.ArgumentsJSON))
-		if err == nil {
-			argsDigest = contentDigest(raw)
+		if err != nil {
+			return "", bad("invalid-arguments", "无法规范化 MCP 工具参数")
 		}
+		argsDigest = contentDigest(raw)
 	}
 	tool := o.Capability.Name
 	ref, catalog := o.Capability.Ref, o.Capability.CatalogDigest
@@ -256,7 +260,7 @@ func accessScopeKey(o Operation) string {
 		Catalog, Arguments string
 		Access             AccessRequest
 		FileRoot           *FileRootIdentity
-	}{profile, tool, ref, catalog, argsDigest, a, o.FileRoot})
+	}{profile, tool, ref, catalog, argsDigest, a, o.FileRoot}), nil
 }
 
 func accessSnapshot(s CapabilitySnapshot, o Operation) CapabilitySnapshot {
