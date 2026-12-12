@@ -901,6 +901,28 @@ func TestSessionsListProjection(t *testing.T) {
 
 // —— POST /sessions/logout-others ——
 
+func TestLogoutOthersRequiresCurrentCookie(t *testing.T) {
+	connections := &spyConnections{}
+	f := newRoutesFixture(t, func(deps *Deps) {
+		deps.SessionConns = connections
+		deps.Credentials = NewMemoryCredentialsStore(&PanelCredentials{
+			Username: "admin", PasswordHash: mustHash(t, "p"), PasswordChangedAt: testEpoch,
+		})
+	})
+	if _, err := seedLegacySession(f.sessions, testEpoch); err != nil {
+		t.Fatal(err)
+	}
+	for _, cookie := range []string{"", "elysian_session="} {
+		wantStatusBody(t, f.request(http.MethodPost, "/sessions/logout-others", "", map[string]string{
+			"Origin": testOrigin, "Host": "localhost:5173", "Cookie": cookie,
+		}), http.StatusUnauthorized, UnauthorizedMessage)
+	}
+	rows, err := f.sessions.List()
+	if err != nil || len(rows) != 1 || len(connections.revokeOthers) != 0 {
+		t.Fatalf("拒绝后会话或连接发生变更：会话 %d，撤销 %d，错误 %v", len(rows), len(connections.revokeOthers), err)
+	}
+}
+
 func TestLogoutOthersKeepsCurrent(t *testing.T) {
 	f := newRoutesFixture(t, func(deps *Deps) {
 		deps.Credentials = NewMemoryCredentialsStore(&PanelCredentials{

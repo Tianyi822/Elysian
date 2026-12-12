@@ -548,16 +548,16 @@ func NewRouter(deps Deps) chi.Router {
 			return shared.Unavailable(AuthDisabledMessage)
 		}
 		currentID, ok := seam.ParseSessionCookie(r.Header.Get("Cookie"))
-		// RequireSession 刚校验过当前会话，currentID 必有值；无值只出现在绕过中间件
-		// 直驱本片的场景，无从判定保留谁，按不动任何会话收尾（不放大故障半径）。
-		if ok {
-			if err := resolved.sessions.DestroyOthers(currentID); err != nil {
-				return err
-			}
-			// 其他会话名下已建立的终端连接一并关闭，保留当前会话的连接。
-			if resolved.sessionConns != nil {
-				resolved.sessionConns.RevokeOthers(currentID)
-			}
+		if !ok {
+			shared.SendError(w, http.StatusUnauthorized, UnauthorizedMessage)
+			return nil
+		}
+		if err := resolved.sessions.DestroyOthers(currentID); err != nil {
+			return err
+		}
+		// 关闭其他登录的终端接管连接，保留当前登录的连接。
+		if resolved.sessionConns != nil {
+			resolved.sessionConns.RevokeOthers(currentID)
 		}
 		shared.SendJSON(w, http.StatusOK, okBody{OK: true})
 		return nil
