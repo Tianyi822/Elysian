@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LoginLogListQuery } from '@elysian/contracts'
 import { createMockGateway } from '../adapters/mock/gateway'
 import { SEED_LOGIN_LOGS } from '../adapters/mock/logsData'
@@ -26,6 +26,61 @@ beforeEach(() => {
 })
 
 describe('登录日志 store', () => {
+  it('批量获取期间保留列表，重复点击只提交一次，完成后按最新条件回读一次', async () => {
+    let finish!: () => void
+    const ready = new Promise<void>(resolve => { finish = resolve })
+    const refreshLoginLocations = vi.fn(async () => {
+      await ready
+      return { totalIPs: 3, resolvedIPs: 2, updatedRows: 5, rateLimited: true }
+    })
+    const gateway = gatewayWith({ refreshLoginLocations })
+    const state = useLoginLogStore.getState()
+    await state.load(gateway)
+    const previous = useLoginLogStore.getState().entries
+    const read = vi.spyOn(gateway.logs, 'loginLogs')
+    const pending = state.refreshLoginLocations(gateway)
+    await state.refreshLoginLocations(gateway)
+    expect(refreshLoginLocations).toHaveBeenCalledOnce()
+    expect(read).not.toHaveBeenCalled()
+    expect(useLoginLogStore.getState().entries).toBe(previous)
+    expect(useLoginLogStore.getState().fetchingLocations).toBe(true)
+    state.setStatusFilter('failure')
+    state.setSearch('贵州')
+    finish()
+    await pending
+    expect(read).toHaveBeenCalledExactlyOnceWith({ status: 'failure', q: '贵州' })
+    expect(useLoginLogStore.getState().fetchingLocations).toBe(false)
+  })
+
+  it('切换登录取消整批获取，迟到的结果不回读', async () => {
+    let finish!: () => void
+    const ready = new Promise<void>(resolve => { finish = resolve })
+    const refreshLoginLocations = vi.fn(async (_signal?: AbortSignal) => {
+      await ready
+      return { totalIPs: 1, resolvedIPs: 1, updatedRows: 1, rateLimited: false }
+    })
+    const gateway = gatewayWith({ refreshLoginLocations })
+    const read = vi.spyOn(gateway.logs, 'loginLogs')
+    const pending = useLoginLogStore.getState().refreshLoginLocations(gateway)
+    useLoginLogStore.getState().resetSession()
+    expect(refreshLoginLocations.mock.calls[0]![0]?.aborted).toBe(true)
+    finish()
+    await pending
+    expect(read).not.toHaveBeenCalled()
+    expect(useLoginLogStore.getState()).toMatchObject({ status: 'idle', fetchingLocations: false, locationError: undefined })
+  })
+
+  it('整批请求失败不重投，保留列表并允许再次获取', async () => {
+    const refreshLoginLocations = vi.fn(async () => { throw new Error('网络中断') })
+    const gateway = gatewayWith({ refreshLoginLocations })
+    await useLoginLogStore.getState().load(gateway)
+    const before = useLoginLogStore.getState().entries
+    await useLoginLogStore.getState().refreshLoginLocations(gateway)
+    expect(refreshLoginLocations).toHaveBeenCalledOnce()
+    expect(useLoginLogStore.getState().entries).toBe(before)
+    expect(useLoginLogStore.getState()).toMatchObject({ fetchingLocations: false, locationError: '获取归属地失败：网络中断' })
+  })
+
   it('开关写入失败时回读服务端事实，保留失败提示，不重投', async () => {
     const gateway = gatewayWith()
     let writes = 0
