@@ -2,6 +2,7 @@ package logs
 
 import (
 	"context"
+	"net/http"
 	"net/netip"
 	"path/filepath"
 	"sync/atomic"
@@ -25,6 +26,43 @@ func waitForLocation(t *testing.T, svc *Service, keyword string, count int64) {
 			t.Fatalf("查询 %q 命中 %d 条，期望 %d", keyword, page.Total, count)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestOnlineLocationSettingsAndRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "logs.sqlite")
+	svc := OpenService(path, nil)
+	defer svc.Close()
+	app := newLogsApp(svc)
+	const endpoint = "/api/logs/login/online-location"
+	put := func(body, origin string, status int) {
+		t.Helper()
+		res := doRequest(t, app, http.MethodPut, endpoint, body, "application/json", origin)
+		if res.Code != status {
+			t.Fatalf("保存开关状态码 %d：%s", res.Code, res.Body.String())
+		}
+	}
+	put(`{"enabled":true}`, "https://example.org", 403)
+	put(`{"enabled":"true"}`, sameOrigin, 400)
+	put(`{}`, sameOrigin, 400)
+	report := doRequest(t, app, http.MethodGet, "/api/logs/login", "", "", "")
+	if jsonBodyOf(t, report)["onlineLocationEnabled"] != false {
+		t.Fatal("默认应关闭")
+	}
+	put(`{"enabled":true}`, sameOrigin, 200)
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := OpenService(path, nil)
+	defer reopened.Close()
+	app = newLogsApp(reopened)
+	report = doRequest(t, app, http.MethodGet, "/api/logs/login", "", "", "")
+	if jsonBodyOf(t, report)["onlineLocationEnabled"] != true {
+		t.Fatal("启动未恢复设置")
+	}
+	put(`{"enabled":false}`, sameOrigin, 200)
+	if reopened.locations.enabled() {
+		t.Fatal("未停止在线查询")
 	}
 }
 

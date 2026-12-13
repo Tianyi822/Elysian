@@ -14,7 +14,7 @@ import (
  * 平台日志路由（logsRoutes.ts 等价物）：只做守卫链、路由分发与 service 透传。
  *
  * 本片没有容器边界：只读写 ~/.Elysian 下面板自有目录，守卫链没有 503 段。
- * 守卫链：同源 403「请求来源不允许」→ 读体 415/413/400（仅清空端点）→ 端点 →
+ * 守卫链：同源 403「请求来源不允许」→ 读体 415/413/400（写端点）→ 端点 →
  * 404「未知日志端点：METHOD 相对路径」。错误映射统一走 middleware.WriteError。
  *
  * 读端点显式声明 Cache-Control: no-store（面板语义是每次刷新都要最新）；清空路由由
@@ -92,6 +92,29 @@ func NewRouter(deps Deps) chi.Router {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		shared.SendJSON(w, http.StatusOK, report)
+	})
+
+	r.Put("/login/online-location", func(w http.ResponseWriter, req *http.Request) {
+		body, err := middleware.ReadJSONBody(w, req, 0)
+		if err != nil {
+			middleware.WriteError(w, err)
+			return
+		}
+		fields, _ := body.(map[string]any)
+		enabled, valid := fields["enabled"].(bool)
+		if !valid {
+			shared.SendError(w, http.StatusBadRequest, "在线归属地开关值无效")
+			return
+		}
+		if !ok {
+			shared.SendError(w, http.StatusInternalServerError, unavailableMessage)
+			return
+		}
+		if err := full.SetOnlineLocation(enabled); err != nil {
+			middleware.WriteError(w, err)
+			return
+		}
+		shared.SendJSON(w, http.StatusOK, map[string]bool{"enabled": enabled})
 	})
 
 	// 清空是写端点：读体只为走同一套守卫链（同源、Content-Type、体积上限）。
