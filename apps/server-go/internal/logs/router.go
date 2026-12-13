@@ -94,6 +94,23 @@ func NewRouter(deps Deps) chi.Router {
 		shared.SendJSON(w, http.StatusOK, report)
 	})
 
+	r.Post("/login/locations/refresh", func(w http.ResponseWriter, req *http.Request) {
+		if _, err := middleware.ReadJSONBody(w, req, 0); err != nil {
+			middleware.WriteError(w, err)
+			return
+		}
+		if !ok {
+			shared.SendError(w, http.StatusInternalServerError, unavailableMessage)
+			return
+		}
+		report, err := full.RefreshLoginLocations(req.Context())
+		if err != nil {
+			middleware.WriteError(w, err)
+			return
+		}
+		shared.SendJSON(w, http.StatusOK, report)
+	})
+
 	r.Put("/login/online-location", func(w http.ResponseWriter, req *http.Request) {
 		body, err := middleware.ReadJSONBody(w, req, 0)
 		if err != nil {

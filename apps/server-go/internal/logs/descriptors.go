@@ -571,6 +571,7 @@ var operationDescriptors = map[string]*opDescriptor{
 		category: "security", action: "更新面板并重启",
 		summarize: func(input *opInput) *string { return bodyText(input.body, "targetCommit") },
 	},
+	"POST /api/logs/login/locations/refresh": {category: "logs", action: "获取登录日志归属地"},
 	"PUT /api/logs/login/online-location": {
 		category: "logs", action: "设置登录日志在线归属地",
 		summarize: func(input *opInput) *string { return sp(onOff(input.body["enabled"])) },
