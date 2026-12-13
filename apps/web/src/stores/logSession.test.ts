@@ -99,7 +99,7 @@ describe.each([
     const operationLogs = vi.fn(base.logs.operationLogs.bind(base.logs))
     const gateway = {
       ...base,
-      logs: { runtimeLog, operationLogs, setOnlineLocation: base.logs.setOnlineLocation.bind(base.logs), loginLogs: base.logs.loginLogs.bind(base.logs), clearLogs },
+      logs: { runtimeLog, operationLogs, refreshLoginLocations: base.logs.refreshLoginLocations.bind(base.logs), setOnlineLocation: base.logs.setOnlineLocation.bind(base.logs), loginLogs: base.logs.loginLogs.bind(base.logs), clearLogs },
     } satisfies ElysianGateway
     useSessionStore.setState({ mode: 'real', phase: 'authed' })
     await store.getState().load(gateway)

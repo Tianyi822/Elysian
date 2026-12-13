@@ -129,6 +129,10 @@ function createLogsApiStub() {
       })
       return respond({ ...page, skippedLines: 0, skippedFiles: 0, storage: storageOf(runtime, operation) })
     }
+    if (url.pathname === '/api/logs/login/locations/refresh' && method === 'POST') {
+      const totalIPs = new Set(SEED_LOGIN_LOGS.map(entry => entry.ip)).size
+      return respond({ totalIPs, resolvedIPs: totalIPs, updatedRows: 0, rateLimited: false })
+    }
     if (url.pathname === '/api/logs/login/online-location' && method === 'PUT') {
       onlineLocationEnabled = JSON.parse(String(init?.body)).enabled
       return respond({ enabled: onlineLocationEnabled })
@@ -183,7 +187,7 @@ afterEach(() => {
 runLogsAdapterContract('http', makeHttpAdapter)
 
 describe('HTTP 日志端点接线', () => {
-  it('四个端点各自落在 /api/logs 下的约定路径上', async () => {
+  it('各端点落在 /api/logs 下的约定路径上，批量获取不传客户端地址', async () => {
     const calls: { url: string; method: string; body: unknown }[] = []
     const handle = createLogsApiStub()
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -194,11 +198,13 @@ describe('HTTP 日志端点接线', () => {
     await adapter.runtimeLog()
     await adapter.operationLogs()
     await adapter.loginLogs()
+    await adapter.refreshLoginLocations()
     await adapter.clearLogs('operation')
     expect(calls).toEqual([
       { url: '/api/logs/runtime', method: 'GET', body: undefined },
       { url: '/api/logs/operation', method: 'GET', body: undefined },
       { url: '/api/logs/login', method: 'GET', body: undefined },
+      { url: '/api/logs/login/locations/refresh', method: 'POST', body: '{}' },
       { url: '/api/logs/operation/clear', method: 'POST', body: '{}' },
     ])
   })

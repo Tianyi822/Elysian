@@ -60,6 +60,7 @@ import type {
   FileSearchResult,
   FirewallAdapter,
   FirewallPortSync,
+  LoginLocationReport,
   LoginLogListQuery,
   LoginLogListReport,
   LogClearReport,
@@ -413,6 +414,8 @@ export interface LogsAdapter {
   runtimeLog(query?: LogListQuery): Promise<RuntimeLogListReport>
   /** 读取平台登录日志（时间倒序，含截断标记）。 */
   loginLogs(query?: LoginLogListQuery): Promise<LoginLogListReport>
+  /** 按公网 IP 去重获取全部留存登录记录的归属地。 */
+  refreshLoginLocations(signal?: AbortSignal): Promise<LoginLocationReport>
   /** 修改面板级在线归属地设置，返回已保存的开关值。 */
   setOnlineLocation(enabled: boolean): Promise<boolean>
   /** 读取平台操作日志（时间倒序，含截断与存储统计）。 */

@@ -254,6 +254,8 @@ function runtimeLogQueryString(query?: LogListQuery): string {
 }
 
 const { requestJson } = createDomainJsonClient('日志')
+// 整批可能超过普通写请求的时限。服务端限制每次查询的耗时，退出登录时由调用方取消。
+const locationBatch = createDomainJsonClient('登录归属地', { deadline: false })
 
 /**
  * Docker 运行时的日志 adapter：运行、操作与登录三类都落到 /api/logs/*。
@@ -269,6 +271,21 @@ export function createHttpLogsAdapter(baseUrl = '/api/logs'): LogsAdapter {
 
     async loginLogs(query?: LoginLogListQuery) {
       return parseLoginLogResponse(await requestJson(`${baseUrl}/login${loginLogQueryString(query)}`))
+    },
+
+    async refreshLoginLocations(signal) {
+      const row = asObject(await locationBatch.requestJson(`${baseUrl}/login/locations/refresh`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+        signal: signal ?? null,
+      }))
+      return {
+        totalIPs: asNonNegativeNumber(row.totalIPs, '公网 IP 数'),
+        resolvedIPs: asNonNegativeNumber(row.resolvedIPs, '归属地获取成功数'),
+        updatedRows: asNonNegativeNumber(row.updatedRows, '归属地更新条数'),
+        rateLimited: asBoolean(row.rateLimited, '归属地限流标记'),
+      }
     },
 
     async setOnlineLocation(enabled) {

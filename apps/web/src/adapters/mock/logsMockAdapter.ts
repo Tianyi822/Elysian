@@ -1,6 +1,6 @@
 import { PLATFORM_LOG_CATEGORY_LABELS, formatLogBytes, pageByQuery } from '@elysian/contracts'
 import type {
-  LoginLogEntry, LoginLogListQuery, LoginLogListReport, LogClearReport, LogListQuery, LogStorageStats,
+  LoginLocationReport, LoginLogEntry, LoginLogListQuery, LoginLogListReport, LogClearReport, LogListQuery, LogStorageStats,
   OperationLogEntry, OperationLogListQuery, OperationLogListReport, PlatformLogCategory, RuntimeLogEntry, RuntimeLogListReport,
 } from '@elysian/contracts'
 import type { LogsAdapter } from '../../contracts/adapters'
@@ -86,6 +86,25 @@ function operationClearTrace(category: PlatformLogCategory, report: LogClearRepo
  */
 export class MockLogsAdapter implements LogsAdapter {
   private onlineLocationEnabled = false
+  private loginEntries = getLoginLogs()
+
+  async refreshLoginLocations(): Promise<LoginLocationReport> {
+    // 将演示数据统一成地区在前、运营商在后的格式，不访问线上服务。
+    const locations = new Map<string, string>()
+    for (const { ip, location } of getLoginLogs()) {
+      if (locations.has(ip)) continue
+      const [operator, ...region] = location.split(' ')
+      locations.set(ip, [...new Set(region), operator!.replace(/^中国/, '')].join(' '))
+    }
+    let updatedRows = 0
+    this.loginEntries = this.loginEntries.map(entry => {
+      const location = locations.get(entry.ip)!
+      if (location === entry.location) return entry
+      updatedRows++
+      return { ...entry, location }
+    })
+    return { totalIPs: locations.size, resolvedIPs: locations.size, updatedRows, rateLimited: false }
+  }
 
   async setOnlineLocation(enabled: boolean): Promise<boolean> {
     this.onlineLocationEnabled = enabled
@@ -110,7 +129,7 @@ export class MockLogsAdapter implements LogsAdapter {
   }
 
   async loginLogs(query?: LoginLogListQuery): Promise<LoginLogListReport> {
-    const rows = getLoginLogs().map((entry) => ({ ...entry, at: entry.time }))
+    const rows = this.loginEntries.map((entry) => ({ ...entry, at: entry.time }))
     const page = pageByQuery(rows, query ?? {}, (entry, keyword) => {
       const needle = keyword.toLowerCase()
       if (query?.status && entry.status !== query.status) return false

@@ -32,9 +32,17 @@ export type LoginLogEntry = {
   time: string
 }
 
+/** 手动获取全部登录归属地的结果，IP 数按不同公网地址统计。 */
+export type LoginLocationReport = {
+  totalIPs: number
+  resolvedIPs: number
+  updatedRows: number
+  rateLimited: boolean
+}
+
 /** 登录日志列表响应。条目时间倒序（新 → 旧）。 */
 export type LoginLogListReport = {
-  /** 管理员是否已允许将公网 IP 发送给 IP 数据云。 */
+  /** 是否自动查询未知归属地。手动获取不改变此设置。 */
   onlineLocationEnabled: boolean
   entries: readonly LoginLogEntry[]
   total: number

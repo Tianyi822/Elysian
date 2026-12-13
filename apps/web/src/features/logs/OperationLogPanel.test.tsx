@@ -63,6 +63,7 @@ function gatewayWithLogs(overrides: Partial<ElysianGateway['logs']>): ElysianGat
     ...base,
     logs: {
       runtimeLog: overrides.runtimeLog ?? ((query) => base.logs.runtimeLog(query)),
+      refreshLoginLocations: overrides.refreshLoginLocations ?? base.logs.refreshLoginLocations.bind(base.logs),
       setOnlineLocation: overrides.setOnlineLocation ?? base.logs.setOnlineLocation.bind(base.logs),
       loginLogs: overrides.loginLogs ?? ((query) => base.logs.loginLogs(query)),
       operationLogs: overrides.operationLogs ?? ((query) => base.logs.operationLogs(query)),

@@ -38,6 +38,16 @@ export function runLogsAdapterContract(name: string, make: () => LogsAdapter): v
       expect(emptyRuntime.truncated).toBe(false)
     })
 
+    it('手动获取返回整批统计，不开启自动查询', async () => {
+      const adapter = make()
+      const report = await adapter.refreshLoginLocations()
+      expect(report.totalIPs).toBeGreaterThanOrEqual(report.resolvedIPs)
+      expect(report.resolvedIPs).toBeGreaterThanOrEqual(0)
+      expect(report.updatedRows).toBeGreaterThanOrEqual(0)
+      expect(typeof report.rateLimited).toBe('boolean')
+      expect((await adapter.loginLogs()).onlineLocationEnabled).toBe(false)
+    })
+
     it('在线归属地默认关闭，设置后可从登录列表回读', async () => {
       const adapter = make()
       expect((await adapter.loginLogs()).onlineLocationEnabled).toBe(false)

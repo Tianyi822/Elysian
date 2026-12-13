@@ -118,6 +118,7 @@ describe('平台登录日志面板', () => {
         runtimeLog: (query) => base.logs.runtimeLog(query),
         operationLogs: (query) => base.logs.operationLogs(query),
         clearLogs: (category) => base.logs.clearLogs(category),
+        refreshLoginLocations: base.logs.refreshLoginLocations.bind(base.logs),
         setOnlineLocation: base.logs.setOnlineLocation.bind(base.logs),
         loginLogs: () => {
           calls += 1
@@ -144,6 +145,7 @@ describe('平台登录日志面板', () => {
         runtimeLog: (query) => base.logs.runtimeLog(query),
         operationLogs: (query) => base.logs.operationLogs(query),
         clearLogs: (category) => base.logs.clearLogs(category),
+        refreshLoginLocations: base.logs.refreshLoginLocations.bind(base.logs),
         setOnlineLocation: base.logs.setOnlineLocation.bind(base.logs),
         loginLogs: async () => ({ onlineLocationEnabled: false, entries: [], total: 0, truncated: false, skippedLines: 0, skippedFiles: 0 }),
       },
@@ -191,6 +193,7 @@ describe('平台登录日志面板', () => {
         runtimeLog: (query) => base.logs.runtimeLog(query),
         operationLogs: (query) => base.logs.operationLogs(query),
         clearLogs: (category) => base.logs.clearLogs(category),
+        refreshLoginLocations: base.logs.refreshLoginLocations.bind(base.logs),
         setOnlineLocation: base.logs.setOnlineLocation.bind(base.logs),
         loginLogs,
       },
@@ -311,6 +314,7 @@ describe('平台登录日志面板', () => {
         runtimeLog: (query) => base.logs.runtimeLog(query),
         operationLogs: (query) => base.logs.operationLogs(query),
         clearLogs: (category) => base.logs.clearLogs(category),
+        refreshLoginLocations: base.logs.refreshLoginLocations.bind(base.logs),
         setOnlineLocation: base.logs.setOnlineLocation.bind(base.logs),
         loginLogs: async (query) => {
           calls.push(query ?? {})
@@ -344,6 +348,7 @@ describe('平台登录日志面板', () => {
         runtimeLog: (query) => base.logs.runtimeLog(query),
         operationLogs: (query) => base.logs.operationLogs(query),
         clearLogs: (category) => base.logs.clearLogs(category),
+        refreshLoginLocations: base.logs.refreshLoginLocations.bind(base.logs),
         setOnlineLocation: base.logs.setOnlineLocation.bind(base.logs),
         loginLogs: async (query) => {
           calls.push(query ?? {})
