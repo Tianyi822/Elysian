@@ -8,6 +8,22 @@
 }
 .demo-data-label::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 
+/* 概览为两行时，磁盘半环居中跨行。单行与窄屏时，容量和半环并排。 */
+.overview-disk { grid-template-columns: minmax(0, 1fr) auto; }
+.overview-gauge { grid-area: 1 / 2 / span 2; width: 8rem; }
+
+@container (56rem <= width < 88rem) {
+  .overview-disk { grid-template-columns: minmax(0, 1fr); row-gap: .5rem; }
+  .overview-gauge { grid-area: auto; width: 10rem; }
+  .overview-disk p { text-align: center; align-self: end; }
+}
+@container (width >= 56rem) {
+  .overview-disk h3 { align-self: start; }
+}
+@container (width >= 88rem) {
+  .overview-disk { align-items: end; }
+}
+
 /* 窄屏收紧控件高度，读数卡仍保持足够的文字和趋势空间。 */
 @media (max-width: 767.98px) {
   .dashboard-filters {

@@ -233,6 +233,24 @@ describe('仪表盘筛选栏', () => {
 describe('仪表盘运行概览', () => {
   const overview = () => within(screen.getByRole('region', { name: '运行概览' }))
 
+  it('SQLite 文件数延迟时保留其他实例读数和三个快捷入口，零值带单位显示', async () => {
+    const gateway = createMockGateway({ eventStream: 'memory' })
+    let finish!: (count: number) => void
+    vi.spyOn(gateway.databases, 'list').mockResolvedValue([])
+    vi.spyOn(gateway.databases, 'sqliteFileCount').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    renderApp('/', { gateway })
+    await screen.findByRole('region', { name: '运行概览' })
+    await waitFor(() => expect(overview().getAllByText('实例')).toHaveLength(3))
+    expect(overview().getByText('MySQL').parentElement).toHaveTextContent('0实例')
+    expect(overview().getByText('SQLite').parentElement).toHaveTextContent('SQLite 文件 正在读取')
+    expect(overview().getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
+      '/agent', '/docker?view=containers', '/docker?view=images',
+    ])
+
+    await act(() => finish(0))
+    expect(overview().getByText('SQLite').parentElement).toHaveTextContent('0文件')
+  })
+
   it('以真实清单口径汇总端口区间、镜像与数据库，时间范围只重读趋势', async () => {
     const gateway = createMockGateway({ eventStream: 'memory' })
     const rule: FirewallRule = {
