@@ -1,4 +1,8 @@
 .log-filter-table .login-log-filter { --ctl-height: var(--dt-control-height); }
+.login-log-table .dt-toolbar-search-group { flex-basis: 13rem; }
+@container (width < 40rem) {
+  .login-log-table .dt-toolbar-actions { width: 100%; justify-content: space-between; }
+}
 
 .log-filter-table .operation-log-filter button[aria-haspopup="listbox"] {
   width: var(--log-filter-width);

@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
 import { LOG_ENTRY_FETCH_LIMIT, LOGIN_LOG_STATUS_LABELS } from '@elysian/contracts'
 import type { LoginLogEntry } from '@elysian/contracts'
 import { isDockerRuntime } from '../../utils/isDockerRuntime'
@@ -6,6 +6,8 @@ import { useGateway } from '../../adapters/GatewayProvider'
 import { formatLoginTime } from '../../components/format'
 import { DataTable } from '../../components/DataTable'
 import { ChipGroup } from '../../components/ChipGroup'
+import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { ToggleSwitch } from '../../components/ToggleSwitch'
 import { RefreshButton } from '../../components/RefreshState'
 import { StatusTag } from '../../components/StatusTag'
 import type { StatusTone } from '../../components/StatusTag'
@@ -39,6 +41,11 @@ const STATUS_FILTERS: readonly { value: LoginLogStatusFilter; label: string }[] 
  */
 export function LoginLogPanel() {
   const gateway = useGateway()
+  const [confirmLocation, setConfirmLocation] = useState(false)
+  const onlineLocation = useLoginLogStore((s) => s.onlineLocationEnabled)
+  const savingLocation = useLoginLogStore((s) => s.savingLocation)
+  const locationError = useLoginLogStore((s) => s.locationError)
+  const setOnlineLocation = useLoginLogStore((s) => s.setOnlineLocation)
   const status = useLoginLogStore((s) => s.status)
   const errorMessage = useLoginLogStore((s) => s.errorMessage)
   const entries = useLoginLogStore((s) => s.entries)
@@ -79,6 +86,7 @@ export function LoginLogPanel() {
   return (
     <div>
       {errorMessage ? <StaleDataBanner error={errorMessage} onRetry={() => void load(gateway)} /> : null}
+      {locationError && <p className="mb-3 text-xs text-danger" role="alert">{locationError}</p>}
       {isDockerRuntime() ? null : <DemoBadge as="p" className="mb-3 text-sm text-fg-muted" />}
       {notices.length > 0 ? (
         <p role="status" className="mb-3 text-xs text-fg-muted">
@@ -87,9 +95,16 @@ export function LoginLogPanel() {
       ) : null}
 
       <DataTable ariaLabel="登录日志表" rows={entries} query={search} onQueryChange={setSearch} showRowCount={false}
-        className="log-filter-table dt-toolbar-inline-actions"
-        searchAction={<RefreshButton className="dt-toolbar-control-icon" label="刷新日志" busy={refreshing} disabled={loadingOlder} onPress={() => void load(gateway)} />}
-        toolbar={<ChipGroup ariaLabel="登录状态筛选" items={STATUS_FILTERS} value={statusFilter} onSelect={setStatusFilter} className="login-log-filter" />}
+        className="log-filter-table login-log-table"
+        searchAction={<RefreshButton className="dt-toolbar-control-icon" label="刷新日志" busy={refreshing} disabled={loadingOlder || savingLocation} onPress={() => void load(gateway)} />}
+        toolbar={<>
+          <ChipGroup ariaLabel="登录状态筛选" items={STATUS_FILTERS} value={statusFilter} onSelect={setStatusFilter} className="login-log-filter" />
+          <label className="flex shrink-0 items-center gap-1 text-xs text-fg-muted">
+            在线归属地
+            <ToggleSwitch compact label="在线归属地" checked={onlineLocation} busy={savingLocation}
+              onCheckedChange={enabled => enabled ? setConfirmLocation(true) : void setOnlineLocation(gateway, false)} />
+          </label>
+        </>}
         filterMode="external" emptyState={entries.length === 0 && !trimmedSearch && statusFilter === 'all' ? <><p className="font-medium">还没有登录日志</p><p className="text-sm text-fg-muted">登录成功或失败后，记录会出现在这里。</p></> : undefined} searchPlaceholder="搜索登录日志" selectionKey={statusFilter} busy={querying}
         columns={[
           { key: 'ip', header: 'IP 地址', primary: true, width: '160px', accessor: entry => entry.ip, cell: entry => <span className="tabular-nums">{entry.ip}</span> },
@@ -100,6 +115,19 @@ export function LoginLogPanel() {
         ]} />
 
       <LogLoadOlder className="mt-3" hasMore={truncated} busy={loadingOlder} error={olderError} onLoad={() => void loadOlder(gateway)} />
+      {confirmLocation && (
+        <ConfirmDialog
+          title="开启在线归属地？" describe confirmLabel="确认开启"
+          description={<div className="mt-2 space-y-2 text-sm text-fg-muted">
+            <p>面板会将新登录和历史记录中归属地未知的公网 IP 发送给 IP 数据云，查询地区和运营商。登录成功和失败的记录都会处理。</p>
+            <p>后台会逐步补全记录，刷新日志即可查看。关闭后停止查询，保留已查到的归属地。</p>
+            {!isDockerRuntime() && <p>演示环境仅模拟开关，不会发送 IP。</p>}
+          </div>}
+          surface={{ className: 'w-[min(26rem,calc(100vw-2rem))] p-5 shadow-xl' }}
+          onClose={() => setConfirmLocation(false)}
+          onConfirm={() => { setConfirmLocation(false); void setOnlineLocation(gateway, true) }}
+        />
+      )}
     </div>
   )
 }

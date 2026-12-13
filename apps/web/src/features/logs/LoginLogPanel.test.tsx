@@ -61,6 +61,26 @@ function seedCount(predicate: (entry: (typeof SEED_LOGIN_LOGS)[number]) => boole
 }
 
 describe('平台登录日志面板', () => {
+  it('告知公网 IP 的接收方，确认才开启在线归属地，关闭无需再次确认', async () => {
+    const user = userEvent.setup()
+    const gateway = createMockGateway({ eventStream: 'memory' })
+    const save = vi.spyOn(gateway.logs, 'setOnlineLocation')
+    renderApp('/logs', { gateway })
+    await openLoginTab()
+    const toggle = await screen.findByRole('switch', { name: '在线归属地' })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    await user.click(toggle)
+    expect(screen.getByRole('dialog')).toHaveTextContent('历史记录中归属地未知的公网 IP 发送给 IP 数据云')
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    expect(save).not.toHaveBeenCalled()
+    await user.click(toggle)
+    await user.click(screen.getByRole('button', { name: '确认开启' }))
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'))
+    await user.click(toggle)
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
+    expect(save.mock.calls).toEqual([[true], [false]])
+  })
+
   it('列出全部登录记录：IP 与归属地分列，状态与时间正确', async () => {
     renderApp('/logs')
     await openLoginTab()
