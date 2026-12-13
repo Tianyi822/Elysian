@@ -160,11 +160,12 @@ type OperationLogListReport struct {
 
 // LoginLogListReport 登录日志列表响应（无 storage 字段）。
 type LoginLogListReport struct {
-	Entries      []LoginLogEntry `json:"entries"`
-	Total        int64           `json:"total"`
-	Truncated    bool            `json:"truncated"`
-	SkippedLines int64           `json:"skippedLines"`
-	SkippedFiles int64           `json:"skippedFiles"`
+	OnlineLocationEnabled bool            `json:"onlineLocationEnabled"`
+	Entries               []LoginLogEntry `json:"entries"`
+	Total                 int64           `json:"total"`
+	Truncated             bool            `json:"truncated"`
+	SkippedLines          int64           `json:"skippedLines"`
+	SkippedFiles          int64           `json:"skippedFiles"`
 }
 
 // LogClearReport 清空结果：已删除的事实。

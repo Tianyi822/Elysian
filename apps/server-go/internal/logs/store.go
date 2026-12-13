@@ -109,7 +109,7 @@ var tableOf = map[string]string{
 // dayDuration 保留窗口的一天。
 const dayDuration = 24 * time.Hour
 
-// schemaSQL 三表 schema（与 TS 版一字不差，CREATE TABLE IF NOT EXISTS 保证可打开存量库）。
+// schemaSQL 在存量日志库上增建在线归属地设置和待补全记录索引。
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS runtime_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -134,6 +134,11 @@ CREATE TABLE IF NOT EXISTS login_logs (
 );
 CREATE INDEX IF NOT EXISTS login_logs_at ON login_logs (at);
 CREATE INDEX IF NOT EXISTS login_logs_status_at ON login_logs (status, at);
+CREATE INDEX IF NOT EXISTS login_logs_unknown_ip ON login_logs (ip) WHERE location = '未知';
+CREATE TABLE IF NOT EXISTS login_location_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+);
 
 CREATE TABLE IF NOT EXISTS operation_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

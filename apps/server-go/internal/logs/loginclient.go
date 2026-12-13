@@ -3,9 +3,9 @@ package logs
 import (
 	"net"
 	"net/http"
+	"strings"
 
 	"elysian/server/internal/gateway"
-	"strings"
 )
 
 /*
@@ -13,7 +13,7 @@ import (
  *
  * 地址只认 TCP 对端（Go 侧即 RemoteAddr 剥端口）：面板只监听回环，浏览器经本机
  * （或 vite 代理）连上来。不读 X-Forwarded-For——回环上任何本机进程都能伪造它。
- * 归属地不查外部地址库：回环「本机」、RFC1918/链路本地/IPv6 ULA「内网」、其余「未知」。
+ * 写入时只做本地分类。管理员开启在线归属地后，后台按公网 IP 补全未知记录。
  */
 
 const mappedV4Prefix = "::ffff:"
@@ -97,7 +97,7 @@ func isPrivateIP(ip string) bool {
 	return strings.HasPrefix(lower, "fe80:")
 }
 
-// LoginLocationOf 归属地：本机 / 内网 / 未知（公网与无法识别的同样标未知）。
+// LoginLocationOf 返回登录日志落库时的本地分类。
 func LoginLocationOf(ip string) string {
 	if isLoopbackIP(ip) {
 		return "本机"

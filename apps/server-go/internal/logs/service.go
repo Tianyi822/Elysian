@@ -57,6 +57,7 @@ type ServiceAPI interface {
 	RuntimeLog(query logListQuery) (RuntimeLogListReport, error)
 	OperationLog(query operationLogListQuery) (OperationLogListReport, error)
 	LoginLog(query loginLogListQuery) (LoginLogListReport, error)
+	SetOnlineLocation(enabled bool) error
 	Clear(category string) (LogClearReport, error)
 	RecordLogin(input LoginRecord)
 	RunSweep(category string, reason sweepReason) sweepResult
@@ -76,6 +77,7 @@ type sweepCall struct {
 
 // Service 编排层服务。
 type Service struct {
+	locations loginLocations
 	store     logStore
 	now       func() time.Time
 	newTicker func(time.Duration) (<-chan time.Time, func())
@@ -143,6 +145,7 @@ func (s *Service) Close() error {
 		s.stateMu.Lock()
 		close(s.stop)
 		s.stateMu.Unlock()
+		s.locations.stop()
 		s.workers.Wait()
 		s.closeErr = s.store.Close()
 	})
@@ -224,13 +227,17 @@ func (s *Service) RecordLogin(input LoginRecord) {
 	if userAgent == "" {
 		userAgent = unknownAddress
 	}
+	location := LoginLocationOf(ip)
 	s.store.InsertLogin(loginInsert{
 		At:        isoTime(s.now()),
 		IP:        ip,
-		Location:  LoginLocationOf(ip),
+		Location:  location,
 		UserAgent: userAgent,
 		Status:    input.Status,
 	})
+	if location == unknownAddress {
+		s.locations.notify()
+	}
 }
 
 // logSweepResult 写巡检摘要运行日志（after-clear 一概不写）。
@@ -385,11 +392,12 @@ func (s *Service) LoginLog(query loginLogListQuery) (LoginLogListReport, error) 
 		page.Entries = []LoginLogEntry{}
 	}
 	return LoginLogListReport{
-		Entries:      page.Entries,
-		Total:        page.Total,
-		Truncated:    page.Truncated,
-		SkippedLines: 0,
-		SkippedFiles: 0,
+		OnlineLocationEnabled: s.locations.enabled(),
+		Entries:               page.Entries,
+		Total:                 page.Total,
+		Truncated:             page.Truncated,
+		SkippedLines:          0,
+		SkippedFiles:          0,
 	}, nil
 }
 
@@ -434,17 +442,13 @@ func derefString(v *string, fallback string) string {
 // 打开或导入失败时内部降级为不可用实现（查询「日志数据库不可用」→ 500、写入只计
 // failedWrites）并落 stderr 诊断，永不向装配返回错误——对齐 logsHostDeps 的降级语义。
 func OpenService(dbPath string, now func() time.Time) *Service {
-	if now == nil {
-		now = time.Now
-	}
-	var store logStore
 	sqlStore, err := openLogStore(dbPath, nil)
-	if err == nil {
-		store = sqlStore
-		ImportPlatformLogs(store, paths.Default.PlatformLogsDir)
-	} else {
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "Elysian 日志数据库不可用：%v\n", err)
-		store = newUnavailableLogStore()
+		return NewService(newUnavailableLogStore(), now, nil)
 	}
-	return NewService(store, now, nil)
+	ImportPlatformLogs(sqlStore, paths.Default.PlatformLogsDir)
+	svc := NewService(sqlStore, now, nil)
+	svc.locations.init(sqlStore, newIPDataCloud(nil).lookup)
+	return svc
 }
