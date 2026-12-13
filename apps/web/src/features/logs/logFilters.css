@@ -1,5 +1,5 @@
 .log-filter-table .login-log-filter { --ctl-height: var(--dt-control-height); }
-.login-log-table .dt-toolbar-search-group { flex-basis: 13rem; }
+.login-log-table .dt-toolbar-search-group { flex-basis: 20rem; }
 @container (width < 40rem) {
   .login-log-table .dt-toolbar-actions { width: 100%; justify-content: space-between; }
 }

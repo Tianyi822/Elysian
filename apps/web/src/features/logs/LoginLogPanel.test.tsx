@@ -15,23 +15,8 @@ import { renderApp } from '../../test/renderApp'
  * 数据走默认 mock 种子；时间期望值用与组件相同的 formatter 计算，机器时区无关。
  */
 
-const INITIAL_STATE = {
-  status: 'idle' as const,
-  errorMessage: undefined,
-  entries: [],
-  total: 0,
-  truncated: false,
-  skippedLines: 0,
-  skippedFiles: 0,
-  statusFilter: 'all' as const,
-  search: '',
-  refreshing: false,
-  loadingOlder: false,
-  olderError: undefined,
-}
-
 beforeEach(() => {
-  useLoginLogStore.setState(INITIAL_STATE)
+  useLoginLogStore.setState(useLoginLogStore.getInitialState())
   useLogsStore.setState({ tab: 'runtime' })
 })
 
@@ -61,6 +46,29 @@ function seedCount(predicate: (entry: (typeof SEED_LOGIN_LOGS)[number]) => boole
 }
 
 describe('平台登录日志面板', () => {
+  it('搜索与刷新之间直接获取全部归属地，按 IP 去重，自动开关保持关闭', async () => {
+    const gateway = createMockGateway({ eventStream: 'memory' })
+    const refresh = vi.spyOn(gateway.logs, 'refreshLoginLocations')
+    const list = vi.spyOn(gateway.logs, 'loginLogs')
+    renderApp('/logs', { gateway })
+    await openLoginTab()
+    const button = await screen.findByRole('button', { name: '获取归属地' })
+    const search = screen.getByRole('searchbox', { name: '搜索登录日志' })
+    expect(search.closest('label')?.nextElementSibling).toContainElement(button)
+    expect(button.nextElementSibling).toBe(screen.getByRole('button', { name: '刷新日志' }))
+    list.mockClear()
+    await userEvent.setup().click(button)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(list).toHaveBeenCalledOnce()
+    const ipCount = new Set(SEED_LOGIN_LOGS.map(row => row.ip)).size
+    await expect(refresh.mock.results[0]!.value).resolves.toMatchObject({
+      totalIPs: ipCount, resolvedIPs: ipCount, updatedRows: SEED_LOGIN_LOGS.length,
+    })
+    expect(screen.getAllByText('中国 贵州 遵义 电信')).toHaveLength(2)
+    expect(screen.getByRole('switch', { name: '在线归属地' })).toHaveAttribute('aria-checked', 'false')
+  })
+
   it('告知公网 IP 的接收方，确认才开启在线归属地，关闭无需再次确认', async () => {
     const user = userEvent.setup()
     const gateway = createMockGateway({ eventStream: 'memory' })
@@ -182,7 +190,7 @@ describe('平台登录日志面板', () => {
     expect(statusFilterButton('全部')).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('刷新紧跟搜索并按当前条件重新读取，等待期间保留结果，不显示行数或清空按钮', async () => {
+  it('刷新按当前条件重新读取，等待期间保留结果，不显示行数或清空按钮', async () => {
     const base = createMockGateway({ eventIntervalMs: 60_000, eventStream: 'memory' })
     let finishRefresh!: () => void
     const refreshing = new Promise<void>(resolve => { finishRefresh = resolve })

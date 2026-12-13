@@ -5,6 +5,7 @@ import { isDockerRuntime } from '../../utils/isDockerRuntime'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { formatLoginTime } from '../../components/format'
 import { DataTable } from '../../components/DataTable'
+import { Button } from '../../components/Button'
 import { ChipGroup } from '../../components/ChipGroup'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ToggleSwitch } from '../../components/ToggleSwitch'
@@ -44,6 +45,8 @@ export function LoginLogPanel() {
   const [confirmLocation, setConfirmLocation] = useState(false)
   const onlineLocation = useLoginLogStore((s) => s.onlineLocationEnabled)
   const savingLocation = useLoginLogStore((s) => s.savingLocation)
+  const fetchingLocations = useLoginLogStore((s) => s.fetchingLocations)
+  const refreshLoginLocations = useLoginLogStore((s) => s.refreshLoginLocations)
   const locationError = useLoginLogStore((s) => s.locationError)
   const setOnlineLocation = useLoginLogStore((s) => s.setOnlineLocation)
   const status = useLoginLogStore((s) => s.status)
@@ -96,12 +99,21 @@ export function LoginLogPanel() {
 
       <DataTable ariaLabel="登录日志表" rows={entries} query={search} onQueryChange={setSearch} showRowCount={false}
         className="log-filter-table login-log-table"
-        searchAction={<RefreshButton className="dt-toolbar-control-icon" label="刷新日志" busy={refreshing} disabled={loadingOlder || savingLocation} onPress={() => void load(gateway)} />}
+        searchAction={<div className="flex items-center gap-2">
+          <Button type="button" variant="outline" className="h-[var(--dt-control-height)] whitespace-nowrap"
+            aria-label="获取归属地" title="将全部登录日志中的公网 IP 去重后提交给 IP 数据云，统一更新归属地"
+            isLoading={fetchingLocations} loadingText="获取中" disabled={savingLocation}
+            onClick={() => void refreshLoginLocations(gateway)}>
+            获取归属地
+          </Button>
+          <RefreshButton className="dt-toolbar-control-icon" label="刷新日志" busy={refreshing}
+            disabled={loadingOlder || savingLocation || fetchingLocations} onPress={() => void load(gateway)} />
+        </div>}
         toolbar={<>
           <ChipGroup ariaLabel="登录状态筛选" items={STATUS_FILTERS} value={statusFilter} onSelect={setStatusFilter} className="login-log-filter" />
           <label className="flex shrink-0 items-center gap-1 text-xs text-fg-muted">
             在线归属地
-            <ToggleSwitch compact label="在线归属地" checked={onlineLocation} busy={savingLocation}
+            <ToggleSwitch compact label="在线归属地" checked={onlineLocation} busy={savingLocation} disabled={fetchingLocations}
               onCheckedChange={enabled => enabled ? setConfirmLocation(true) : void setOnlineLocation(gateway, false)} />
           </label>
         </>}
@@ -120,7 +132,7 @@ export function LoginLogPanel() {
           title="开启在线归属地？" describe confirmLabel="确认开启"
           description={<div className="mt-2 space-y-2 text-sm text-fg-muted">
             <p>面板会将新登录和历史记录中归属地未知的公网 IP 发送给 IP 数据云，查询地区和运营商。登录成功和失败的记录都会处理。</p>
-            <p>后台会逐步补全记录，刷新日志即可查看。关闭后停止查询，保留已查到的归属地。</p>
+            <p>后台会逐步补全记录，刷新日志即可查看。关闭后停止自动查询，仍可手动获取归属地。</p>
             {!isDockerRuntime() && <p>演示环境仅模拟开关，不会发送 IP。</p>}
           </div>}
           surface={{ className: 'w-[min(26rem,calc(100vw-2rem))] p-5 shadow-xl' }}
