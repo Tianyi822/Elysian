@@ -35,7 +35,7 @@ import (
 	"elysian/server/internal/cli"
 	"elysian/server/internal/config"
 	"elysian/server/internal/database"
-	"elysian/server/internal/firewall"
+	"elysian/server/internal/firewall/dockerpolicy"
 	"elysian/server/internal/gateway"
 	"elysian/server/internal/logs"
 	"elysian/server/internal/panel"
@@ -92,22 +92,20 @@ func run() (runErr error) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 			defer cancel()
-			return firewall.CheckDockerFirewall(ctx, socket)
+			if err := verifyDockerHelper(); err != nil {
+				return err
+			}
+			return dockerpolicy.CheckDockerFirewall(ctx, socket)
 		case "docker-firewall-sync", "docker-firewall-watch", "docker-firewall-remove":
-			if len(os.Args) != 2 || runtime.GOOS != "linux" || os.Geteuid() != 0 {
-				return errors.New("Docker 防火墙维护命令需要 Linux root 且不接受额外参数")
-			}
-			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-			defer cancel()
-			if os.Args[1] == "docker-firewall-remove" {
-				return firewall.RemoveDockerFirewall(ctx)
-			}
-			return firewall.RunDockerFirewall(ctx, os.Args[1] == "docker-firewall-watch", os.Stderr)
+			return dockerpolicy.Maintain(os.Args[1:], os.Stderr)
 		}
 	}
 	if len(os.Args) > 1 && os.Args[1] == "release-info" {
 		if len(os.Args) != 2 {
 			return errors.New("发布信息命令不接受参数")
+		}
+		if err := verifyDockerHelper(); err != nil {
+			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{"commit": panel.Commit, "buildTime": panel.BuildTime, "os": runtime.GOOS, "arch": runtime.GOARCH, "runtime": "go", "releaseTag": panel.ReleaseTag, "dockerFirewall": "v1"})
 	}
@@ -265,7 +263,7 @@ func run() (runErr error) {
 			return fmt.Errorf("前端端口监听失败：%w", err)
 		}
 		defer publicListener.Close()
-		if err := firewall.StartDockerFirewall(context.Background(), cfg.DockerSocket); err != nil {
+		if err := dockerpolicy.StartDockerFirewall(context.Background(), cfg.DockerSocket, openDockerHelper); err != nil {
 			return fmt.Errorf("Docker 发布端口接管失败：%w", err)
 		}
 		publicServer = &http.Server{Handler: public, IdleTimeout: connectionIdleTimeout, ReadHeaderTimeout: connectionIdleTimeout}

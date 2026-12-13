@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"elysian/server/internal/firewall/dockerpolicy"
 	"elysian/server/internal/shared"
 )
 
@@ -17,19 +18,7 @@ import (
 // iptables/ip6tables 规则包计数。开关状态与配置都以规则段文本为准——配置就持久化
 // 在规则里。
 
-const scanMarker = "### ELYSIAN 端口防扫描（自动管理，勿手工编辑）###"
-
-// scanTables v4/v6 的链名、跟踪与封锁名单名（内核 recent 名单按名字隔离）。
-type scanTablesOfFamily struct {
-	Chain  string
-	Track  string
-	Banned string
-}
-
-var scanTables = map[string]scanTablesOfFamily{
-	"v4": {Chain: "ufw-before-input", Track: "ELYSIAN_SCAN", Banned: "ELYSIAN_SCAN_BANNED"},
-	"v6": {Chain: "ufw6-before-input", Track: "ELYSIAN_SCAN6", Banned: "ELYSIAN_SCAN_BANNED6"},
-}
+const scanMarker = dockerpolicy.ScanMarker
 
 const (
 	// ScanBannedRecentPath v4 封锁名单的内核 recent 文件。
@@ -39,9 +28,7 @@ const (
 )
 
 var (
-	reScanConfig = regexp.MustCompile(`--dports ([\d,]+).*?--rcheck --seconds (\d+) --hitcount (\d+)`)
-	reScanBan    = regexp.MustCompile(`--name ELYSIAN_SCAN_BANNED6? --rcheck --seconds (\d+)`)
-	reRecentSrc  = regexp.MustCompile(`^src=(\S+)`)
+	reRecentSrc = regexp.MustCompile(`^src=(\S+)`)
 )
 
 // validateScanConfig 校验防扫描配置；不合法返回中文 400。判据是纯函数、不依赖开关
@@ -83,23 +70,6 @@ func validateScanConfig(config ScanConfig, protectedPorts ...int) (ScanConfig, e
 	return ScanConfig{Ports: ports, WindowSeconds: config.WindowSeconds, HitCount: config.HitCount, BanSeconds: config.BanSeconds}, nil
 }
 
-func scanSectionLinesOf(config ScanConfig, family string) []string {
-	tables := scanTables[family]
-	ports := make([]string, len(config.Ports))
-	for i, p := range config.Ports {
-		ports[i] = strconv.FormatInt(int64(p), 10)
-	}
-	portList := strings.Join(ports, ",")
-	return []string{
-		fmt.Sprintf(`-A %s -p tcp -m multiport --dports %s -m conntrack --ctstate NEW -m recent --name %s --rcheck --seconds %d -j DROP`,
-			tables.Chain, portList, tables.Banned, int64(config.BanSeconds)),
-		fmt.Sprintf(`-A %s -p tcp -m multiport --dports %s -m conntrack --ctstate NEW -m recent --name %s --rcheck --seconds %d --hitcount %d -m recent --name %s --set -j DROP`,
-			tables.Chain, portList, tables.Track, int64(config.WindowSeconds), int64(config.HitCount), tables.Banned),
-		fmt.Sprintf(`-A %s -p tcp -m multiport --dports %s -m conntrack --ctstate NEW -m recent --name %s --set`,
-			tables.Chain, portList, tables.Track),
-	}
-}
-
 // scanSectionLines 完整的 v4 规则段文本（含首尾标记注释）；配置非法时返回错误。
 func scanSectionLines(config ...ScanConfig) ([]string, error) {
 	cfg := DefaultScanConfig()
@@ -110,53 +80,11 @@ func scanSectionLines(config ...ScanConfig) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append([]string{scanMarker}, append(scanSectionLinesOf(valid, "v4"), scanMarker)...), nil
+	return append([]string{scanMarker}, append(dockerpolicy.ScanLines(valid, "v4"), scanMarker)...), nil
 }
 
-// scanSectionState 规则段解析结果：开关状态与配置。
-type scanSectionState struct {
-	Enabled bool
-	Config  ScanConfig
-}
-
-// parseScanSection 防扫描是否启用：规则文件里存在规则段；配置从规则文本解析回，
-// 缺省回落默认配置。
-func parseScanSection(beforeRules string) scanSectionState {
-	if countMarkers(beforeRules, scanMarker) < 2 {
-		return scanSectionState{Enabled: false, Config: DefaultScanConfig()}
-	}
-
-	configMatch := reScanConfig.FindStringSubmatch(beforeRules)
-	banMatch := reScanBan.FindStringSubmatch(beforeRules)
-	var ports []float64
-	if configMatch != nil {
-		for _, text := range strings.Split(configMatch[1], ",") {
-			port, err := strconv.ParseFloat(text, 64)
-			if err == nil {
-				ports = append(ports, port)
-			}
-		}
-	}
-	if len(ports) == 0 {
-		ports = append([]float64{}, DefaultScanConfig().Ports...)
-	}
-	window := float64(DefaultScanConfig().WindowSeconds)
-	hit := float64(DefaultScanConfig().HitCount)
-	ban := float64(DefaultScanConfig().BanSeconds)
-	if configMatch != nil {
-		if v, err := strconv.ParseFloat(configMatch[2], 64); err == nil && v != 0 {
-			window = v
-		}
-		if v, err := strconv.ParseFloat(configMatch[3], 64); err == nil && v != 0 {
-			hit = v
-		}
-	}
-	if banMatch != nil {
-		if v, err := strconv.ParseFloat(banMatch[1], 64); err == nil && v != 0 {
-			ban = v
-		}
-	}
-	return scanSectionState{Enabled: true, Config: ScanConfig{Ports: ports, WindowSeconds: window, HitCount: hit, BanSeconds: ban}}
+func parseScanSection(text string) dockerpolicy.ScanSection {
+	return dockerpolicy.ParseScanSection(text)
 }
 
 // setScanSection 启用/停用并落配置：插进 filter 表的 COMMIT 之前（转发段的 *nat 块
@@ -171,45 +99,7 @@ func setScanSection(beforeRules string, enabled bool, config ScanConfig, family 
 	if err != nil {
 		return "", err
 	}
-	lines := strings.Split(withoutSection, "\n")
-	commitIndex := findFilterCommitIndex(lines)
-	if commitIndex == -1 {
-		return "", fmt.Errorf("before.rules 格式无效：找不到 filter 表的 COMMIT 行")
-	}
-	inserted := append([]string{scanMarker}, scanSectionLinesOf(valid, family)...)
-	inserted = append(inserted, scanMarker)
-	lines = append(lines[:commitIndex], append(inserted, lines[commitIndex:]...)...)
-	return strings.Join(lines, "\n"), nil
-}
-
-// findFilterCommitIndex filter 表块的结束 COMMIT：从 `*filter` 行往后找第一个 COMMIT。
-func findFilterCommitIndex(lines []string) int {
-	filterStart := -1
-	for i, line := range lines {
-		if strings.TrimSpace(line) == "*filter" {
-			filterStart = i
-			break
-		}
-	}
-	if filterStart == -1 {
-		return -1
-	}
-	for i := filterStart + 1; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == "COMMIT" {
-			return i
-		}
-	}
-	return -1
-}
-
-func countMarkers(text string, marker string) int {
-	count := 0
-	for _, line := range strings.Split(text, "\n") {
-		if strings.TrimSpace(line) == marker {
-			count++
-		}
-	}
-	return count
+	return dockerpolicy.InsertScanSection(withoutSection, valid, family)
 }
 
 // parseRecentList 解析 /proc/net/xt_recent/<banned> 的封锁名单，行形如：

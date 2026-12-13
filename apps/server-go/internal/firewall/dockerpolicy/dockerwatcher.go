@@ -1,4 +1,4 @@
-package firewall
+package dockerpolicy
 
 import (
 	"context"
@@ -112,7 +112,7 @@ func finishDockerHelper(dir string) error {
 	return os.Remove(filepath.Join(dir, dockerHelperBackup))
 }
 
-func (d *dockerFirewall) verifyDockerWatcher(ctx context.Context, helper string) error {
+func (d *Firewall) verifyDockerWatcher(ctx context.Context, helper string) error {
 	if _, err := d.systemctl(ctx, "is-active", "--quiet", dockerWatchService); err != nil {
 		return err
 	}
@@ -143,7 +143,7 @@ func (d *dockerFirewall) verifyDockerWatcher(ctx context.Context, helper string)
 	return nil
 }
 
-func (d *dockerFirewall) ensureDockerWatcher(ctx context.Context, helper string) error {
+func (d *Firewall) ensureDockerWatcher(ctx context.Context, helper string) error {
 	if err := d.verifyDockerWatcher(ctx, helper); err == nil {
 		return nil
 	}

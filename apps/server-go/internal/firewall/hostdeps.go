@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"elysian/server/internal/config"
+	"elysian/server/internal/firewall/dockerpolicy"
 	"elysian/server/internal/shared"
 	"errors"
 	"fmt"
@@ -131,7 +132,7 @@ func assembleRealService(dbPath string, now func() time.Time, network config.Pan
 	host := newExecHostDeps(dbPath, now)
 	svc := newServiceForMode(host, network, mode).(*service)
 	if mode == config.ModeBareMetal {
-		svc.dockerFirewall = newDockerFirewall()
+		svc.dockerFirewall = dockerpolicy.New()
 	}
 	if err := restoreIfNeeded(host, svc.entryPort); err != nil {
 		if times := host.RuleTimes(); times != nil {

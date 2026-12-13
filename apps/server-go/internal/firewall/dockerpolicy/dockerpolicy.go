@@ -1,4 +1,4 @@
-package firewall
+package dockerpolicy
 
 import (
 	"fmt"
@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const dockerInputChain = "ELYSIAN-DOCKER-IN"
+const InputChain = "ELYSIAN-DOCKER-IN"
 
 var (
 	xtablesWord   = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|[^\s"]+`)
@@ -17,24 +17,24 @@ var (
 	xtablesRecent = regexp.MustCompile(`^\w+$`)
 )
 
-// projectDockerInput uses UFW's ordered iptables-restore rules, including rules
+// ProjectInput uses UFW's ordered iptables-restore rules, including rules
 // which ufw show added (or the panel's parser of that output) cannot represent.
 // The destination address and port must refer to the original conntrack tuple.
-func projectDockerInput(userRules, beforeRules string, ipv6 bool) ([]string, error) {
+func ProjectInput(userRules, beforeRules string, ipv6 bool) ([]string, error) {
 	prefix, scanFamily := "ufw", "v4"
 	if ipv6 {
 		prefix, scanFamily = "ufw6", "v6"
 	}
 	rules := dockerEstablished()
 	if !ipv6 {
-		for _, forward := range parseForwardSection(beforeRules) {
+		for _, forward := range ParseForwardSection(beforeRules) {
 			rules = append(rules, fmt.Sprintf("-p %s -d %s --dport %d -m conntrack --ctorigdstport %s -j RETURN",
 				forward.Protocol, forward.TargetHost, forward.TargetPort, forward.Port))
 		}
 	}
-	scan := parseScanSection(beforeRules)
+	scan := ParseScanSection(beforeRules)
 	if scan.Enabled {
-		for _, line := range scanSectionLinesOf(scan.Config, scanFamily) {
+		for _, line := range ScanLines(scan.Config, scanFamily) {
 			args := xtablesWord.FindAllString(line, -1)
 			projected, err := projectDockerRule(args[2:], prefix)
 			if err != nil {

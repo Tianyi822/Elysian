@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"elysian/server/internal/contract"
+	"elysian/server/internal/firewall/dockerpolicy"
 )
 
 // hostState 一次读状态快照。
@@ -490,7 +491,7 @@ func (s *service) SetToggles(next FirewallToggles) (FirewallToggles, error) {
 type portOpenerService struct {
 	host        hostDeps
 	backendPort int
-	policy      *dockerFirewall
+	policy      *dockerpolicy.Firewall
 }
 
 // EnsurePortRule 幂等补 ufw 放行；一切结果以 contract.FirewallPortSync 带回。
@@ -500,7 +501,7 @@ func (p portOpenerService) EnsurePortRule(_ context.Context, port int, note stri
 		return contract.FirewallPortSync{State: contract.FirewallPortSyncFailed, Port: port, Detail: &detail}
 	}
 	var result contract.FirewallPortSync
-	if err := p.policy.withDockerChange(func() error {
+	if err := p.policy.WithChange(func() error {
 		result = ensurePortRule(p.host, port, note)
 		return nil
 	}); err != nil {

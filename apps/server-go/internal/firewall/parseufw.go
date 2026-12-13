@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"elysian/server/internal/firewall/dockerpolicy"
 	"elysian/server/internal/shared"
 )
 
@@ -22,9 +23,7 @@ var (
 	reIpRuleID    = regexp.MustCompile(`^(ufwip-[a-z]+-from-.+)\.(ipv4|ipv6)$`)
 	reShowComment = regexp.MustCompile(`^ufw\s+(.*)\s+comment\s+'(.*)'$`)
 	reShortForm   = regexp.MustCompile(`^(\d{1,5}(?::\d{1,5})?)/(tcp|udp)$`)
-	reStatusLine  = regexp.MustCompile(`(?m)^Status:\s*(\S+)`)
 	reDefaultLine = regexp.MustCompile(`(?m)^Default:\s*(\S+)\s+\(incoming\),\s*(\S+)\s+\(outgoing\)`)
-	reIpv6Line    = regexp.MustCompile(`(?m)^IPV6=(yes|no)`)
 	reStatusRow   = regexp.MustCompile(`^(\S+)(?:\s+\(v6\))?\s+([A-Z]+)(?:\s+(IN|OUT))?\s+(\S+)`)
 	reAllCaps     = regexp.MustCompile(`^[A-Z]+$`)
 )
@@ -299,11 +298,11 @@ func parseShowAddedLine(line string) *parsedUfwLine {
 // parseStatusVerbose 解析 `ufw status verbose`：只有 Status 行是必需的——ufw 未激活时
 // 整个输出只有 `Status: inactive` 一行，默认策略读作未知（null），不替系统编一个。
 func parseStatusVerbose(stdout string) (*ufwStatus, error) {
-	statusMatch := reStatusLine.FindStringSubmatch(stdout)
-	if statusMatch == nil {
-		return nil, fmt.Errorf("ufw status 输出无效：缺少 Status 行")
+	active, err := dockerpolicy.Active(stdout)
+	if err != nil {
+		return nil, err
 	}
-	result := &ufwStatus{Active: statusMatch[1] == "active"}
+	result := &ufwStatus{Active: active}
 	if defaultMatch := reDefaultLine.FindStringSubmatch(stdout); defaultMatch != nil {
 		in := policyOf(defaultMatch[1])
 		out := policyOf(defaultMatch[2])
@@ -313,11 +312,7 @@ func parseStatusVerbose(stdout string) (*ufwStatus, error) {
 	return result, nil
 }
 
-// parseIpv6Enabled 读 /etc/default/ufw 的 IPV6 取值（缺省视为 yes）。
-func parseIpv6Enabled(defaultUfw string) bool {
-	m := reIpv6Line.FindStringSubmatch(defaultUfw)
-	return m == nil || m[1] != "no"
-}
+func parseIpv6Enabled(s string) bool { return dockerpolicy.IPv6Enabled(s) }
 
 // parseStatusRows 解析 `ufw status [verbose]` 的规则表（`--` 分隔线之后每行一条）。
 // 与 show added（两本账本合并、无地址族信息）不同，status 的行是内核实际装载的规则：

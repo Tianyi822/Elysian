@@ -1,4 +1,4 @@
-package firewall
+package dockerpolicy
 
 import (
 	"bufio"
@@ -127,7 +127,7 @@ except (TimeoutError, ConnectionRefusedError):
 		}
 		return true
 	}
-	d := newDockerFirewall()
+	d := New()
 	for _, family := range d.families() {
 		run(family, "-N", "DOCKER-USER")
 		run(family, "-A", "DOCKER-USER", "-j", "RETURN")
@@ -222,7 +222,7 @@ except (TimeoutError, ConnectionRefusedError):
 	if !isOpen("6", "2001:db8:1::2", "tcp", "12080") {
 		t.Fatal("deleting the authorization disrupted another published port on the same listener")
 	}
-	scan, err := setScanSection(string(beforeV4), true, ScanConfig{
+	scan, err := InsertScanSection(string(beforeV4), ScanConfig{
 		Ports: []float64{12080}, WindowSeconds: 30, HitCount: 3, BanSeconds: 60,
 	}, "v4")
 	if err != nil {

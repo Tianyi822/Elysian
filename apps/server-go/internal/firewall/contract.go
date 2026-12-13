@@ -1,6 +1,9 @@
 package firewall
 
-import "elysian/server/internal/contract"
+import (
+	"elysian/server/internal/contract"
+	"elysian/server/internal/firewall/dockerpolicy"
+)
 
 // 防火墙域视图模型与常量（packages/foundation/contracts/src/security/firewall.ts 的
 // Go 版等价物）。总纲 §4.4 把 PANEL_PORT、DEFAULT_SCAN_CONFIG、协议/策略表列在
@@ -18,15 +21,7 @@ const SourceAllIPs = "所有IP"
 // firewallProtocols 防火墙协议表（FIREWALL_PROTOCOLS）。
 var firewallProtocols = []string{"tcp", "udp"}
 
-// DefaultScanConfig 防扫描默认配置：扫描高发端口、60 秒窗口 8 次阈值、1 小时封禁。
-func DefaultScanConfig() ScanConfig {
-	return ScanConfig{
-		Ports:         []float64{22, 23, 3306, 3389, 5900, 6379},
-		WindowSeconds: 60,
-		HitCount:      8,
-		BanSeconds:    3600,
-	}
-}
+func DefaultScanConfig() ScanConfig { return dockerpolicy.DefaultScanConfig() }
 
 // FirewallRule 端口规则界面行。
 type FirewallRule struct {
@@ -73,14 +68,7 @@ type FirewallToggles struct {
 	DefaultOutgoing *string `json:"defaultOutgoing"`
 }
 
-// ScanConfig 防扫描配置。字段用 float64 承载路由层 Number() 宽进的结果
-// （字符串数字可过、垃圾变 NaN，由 ValidateScanConfig 拒）。
-type ScanConfig struct {
-	Ports         []float64 `json:"ports"`
-	WindowSeconds float64   `json:"windowSeconds"`
-	HitCount      float64   `json:"hitCount"`
-	BanSeconds    float64   `json:"banSeconds"`
-}
+type ScanConfig = dockerpolicy.ScanConfig
 
 // FirewallScanStats 防扫描统计。
 type FirewallScanStats struct {

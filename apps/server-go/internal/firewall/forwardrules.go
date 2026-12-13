@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"elysian/server/internal/firewall/dockerpolicy"
 	"elysian/server/internal/shared"
 )
 
@@ -16,11 +17,10 @@ import (
 // ufw 以 --noflush 应用 before.rules 的 nat 段，reload 只会让内核条目越积越多。
 
 const (
-	forwardMarker       = "### ELYSIAN 端口转发（自动管理，勿手工编辑）###"
+	forwardMarker       = dockerpolicy.ForwardMarker
 	forwardFilterMarker = "### ELYSIAN 端口转发放行（自动管理，勿手工编辑）###"
 
-	// ForwardCommentPrefix 内核里属于本面板的 nat 规则标记（comment 前缀）。
-	ForwardCommentPrefix = "ELYSIAN-FWD"
+	ForwardCommentPrefix = dockerpolicy.ForwardCommentPrefix
 
 	// iptables comment 上限 256 字符，留出前缀与余量。
 	forwardCommentMax = 200
@@ -30,19 +30,11 @@ const (
 )
 
 var (
-	reForwardID   = regexp.MustCompile(`^fwd-(tcp|udp)-(\d{1,5}(?::\d{1,5})?)-(.+)-(\d{1,5})$`)
-	reNatRuleLine = regexp.MustCompile(`^-A PREROUTING -p (tcp|udp) --dport (\d{1,5}(?::\d{1,5})?) -m comment --comment "([^"]*)" -j DNAT --to-destination ([\d.]+):(\d{1,5})$`)
-	reNatNumber   = regexp.MustCompile(`^\s*(\d+)\s`)
+	reForwardID = regexp.MustCompile(`^fwd-(tcp|udp)-(\d{1,5}(?::\d{1,5})?)-(.+)-(\d{1,5})$`)
+	reNatNumber = regexp.MustCompile(`^\s*(\d+)\s`)
 )
 
-// ForwardSpec 一条端口转发规范。
-type ForwardSpec struct {
-	Protocol   string // tcp | udp
-	Port       string // 外部端口或端口段（'1000:2000'）
-	TargetHost string
-	TargetPort int
-	Note       *string
-}
+type ForwardSpec = dockerpolicy.ForwardSpec
 
 // forwardIdOf 转发规范指纹（备注不参与身份）。
 func forwardIdOf(spec ForwardSpec) string {
@@ -86,16 +78,8 @@ func forwardCommentOf(note *string) string {
 	return text
 }
 
-// noteFromForwardComment 从 comment 还原用户备注；非本面板标记的返回 nil。
 func noteFromForwardComment(comment string) *string {
-	if !strings.HasPrefix(comment, ForwardCommentPrefix) {
-		return nil
-	}
-	rest := strings.TrimSpace(comment[len(ForwardCommentPrefix):])
-	if rest == "" {
-		return nil
-	}
-	return &rest
+	return dockerpolicy.NoteFromForwardComment(comment)
 }
 
 // natRuleArgsOf 一条转发的 DNAT 规则参数（PREROUTING）。
@@ -136,40 +120,7 @@ func postRoutingLineOf(spec ForwardSpec) string {
 		spec.TargetHost, spec.Protocol, spec.TargetPort, forwardCommentOf(spec.Note))
 }
 
-// parseRuleLine 从 before.rules 的一行解析回规范；非本段规则返回 nil。
-func parseRuleLine(line string) *ForwardSpec {
-	m := reNatRuleLine.FindStringSubmatch(line)
-	if m == nil {
-		return nil
-	}
-	note := noteFromForwardComment(m[3])
-	if note == nil && m[3] != ForwardCommentPrefix {
-		return nil
-	}
-	tport, err := strconv.Atoi(m[5])
-	if err != nil {
-		return nil
-	}
-	return &ForwardSpec{
-		Protocol:   m[1],
-		Port:       m[2],
-		TargetHost: m[4],
-		TargetPort: tport,
-		Note:       note,
-	}
-}
-
-// parseForwardSection 解析整个 before.rules 里的转发段为规范列表；无段返回空。
-func parseForwardSection(beforeRules string) []ForwardSpec {
-	section := extractMarkedSection(beforeRules, forwardMarker)
-	specs := []ForwardSpec{}
-	for _, line := range section {
-		if spec := parseRuleLine(line); spec != nil {
-			specs = append(specs, *spec)
-		}
-	}
-	return specs
-}
+func parseForwardSection(text string) []ForwardSpec { return dockerpolicy.ParseForwardSection(text) }
 
 // setForwardSection 用给定规范列表重写转发段：段放在文件最前（ufw 官方文档的 nat
 // 位置）；specs 为空等价于移除段。
@@ -188,27 +139,6 @@ func setForwardSection(beforeRules string, specs []ForwardSpec) string {
 	lines = append(lines, "COMMIT", forwardMarker)
 	block := strings.Join(lines, "\n")
 	return block + "\n" + strings.TrimLeft(without, "\n")
-}
-
-// extractMarkedSection 取首尾标记之间的内容（不含标记行）；找不到成对标记返回 nil。
-func extractMarkedSection(text string, marker string) []string {
-	lines := strings.Split(text, "\n")
-	start := -1
-	for i, line := range lines {
-		if strings.TrimSpace(line) == marker {
-			start = i
-			break
-		}
-	}
-	if start == -1 {
-		return nil
-	}
-	for i := start + 1; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == marker {
-			return lines[start+1 : i]
-		}
-	}
-	return nil
 }
 
 // removeMarkedSection 按标记行成对剔除两标记之间的内容（含标记行）。

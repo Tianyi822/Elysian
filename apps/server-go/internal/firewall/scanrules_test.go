@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"elysian/server/internal/firewall/dockerpolicy"
 )
 
 // scanRules.test.ts 的对等测试：规则段文本生成/解析、内核输出解析与配置校验。
@@ -54,13 +56,13 @@ func TestScanSectionV6Names(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(v6, "-A "+scanTables["v6"].Chain+" ") {
+	if !strings.Contains(v6, "-A "+dockerpolicy.ScanTable("v6").Chain+" ") {
 		t.Error("v6 规则段应使用独立链名")
 	}
-	if !strings.Contains(v6, "--name "+scanTables["v6"].Track+" --set") {
+	if !strings.Contains(v6, "--name "+dockerpolicy.ScanTable("v6").Track+" --set") {
 		t.Error("v6 跟踪名单名错误")
 	}
-	if !strings.Contains(v6, "--name "+scanTables["v6"].Banned+" --rcheck") {
+	if !strings.Contains(v6, "--name "+dockerpolicy.ScanTable("v6").Banned+" --rcheck") {
 		t.Error("v6 封锁名单名错误")
 	}
 	if ScanBannedRecentPath == ScanBanned6RecentPath {

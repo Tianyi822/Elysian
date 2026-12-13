@@ -11,6 +11,7 @@ import (
 
 	"elysian/server/internal/config"
 	"elysian/server/internal/contract"
+	"elysian/server/internal/firewall/dockerpolicy"
 	"elysian/server/internal/middleware"
 	"elysian/server/internal/seam"
 	"elysian/server/internal/shared"
@@ -113,7 +114,7 @@ func NewPortOpener(deps Deps) seam.PortOpener {
 	host := newExecHostDeps("", deps.Now)
 	opener := portOpenerService{host: host, backendPort: ports.BackendPort}
 	if deps.Mode == config.ModeBareMetal {
-		opener.policy = newDockerFirewall()
+		opener.policy = dockerpolicy.New()
 	}
 	return opener
 }

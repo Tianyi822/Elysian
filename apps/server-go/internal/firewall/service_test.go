@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"elysian/server/internal/firewall/dockerpolicy"
 	"elysian/server/internal/shared"
 )
 
@@ -897,7 +898,7 @@ func TestServiceScanEnableDualStack(t *testing.T) {
 	if v4Write == nil || !parseScanSection(*v4Write).Enabled {
 		t.Error("v4 段应写入")
 	}
-	if v6Write == nil || !strings.Contains(*v6Write, scanTables["v6"].Track) {
+	if v6Write == nil || !strings.Contains(*v6Write, dockerpolicy.ScanTable("v6").Track) {
 		t.Error("v6 段应写入")
 	}
 	enabled := false
@@ -1063,7 +1064,7 @@ func TestServiceScanEnableFailureRollsBack(t *testing.T) {
 	fake := createFakeDeps(fakeUfwDepsSeed{Active: true})
 	fake.ufwWrapper = func(args []string, next func() (string, error)) (string, error) {
 		// 模拟坏规则文件：enable 没有把防火墙拉起来；恢复到备份（无扫描段）后可正常拉起。
-		if args[0] == "--force" && args[1] == "enable" && strings.Contains(fake.getBeforeRules(), scanTables["v4"].Track) {
+		if args[0] == "--force" && args[1] == "enable" && strings.Contains(fake.getBeforeRules(), dockerpolicy.ScanTable("v4").Track) {
 			return "", nil
 		}
 		return next()

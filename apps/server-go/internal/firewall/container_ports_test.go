@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"elysian/server/internal/contract"
+	"elysian/server/internal/firewall/dockerpolicy"
 )
 
 func TestExistingContainerPolicyRespectsOrderedRules(t *testing.T) {
@@ -21,7 +22,7 @@ func TestExistingContainerPolicyRespectsOrderedRules(t *testing.T) {
 		{"-p tcp --dport 18080 -j ufw-user-limit", "skipped"},
 	} {
 		raw := ":ufw-user-input - [0:0]\n-A ufw-user-input " + tc.rules + "\nCOMMIT"
-		rules, err := projectDockerInput(raw, "", false)
+		rules, err := dockerpolicy.ProjectInput(raw, "", false)
 		if err != nil {
 			t.Fatal(err)
 		}

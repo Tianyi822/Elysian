@@ -158,14 +158,14 @@ func commentArgs(comment *string) []string {
 }
 
 func (s *service) addUserRule(args []string, note *string) error {
-	return s.dockerFirewall.withDockerChange(func() error {
+	return s.dockerFirewall.WithChange(func() error {
 		_, err := s.runUfw(append(args, commentArgs(note)...))
 		return err
 	})
 }
 
 func (s *service) deleteUserRule(args []string) error {
-	return s.dockerFirewall.withDockerChange(func() error {
+	return s.dockerFirewall.WithChange(func() error {
 		_, err := s.runUfw(append([]string{"delete"}, args...))
 		return err
 	})
@@ -173,7 +173,7 @@ func (s *service) deleteUserRule(args []string) error {
 
 // 只改备注先删后建；其余先建后删，避免新建失败时丢失旧规则。
 func (s *service) replaceUserRule(old, next []string, note *string, sameRule bool) error {
-	return s.dockerFirewall.withDockerChange(func() error {
+	return s.dockerFirewall.WithChange(func() error {
 		remove := append([]string{"delete"}, old...)
 		add := append(next, commentArgs(note)...)
 		if sameRule {
@@ -510,7 +510,7 @@ func (s *service) RemoveForward(ruleId string) error {
 
 // SyncFromSystem 从承载本面板的操作系统同步防火墙规则：返回三类规则行总数。
 func (s *service) SyncFromSystem() (int, error) {
-	if err := s.dockerFirewall.withDockerChange(func() error { return nil }); err != nil {
+	if err := s.dockerFirewall.WithChange(func() error { return nil }); err != nil {
 		return 0, err
 	}
 	state, err := s.readState()

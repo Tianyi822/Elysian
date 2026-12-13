@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"elysian/server/internal/firewall/dockerpolicy"
 	"elysian/server/internal/shared"
 )
 
@@ -47,20 +48,20 @@ func (s *service) readScanProtection() (FirewallScanProtection, error) {
 				v6 = parseRecentList(text)
 			}
 			ips = append(v4, v6...)
-			v4Count, err := s.deps.RunIptables([]string{"-L", scanTables["v4"].Chain, "-nvx"})
+			v4Count, err := s.deps.RunIptables([]string{"-L", dockerpolicy.ScanTable("v4").Chain, "-nvx"})
 			if err != nil {
 				return err
 			}
-			v6Count, err := s.deps.RunIp6tables([]string{"-L", scanTables["v6"].Chain, "-nvx"})
+			v6Count, err := s.deps.RunIp6tables([]string{"-L", dockerpolicy.ScanTable("v6").Chain, "-nvx"})
 			if err != nil {
 				return err
 			}
 			dropCounter = parseDropCounter(v4Count) + parseDropCounter(v6Count)
 			if s.dockerFirewall != nil {
-				if raw, err := s.deps.RunIptables([]string{"-w", "5", "-L", dockerInputChain, "-nvx"}); err == nil {
+				if raw, err := s.deps.RunIptables([]string{"-w", "5", "-L", dockerpolicy.InputChain, "-nvx"}); err == nil {
 					dropCounter += parseDropCounter(raw)
 				}
-				if raw, err := s.deps.RunIp6tables([]string{"-w", "5", "-L", dockerInputChain, "-nvx"}); err == nil {
+				if raw, err := s.deps.RunIp6tables([]string{"-w", "5", "-L", dockerpolicy.InputChain, "-nvx"}); err == nil {
 					dropCounter += parseDropCounter(raw)
 				}
 			}

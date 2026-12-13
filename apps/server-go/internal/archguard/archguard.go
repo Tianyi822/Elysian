@@ -35,12 +35,12 @@ const (
 
 var packages = map[Role][]string{
 	Domain: {
-		"auth", "panel", "logs", "platform", "firewall", "security", "files",
+		"auth", "panel", "logs", "platform", "firewall", "firewall/dockerpolicy", "security", "files",
 		"terminals", "docker", "containerapps", "database", "websites", "metrics",
 	},
 	Public: {
 		"applog", "atomicfile", "config", "contract", "gateway", "jscompat", "middleware",
-		"paths", "seam", "shared", "shared/randomid", "tasklog", "taskstore",
+		"paths", "seam", "shared", "shared/randomid", "shared/systemcmd", "tasklog", "taskstore",
 	},
 	AgentPackage: {
 		"agent/execution", "agent/execution/config", "agent/harness", "agent/harness/catalogfrozen", "agent/harness/model",

@@ -1,4 +1,4 @@
-package firewall
+package dockerpolicy
 
 import (
 	"context"
@@ -19,16 +19,16 @@ const (
 	dockerFirewallTimeout = 25 * time.Second
 )
 
-type dockerFirewall struct {
+type Firewall struct {
 	run   dockerFirewallCommand
 	read  func(string) ([]byte, error)
 	ipv6  bool
 	cache map[string][]string
 }
 
-func newDockerFirewall() *dockerFirewall {
+func New() *Firewall {
 	_, ipv6Err := os.Stat("/proc/sys/net/ipv6/conf/all")
-	return &dockerFirewall{
+	return &Firewall{
 		run:   runDockerFirewallCommand,
 		read:  os.ReadFile,
 		ipv6:  ipv6Err == nil,
@@ -67,7 +67,7 @@ func withFirewallLock(ctx context.Context, path string, operate func() error) er
 	}
 }
 
-func ufwSetting(text, name string) string {
+func Setting(text, name string) string {
 	var value string
 	for _, line := range strings.Split(text, "\n") {
 		left, right, ok := strings.Cut(strings.TrimSpace(strings.SplitN(line, "#", 2)[0]), "=")
@@ -78,7 +78,7 @@ func ufwSetting(text, name string) string {
 	return value
 }
 
-func (d *dockerFirewall) families() []string {
+func (d *Firewall) families() []string {
 	if d.ipv6 {
 		return []string{"iptables", "ip6tables"}
 	}
@@ -87,24 +87,24 @@ func (d *dockerFirewall) families() []string {
 
 // dockerPlans builds all families before touching either one. Once protection
 // is installed an unprojectable edit must not retain stale access grants.
-func (d *dockerFirewall) dockerPlans(ctx context.Context, first, remove, restrict bool) ([]dockerFilterPlan, error) {
+func (d *Firewall) dockerPlans(ctx context.Context, first, remove, restrict bool) ([]dockerFilterPlan, error) {
 	var active, ufwIPv6 bool
 	var configurationErr error
 	if !remove {
 		conf, err := d.read(defaultFirewallPaths.UfwConf)
 		defaults, defaultsErr := d.read(defaultFirewallPaths.DefaultUfw)
 		configurationErr = errors.Join(err, defaultsErr)
-		switch ufwSetting(string(conf), "ENABLED") {
+		switch Setting(string(conf), "ENABLED") {
 		case "yes":
 			active = true
 		case "no":
 		default:
 			configurationErr = errors.Join(configurationErr, errors.New("无法确认 UFW 启停配置"))
 		}
-		if ufwSetting(string(defaults), "MANAGE_BUILTINS") == "yes" {
+		if Setting(string(defaults), "MANAGE_BUILTINS") == "yes" {
 			configurationErr = errors.Join(configurationErr, errors.New("UFW MANAGE_BUILTINS=yes 会清空 Docker 所依赖的转发链"))
 		}
-		ufwIPv6 = parseIpv6Enabled(string(defaults))
+		ufwIPv6 = IPv6Enabled(string(defaults))
 		if configurationErr != nil {
 			if first {
 				return nil, configurationErr
@@ -120,7 +120,7 @@ func (d *dockerFirewall) dockerPlans(ctx context.Context, first, remove, restric
 			return nil, err
 		}
 		if current.hasInput && !current.owned() {
-			return nil, fmt.Errorf("%s 已有无法确认归属的 %s 链", binary, dockerInputChain)
+			return nil, fmt.Errorf("%s 已有无法确认归属的 %s 链", binary, InputChain)
 		}
 		if first && current.owned() {
 			return nil, fmt.Errorf("%s 已存在 Docker 防火墙接管规则，请先确认原管理组件", binary)
@@ -140,7 +140,7 @@ func (d *dockerFirewall) dockerPlans(ctx context.Context, first, remove, restric
 				err = errors.Join(userErr, beforeErr)
 				if err == nil {
 					var projected []string
-					projected, err = projectDockerInput(string(user), string(before), v6)
+					projected, err = ProjectInput(string(user), string(before), v6)
 					if err == nil {
 						rules = projected
 					}
@@ -167,7 +167,7 @@ func (d *dockerFirewall) dockerPlans(ctx context.Context, first, remove, restric
 	return plans, errors.Join(configurationErr, projectionErr)
 }
 
-func (d *dockerFirewall) reconcile(ctx context.Context, remove bool) error {
+func (d *Firewall) reconcile(ctx context.Context, remove bool) error {
 	plans, policyErr := d.dockerPlans(ctx, false, remove, false)
 	if policyErr != nil && plans == nil {
 		return policyErr
@@ -188,13 +188,13 @@ func (d *dockerFirewall) reconcile(ctx context.Context, remove bool) error {
 	return policyErr
 }
 
-// withDockerChange keeps the last verified policy in place during the
+// WithChange keeps the last verified policy in place during the
 // panel's temporary UFW disable/enable cycle and also reconciles partial edits.
-func (d *dockerFirewall) withDockerChange(change func() error) error {
+func (d *Firewall) WithChange(change func() error) error {
 	if d == nil {
 		return change()
 	}
-	owned, err := dockerFirewallInstalled()
+	owned, err := Installed()
 	if err != nil {
 		return err
 	}

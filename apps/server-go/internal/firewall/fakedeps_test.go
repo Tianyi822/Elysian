@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"elysian/server/internal/firewall/dockerpolicy"
 )
 
 // firewallService.test.ts 自带 fake 的对等移植：命令只记录进调用账本并按规则变化
@@ -241,8 +243,8 @@ func (f *fakeUfwDeps) runUfwLocked(args []string) (string, error) {
 		f.active = true
 		f.dropV4 = 0
 		f.dropV6 = 0
-		f.recentExistV4 = strings.Contains(f.beforeV4, scanTables["v4"].Track)
-		f.recentExistV6 = strings.Contains(f.beforeV6, scanTables["v6"].Track)
+		f.recentExistV4 = strings.Contains(f.beforeV4, dockerpolicy.ScanTable("v4").Track)
+		f.recentExistV6 = strings.Contains(f.beforeV6, dockerpolicy.ScanTable("v6").Track)
 		if f.reapplyNat && strings.Contains(f.beforeV4, "*nat") {
 			for _, line := range strings.Split(f.beforeV4, "\n") {
 				if m := regexpFindDNAT(line); m != nil {
@@ -406,7 +408,7 @@ func (f *fakeUfwDeps) RunIptables(args []string) (string, error) {
 	if !f.active {
 		return "", fmt.Errorf("iptables: No chain/target/match by that name.")
 	}
-	return f.iptablesList(f.dropV4, []string{scanTables["v4"].Banned, scanTables["v4"].Track}), nil
+	return f.iptablesList(f.dropV4, []string{dockerpolicy.ScanTable("v4").Banned, dockerpolicy.ScanTable("v4").Track}), nil
 }
 
 func (f *fakeUfwDeps) RunIp6tables(args []string) (string, error) {
@@ -416,7 +418,7 @@ func (f *fakeUfwDeps) RunIp6tables(args []string) (string, error) {
 	if !f.active {
 		return "", fmt.Errorf("ip6tables: No chain/target/match by that name.")
 	}
-	return f.iptablesList(f.dropV6, []string{scanTables["v6"].Banned, scanTables["v6"].Track}), nil
+	return f.iptablesList(f.dropV6, []string{dockerpolicy.ScanTable("v6").Banned, dockerpolicy.ScanTable("v6").Track}), nil
 }
 
 func (f *fakeUfwDeps) RunSs() (string, error) {
@@ -472,10 +474,10 @@ func (f *fakeUfwDeps) WriteText(path, content string) error {
 	switch path {
 	case "/etc/ufw/before.rules":
 		f.beforeV4 = content
-		f.recentExistV4 = f.recentExistV4 || strings.Contains(content, scanTables["v4"].Track)
+		f.recentExistV4 = f.recentExistV4 || strings.Contains(content, dockerpolicy.ScanTable("v4").Track)
 	case "/etc/ufw/before6.rules":
 		f.beforeV6 = content
-		f.recentExistV6 = f.recentExistV6 || strings.Contains(content, scanTables["v6"].Track)
+		f.recentExistV6 = f.recentExistV6 || strings.Contains(content, dockerpolicy.ScanTable("v6").Track)
 	case IPForwardPath:
 		f.ipForward = content
 	case ScanBannedRecentPath:

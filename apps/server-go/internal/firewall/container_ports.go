@@ -19,6 +19,7 @@ import (
 	"elysian/server/internal/atomicfile"
 	"elysian/server/internal/config"
 	"elysian/server/internal/contract"
+	"elysian/server/internal/firewall/dockerpolicy"
 	"elysian/server/internal/seam"
 	"elysian/server/internal/shared/randomid"
 )
@@ -38,7 +39,7 @@ type containerPortOwnership struct {
 type containerFirewall struct {
 	mu        sync.Mutex
 	host      hostDeps
-	policy    *dockerFirewall
+	policy    *dockerpolicy.Firewall
 	path      string
 	published func(context.Context) ([]contract.DockerPublishedPort, error)
 	inventory func(context.Context, bool) (map[string]bool, []contract.DockerPublishedPort, error)
@@ -48,7 +49,7 @@ func NewContainerFirewall(deps Deps, path string, inventory func(context.Context
 	if !deps.Available || deps.Mode != config.ModeBareMetal {
 		return nil
 	}
-	return &containerFirewall{host: newExecHostDeps("", deps.Now), policy: newDockerFirewall(),
+	return &containerFirewall{host: newExecHostDeps("", deps.Now), policy: dockerpolicy.New(),
 		path: path, published: deps.PublishedPorts, inventory: inventory}
 }
 
@@ -207,14 +208,14 @@ func (p *containerFirewall) Allow(ctx context.Context, binding contract.DockerPu
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.policy != nil {
-		installed, err := dockerFirewallInstalled()
+		installed, err := dockerpolicy.Installed()
 		if err != nil || !installed {
 			return "unknown", "无法确认宿主 Docker 防火墙已接管"
 		}
 	}
 	state, detail := "failed", ""
 	wrote := false
-	err := p.policy.withDockerChange(func() error {
+	err := p.policy.WithChange(func() error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -238,7 +239,7 @@ func (p *containerFirewall) Allow(ctx context.Context, binding contract.DockerPu
 		if err != nil {
 			return err
 		}
-		rules, err := projectDockerInput(raw, before, false)
+		rules, err := dockerpolicy.ProjectInput(raw, before, false)
 		if err != nil {
 			return err
 		}
@@ -271,7 +272,7 @@ func (p *containerFirewall) Allow(ctx context.Context, binding contract.DockerPu
 			return errors.New("未能回读本次新增的放行规则")
 		}
 		state = "added"
-		if ufwSetting(conf, "ENABLED") == "no" {
+		if dockerpolicy.Setting(conf, "ENABLED") == "no" {
 			detail = "放行规则已保存，防火墙当前关闭"
 		}
 		return nil
@@ -316,7 +317,7 @@ func (p *containerFirewall) Reconcile(ctx context.Context) error {
 }
 
 func (p *containerFirewall) releaseOrphans(ctx context.Context, rows []containerPortOwnership) error {
-	return p.policy.withDockerChange(func() error {
+	return p.policy.WithChange(func() error {
 		ids, bindings, err := p.inventory(ctx, true)
 		if err != nil {
 			return err

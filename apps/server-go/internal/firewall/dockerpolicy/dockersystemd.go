@@ -1,4 +1,4 @@
-package firewall
+package dockerpolicy
 
 import (
 	"context"
@@ -115,7 +115,7 @@ func removeOwnedDockerUnit(file dockerUnitFile) error {
 	return atomicfile.SyncDirectory(filepath.Dir(file.path))
 }
 
-func (d *dockerFirewall) systemctl(ctx context.Context, args ...string) (string, error) {
+func (d *Firewall) systemctl(ctx context.Context, args ...string) (string, error) {
 	return d.run(ctx, "", "systemctl", args...)
 }
 
@@ -140,7 +140,7 @@ func missingDockerSystemdFiles() ([]dockerUnitFile, error) {
 	return missing, nil
 }
 
-func (d *dockerFirewall) installSystemd(ctx context.Context, upgradeHelper bool) (result error) {
+func (d *Firewall) installSystemd(ctx context.Context, source *os.File) (result error) {
 	missing, err := missingDockerSystemdFiles()
 	if err != nil {
 		return err
@@ -172,12 +172,7 @@ func (d *dockerFirewall) installSystemd(ctx context.Context, upgradeHelper bool)
 	}()
 	helper := filepath.Join(dockerFirewallRoot, dockerHelperName)
 	pendingHelper := false
-	if upgradeHelper {
-		source, err := os.Open("/proc/self/exe")
-		if err != nil {
-			return err
-		}
-		defer source.Close()
+	if source != nil {
 		pendingHelper, err = stageDockerHelper(dockerFirewallRoot, source, 0)
 		defer func() {
 			if result == nil || !pendingHelper {
@@ -235,7 +230,7 @@ func (d *dockerFirewall) installSystemd(ctx context.Context, upgradeHelper bool)
 	return nil
 }
 
-func (d *dockerFirewall) verifyDockerBootHook(ctx context.Context) error {
+func (d *Firewall) verifyDockerBootHook(ctx context.Context) error {
 	pre, err := d.systemctl(ctx, "show", "--property=ExecStartPre", "--value", "docker.service")
 	if err != nil {
 		return err
@@ -261,7 +256,7 @@ func dockerSystemdLink(path string, targets ...string) (bool, error) {
 	return true, nil
 }
 
-func (d *dockerFirewall) retireLegacyDockerDependency(ctx context.Context) error {
+func (d *Firewall) retireLegacyDockerDependency(ctx context.Context) error {
 	primary := systemdConfigDir + dockerFirewallService
 	unit := filepath.Join(dockerFirewallRoot, dockerFirewallService)
 	for _, parent := range []string{"docker.service.requires/", "multi-user.target.wants/"} {
@@ -308,7 +303,7 @@ func (d *dockerFirewall) retireLegacyDockerDependency(ctx context.Context) error
 	return err
 }
 
-func (d *dockerFirewall) removeSystemd(ctx context.Context) error {
+func (d *Firewall) removeSystemd(ctx context.Context) error {
 	var installed []dockerUnitFile
 	for _, file := range dockerV2Files {
 		owned, err := ownedSystemdFile(file.path, file.content)

@@ -1,4 +1,4 @@
-package firewall
+package dockerpolicy
 
 import (
 	"context"
@@ -8,13 +8,13 @@ import (
 	"regexp"
 	"strings"
 
-	"elysian/server/internal/shared"
+	"elysian/server/internal/shared/systemcmd"
 )
 
 const (
 	dockerUserChain = "DOCKER-USER"
 	dockerRuleOwner = "ELYSIAN-DOCKER-UFW"
-	dockerEntry     = "-m conntrack --ctstate DNAT --ctdir ORIGINAL -m comment --comment " + dockerRuleOwner + " -j " + dockerInputChain
+	dockerEntry     = "-m conntrack --ctstate DNAT --ctdir ORIGINAL -m comment --comment " + dockerRuleOwner + " -j " + InputChain
 )
 
 type dockerFilter struct {
@@ -28,14 +28,14 @@ func readDockerFilter(raw string) dockerFilter {
 	var filter dockerFilter
 	for _, line := range strings.Split(raw, "\n") {
 		switch {
-		case line == "-N "+dockerInputChain:
+		case line == "-N "+InputChain:
 			filter.hasInput = true
 		case strings.HasPrefix(line, "-A FORWARD "):
 			filter.forward = append(filter.forward, strings.TrimPrefix(line, "-A FORWARD "))
 		case strings.HasPrefix(line, "-A "+dockerUserChain+" "):
 			filter.docker = append(filter.docker, strings.TrimPrefix(line, "-A "+dockerUserChain+" "))
-		case strings.HasPrefix(line, "-A "+dockerInputChain+" "):
-			filter.input = append(filter.input, strings.TrimPrefix(line, "-A "+dockerInputChain+" "))
+		case strings.HasPrefix(line, "-A "+InputChain+" "):
+			filter.input = append(filter.input, strings.TrimPrefix(line, "-A "+InputChain+" "))
 		}
 	}
 	return filter
@@ -93,7 +93,7 @@ func stampDockerPolicy(rules []string) []string {
 func dockerFilterBatch(current dockerFilter, input []string, restore *dockerFilter) string {
 	lines := []string{"*filter"}
 	if current.hasInput {
-		lines = append(lines, "-F "+dockerInputChain)
+		lines = append(lines, "-F "+InputChain)
 	}
 	for _, r := range current.docker {
 		if r == dockerEntry {
@@ -110,14 +110,14 @@ func dockerFilterBatch(current dockerFilter, input []string, restore *dockerFilt
 	}
 	if len(input) == 0 && (restore == nil || !restore.hasInput) {
 		if current.hasInput {
-			lines = append(lines, "-X "+dockerInputChain)
+			lines = append(lines, "-X "+InputChain)
 		}
 	} else {
 		if !current.hasInput {
-			lines = append(lines, "-N "+dockerInputChain)
+			lines = append(lines, "-N "+InputChain)
 		}
 		for _, rule := range input {
-			lines = append(lines, "-A "+dockerInputChain+" "+rule)
+			lines = append(lines, "-A "+InputChain+" "+rule)
 		}
 		if restore == nil {
 			if len(current.forward) > 0 && current.forward[0] == "-j "+dockerUserChain {
@@ -147,7 +147,7 @@ func dockerFilterBatch(current dockerFilter, input []string, restore *dockerFilt
 type dockerFirewallCommand func(context.Context, string, string, ...string) (string, error)
 
 func runDockerFirewallCommand(ctx context.Context, stdin, name string, args ...string) (string, error) {
-	cmd, cmdCtx, cancel := shared.SystemCommand(ctx, name, args...)
+	cmd, cmdCtx, cancel := systemcmd.SystemCommand(ctx, name, args...)
 	defer cancel()
 	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C.UTF-8", "HOME=/root"}
 	if stdin != "" {
@@ -155,7 +155,7 @@ func runDockerFirewallCommand(ctx context.Context, stdin, name string, args ...s
 	}
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("%s：%w", name, shared.CommandErrorWithStderr(shared.SystemCommandError(cmdCtx, err), ""))
+		return "", fmt.Errorf("%s：%w", name, systemcmd.CommandErrorWithStderr(systemcmd.SystemCommandError(cmdCtx, err), ""))
 	}
 	return string(out), nil
 }
@@ -167,7 +167,7 @@ type dockerFilterPlan struct {
 	batch   string
 }
 
-func (d *dockerFirewall) filter(ctx context.Context, binary string) (dockerFilter, error) {
+func (d *Firewall) filter(ctx context.Context, binary string) (dockerFilter, error) {
 	raw, err := d.run(ctx, "", binary, "-w", "5", "-S")
 	if err != nil {
 		return dockerFilter{}, err
@@ -175,7 +175,7 @@ func (d *dockerFirewall) filter(ctx context.Context, binary string) (dockerFilte
 	return readDockerFilter(raw), nil
 }
 
-func (d *dockerFirewall) applyDockerFilters(ctx context.Context, plans []dockerFilterPlan) error {
+func (d *Firewall) applyDockerFilters(ctx context.Context, plans []dockerFilterPlan) error {
 	for _, plan := range plans {
 		if _, err := d.run(ctx, plan.batch, plan.binary+"-restore", "-w", "5", "--noflush", "--test"); err != nil {
 			return fmt.Errorf("验证 Docker 防火墙内核批次失败：%w", err)
@@ -206,7 +206,7 @@ func (d *dockerFirewall) applyDockerFilters(ctx context.Context, plans []dockerF
 	return nil
 }
 
-func (d *dockerFirewall) restoreDockerFilters(ctx context.Context, plans []dockerFilterPlan) error {
+func (d *Firewall) restoreDockerFilters(ctx context.Context, plans []dockerFilterPlan) error {
 	var recoveryErr error
 	for i := len(plans) - 1; i >= 0; i-- {
 		plan := plans[i]

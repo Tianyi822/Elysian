@@ -56,6 +56,25 @@ find "$go_source/web/dist" -mindepth 1 -maxdepth 1 ! -name .gitkeep -exec rm -rf
 cp -a "$web_dist/." "$go_source/web/dist/"
 BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 cd "$go_source"
-CGO_ENABLED=0 go build -trimpath -mod=readonly -buildvcs=false -ldflags="-s -w -X elysian/server/internal/panel.Commit=${BUILD_COMMIT} -X elysian/server/internal/panel.BuildTime=${BUILD_TIME} -X elysian/server/internal/panel.ReleaseTag=$BUILD_RELEASE_TAG" -o "$OUTPUT_DIR/elysian" ./cmd/elysian
+# 旧版更新器只安装固定清单内的文件。独立编译同步程序，压缩后随面板交付。
+helper="$OUTPUT_DIR/docker-firewall"
+embed=cmd/elysian/build/docker-firewall.gz
+mkdir -p "$(dirname "$embed")"
+CGO_ENABLED=0 go build -trimpath -mod=readonly -buildvcs=false -ldflags="-s -w" -o "$helper" ./cmd/docker-firewall
+python3 - "$helper" "$(go env GOOS)" "$(go env GOARCH)" <<'PY'
+import sys
+file, target, arch = sys.argv[1:]
+with open(file, 'rb') as f:
+    header = f.read(64)
+if (target != 'linux' or len(header) != 64
+        or header[:6] != b'\x7fELF\x02\x01' or int.from_bytes(header[16:18], 'little') != 2
+        or int.from_bytes(header[18:20], 'little') != {'amd64': 62, 'arm64': 183}.get(arch)):
+    sys.exit('Docker 防火墙程序大小或目标架构无效')
+PY
+gzip -nc -9 "$helper" > "$embed"
+gzip -dc "$embed" | cmp - "$helper"
+helper_sha="$(sha256sum "$helper" | cut -d' ' -f1)"
+helper_size="$(wc -c < "$helper" | tr -d '[:space:]')"
+CGO_ENABLED=0 go build -tags embedded_firewall -trimpath -mod=readonly -buildvcs=false -ldflags="-s -w -X main.helperSHA256=$helper_sha -X main.helperBytes=$helper_size -X elysian/server/internal/panel.Commit=${BUILD_COMMIT} -X elysian/server/internal/panel.BuildTime=${BUILD_TIME} -X elysian/server/internal/panel.ReleaseTag=$BUILD_RELEASE_TAG" -o "$OUTPUT_DIR/elysian" ./cmd/elysian
 
 CGO_ENABLED=0 go build -trimpath -mod=readonly -buildvcs=false -ldflags="-s -w" -o "$OUTPUT_DIR/platform-helper" ./cmd/platform-helper

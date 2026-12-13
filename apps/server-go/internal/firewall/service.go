@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"elysian/server/internal/config"
+	"elysian/server/internal/firewall/dockerpolicy"
 )
 
 // 防火墙面板的服务编排（firewallService.ts 等价物）：把界面动作翻译成容器内 ufw 的
@@ -17,21 +18,9 @@ import (
 // 规则变更时间：会话账本优先，其次 SQLite 持久化账本（Docker 下挂命名卷），
 // 两处都没有的存量规则显示「—」。
 
-// FirewallPaths 系统侧规则文件路径（ufw 自己的文件，面板原位读写）。
-type FirewallPaths struct {
-	DefaultUfw    string
-	BeforeRules   string
-	BeforeRulesV6 string
-	UfwConf       string
-}
+type FirewallPaths = dockerpolicy.FirewallPaths
 
-// defaultFirewallPaths DEFAULT_FIREWALL_PATHS。
-var defaultFirewallPaths = FirewallPaths{
-	DefaultUfw:    "/etc/default/ufw",
-	BeforeRules:   "/etc/ufw/before.rules",
-	BeforeRulesV6: "/etc/ufw/before6.rules",
-	UfwConf:       "/etc/ufw/ufw.conf",
-}
+var defaultFirewallPaths = dockerpolicy.DefaultPaths()
 
 // hostDeps 服务编排的全部系统访问接缝（FirewallHostDeps 等价物）；测试注入 fake。
 type hostDeps interface {
@@ -66,7 +55,7 @@ type service struct {
 	panelCanonical string
 	deps           hostDeps
 	paths          FirewallPaths
-	dockerFirewall *dockerFirewall
+	dockerFirewall *dockerpolicy.Firewall
 	// rulesWriteMu 规则文件读-改-写的互斥队列：before.rules/before6.rules 的并发变更
 	// 排队执行，每次都基于最新落盘内容计算，杜绝「两个请求读同一份原文、后写覆盖
 	// 前写」。覆盖面与 TS 版 serializeRulesWrite 一致：setToggles、转发三写、
@@ -114,5 +103,5 @@ func newServiceForMode(deps hostDeps, network config.PanelNetwork, mode config.R
 func (s *service) serialize(critical func() error) error {
 	s.rulesWriteMu.Lock()
 	defer s.rulesWriteMu.Unlock()
-	return s.dockerFirewall.withDockerChange(critical)
+	return s.dockerFirewall.WithChange(critical)
 }

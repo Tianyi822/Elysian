@@ -1,4 +1,4 @@
-package firewall
+package dockerpolicy
 
 import (
 	"context"
@@ -33,7 +33,7 @@ WantedBy=multi-user.target
 RequiredBy=docker.service
 `
 
-func dockerFirewallInstalled() (bool, error) {
+func Installed() (bool, error) {
 	info, err := os.Lstat(dockerFirewallRoot)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -63,17 +63,17 @@ func dockerFirewallInstalled() (bool, error) {
 
 // StartDockerFirewall is reached by the candidate binary, including when the
 // update worker belongs to the previous version and never runs install.sh.
-func StartDockerFirewall(ctx context.Context, socket string) error {
+func StartDockerFirewall(ctx context.Context, socket string, openHelper func(string) (*os.File, error)) error {
 	ctx, cancel := context.WithTimeout(ctx, dockerFirewallTimeout)
 	defer cancel()
 	return withFirewallLock(ctx, dockerLifecycleLock, func() error {
-		return startDockerFirewall(ctx, socket)
+		return startDockerFirewall(ctx, socket, openHelper)
 	})
 }
 
-func startDockerFirewall(ctx context.Context, socket string) error {
-	d := newDockerFirewall()
-	owned, err := dockerFirewallInstalled()
+func startDockerFirewall(ctx context.Context, socket string, openHelper func(string) (*os.File, error)) error {
+	d := New()
+	owned, err := Installed()
 	if err != nil {
 		return err
 	}
@@ -92,18 +92,23 @@ func startDockerFirewall(ctx context.Context, socket string) error {
 	if err := d.checkDockerSetup(ctx, socket); err != nil {
 		return err
 	}
+	source, err := openHelper(filepath.Dir(dockerFirewallRoot))
+	if err != nil {
+		return fmt.Errorf("加载 Docker 防火墙程序：%w", err)
+	}
+	defer source.Close()
 	if owned {
-		return d.installSystemd(ctx, true)
+		return d.installSystemd(ctx, source)
 	}
 	if err := withDockerFirewallLock(ctx, func() error {
 		if err := d.testDockerPlans(ctx, true); err != nil {
 			return err
 		}
-		return stageDockerFirewall()
+		return stageDockerFirewall(source)
 	}); err != nil {
 		return err
 	}
-	if err := d.installSystemd(ctx, false); err != nil {
+	if err := d.installSystemd(ctx, nil); err != nil {
 		recoverCtx, cancel := context.WithTimeout(context.Background(), dockerFirewallTimeout)
 		defer cancel()
 		return errors.Join(err, removeDockerFirewall(recoverCtx))
@@ -114,11 +119,11 @@ func startDockerFirewall(ctx context.Context, socket string) error {
 // CheckDockerFirewall is the read-only candidate preflight used before the
 // installer or an upgraded online worker takes down the current panel.
 func CheckDockerFirewall(ctx context.Context, socket string) error {
-	d := newDockerFirewall()
+	d := New()
 	if err := d.checkDockerSetup(ctx, socket); err != nil {
 		return err
 	}
-	owned, err := dockerFirewallInstalled()
+	owned, err := Installed()
 	if err != nil {
 		return err
 	}
@@ -128,7 +133,7 @@ func CheckDockerFirewall(ctx context.Context, socket string) error {
 	return withDockerFirewallLock(ctx, func() error { return d.testDockerPlans(ctx, !owned) })
 }
 
-func (d *dockerFirewall) testDockerPlans(ctx context.Context, first bool) error {
+func (d *Firewall) testDockerPlans(ctx context.Context, first bool) error {
 	plans, err := d.dockerPlans(ctx, first, false, false)
 	if err != nil {
 		return err
@@ -141,7 +146,7 @@ func (d *dockerFirewall) testDockerPlans(ctx context.Context, first bool) error 
 	return nil
 }
 
-func stageDockerFirewall() error {
+func stageDockerFirewall(source io.Reader) error {
 	linked, err := dockerFirewallUnitLinked()
 	if err != nil || linked {
 		return errors.Join(err, errors.New("已存在 Docker 防火墙系统单元"))
@@ -152,7 +157,7 @@ func stageDockerFirewall() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	if err := copyDockerFirewallHelper(dir); err != nil {
+	if err := writeDockerFirewallHelper(filepath.Join(dir, dockerHelperName), source); err != nil {
 		return err
 	}
 	if err := atomicfile.WriteFile(filepath.Join(dir, dockerFirewallService), []byte(dockerFirewallUnit),
@@ -163,15 +168,6 @@ func stageDockerFirewall() error {
 		return err
 	}
 	return atomicfile.SyncDirectory(parent)
-}
-
-func copyDockerFirewallHelper(dir string) error {
-	source, err := os.Open("/proc/self/exe")
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	return writeDockerFirewallHelper(filepath.Join(dir, dockerHelperName), source)
 }
 
 func writeDockerFirewallHelper(path string, source io.Reader) error {
@@ -214,21 +210,21 @@ func dockerFirewallUnitLinked() (bool, error) {
 	return linked, nil
 }
 
-// RemoveDockerFirewall removes only the dedicated unit and tagged kernel rules.
+// removeInstalled removes only the dedicated unit and tagged kernel rules.
 // Unlink the dependency and reload systemd before stopping the unit so that a
 // Docker daemon retained by the uninstaller stays up.
-func RemoveDockerFirewall(ctx context.Context) error {
+func removeInstalled(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, dockerFirewallTimeout)
 	defer cancel()
 	return withFirewallLock(ctx, dockerLifecycleLock, func() error { return removeDockerFirewall(ctx) })
 }
 
 func removeDockerFirewall(ctx context.Context) error {
-	owned, err := dockerFirewallInstalled()
+	owned, err := Installed()
 	if err != nil || !owned {
 		return err
 	}
-	d := newDockerFirewall()
+	d := New()
 	unit := filepath.Join(dockerFirewallRoot, dockerFirewallService)
 	linked, err := dockerFirewallUnitLinked()
 	if err != nil {
@@ -262,14 +258,14 @@ func removeDockerFirewall(ctx context.Context) error {
 	})
 }
 
-// RunDockerFirewall runs inside the stable systemd installation. A short poll
+// runDockerFirewall runs inside the stable systemd installation. A short poll
 // covers bare ufw commands, atomic file replacements and kernel-chain drift.
-func RunDockerFirewall(ctx context.Context, watch bool, warnings io.Writer) error {
-	owned, err := dockerFirewallInstalled()
+func runDockerFirewall(ctx context.Context, watch bool, warnings io.Writer) error {
+	owned, err := Installed()
 	if err != nil || !owned {
 		return errors.Join(err, errors.New("Docker 防火墙管理组件未安装"))
 	}
-	d := newDockerFirewall()
+	d := New()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	lastError := ""
@@ -318,7 +314,7 @@ func checkDockerNetworkOptions(options map[string]string) error {
 	return nil
 }
 
-func (d *dockerFirewall) checkDockerSetup(ctx context.Context, socket string) error {
+func (d *Firewall) checkDockerSetup(ctx context.Context, socket string) error {
 	for _, file := range []string{"/etc/ufw/after.rules", "/etc/ufw/after6.rules"} {
 		content, err := d.read(file)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -413,7 +409,7 @@ func (d *dockerFirewall) checkDockerSetup(ctx context.Context, socket string) er
 	return nil
 }
 
-func (d *dockerFirewall) checkDockerDaemonConfig(ctx context.Context) error {
+func (d *Firewall) checkDockerDaemonConfig(ctx context.Context) error {
 	configPath := "/etc/docker/daemon.json"
 	pid, err := d.run(ctx, "", "systemctl", "show", "--property=MainPID", "--value", "docker.service")
 	if err == nil {

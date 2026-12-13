@@ -28,7 +28,7 @@ sudo env ELYSIAN_RELEASE_SOURCE=github bash install-release.sh
 
 **旧版首次迁移必须使用上述入口**：运行中的旧更新程序仍含源码构建门槛，从旧设置页直接点更新无法绕过它。确认没有活动维护或未完成恢复后运行入口；下载校验期间旧服务继续运行，切换前备份，启动或健康检查失败恢复原程序、数据、单元与本次涉及的面板规则。环境文件 `/etc/default/elysian` 保留。源码克隆内执行 `scripts/install.sh` 同样下载安装包，不执行源码构建。
 
-从曾发布的 Rust 版本原地切回 Go 时，使用上述安装入口并以 `ELYSIAN_COMMIT` 固定新 Go 正式版本的完整提交。该安装事务会同时切换面板程序和 systemd 启动前的独立维护恢复程序，保留一致性数据备份。安装后核对活动 Docker 防火墙 watcher 的程序身份与当前面板一致。切换期间原 Web 终端会话随面板退出结束。
+从曾发布的 Rust 版本原地切回 Go 时，使用上述安装入口并以 `ELYSIAN_COMMIT` 固定新 Go 正式版本的完整提交。该安装事务会同时切换面板程序和 systemd 启动前的独立维护恢复程序，保留一致性数据备份。安装后核对活动 Docker 防火墙进程与 `/opt/elysian/docker-firewall/elysian` 的文件身份一致。切换期间原 Web 终端会话随面板退出结束。
 
 ## GitHub 发布
 
@@ -163,6 +163,8 @@ Docker 与 Caddy 通道分别按安装环境变量 `ELYSIAN_DOCKER_SOCKET`／`EL
 ## Docker 发布端口与 UFW
 
 裸机版本启用 UFW 时，Docker bridge 通过宿主机发布的端口默认拒绝新的转发连接。面板「安全 → 端口规则」和原生 UFW 入站规则按宿主机发布端口生效。以 `12080:80` 为例，规则使用 `12080/tcp`。入站规则的地址族、来源、目标地址、协议及顺序会应用到 Docker 转发。Docker 用户态代理和 host 网络监听继续由宿主机 INPUT 规则处理。
+
+正式构建按目标架构编译独立的 Docker 防火墙程序，压缩后内嵌在面板中。两站继续使用原发布清单，旧更新器也可直接交接。面板启动时流式解压，核对长度、ELF 架构与 SHA256 后原子安装，旧文件保留到 systemd 的 MainPID 与安装文件核对通过。交接失败会恢复旧程序并重新核对。开发构建继续复用面板自身的防火墙子命令。
 
 首次在线更新会在候选面板通过健康检查前启用接管。新安装和后续更新会在切换前预检。Docker 每次启动前同步并核验规则，持续同步由独立的 `elysian-docker-firewall-watch.service` 执行。原生 UFW 修改每两秒检查，面板写入在响应前核验。每次策略变更对新连接生效。UFW 总开关同时控制 Docker 接管。安全页将 Docker 发布端口并入端口规则表，显示宿主端口和协议，容器名附在备注。缺少单端口规则时，可以从对应行添加。容器信息读取和转发接管各有独立的故障提示。支持 Docker iptables bridge，原生 nftables、Swarm、直接路由以及冲突的第三方 DNAT 或已有 ufw-docker 集成需要在升级前处理。故障可查看 `journalctl -u docker -u elysian-docker-firewall-watch`。
 

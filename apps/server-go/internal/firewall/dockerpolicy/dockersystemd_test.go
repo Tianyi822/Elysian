@@ -1,4 +1,4 @@
-package firewall
+package dockerpolicy
 
 import (
 	"context"
@@ -68,7 +68,7 @@ func TestDockerStartupRequiresOnlyOneShotFirewallSync(t *testing.T) {
 		t.Fatal("a Docker startup or rollback could depend on a watchdog without HOME")
 	}
 	for _, ignore := range []string{"no", "yes"} {
-		d := &dockerFirewall{run: func(_ context.Context, _ string, command string, args ...string) (string, error) {
+		d := &Firewall{run: func(_ context.Context, _ string, command string, args ...string) (string, error) {
 			if command != "systemctl" || strings.Join(args, " ") != "show --property=ExecStartPre --value docker.service" {
 				t.Fatalf("unexpected service inspection: %s %v", command, args)
 			}
