@@ -23,10 +23,7 @@ export type LoginLogEntry = {
   id: string
   /** 登录来源 IP。真实记录是 TCP 对端；演示种子是样例公网地址。 */
   ip: string
-  /**
-   * IP 归属地。真实记录只标「本机」「内网」或「未知」（不查询外部地址库）；
-   * 演示种子仍是运营商归属地样例。
-   */
+  /** 本机、内网、未知，或按公网 IP 查询到的地区和运营商。 */
   location: string
   /** 登录客户端的 User-Agent 原文，表格里整串截断展示。 */
   userAgent: string
@@ -37,6 +34,8 @@ export type LoginLogEntry = {
 
 /** 登录日志列表响应。条目时间倒序（新 → 旧）。 */
 export type LoginLogListReport = {
+  /** 管理员是否已允许将公网 IP 发送给 IP 数据云。 */
+  onlineLocationEnabled: boolean
   entries: readonly LoginLogEntry[]
   total: number
   /** 因条数上限或读取字节预算未读全（更旧的内容还在磁盘上）。 */

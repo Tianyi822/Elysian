@@ -38,6 +38,15 @@ export function runLogsAdapterContract(name: string, make: () => LogsAdapter): v
       expect(emptyRuntime.truncated).toBe(false)
     })
 
+    it('在线归属地默认关闭，设置后可从登录列表回读', async () => {
+      const adapter = make()
+      expect((await adapter.loginLogs()).onlineLocationEnabled).toBe(false)
+      for (const enabled of [true, false]) {
+        expect(await adapter.setOnlineLocation(enabled)).toBe(enabled)
+        expect((await adapter.loginLogs({ status: 'failure' })).onlineLocationEnabled).toBe(enabled)
+      }
+    })
+
     it('登录日志：两次读取完全一致', async () => {
       const adapter = make()
       expect(await adapter.loginLogs()).toEqual(await adapter.loginLogs())

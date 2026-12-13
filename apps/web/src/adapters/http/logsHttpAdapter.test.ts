@@ -215,6 +215,7 @@ describe('createHttpLogsAdapter 的请求接线', () => {
 
   it('登录日志请求 GET /api/logs/login 并解析条目', async () => {
     const report = {
+      onlineLocationEnabled: false,
       entries: [
         {
           id: '2026-09-30T00:00:00.000Z#1',
@@ -268,6 +269,7 @@ describe('createHttpLogsAdapter 的请求接线', () => {
 describe('parseLoginLogResponse', () => {
   it('接受倒序条目与截断计数', () => {
     const report = {
+      onlineLocationEnabled: false,
       entries: [
         {
           id: '2026-09-30T00:00:00.000Z#1',

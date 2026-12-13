@@ -98,6 +98,7 @@ describe('平台登录日志面板', () => {
         runtimeLog: (query) => base.logs.runtimeLog(query),
         operationLogs: (query) => base.logs.operationLogs(query),
         clearLogs: (category) => base.logs.clearLogs(category),
+        setOnlineLocation: base.logs.setOnlineLocation.bind(base.logs),
         loginLogs: () => {
           calls += 1
           if (calls === 1) throw new Error('演示用的读取失败')
@@ -123,7 +124,8 @@ describe('平台登录日志面板', () => {
         runtimeLog: (query) => base.logs.runtimeLog(query),
         operationLogs: (query) => base.logs.operationLogs(query),
         clearLogs: (category) => base.logs.clearLogs(category),
-        loginLogs: async () => ({ entries: [], total: 0, truncated: false, skippedLines: 0, skippedFiles: 0 }),
+        setOnlineLocation: base.logs.setOnlineLocation.bind(base.logs),
+        loginLogs: async () => ({ onlineLocationEnabled: false, entries: [], total: 0, truncated: false, skippedLines: 0, skippedFiles: 0 }),
       },
     }
     renderApp('/logs', { gateway })
@@ -169,6 +171,7 @@ describe('平台登录日志面板', () => {
         runtimeLog: (query) => base.logs.runtimeLog(query),
         operationLogs: (query) => base.logs.operationLogs(query),
         clearLogs: (category) => base.logs.clearLogs(category),
+        setOnlineLocation: base.logs.setOnlineLocation.bind(base.logs),
         loginLogs,
       },
     }
@@ -288,6 +291,7 @@ describe('平台登录日志面板', () => {
         runtimeLog: (query) => base.logs.runtimeLog(query),
         operationLogs: (query) => base.logs.operationLogs(query),
         clearLogs: (category) => base.logs.clearLogs(category),
+        setOnlineLocation: base.logs.setOnlineLocation.bind(base.logs),
         loginLogs: async (query) => {
           calls.push(query ?? {})
           return base.logs.loginLogs(query)
@@ -320,6 +324,7 @@ describe('平台登录日志面板', () => {
         runtimeLog: (query) => base.logs.runtimeLog(query),
         operationLogs: (query) => base.logs.operationLogs(query),
         clearLogs: (category) => base.logs.clearLogs(category),
+        setOnlineLocation: base.logs.setOnlineLocation.bind(base.logs),
         loginLogs: async (query) => {
           calls.push(query ?? {})
           return base.logs.loginLogs(query)

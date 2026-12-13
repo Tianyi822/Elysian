@@ -63,6 +63,7 @@ function createLogsApiStub() {
   let runtime: RuntimeLogEntry[] = [...SEED_RUNTIME_LOGS]
   let operation: OperationLogEntry[] = [...SEED_OPERATION_LOGS]
   let seq = 1000
+  let onlineLocationEnabled = false
 
   const respond = (body: unknown, status = 200): Response =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -128,11 +129,16 @@ function createLogsApiStub() {
       })
       return respond({ ...page, skippedLines: 0, skippedFiles: 0, storage: storageOf(runtime, operation) })
     }
+    if (url.pathname === '/api/logs/login/online-location' && method === 'PUT') {
+      onlineLocationEnabled = JSON.parse(String(init?.body)).enabled
+      return respond({ enabled: onlineLocationEnabled })
+    }
     if (url.pathname === '/api/logs/login' && method === 'GET') {
       const loginQuery = query as LoginLogListQuery
       const status = url.searchParams.get('status')
       const rows = SEED_LOGIN_LOGS.filter((entry) => !status || entry.status === status)
       return respond({
+        onlineLocationEnabled,
         entries: rows.slice(0, loginQuery.limit ?? rows.length),
         total: rows.length,
         truncated: false,

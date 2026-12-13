@@ -12,6 +12,7 @@ function gatewayWith(overrides: Partial<ElysianGateway['logs']> = {}): ElysianGa
     ...base,
     logs: {
       runtimeLog: overrides.runtimeLog ?? ((query) => base.logs.runtimeLog(query)),
+      setOnlineLocation: overrides.setOnlineLocation ?? base.logs.setOnlineLocation.bind(base.logs),
       loginLogs: overrides.loginLogs ?? ((query) => base.logs.loginLogs(query)),
       operationLogs: overrides.operationLogs ?? ((query) => base.logs.operationLogs(query)),
       clearLogs: overrides.clearLogs ?? ((category) => base.logs.clearLogs(category)),
@@ -55,9 +56,9 @@ describe('登录日志 store', () => {
       loginLogs: async (query) => {
         calls.push(query ?? {})
         if (query?.before) {
-          return { entries: page2, total: 4, truncated: false, skippedLines: 0, skippedFiles: 0 }
+          return { onlineLocationEnabled: false, entries: page2, total: 4, truncated: false, skippedLines: 0, skippedFiles: 0 }
         }
-        return { entries: page1, total: 4, truncated: true, skippedLines: 0, skippedFiles: 0 }
+        return { onlineLocationEnabled: false, entries: page1, total: 4, truncated: true, skippedLines: 0, skippedFiles: 0 }
       },
     })
     await useLoginLogStore.getState().load(gateway)

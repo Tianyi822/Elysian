@@ -413,6 +413,8 @@ export interface LogsAdapter {
   runtimeLog(query?: LogListQuery): Promise<RuntimeLogListReport>
   /** 读取平台登录日志（时间倒序，含截断标记）。 */
   loginLogs(query?: LoginLogListQuery): Promise<LoginLogListReport>
+  /** 修改面板级在线归属地设置，返回已保存的开关值。 */
+  setOnlineLocation(enabled: boolean): Promise<boolean>
   /** 读取平台操作日志（时间倒序，含截断与存储统计）。 */
   operationLogs(query?: OperationLogListQuery): Promise<OperationLogListReport>
   /**

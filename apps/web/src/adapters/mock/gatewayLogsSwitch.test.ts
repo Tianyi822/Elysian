@@ -8,8 +8,9 @@ import { resetLogsData, SEED_RUNTIME_LOGS } from './logsData'
  * 事件流固定 'memory'，不创建指向不存在端点的 EventSource。
  */
 
-/** 端点形状的最小合法响应：两个 GET 都用它，够验证接线与解析放行。 */
+/** 三类日志 GET 的共用响应，供分流和解析测试。 */
 const EMPTY_REPORT = {
+  onlineLocationEnabled: false,
   entries: [],
   total: 0,
   truncated: false,

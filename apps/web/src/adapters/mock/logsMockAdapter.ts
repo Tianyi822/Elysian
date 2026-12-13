@@ -85,6 +85,13 @@ function operationClearTrace(category: PlatformLogCategory, report: LogClearRepo
  * 列表不设截断：演示数据只有几百条，远低于服务端的单次读取上限。
  */
 export class MockLogsAdapter implements LogsAdapter {
+  private onlineLocationEnabled = false
+
+  async setOnlineLocation(enabled: boolean): Promise<boolean> {
+    this.onlineLocationEnabled = enabled
+    return enabled
+  }
+
   async runtimeLog(query?: LogListQuery): Promise<RuntimeLogListReport> {
     const runtime = runtimeLogEntries()
     const operation = operationLogEntries()
@@ -115,6 +122,7 @@ export class MockLogsAdapter implements LogsAdapter {
     })
     const entries: LoginLogEntry[] = page.entries.map(({ at: _at, ...entry }) => entry)
     return {
+      onlineLocationEnabled: this.onlineLocationEnabled,
       entries,
       total: page.total,
       truncated: page.truncated,

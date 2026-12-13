@@ -57,7 +57,7 @@ describe.each(['主动登出', '当前会话收到 401'] as const)('%s 后重新
         changePassword: async () => {},
         logoutOtherSessions: async () => {},
       },
-      logs: { runtimeLog: reads.runtime.read, operationLogs: reads.operation.read, loginLogs: reads.login.read, clearLogs: base.logs.clearLogs.bind(base.logs) },
+      logs: { setOnlineLocation: base.logs.setOnlineLocation.bind(base.logs), runtimeLog: reads.runtime.read, operationLogs: reads.operation.read, loginLogs: reads.login.read, clearLogs: base.logs.clearLogs.bind(base.logs) },
     }
 
     useLogsStore.getState().setTab(value)

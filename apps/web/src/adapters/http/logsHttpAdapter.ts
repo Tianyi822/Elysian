@@ -148,6 +148,7 @@ export function parseLoginLogResponse(body: unknown): LoginLogListReport {
   }
   return {
     entries: entries.map((entry) => parseLoginLogEntry(entry)),
+    onlineLocationEnabled: asBoolean(row.onlineLocationEnabled, '在线归属地开关'),
     total: asNonNegativeNumber(row.total, '总数'),
     truncated: asBoolean(row.truncated, '截断标记'),
     skippedLines: asNonNegativeNumber(row.skippedLines, '坏行计数'),
@@ -268,6 +269,15 @@ export function createHttpLogsAdapter(baseUrl = '/api/logs'): LogsAdapter {
 
     async loginLogs(query?: LoginLogListQuery) {
       return parseLoginLogResponse(await requestJson(`${baseUrl}/login${loginLogQueryString(query)}`))
+    },
+
+    async setOnlineLocation(enabled) {
+      const result = await requestJson(`${baseUrl}/login/online-location`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      })
+      return asBoolean(asObject(result).enabled, '在线归属地开关')
     },
 
     async operationLogs(query?: OperationLogListQuery) {
