@@ -158,6 +158,14 @@ type OperationLogListReport struct {
 	Storage      LogStorageStats     `json:"storage"`
 }
 
+// LoginLocationReport 按不同公网 IP 统计，更新条数只包含归属地实际发生变化的记录。
+type LoginLocationReport struct {
+	TotalIPs    int   `json:"totalIPs"`
+	ResolvedIPs int   `json:"resolvedIPs"`
+	UpdatedRows int64 `json:"updatedRows"`
+	RateLimited bool  `json:"rateLimited"`
+}
+
 // LoginLogListReport 登录日志列表响应（无 storage 字段）。
 type LoginLogListReport struct {
 	OnlineLocationEnabled bool            `json:"onlineLocationEnabled"`

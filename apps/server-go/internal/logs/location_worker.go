@@ -23,6 +23,7 @@ type loginLocations struct {
 	done       chan struct{}
 	auto       context.Context
 	cancelAuto context.CancelFunc
+	batch      *locationBatch
 
 	// 串行查询协程独占。开关切换也保留缓存和限流窗口。
 	cache       map[netip.Addr]locationResult
@@ -31,6 +32,7 @@ type loginLocations struct {
 
 type locationResult struct {
 	location string
+	queried  time.Time
 	expires  time.Time
 }
 
@@ -101,7 +103,7 @@ func (l *loginLocations) run() {
 	before := int64(math.MaxInt64)
 	for l.ctx.Err() == nil {
 		l.mu.Lock()
-		auto := l.auto
+		auto, batch := l.auto, l.batch
 		l.mu.Unlock()
 		if now := time.Now(); !now.Before(nextSweep) {
 			maps.DeleteFunc(l.cache, func(_ netip.Addr, item locationResult) bool {
@@ -110,6 +112,16 @@ func (l *loginLocations) run() {
 			nextSweep = now.Add(locationRetryInterval)
 		}
 		switch {
+		case batch != nil:
+			batch.report, batch.err = l.refresh(batch)
+			l.mu.Lock()
+			batch.cancel()
+			close(batch.done)
+			if l.batch == batch {
+				l.batch = nil
+			}
+			l.mu.Unlock()
+			before = math.MaxInt64
 		case auto != nil:
 			before = l.fillPending(auto, before, nextSweep)
 		default:
@@ -198,7 +210,8 @@ func (l *loginLocations) query(ctx context.Context, ip netip.Addr) locationResul
 	if location == "" {
 		ttl = locationRetryInterval
 	}
-	return locationResult{location, time.Now().Add(ttl)}
+	now := time.Now()
+	return locationResult{location: location, queried: now, expires: now.Add(ttl)}
 }
 
 func (s *sqliteStore) setOnlineLocation(enabled bool) error {

@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"sync"
@@ -57,6 +58,7 @@ type ServiceAPI interface {
 	RuntimeLog(query logListQuery) (RuntimeLogListReport, error)
 	OperationLog(query operationLogListQuery) (OperationLogListReport, error)
 	LoginLog(query loginLogListQuery) (LoginLogListReport, error)
+	RefreshLoginLocations(context.Context) (LoginLocationReport, error)
 	SetOnlineLocation(enabled bool) error
 	Clear(category string) (LogClearReport, error)
 	RecordLogin(input LoginRecord)
