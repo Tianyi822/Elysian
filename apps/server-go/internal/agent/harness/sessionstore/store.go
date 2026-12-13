@@ -23,6 +23,12 @@ type CommitReceipt struct {
 	Watermark Watermark
 }
 
+// CommitNotifier 可选。确认提交后合并唤醒一次任务监控，任务状态仍以查询为准。
+// 通道由存储持有，Manager 停止前保持打开，与副本 Changes 独立。
+type CommitNotifier interface {
+	Commits() <-chan struct{}
+}
+
 type SessionStore interface {
 	ReadView
 	Commands

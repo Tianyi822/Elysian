@@ -222,21 +222,30 @@ func (m *Manager) settleReconciledProtection(ctx context.Context, tx sessionstor
 	return settleResourceLease(ctx, tx, b.OperationID, b.ReconciledAt, false, b.Evidence, b.Decision)
 }
 
-func (m *Manager) retryReconciliations() {
+const reconciliationInterval = 5 * time.Second
+
+func (m *Manager) retryReconciliations() time.Duration {
 	m.mu.Lock()
-	if m.closed || m.storageError || m.deps.Now().Before(m.reconciliationRetryAt) {
+	if m.closed || m.storageError {
 		m.mu.Unlock()
-		return
+		return taskPollInterval
 	}
-	m.reconciliationRetryAt = m.deps.Now().Add(5 * time.Second)
-	barriers, err := readView(m.ctx, m.store).PendingReconciliations(m.ctx)
-	m.mu.Unlock()
+	now := m.deps.Now()
+	if remaining := m.reconciliationRetryAt.Sub(now); remaining > 0 {
+		m.mu.Unlock()
+		return remaining
+	}
+	barriers, err := m.store.PendingReconciliations(m.ctx)
 	if err != nil {
-		return
+		m.mu.Unlock()
+		return taskPollInterval
 	}
+	m.reconciliationRetryAt = now.Add(reconciliationInterval)
+	m.mu.Unlock()
 	for _, barrier := range barriers {
 		ctx, cancel := context.WithTimeout(m.ctx, 5*time.Second)
 		_, _ = m.completeTaskReconciliation(ctx, barrier)
 		cancel()
 	}
+	return reconciliationInterval
 }

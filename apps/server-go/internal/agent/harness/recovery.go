@@ -236,8 +236,9 @@ func (m *Manager) recoveryObservation(expected Operation) (bool, error) {
 		return false, nil
 	}
 	allowed := false
+	id := expected.ID
 	_, err := m.store.ChangeRun(context.Background(), expected.RunID, "recovery-observation", func(tx sessionstore.Tx, r *Run) error {
-		o, err := readOperation(context.Background(), tx, expected.ID)
+		o, err := readOperation(context.Background(), tx, id)
 		if err != nil {
 			return err
 		}

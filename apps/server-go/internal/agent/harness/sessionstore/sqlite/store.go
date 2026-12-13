@@ -31,6 +31,7 @@ type store struct {
 	progress         chan struct{}
 	recordsMu        sync.Mutex
 	writeMu          sync.Mutex
+	commits          chan struct{}
 	recordHookMu     sync.RWMutex
 	recordsStateMu   sync.RWMutex
 	readErr          error
@@ -99,7 +100,7 @@ func openStore(path string, now func() time.Time, connectors ...driver.Connector
 		lock.Close()
 		return nil, errors.New("运行数据库已由另一个面板进程持有")
 	}
-	s := &store{lock: lock, now: now, recordsRoot: filepath.Join(filepath.Dir(path), recordsDirectory)}
+	s := &store{commits: make(chan struct{}, 1), lock: lock, now: now, recordsRoot: filepath.Join(filepath.Dir(path), recordsDirectory)}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		s.close()
@@ -172,8 +173,15 @@ func (s *store) close() error {
 // write 结束后调用方可能仍持有事务内准备的候选产物：fn 返回错误意味着事务
 // 已回滚、数据库不引用任何候选；Commit 失败则提交结果未确认，数据库可能已经
 // 引用候选版本，错误以 unconfirmedCommit 包装返回，清理路径必须保留候选。
-func (s *store) write(ctx context.Context, op string, fn func(*sql.Tx) error) (writeErr error) {
-	return s.writeTransaction(ctx, op, true, fn)
+func (s *store) write(ctx context.Context, op string, fn func(*sql.Tx) error) error {
+	if err := s.writeTransaction(ctx, op, true, fn); err != nil {
+		return err
+	}
+	select {
+	case s.commits <- struct{}{}:
+	default:
+	}
+	return nil
 }
 
 func (s *store) writeTransaction(ctx context.Context, op string, publish bool, fn func(*sql.Tx) error) (writeErr error) {

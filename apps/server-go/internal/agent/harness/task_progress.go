@@ -8,6 +8,7 @@ import (
 
 // 进度是可替换的展示快照；权威记录仍由各域保存。终态、租约和预算不由进度决定。
 type taskProgressObservation struct {
+	seen     bool
 	Task     tools.TaskReference
 	Progress *tools.TaskProgress
 }
@@ -46,4 +47,30 @@ func (m *Manager) observeTaskProgress(expected Operation, progress *tools.TaskPr
 		m.taskProgress = make(map[string]taskProgressObservation)
 	}
 	m.taskProgress[expected.ID] = taskProgressObservation{Task: *expected.Task, Progress: cloneTaskProgress(progress)}
+}
+
+// 复用已有进度表标记本轮仍在监控的任务，无需另建 ID 索引。调用方持有 m.mu。
+func (m *Manager) trimTaskProgress(operations []Operation) {
+	if len(operations) == 0 {
+		m.taskProgress = nil
+		return
+	}
+	if len(m.taskProgress) == 0 {
+		return
+	}
+	for i := range operations {
+		id := operations[i].ID
+		if progress, ok := m.taskProgress[id]; ok {
+			progress.seen = true
+			m.taskProgress[id] = progress
+		}
+	}
+	for id, progress := range m.taskProgress {
+		if !progress.seen {
+			delete(m.taskProgress, id)
+			continue
+		}
+		progress.seen = false
+		m.taskProgress[id] = progress
+	}
 }

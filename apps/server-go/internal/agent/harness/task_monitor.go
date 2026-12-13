@@ -27,43 +27,64 @@ func taskArgument(args map[string]any, key string) string {
 	return value
 }
 
+const (
+	taskPollInterval = 250 * time.Millisecond
+	taskIdleInterval = 5 * time.Second
+)
+
 func (m *Manager) taskMonitorLoop() {
 	defer close(m.taskDone)
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
+	var commits <-chan struct{}
+	if notifier, ok := m.store.(sessionstore.CommitNotifier); ok {
+		commits = notifier.Commits()
+	}
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	wake := commits
 	for {
 		select {
 		case <-m.ctx.Done():
 			return
-		case <-ticker.C:
-			m.promoteContinuousWaiters()
-			m.monitorTasks()
-			m.retryReconciliations()
+		case <-timer.C:
+		case <-wake:
+		case <-m.storageRestored:
 		}
+		// 本轮查询覆盖此前所有提交，查询期间的新提交留给下一轮。
+		select {
+		case <-commits:
+		default:
+		}
+		started := time.Now()
+		delay := m.promoteContinuousWaiters()
+		active := m.monitorTasks()
+		if active || commits == nil {
+			delay = min(delay, taskPollInterval)
+		}
+		// 核实的剩余时间以本次查询为起点，不重复扣除前两项检查的用时。
+		reconcileAt := time.Since(started) + m.retryReconciliations()
+		delay = min(delay, reconcileAt)
+		// 短周期内合并任务自身产生的进度写入，避免连续触发检查。
+		wake = commits
+		if delay <= taskPollInterval {
+			wake = nil
+		}
+		timer.Reset(delay - time.Since(started))
 	}
 }
 
-func (m *Manager) monitorTasks() {
+// 有在途操作或读取失败时保持原来的短轮询。
+func (m *Manager) monitorTasks() bool {
 	m.mu.Lock()
 	if m.closed || m.storageError {
 		m.mu.Unlock()
-		return
+		return true
 	}
-	operations, err := readView(m.ctx, m.store).MonitoredOperations(m.ctx)
-	m.mu.Unlock()
+	operations, err := m.store.MonitoredOperations(m.ctx)
 	if err != nil {
-		return
+		m.mu.Unlock()
+		return true
 	}
-	m.mu.Lock()
-	active := make(map[string]bool, len(operations))
-	for _, operation := range operations {
-		active[operation.ID] = true
-	}
-	for id := range m.taskProgress {
-		if !active[id] {
-			delete(m.taskProgress, id)
-		}
-	}
+	m.trimTaskProgress(operations)
 	m.mu.Unlock()
 	for _, operation := range operations {
 		if allowed, err := m.recoveryObservation(operation); err != nil || !allowed {
@@ -95,12 +116,13 @@ func (m *Manager) monitorTasks() {
 				continue
 			}
 			m.mu.Lock()
+			id, task := operation.ID, operation.Task
 			err := writeStore(m.store, context.Background(), "operation-task-reconciled", func(tx sessionstore.Tx) error {
-				current, err := readOperation(context.Background(), tx, operation.ID)
+				current, err := readOperation(context.Background(), tx, id)
 				if err != nil {
 					return err
 				}
-				if current.Status != "unknown" || state.DigestJSON(current.Task) != state.DigestJSON(operation.Task) {
+				if current.Status != "unknown" || state.DigestJSON(current.Task) != state.DigestJSON(task) {
 					return nil
 				}
 				current.Task = &reference
@@ -136,6 +158,7 @@ func (m *Manager) monitorTasks() {
 		}
 		m.mu.Unlock()
 	}
+	return len(operations) != 0
 }
 
 func sameUnknownObservation(o Operation, status tools.TaskStatus) bool {

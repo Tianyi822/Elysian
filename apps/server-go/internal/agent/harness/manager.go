@@ -88,6 +88,7 @@ type Manager struct {
 	toolRuntime           *tools.Runtime
 	toolAuthority         *tools.Authority
 	taskDone              chan struct{}
+	storageRestored       chan struct{}
 	maintenanceDone       chan struct{}
 	taskProgress          map[string]taskProgressObservation
 	reconciliationRetryAt time.Time
@@ -174,6 +175,7 @@ func New(deps Deps) (*Manager, error) {
 	m.taskCancelWake = make(chan struct{}, 1)
 	m.taskCleanupDone = make(chan struct{})
 	m.storageDone = make(chan struct{})
+	m.storageRestored = make(chan struct{}, 1)
 	go m.observeStorage()
 	go m.loop()
 	go m.taskCleanupLoop()

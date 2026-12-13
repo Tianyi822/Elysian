@@ -44,25 +44,28 @@ func (a *agentExecution) suspendForRecovery(state string, failure *Failure, requ
 	return worker.ErrSuspended
 }
 
-func (m *Manager) promoteContinuousWaiters() {
+func (m *Manager) promoteContinuousWaiters() time.Duration {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed || m.storageError || m.store.DispatchError() != nil {
-		return
+		return taskPollInterval
 	}
 	ctx := m.ctx
-	runs, err := storeRead(ctx, m.store, "continuous-waiters", func(ctx context.Context) ([]Run, error) {
-		return readView(ctx, m.store).ContinuousWaiters(ctx)
-	})
+	runs, err := m.store.ContinuousWaiters(ctx)
 	if err != nil {
-		return
+		return taskPollInterval
 	}
+	delay := taskIdleInterval
 	for _, run := range runs {
 		if !hstate.ContinuousRun(run) || run.PolicyFrozen || run.Wait == nil || run.CancelRequestedAt != "" {
 			continue
 		}
 		next, err := time.Parse(time.RFC3339Nano, run.Wait.NextAt)
-		if err != nil || m.deps.Now().Before(next) {
+		if err != nil {
+			continue
+		}
+		if remaining := next.Sub(m.deps.Now()); remaining > 0 {
+			delay = min(delay, remaining)
 			continue
 		}
 		_, err = m.store.ChangeRun(ctx, run.ID, "continuous-resume", func(tx sessionstore.Tx, r *Run) error {
@@ -87,10 +90,13 @@ func (m *Manager) promoteContinuousWaiters() {
 			return tx.Event(ctx, r, "recovery/resuming", "", nil, r.Wait)
 		})
 		if err != nil {
-			return
+			return taskPollInterval
 		}
 		m.signal()
+		// 到期记录可能仍受未结操作保护，避免本轮提交反复唤醒自己。
+		delay = min(delay, taskPollInterval)
 	}
+	return delay
 }
 
 func transientStorageRead(err error) bool {

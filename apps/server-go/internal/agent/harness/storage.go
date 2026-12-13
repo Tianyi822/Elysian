@@ -49,12 +49,21 @@ func waitRecords(s sessionstore.SessionStore, ctx context.Context) error {
 func (m *Manager) observeStorage() {
 	defer close(m.storageDone)
 	changes := m.store.Changes()
+	blocked := m.store.DispatchError() != nil
 	for {
 		select {
 		case <-m.ctx.Done():
 			return
 		case <-changes:
 			m.signal()
+			wasBlocked := blocked
+			blocked = m.store.DispatchError() != nil
+			if wasBlocked && !blocked {
+				select {
+				case m.storageRestored <- struct{}{}:
+				default:
+				}
+			}
 		}
 	}
 }
