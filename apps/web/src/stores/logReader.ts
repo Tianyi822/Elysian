@@ -85,10 +85,11 @@ export function createLogReader<Entry extends { id: string }, Query extends LogL
         const report = await read(gateway, query)
         if (!acceptsResult()) return
         loaded = { ...scope, snapshot: report.entries }
+        // 各日志域的报告字段（含登录日志开关）随同一份有效快照提交。
+        const { storage, ...page } = report
         set({
-          status: 'ready', entries: report.entries, total: report.total, truncated: report.truncated,
-          skippedLines: report.skippedLines, skippedFiles: report.skippedFiles,
-          ...(trackStorage ? { storage: report.storage } : {}),
+          ...page, status: 'ready',
+          ...(trackStorage ? { storage } : {}),
         })
       } catch (error) {
         if (acceptsResult()) set({ status: first ? 'error' : 'ready', errorMessage: messageOf(error, '日志读取失败') })

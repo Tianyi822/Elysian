@@ -1,7 +1,11 @@
 import type { LoginLogEntry, LoginLogListQuery, LoginLogStatus } from '@elysian/contracts'
 import { create } from 'zustand'
 import type { ElysianGateway } from '../contracts/adapters'
+import { demoNoticeSuffix } from '../utils/demoNotice'
+import { isDockerRuntime } from '../utils/isDockerRuntime'
+import { messageOf } from '../utils/errorMessage'
 import { createLogReader } from './logReader'
+import { useMessageStore } from './messageStore'
 
 type LoginLogLoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -34,6 +38,10 @@ type LoginLogState = {
   refreshing: boolean
   loadingOlder: boolean
   olderError: string | undefined
+  onlineLocationEnabled: boolean
+  savingLocation: boolean
+  locationError: string | undefined
+  setOnlineLocation: (gateway: ElysianGateway, enabled: boolean) => Promise<void>
   load: (gateway: ElysianGateway, options?: { silent?: boolean }) => Promise<void>
   loadOlder: (gateway: ElysianGateway) => Promise<void>
   setStatusFilter: (statusFilter: LoginLogStatusFilter) => void
@@ -42,10 +50,12 @@ type LoginLogState = {
 }
 
 export const useLoginLogStore = create<LoginLogState>((set, get) => {
+  let activeSave: symbol | undefined
   const reader = createLogReader<LoginLogEntry, LoginLogListQuery, LoginLogState>({
     get, set,
     queryFor: currentQuery,
     read: (gateway, query) => gateway.logs.loginLogs(query),
+    blocked: state => state.savingLocation,
     timeOf: entry => entry.time,
   })
   const initialDisplay = {
@@ -60,6 +70,9 @@ export const useLoginLogStore = create<LoginLogState>((set, get) => {
     refreshing: false,
     loadingOlder: false,
     olderError: undefined,
+    onlineLocationEnabled: false,
+    savingLocation: false,
+    locationError: undefined,
   } satisfies Partial<LoginLogState>
 
   return {
@@ -69,8 +82,33 @@ export const useLoginLogStore = create<LoginLogState>((set, get) => {
     loadOlder: reader.loadOlder,
 
     resetSession() {
+      activeSave = undefined
       reader.invalidateReads({ dropSnapshot: true })
       set(initialDisplay)
+    },
+
+    async setOnlineLocation(gateway, enabled) {
+      if (get().savingLocation) return
+      const save = Symbol()
+      activeSave = save
+      set({ ...reader.invalidateReads(), savingLocation: true, locationError: undefined })
+      try {
+        const saved = await gateway.logs.setOnlineLocation(enabled)
+        if (activeSave !== save) return
+        set({ onlineLocationEnabled: saved })
+        useMessageStore.getState().notify({
+          tone: 'success',
+          message: `登录日志在线归属地已${saved ? '开启' : '关闭'}${demoNoticeSuffix(isDockerRuntime())}`,
+        })
+      } catch (error) {
+        if (activeSave !== save) return
+        const message = `在线归属地设置失败：${messageOf(error)}`
+        set({ locationError: message })
+        useMessageStore.getState().notify({ tone: 'danger', message })
+      }
+      activeSave = undefined
+      set({ savingLocation: false })
+      await reader.load(gateway, { silent: true })
     },
 
     setStatusFilter(statusFilter) {

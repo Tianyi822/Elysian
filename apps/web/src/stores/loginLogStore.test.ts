@@ -25,12 +25,39 @@ beforeEach(() => {
 })
 
 describe('登录日志 store', () => {
+  it('开关写入失败时回读服务端事实，保留失败提示，不重投', async () => {
+    const gateway = gatewayWith()
+    let writes = 0
+    const save = gateway.logs.setOnlineLocation
+    gateway.logs.setOnlineLocation = async enabled => {
+      writes++
+      await save(enabled)
+      throw new Error('响应丢失')
+    }
+    await useLoginLogStore.getState().setOnlineLocation(gateway, true)
+    expect(writes).toBe(1)
+    expect(useLoginLogStore.getState()).toMatchObject({
+      onlineLocationEnabled: true, savingLocation: false, locationError: '在线归属地设置失败：响应丢失',
+    })
+  })
+
+  it('切换登录后丢弃旧开关请求返回值', async () => {
+    let finish!: (enabled: boolean) => void
+    const gateway = gatewayWith({ setOnlineLocation: () => new Promise(resolve => { finish = resolve }) })
+    const pending = useLoginLogStore.getState().setOnlineLocation(gateway, true)
+    useLoginLogStore.getState().resetSession()
+    finish(true)
+    await pending
+    expect(useLoginLogStore.getState()).toMatchObject({ status: 'idle', onlineLocationEnabled: false, savingLocation: false })
+  })
+
   it('load 按状态与搜索传查询参数并写入 total', async () => {
     const calls: LoginLogListQuery[] = []
     const gateway = gatewayWith({
       loginLogs: async (query) => {
         calls.push(query ?? {})
         return {
+          onlineLocationEnabled: false,
           entries: SEED_LOGIN_LOGS.slice(0, 1),
           total: 5,
           truncated: true,
