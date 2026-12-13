@@ -17,9 +17,12 @@ type loginLocations struct {
 	lookup func(context.Context, netip.Addr) (string, time.Duration)
 	wake   chan struct{}
 
-	mu     sync.Mutex
-	cancel context.CancelFunc
-	done   chan struct{}
+	mu         sync.Mutex
+	ctx        context.Context
+	cancel     context.CancelFunc
+	done       chan struct{}
+	auto       context.Context
+	cancelAuto context.CancelFunc
 
 	// 串行查询协程独占。开关切换也保留缓存和限流窗口。
 	cache       map[netip.Addr]locationResult
@@ -36,21 +39,23 @@ func (l *loginLocations) init(store *sqliteStore, lookup func(context.Context, n
 	l.lookup = lookup
 	l.wake = make(chan struct{}, 1)
 	l.cache = make(map[netip.Addr]locationResult)
+	l.ctx, l.cancel = context.WithCancel(context.Background())
+	l.done = make(chan struct{})
 	var enabled bool
 	err := store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM login_location_settings WHERE enabled = 1)").Scan(&enabled)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Elysian 读取在线归属地设置失败：%v\n", err)
-		return
 	}
 	if enabled {
-		l.startLocked()
+		l.auto, l.cancelAuto = context.WithCancel(l.ctx)
 	}
+	go l.run()
 }
 
 func (l *loginLocations) enabled() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.cancel != nil
+	return l.auto != nil
 }
 
 func (s *Service) SetOnlineLocation(enabled bool) error {
@@ -63,36 +68,21 @@ func (s *Service) SetOnlineLocation(enabled bool) error {
 	if err := l.store.setOnlineLocation(enabled); err != nil {
 		return err
 	}
-	if enabled && l.cancel == nil {
-		l.startLocked()
-	} else if !enabled {
-		l.stopLocked()
+	if enabled && l.auto == nil {
+		l.auto, l.cancelAuto = context.WithCancel(l.ctx)
+		l.notify()
+	} else if !enabled && l.auto != nil {
+		l.cancelAuto()
+		l.auto = nil
 	}
 	return nil
 }
 
-func (l *loginLocations) startLocked() {
-	ctx, cancel := context.WithCancel(context.Background())
-	l.cancel = cancel
-	l.done = make(chan struct{})
-	go func() {
-		defer close(l.done)
-		l.run(ctx)
-	}()
-}
-
-func (l *loginLocations) stopLocked() {
+func (l *loginLocations) stop() {
 	if l.cancel != nil {
 		l.cancel()
 		<-l.done
-		l.cancel = nil
 	}
-}
-
-func (l *loginLocations) stop() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.stopLocked()
 }
 
 func (l *loginLocations) notify() {
@@ -104,69 +94,97 @@ func (l *loginLocations) notify() {
 
 const locationRetryInterval = 15 * time.Minute
 
-// 从新到旧分批处理。等待外部请求配额时收到新登录，优先从最新记录开始。
-func (l *loginLocations) run(ctx context.Context) {
+// 自动补全和手动整批更新共用一个查询协程，串行访问缓存和第三方接口。
+func (l *loginLocations) run() {
+	defer close(l.done)
 	var nextSweep time.Time
 	before := int64(math.MaxInt64)
-scan:
-	for ctx.Err() == nil {
-		// 即使一直有待处理的历史记录，也要定期淘汰过期 IP。
+	for l.ctx.Err() == nil {
+		l.mu.Lock()
+		auto := l.auto
+		l.mu.Unlock()
 		if now := time.Now(); !now.Before(nextSweep) {
 			maps.DeleteFunc(l.cache, func(_ netip.Addr, item locationResult) bool {
 				return !now.Before(item.expires)
 			})
 			nextSweep = now.Add(locationRetryInterval)
 		}
-		ips, cursor, err := l.store.pendingLoginIPs(before)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Elysian 读取待补全登录日志失败：%v\n", err)
-		}
-		if len(ips) == 0 {
+		switch {
+		case auto != nil:
+			before = l.fillPending(auto, before, nextSweep)
+		default:
 			select {
-			case <-ctx.Done():
-				return
+			case <-l.ctx.Done():
 			case <-l.wake:
-			case <-time.After(time.Until(nextSweep)):
 			}
 			before = math.MaxInt64
+		}
+	}
+}
+
+// 每一批之间重新检查手动任务。限速等待期间也可以由手动任务或新登录唤醒。
+func (l *loginLocations) fillPending(ctx context.Context, before int64, nextSweep time.Time) int64 {
+	ips, cursor, err := l.store.pendingLoginIPs(before)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Elysian 读取待补全登录日志失败：%v\n", err)
+	}
+	if len(ips) == 0 {
+		select {
+		case <-ctx.Done():
+		case <-l.wake:
+		case <-time.After(time.Until(nextSweep)):
+		}
+		return math.MaxInt64
+	}
+	for _, raw := range ips {
+		select {
+		case <-ctx.Done():
+			return math.MaxInt64
+		case <-l.wake:
+			return math.MaxInt64
+		default:
+		}
+		ip, public := publicLoginIP(raw)
+		if !public {
 			continue
 		}
-		before = cursor
-		for _, raw := range ips {
-			ip, public := publicLoginIP(raw)
-			if !public {
-				continue
+		item := l.cache[ip]
+		if !time.Now().Before(item.expires) {
+			if !l.waitForQuota(ctx, l.wake) {
+				return math.MaxInt64
 			}
-			item := l.cache[ip]
-			if !time.Now().Before(item.expires) {
-				if delay := time.Until(l.nextRequest); delay > 0 {
-					select {
-					case <-ctx.Done():
-						return
-					case <-l.wake:
-						before = math.MaxInt64
-						continue scan
-					case <-time.After(delay):
-					}
-				}
-				item = l.query(ctx, ip)
-				if ctx.Err() != nil {
-					return
-				}
-				if item.expires.IsZero() {
-					// 接口整体限流，暂停到重试窗口，当前 IP 仍留在队列中。
-					before = math.MaxInt64
-					continue scan
-				}
-				l.cache[ip] = item
+			item = l.query(ctx, ip)
+			if ctx.Err() != nil || item.expires.IsZero() {
+				return math.MaxInt64
 			}
-			if item.location != "" {
-				if err := l.store.fillLoginLocation(ctx, raw, item.location); err != nil && ctx.Err() == nil {
-					fmt.Fprintf(os.Stderr, "Elysian 保存登录归属地失败：%v\n", err)
-				}
+			l.cache[ip] = item
+			// 查询途中有人请求整批更新时，将结果一并提交。
+			select {
+			case <-l.wake:
+				return math.MaxInt64
+			default:
+			}
+		}
+		if item.location != "" {
+			if err := l.store.fillLoginLocation(ctx, raw, item.location); err != nil && ctx.Err() == nil {
+				fmt.Fprintf(os.Stderr, "Elysian 保存登录归属地失败：%v\n", err)
 			}
 		}
 	}
+	return cursor
+}
+
+func (l *loginLocations) waitForQuota(ctx context.Context, wake <-chan struct{}) bool {
+	if delay := time.Until(l.nextRequest); delay > 0 {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-wake:
+			return false
+		case <-time.After(delay):
+		}
+	}
+	return ctx.Err() == nil
 }
 
 func (l *loginLocations) query(ctx context.Context, ip netip.Addr) locationResult {
