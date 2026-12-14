@@ -31,8 +31,7 @@ export function filesPathSegments(path: string): string[] {
  * 顶栏路径放不下时从前面丢弃的段数。每段按「/名字」渲染，宽度由调用方量出；
  * 丢弃后以「…」起头，最后一段永远保留——运维要看的是当前在哪个目录，不是从根数起。
  *
- * available 为 Infinity（外壳还没量出预算，或测试环境尺寸全 0）时不丢段，
- * 按完整路径呈现，宁可暂时溢出也不把测试断言变成猜谜。
+ * 未量出可用宽度时也最多显示末尾四级。
  */
 export function pickPathDropCount(
   segmentWidths: readonly number[],
@@ -48,7 +47,7 @@ export function pickPathDropCount(
   }
 
   // 最多丢到只剩最后一段；一段都放不下时也停在这里，交给外层截断兜底。
-  for (let drop = 0; drop < total - 1; drop += 1) {
+  for (let drop = Math.max(0, total - 4); drop < total - 1; drop += 1) {
     if (widthFrom(drop) <= available) return drop
   }
   return total - 1

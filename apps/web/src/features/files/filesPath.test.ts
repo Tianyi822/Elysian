@@ -84,4 +84,10 @@ describe('顶栏路径的前段省略', () => {
   it('可用宽度未知（Infinity，测试环境）时不丢段', () => {
     expect(pickPathDropCount(WIDTHS, ELLIPSIS, Number.POSITIVE_INFINITY)).toBe(0)
   })
+
+  it('空间充足时最多显示最后四级，缩窄后继续为省略号腾出宽度', () => {
+    const widths = [10, 10, 10, 10, 10, 10]
+    expect(pickPathDropCount(widths, 5, Infinity)).toBe(2)
+    expect(pickPathDropCount(widths, 5, 44)).toBe(3)
+  })
 })
