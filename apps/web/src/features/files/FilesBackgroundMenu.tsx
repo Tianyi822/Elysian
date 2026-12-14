@@ -12,7 +12,7 @@ export function FilesBackgroundMenu({ children, onUpload, disabled }: {
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>
-        <div aria-label="文件列表操作区域" className="min-h-64 pb-12" tabIndex={0}>
+        <div aria-label="文件列表操作区域" className="flex min-h-0 flex-1 flex-col" tabIndex={0}>
           {children}
         </div>
       </ContextMenu.Trigger>

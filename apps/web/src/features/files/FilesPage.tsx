@@ -97,7 +97,7 @@ export function FilesPage() {
   )
 
   return (
-    <section aria-label="文件管理" className="px-[var(--message-edge)] pb-4 md:pb-6">
+    <section aria-label="文件管理" className="flex min-h-0 flex-1 flex-col px-[var(--message-edge)] pb-4 md:pb-6">
       <input
         ref={uploadInput}
         type="file"
@@ -306,6 +306,7 @@ function FileTable({
       getRowId={rowPath}
       getRowLabel={(entry) => isSearching ? `${entry.name}（${rowPath(entry)}）` : entry.name}
       ariaLabel={isSearching ? '搜索结果' : '文件列表'}
+      maxHeight="container"
       toolbarWrapper={toolbarWrapper}
       showRowCount={false}
       showSelectionCount={false}
@@ -379,7 +380,7 @@ function DirectorySizeCell({ dirPath, name }: { dirPath: string; name: string })
       type="button"
       onClick={() => void computeSizes(gateway, [dirPath])}
       aria-label={error ? `重试计算 ${name} 的目录大小：${error}` : `计算 ${name} 的目录大小`}
-      className="max-w-full whitespace-normal text-left underline-offset-2 transition-colors hover:underline"
+      className="isolate max-w-full whitespace-normal text-left underline-offset-2 transition-colors hover:underline"
     >
       {error ? <span className="text-danger">计算失败：{error}</span> : '计算'}
     </Button>
