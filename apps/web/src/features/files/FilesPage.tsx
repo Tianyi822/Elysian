@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useNavigate, useParams } from 'react-router'
 import { FILE_KIND_LABELS } from '@elysian/contracts'
 import type { FileEntry, FileSearchResult } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
@@ -11,7 +10,8 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/states/St
 import { StaleDataBanner } from '../../components/states/StaleDataBanner'
 import { RefreshButton } from '../../components/RefreshState'
 import { useFilesStore } from '../../stores/filesStore'
-import { joinFilesPath, normalizeFilesPath, parentFilesPath } from './filesPath'
+import { joinFilesPath, parentFilesPath } from './filesPath'
+import { useFilesNavigation } from './useFilesNavigation'
 import { formatEntrySize, orderFileEntries } from './filesListing'
 import { FileRowMenu } from './FileRowMenu'
 import { FilesBackgroundMenu } from './FilesBackgroundMenu'
@@ -34,9 +34,7 @@ type DialogTarget = { entry: FileEntry; path: string } | null
  */
 export function FilesPage() {
   const gateway = useGateway()
-  const navigate = useNavigate()
-  const rawPath = useParams()['*'] ?? ''
-  const path = normalizeFilesPath(rawPath)
+  const { path, go } = useFilesNavigation()
   const status = useFilesStore((s) => s.status)
   const entries = useFilesStore((s) => s.entries)
   const errorMessage = useFilesStore((s) => s.errorMessage)
@@ -48,7 +46,6 @@ export function FilesPage() {
   const load = useFilesStore((s) => s.load)
   const paste = useFilesStore((s) => s.paste)
   const search = useFilesStore((s) => s.search)
-  const clearSearch = useFilesStore((s) => s.clearSearch)
   const uploadFiles = useFilesStore((s) => s.uploadFiles)
   const downloadEntry = useFilesStore((s) => s.downloadEntry)
   const transferBusy = useFilesStore((s) => s.upload?.busy ?? false)
@@ -73,13 +70,6 @@ export function FilesPage() {
   useEffect(() => {
     void load(gateway, path, { silent: true })
   }, [gateway, load, path])
-
-  // 根目录落在 /files 本身，避免 /files/ 的尾巴被拼进路径。
-  // 导航即离开搜索态：进入某个结果或上一级后，回到目录列表。
-  const go = (next: string) => {
-    clearSearch()
-    navigate(next === '/' ? '/files' : `/files${next}`)
-  }
 
   // 从搜索结果里发起的重命名/压缩会改动条目本身：关闭对话框时按当前关键词重跑搜索，结果不再陈旧。
   const closeDialog = (setter: (target: DialogTarget) => void) => {
