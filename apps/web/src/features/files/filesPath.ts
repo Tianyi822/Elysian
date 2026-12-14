@@ -52,3 +52,21 @@ export function pickPathDropCount(
   }
   return total - 1
 }
+
+/** 按实际字宽保留最长的首尾组合，避免截断组合字符。 */
+export function shortenDirectoryName(name: string, available: number, measure: (text: string) => number) {
+  if (measure(name) <= available) return name
+  const chars = Array.from(new Intl.Segmenter().segment(name), (part) => part.segment)
+  let low = 2
+  let high = chars.length - 1
+  let result = chars.length > 2 ? chars[0] + '…' + chars[chars.length - 1] : name
+  while (low <= high) {
+    const count = Math.floor((low + high) / 2)
+    const candidate = chars.slice(0, Math.ceil(count / 2)).join('') + '…' + chars.slice(-Math.floor(count / 2)).join('')
+    if (measure(candidate) <= available) {
+      result = candidate
+      low = count + 1
+    } else high = count - 1
+  }
+  return result
+}

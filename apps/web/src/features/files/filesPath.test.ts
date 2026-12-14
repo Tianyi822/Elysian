@@ -5,6 +5,7 @@ import {
   normalizeFilesPath,
   parentFilesPath,
   pickPathDropCount,
+  shortenDirectoryName,
 } from './filesPath'
 
 describe('URL 通配段归一为绝对路径', () => {
@@ -89,5 +90,15 @@ describe('顶栏路径的前段省略', () => {
     const widths = [10, 10, 10, 10, 10, 10]
     expect(pickPathDropCount(widths, 5, Infinity)).toBe(2)
     expect(pickPathDropCount(widths, 5, 44)).toBe(3)
+  })
+})
+
+describe('目录名中间省略', () => {
+  const measure = (text: string) => text.length
+  it('保留首尾并使用尽可能多的空间', () => {
+    expect(shortenDirectoryName('abcdefgh', 8, measure)).toBe('abcdefgh')
+    expect(shortenDirectoryName('abcdefgh', 6, measure)).toBe('abc…gh')
+    expect(shortenDirectoryName('abcdefgh', 5, measure)).toBe('ab…gh')
+    expect(shortenDirectoryName('e\u0301abcdefg', 4, measure)).toBe('e\u0301…g')
   })
 })
