@@ -95,6 +95,8 @@ export interface DataTableProps<T> {
   toolbar?: ReactNode;
   /** Show the default row count in the normal toolbar (default true). */
   showRowCount?: boolean;
+  /** Show the selected row count before the bulk actions (default true). */
+  showSelectionCount?: boolean;
   /** Persistent navigation, retained while selection replaces search/actions. */
   toolbarNavigation?: ReactNode;
   /** Place the built-in search/selection controls in a page-specific header. */
@@ -256,6 +258,7 @@ export function DataTable<T>({
   searchAction,
   toolbar,
   showRowCount = true,
+  showSelectionCount = true,
   toolbarNavigation,
   toolbarWrapper,
   pageSize = 20,
@@ -482,9 +485,9 @@ export function DataTable<T>({
       transition={{ duration: 0.2, ease: EASE_OUT }}
       className="dt-toolbar-selection flex h-11 w-full items-center justify-between gap-3"
     >
-      <p className="dt-selection-count text-[13px] font-medium text-fg" aria-live="polite">
+      {showSelectionCount && <p className="dt-selection-count text-[13px] font-medium text-fg" aria-live="polite">
         已选 {selectedIds.length} 项
-      </p>
+      </p>}
       {!toolbarNavigation && <div className="dt-selection-clear flex items-center gap-1.5">
         <Button unstyled
           type="button"
@@ -776,10 +779,11 @@ export function DataTable<T>({
             onPress={() => { restoreSearchFocus.current = true; setSelected([]); }}><X aria-hidden size={16} /></IconButton>
         </div>
       </div>}
+      {!toolbarNavigation && !showSelectionCount && bulkActionSlot}
       <AnimatePresence mode="wait" initial={false}>
         {selectionActive ? selectionBar : normalBar}
       </AnimatePresence>
-      {!toolbarNavigation && bulkActionSlot}
+      {!toolbarNavigation && showSelectionCount && bulkActionSlot}
     </div>
   );
 
