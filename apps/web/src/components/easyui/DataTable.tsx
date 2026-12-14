@@ -97,6 +97,8 @@ export interface DataTableProps<T> {
   showRowCount?: boolean;
   /** Persistent navigation, retained while selection replaces search/actions. */
   toolbarNavigation?: ReactNode;
+  /** Place the built-in search/selection controls in a page-specific header. */
+  toolbarWrapper?: (controls: ReactNode, selectionActive: boolean) => ReactNode;
   /** Rows mounted per batch; the rest mount as the body scrolls (default 20, Infinity = all) */
   pageSize?: number;
   /** Desktop scroll height in px, or the remaining main/window height (default "viewport"). */
@@ -255,6 +257,7 @@ export function DataTable<T>({
   toolbar,
   showRowCount = true,
   toolbarNavigation,
+  toolbarWrapper,
   pageSize = 20,
   maxHeight = "viewport",
   minWidth = 560,
@@ -763,25 +766,26 @@ export function DataTable<T>({
 
   const bulkActionSlot = <div className="dt-bulk-slot" hidden={!selectable || selectedIds.length === 0}>{bulkActions?.(selectedIds)}</div>;
   const selectionActive = selectable && selectedIds.length > 0;
+  const controls = (
+    <div className={cx("dt-toolbar relative mb-3", toolbar || toolbarNavigation ? "min-h-11" : "h-11", !!toolbarNavigation && "dt-toolbar-navigation-layout", selectionActive && "dt-toolbar-selection-active")} style={toolbar && !toolbarNavigation ? { minHeight: toolbarHeight } : undefined}>
+      {toolbarNavigation && <div className="dt-toolbar-navigation">
+        {toolbarNavigation}
+        <div role="group" aria-label="多选操作" className="dt-toolbar-navigation-actions" hidden={!selectionActive}>
+          {bulkActionSlot}
+          <IconButton label="清除" variant="ghost" className="dt-action dt-action-icon"
+            onPress={() => { restoreSearchFocus.current = true; setSelected([]); }}><X aria-hidden size={16} /></IconButton>
+        </div>
+      </div>}
+      <AnimatePresence mode="wait" initial={false}>
+        {selectionActive ? selectionBar : normalBar}
+      </AnimatePresence>
+      {!toolbarNavigation && bulkActionSlot}
+    </div>
+  );
 
   return (
     <div ref={rootRef} role="region" aria-label={ariaLabel} aria-busy={busy || undefined} className={cx("easyui-data-table w-full min-w-0 text-fg antialiased", className)}>
-      {/* Navigation stays outside the animated search/selection replacement. */}
-      <div className={cx("dt-toolbar relative mb-3", toolbar || toolbarNavigation ? "min-h-11" : "h-11", !!toolbarNavigation && "dt-toolbar-navigation-layout", selectionActive && "dt-toolbar-selection-active")} style={toolbar && !toolbarNavigation ? { minHeight: toolbarHeight } : undefined}>
-        {toolbarNavigation && <div className="dt-toolbar-navigation">
-          {toolbarNavigation}
-          <div role="group" aria-label="多选操作" className="dt-toolbar-navigation-actions" hidden={!selectionActive}>
-            {bulkActionSlot}
-            <IconButton label="清除" variant="ghost" className="dt-action dt-action-icon"
-              onPress={() => { restoreSearchFocus.current = true; setSelected([]); }}><X aria-hidden size={16} /></IconButton>
-          </div>
-        </div>}
-        <AnimatePresence mode="wait" initial={false}>
-          {selectedIds.length > 0 && selectable ? selectionBar : normalBar}
-        </AnimatePresence>
-        {!toolbarNavigation && bulkActionSlot}
-      </div>
-
+      {toolbarWrapper ? toolbarWrapper(controls, selectionActive) : controls}
       <div
         className={cx(!cards && "overflow-hidden rounded-2xl bg-surface ", !cards && ring)}
         style={!cards ? { boxShadow: "0 1px 2px rgba(0,0,0,0.04), 0 24px 48px -32px rgba(0,0,0,0.2)" } : undefined}
