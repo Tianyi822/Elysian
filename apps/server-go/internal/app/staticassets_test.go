@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"elysian/server/web"
 )
 
 func staticTestFS() fstest.MapFS {
@@ -22,6 +24,28 @@ func staticTestFS() fstest.MapFS {
 		"dist/favicon.svg":          {Data: []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)},
 		"dist/notes.txt":            {Data: []byte(strings.Repeat("notice\n", 200))},
 	}
+}
+
+func staticFixture(t *testing.T) (web.Bundle, fstest.MapFS) {
+	t.Helper()
+	src, err := fs.Sub(staticTestFS(), "dist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed := fstest.MapFS{}
+	index, err := web.Pack(src, func(name string, data []byte) error {
+		packed[name] = &fstest.MapFile{Data: data}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return web.Bundle{Index: index, Open: func(name string) (io.ReadCloser, error) { return packed.Open(name) }}, packed
+}
+
+func staticTestHandler(t *testing.T) http.HandlerFunc {
+	dist, _ := staticFixture(t)
+	return spaHandler(dist)
 }
 
 func staticRequest(t *testing.T, h http.HandlerFunc, method, target string, headers map[string]string) *httptest.ResponseRecorder {
@@ -49,7 +73,7 @@ func gunzip(t *testing.T, body []byte) string {
 }
 
 func TestStaticGzipNegotiation(t *testing.T) {
-	h := spaHandler(staticTestFS())
+	h := staticTestHandler(t)
 	raw := string(staticTestFS()["dist/assets/app-abc123.js"].Data)
 
 	gz := staticRequest(t, h, http.MethodGet, "/assets/app-abc123.js", map[string]string{"Accept-Encoding": "gzip"})
@@ -69,7 +93,7 @@ func TestStaticGzipNegotiation(t *testing.T) {
 		t.Fatalf("gzip 表示 ETag 应带 -g 后缀：%q", gz.Header().Get("ETag"))
 	}
 
-	for _, encoding := range []string{"", "br", "gzip;q=0", "deflate"} {
+	for _, encoding := range []string{"", "br", "gzip;q=0", "*;q=1, gzip;q=0", "deflate"} {
 		rec := staticRequest(t, h, http.MethodGet, "/assets/app-abc123.js", map[string]string{"Accept-Encoding": encoding})
 		if rec.Header().Get("Content-Encoding") != "" {
 			t.Fatalf("Accept-Encoding=%q 不应压缩，却得 %q", encoding, rec.Header().Get("Content-Encoding"))
@@ -87,7 +111,7 @@ func TestStaticGzipNegotiation(t *testing.T) {
 }
 
 func TestStaticCacheControl(t *testing.T) {
-	h := spaHandler(staticTestFS())
+	h := staticTestHandler(t)
 	cases := []struct{ target, want string }{
 		{"/assets/app-abc123.js", "public, max-age=31536000, immutable"},
 		{"/", "no-cache"},
@@ -108,7 +132,7 @@ func TestStaticCacheControl(t *testing.T) {
 }
 
 func TestStaticContentTypes(t *testing.T) {
-	h := spaHandler(staticTestFS())
+	h := staticTestHandler(t)
 	cases := []struct{ target, want string }{
 		{"/", "text/html; charset=utf-8"},
 		{"/some/deep/link", "text/html; charset=utf-8"},
@@ -125,7 +149,7 @@ func TestStaticContentTypes(t *testing.T) {
 }
 
 func TestStaticBelowThresholdNotCompressed(t *testing.T) {
-	h := spaHandler(staticTestFS())
+	h := staticTestHandler(t)
 	rec := staticRequest(t, h, http.MethodGet, "/favicon.svg", map[string]string{"Accept-Encoding": "gzip"})
 	if rec.Header().Get("Content-Encoding") != "" {
 		t.Fatal("低于阈值的 favicon 不应压缩")
@@ -133,7 +157,7 @@ func TestStaticBelowThresholdNotCompressed(t *testing.T) {
 }
 
 func TestStaticETag304(t *testing.T) {
-	h := spaHandler(staticTestFS())
+	h := staticTestHandler(t)
 	gz := staticRequest(t, h, http.MethodGet, "/assets/app-abc123.js", map[string]string{"Accept-Encoding": "gzip"})
 	etagGz := gz.Header().Get("ETag")
 	identity := staticRequest(t, h, http.MethodGet, "/assets/app-abc123.js", nil)
@@ -168,7 +192,7 @@ func TestStaticETag304(t *testing.T) {
 }
 
 func TestStaticHeadAndMethod(t *testing.T) {
-	h := spaHandler(staticTestFS())
+	h := staticTestHandler(t)
 	head := staticRequest(t, h, http.MethodHead, "/assets/app-abc123.js", map[string]string{"Accept-Encoding": "gzip"})
 	if head.Code != http.StatusOK || head.Body.Len() != 0 {
 		t.Fatalf("HEAD 应 200 空体：code=%d len=%d", head.Code, head.Body.Len())
@@ -183,34 +207,23 @@ func TestStaticHeadAndMethod(t *testing.T) {
 }
 
 func TestStaticPlaceholder404(t *testing.T) {
-	rec := staticRequest(t, spaHandler(fstest.MapFS{}), http.MethodGet, "/dashboard", nil)
+	rec := staticRequest(t, spaHandler(web.Bundle{}), http.MethodGet, "/dashboard", nil)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("占位 dist 应 404，得 %d", rec.Code)
 	}
 }
 
-// openCountingFS 记录每个路径被 Open 的次数。
-type openCountingFS struct {
-	fs.FS
-	opens map[string]int
-}
-
-func (c *openCountingFS) Open(name string) (fs.File, error) {
-	c.opens[name]++
-	return c.FS.Open(name)
-}
-
-// 原文不留副本：冷请求读一遍生成元数据，之后只有需要正文的原文 GET 才重开文件。
-func TestStaticReopenCountsAfterWarm(t *testing.T) {
-	files := &openCountingFS{FS: staticTestFS(), opens: map[string]int{}}
-	h := spaHandler(files)
+func TestStaticMetadataDoesNotOpenBody(t *testing.T) {
+	dist, _ := staticFixture(t)
+	open := dist.Open
+	opens := 0
+	dist.Open = func(name string) (io.ReadCloser, error) {
+		opens++
+		return open(name)
+	}
+	h := spaHandler(dist)
 	const target = "/assets/app-abc123.js"
 	raw := string(staticTestFS()["dist/assets/app-abc123.js"].Data)
-
-	staticRequest(t, h, http.MethodGet, target, map[string]string{"Accept-Encoding": "gzip"})
-	if got := files.opens["dist/assets/app-abc123.js"]; got != 1 {
-		t.Fatalf("冷请求应恰好读一遍原文生成元数据，得 %d 次 Open", got)
-	}
 	etagGz := staticRequest(t, h, http.MethodHead, target, map[string]string{"Accept-Encoding": "gzip"}).Header().Get("ETag")
 	etagRaw := staticRequest(t, h, http.MethodHead, target, nil).Header().Get("ETag")
 
@@ -219,22 +232,20 @@ func TestStaticReopenCountsAfterWarm(t *testing.T) {
 		method  string
 		headers map[string]string
 	}{
-		{"gzip GET", http.MethodGet, map[string]string{"Accept-Encoding": "gzip"}},
 		{"身份 HEAD", http.MethodHead, nil},
 		{"gzip HEAD", http.MethodHead, map[string]string{"Accept-Encoding": "gzip"}},
 		{"身份 304", http.MethodGet, map[string]string{"If-None-Match": etagRaw}},
 		{"gzip 304", http.MethodGet, map[string]string{"Accept-Encoding": "gzip", "If-None-Match": etagGz}},
 	} {
-		before := files.opens["dist/assets/app-abc123.js"]
 		staticRequest(t, h, tc.method, target, tc.headers)
-		if got := files.opens["dist/assets/app-abc123.js"] - before; got != 0 {
-			t.Fatalf("预热后的%s不应再开文件，得 %d 次 Open", tc.label, got)
+		if got := opens; got != 0 {
+			t.Fatalf("%s 不应打开文件，得 %d 次 Open", tc.label, got)
 		}
 	}
 
-	before := files.opens["dist/assets/app-abc123.js"]
+	before := opens
 	rec := staticRequest(t, h, http.MethodGet, target, nil)
-	if got := files.opens["dist/assets/app-abc123.js"] - before; got != 1 {
+	if got := opens - before; got != 1 {
 		t.Fatalf("预热后的原文 GET 应恰好重开一次，得 %d 次 Open", got)
 	}
 	if rec.Body.String() != raw {
@@ -242,29 +253,16 @@ func TestStaticReopenCountsAfterWarm(t *testing.T) {
 	}
 }
 
-// failingOpenFS 让指定路径的 Open 失败，模拟缓存命中后原文重不开。
-type failingOpenFS struct {
-	fs.FS
-	fails map[string]bool
-}
-
-func (f *failingOpenFS) Open(name string) (fs.File, error) {
-	if f.fails[name] {
-		return nil, fs.ErrNotExist
-	}
-	return f.FS.Open(name)
-}
-
 // 原文重开失败时回落入口文件或 404：此前不写响应头，旧资源的头不得残留。
 func TestStaticReopenFailureKeepsFallbackHeadersClean(t *testing.T) {
-	files := &failingOpenFS{FS: staticTestFS()}
-	h := spaHandler(files)
+	dist, files := staticFixture(t)
+	h := spaHandler(dist)
 	const target = "/assets/app-abc123.js"
 
 	asset := staticRequest(t, h, http.MethodGet, target, nil)
 	directIndex := staticRequest(t, h, http.MethodGet, "/index.html", nil)
 
-	files.fails = map[string]bool{"dist/assets/app-abc123.js": true}
+	delete(files, "assets/app-abc123.js")
 	fallback := staticRequest(t, h, http.MethodGet, target, nil)
 	if fallback.Code != http.StatusOK || fallback.Body.String() != directIndex.Body.String() {
 		t.Fatalf("原文重开失败应回落入口文件：code=%d len=%d", fallback.Code, fallback.Body.Len())
@@ -276,7 +274,7 @@ func TestStaticReopenFailureKeepsFallbackHeadersClean(t *testing.T) {
 		t.Fatal("回落响应不得沿用旧资源的 ETag")
 	}
 
-	files.fails = map[string]bool{"dist/assets/app-abc123.js": true, "dist/index.html": true}
+	delete(files, "index.html")
 	missing := staticRequest(t, h, http.MethodGet, target, nil)
 	if missing.Code != http.StatusNotFound {
 		t.Fatalf("入口文件也重不开时应 404，得 %d", missing.Code)
@@ -288,5 +286,28 @@ func TestStaticReopenFailureKeepsFallbackHeadersClean(t *testing.T) {
 	}
 	if got := missing.Header().Get("Content-Type"); got == asset.Header().Get("Content-Type") || strings.HasPrefix(got, "text/javascript") {
 		t.Fatalf("404 不应带旧资源的 Content-Type，得 %q", got)
+	}
+}
+
+func TestStaticConcurrentRepresentations(t *testing.T) {
+	h := staticTestHandler(t)
+	raw := string(staticTestFS()["dist/assets/app-abc123.js"].Data)
+	for i := range 24 {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			t.Parallel()
+			enc := []string{"gzip", "identity", "gzip;q=0", "*"}[i%4]
+			rec := staticRequest(t, h, http.MethodGet, "/assets/app-abc123.js", map[string]string{"Accept-Encoding": enc})
+			wantGzip := enc == "gzip" || enc == "*"
+			if (rec.Header().Get("Content-Encoding") == "gzip") != wantGzip || rec.Code != 200 {
+				t.Fatalf("协商失败：%s", enc)
+			}
+			body := rec.Body.String()
+			if wantGzip {
+				body = gunzip(t, rec.Body.Bytes())
+			}
+			if body != raw {
+				t.Fatal("并发读取内容不一致")
+			}
+		})
 	}
 }

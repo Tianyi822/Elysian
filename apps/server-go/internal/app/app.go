@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"path"
 	"path/filepath"
@@ -448,7 +447,11 @@ func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, fact
 	})
 
 	// 非 /api 路径：嵌入前端静态资源 + SPA 回落 index.html，禁目录列表（go-plan §8）。
-	r.HandleFunc("/*", spaHandler(web.DistFS()))
+	dist, err := web.Dist()
+	if err != nil {
+		return nil, fmt.Errorf("加载静态资源清单失败：%w", err)
+	}
+	r.HandleFunc("/*", spaHandler(dist))
 
 	// 父层兜底：panic 经 recover 落 server.http 运行日志后回固定内部错误文案
 	//（TS app.onError 等价物；各片内部错误由片自身映射与审计中间件记录，不到这里）。
@@ -520,30 +523,18 @@ type healthBody struct {
 	OK bool `json:"ok"`
 }
 
-// spaHandler 服务嵌入的前端静态资源：命中文件经压缩/缓存层直出，未命中或原文重开
-// 失败时回落 index.html（no-cache；占位 dist 无 index.html 时如实 404）；仅 GET/HEAD。
-func spaHandler(dist fs.FS) http.HandlerFunc {
-	store := newStaticStore(dist)
+// spaHandler 只解析清单内的路径。未命中或打开失败时回落入口文件。
+func spaHandler(dist web.Bundle) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "404 Not Found", http.StatusNotFound)
 			return
 		}
 		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-		if name == "" {
-			name = "index.html"
-		}
-		if a, err := store.load(name); err == nil && store.serve(w, r, name, a, staticCacheControl(name)) {
+		if name != "" && serveStatic(dist, w, r, name) {
 			return
 		}
-		index, err := store.load("index.html")
-		if err != nil {
-			// 占位 dist 没有前端产物：如实 404，不影响 /api/* 路由与 404 语义。
-			http.Error(w, "404 Not Found", http.StatusNotFound)
-			return
-		}
-		// 入口文件已缓存却重不开：响应头一字未写，如实 404。
-		if !store.serve(w, r, "index.html", index, "no-cache") {
+		if !serveStatic(dist, w, r, "index.html") {
 			http.Error(w, "404 Not Found", http.StatusNotFound)
 		}
 	}

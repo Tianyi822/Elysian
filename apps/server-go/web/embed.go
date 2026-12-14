@@ -1,17 +1,31 @@
-// Package web 内嵌前端静态资源（go-plan §8）：embed 目录固定为 apps/server-go/web/dist，
-// 入库时仅含 .gitkeep 占位，保证 dist 缺失时也能编译、能跑全部测试；发布构建先清空再
-// 拷贝 apps/web/dist 的真实产物覆盖占位。
+//go:build !packed_web
+
 package web
 
 import (
+	"bytes"
 	"embed"
+	"io"
 	"io/fs"
+	"sync"
 )
 
+// 开发构建继续支持原始 dist 和仅有 .gitkeep 的占位目录。
+//
 //go:embed all:dist
 var distFS embed.FS
 
-// DistFS 返回嵌入的前端静态资源根（dist 目录），供静态服务与 SPA 回落消费。
-func DistFS() fs.FS {
-	return distFS
-}
+var Dist = sync.OnceValues(func() (Bundle, error) {
+	source, err := fs.Sub(distFS, "dist")
+	if err != nil {
+		return Bundle{}, err
+	}
+	files := make(map[string][]byte)
+	index, err := Pack(source, func(name string, data []byte) error {
+		files[name] = data
+		return nil
+	})
+	return Bundle{Index: index, Open: func(name string) (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(files[name])), nil
+	}}, err
+})

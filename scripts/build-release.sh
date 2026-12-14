@@ -51,11 +51,14 @@ fi
 
 mkdir -p "$OUTPUT_DIR"
 OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd -P)"
-mkdir -p "$go_source/web/dist"
-find "$go_source/web/dist" -mindepth 1 -maxdepth 1 ! -name .gitkeep -exec rm -rf -- {} +
-cp -a "$web_dist/." "$go_source/web/dist/"
+web_dist="$(cd "$web_dist" && pwd)"
 BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 cd "$go_source"
+# 交叉编译时，打包工具必须使用构建主机架构。原始 dist 不参与正式程序内嵌。
+mkdir -p web/build
+find web/build -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" CGO_ENABLED=0 \
+  go run -mod=readonly ./cmd/pack-web "$web_dist" web/build
 # 旧版更新器只安装固定清单内的文件。独立编译同步程序，压缩后随面板交付。
 helper="$OUTPUT_DIR/docker-firewall"
 embed=cmd/elysian/build/docker-firewall.gz
@@ -75,6 +78,6 @@ gzip -nc -9 "$helper" > "$embed"
 gzip -dc "$embed" | cmp - "$helper"
 helper_sha="$(sha256sum "$helper" | cut -d' ' -f1)"
 helper_size="$(wc -c < "$helper" | tr -d '[:space:]')"
-CGO_ENABLED=0 go build -tags embedded_firewall -trimpath -mod=readonly -buildvcs=false -ldflags="-s -w -X main.helperSHA256=$helper_sha -X main.helperBytes=$helper_size -X elysian/server/internal/panel.Commit=${BUILD_COMMIT} -X elysian/server/internal/panel.BuildTime=${BUILD_TIME} -X elysian/server/internal/panel.ReleaseTag=$BUILD_RELEASE_TAG" -o "$OUTPUT_DIR/elysian" ./cmd/elysian
+CGO_ENABLED=0 go build -tags embedded_firewall,packed_web -trimpath -mod=readonly -buildvcs=false -ldflags="-s -w -X main.helperSHA256=$helper_sha -X main.helperBytes=$helper_size -X elysian/server/internal/panel.Commit=${BUILD_COMMIT} -X elysian/server/internal/panel.BuildTime=${BUILD_TIME} -X elysian/server/internal/panel.ReleaseTag=$BUILD_RELEASE_TAG" -o "$OUTPUT_DIR/elysian" ./cmd/elysian
 
 CGO_ENABLED=0 go build -trimpath -mod=readonly -buildvcs=false -ldflags="-s -w" -o "$OUTPUT_DIR/platform-helper" ./cmd/platform-helper

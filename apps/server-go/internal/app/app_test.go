@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/fstest"
 
 	"elysian/server/internal/auth"
 	"elysian/server/internal/config"
@@ -21,6 +20,7 @@ import (
 	"elysian/server/internal/middleware"
 	"elysian/server/internal/paths"
 	"elysian/server/internal/seam"
+	"elysian/server/web"
 )
 
 // fakeCredentialsStore 测试凭据：恒无凭据（dev 账号路径不依赖凭据文件）。
@@ -181,7 +181,7 @@ func TestSPAPlaceholder(t *testing.T) {
 	// 占位 dist 只有 .gitkeep、没有 index.html：非 /api 路径如实 404（纯文本），
 	// 待发布构建拷入真实 dist 后回落 index.html。
 	rec := httptest.NewRecorder()
-	spaHandler(fstest.MapFS{})(rec, httptest.NewRequest(http.MethodGet, "/dashboard", nil))
+	spaHandler(web.Bundle{})(rec, httptest.NewRequest(http.MethodGet, "/dashboard", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("状态码 = %d，期望 404", rec.Code)
 	}
