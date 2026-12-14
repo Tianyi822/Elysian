@@ -8,3 +8,43 @@
   }
   .files-data-table .files-parent-label { display: none; }
 }
+.files-toolbar {
+  --dt-control-height: var(--message-button-size);
+  height: var(--shell-header-height);
+  margin-right: calc(var(--message-button-size) + 8px);
+}
+@media (width < 768px) {
+  .files-toolbar { margin-left: 40px; }
+}
+.files-toolbar > .dt-toolbar {
+  flex: 0 0 240px;
+  min-width: 0;
+  margin: 0;
+}
+.files-toolbar[data-compact]:not([data-expanded], [data-selecting]) > .dt-toolbar {
+  display: none;
+}
+.files-toolbar[data-compact] > .dt-toolbar { flex: 1; }
+.files-toolbar .dt-toolbar-search { max-width: 100%; }
+.files-toolbar .dt-toolbar-search input,
+.files-toolbar .dt-selection-clear button,
+.files-toolbar .dt-action { height: var(--dt-control-height); }
+.files-toolbar .files-search-toggle,
+.files-toolbar .dt-toolbar-control-icon {
+  width: var(--dt-control-height);
+  height: var(--dt-control-height);
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+/* 批量操作在搜索框的位置靠左排列。 */
+.files-toolbar .dt-toolbar-selection-active {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.files-toolbar .dt-toolbar-selection-active .dt-toolbar-normal { display: none; }
+.files-toolbar .dt-toolbar > .dt-bulk-slot {
+  position: static;
+  height: var(--dt-control-height);
+  max-width: none;
+}
