@@ -26,9 +26,17 @@ func trustedDockerHelper(path string, uid uint32) (*os.File, error) {
 	})
 }
 
+// HelperImage carries the release manifest without opening the embedded ELF.
+// Development builds supply only Open and hand off the running executable.
+type HelperImage struct {
+	Size   int64
+	SHA256 string
+	Open   func(dir string) (*os.File, error)
+}
+
 // stageDockerHelper retains the last working file across an interrupted handoff.
 // The lifecycle lock covers both files and the watcher verification.
-func stageDockerHelper(dir string, source *os.File, uid uint32) (pending bool, err error) {
+func stageDockerHelper(dir string, image HelperImage, uid uint32) (pending bool, err error) {
 	backup := filepath.Join(dir, dockerHelperBackup)
 	saved, err := trustedDockerHelper(backup, uid)
 	switch {
@@ -45,9 +53,22 @@ func stageDockerHelper(dir string, source *os.File, uid uint32) (pending bool, e
 		return false, err
 	}
 	defer current.Close()
-	same, err := sameDockerHelper(current, source)
-	if err != nil || same {
-		return pending, err
+	if image.SHA256 != "" {
+		same, err := matchesDockerHelper(current, image.Size, image.SHA256)
+		if err != nil || same {
+			return pending, err
+		}
+	}
+	source, err := image.Open(filepath.Dir(dir))
+	if err != nil {
+		return pending, fmt.Errorf("加载 Docker 防火墙程序：%w", err)
+	}
+	defer source.Close()
+	if image.SHA256 == "" {
+		same, err := sameDockerHelper(current, source)
+		if err != nil || same {
+			return pending, err
+		}
 	}
 	if !pending {
 		if err := writeDockerFirewallHelper(backup, current); err != nil {
@@ -57,6 +78,24 @@ func stageDockerHelper(dir string, source *os.File, uid uint32) (pending bool, e
 		}
 	}
 	return true, writeDockerFirewallHelper(path, source)
+}
+
+func dockerHelperDigest(file *os.File) (string, error) {
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	_, err := file.Seek(0, io.SeekStart)
+	return fmt.Sprintf("%x", hash.Sum(nil)), err
+}
+
+func matchesDockerHelper(current *os.File, size int64, digest string) (bool, error) {
+	info, err := current.Stat()
+	if err != nil || info.Size() != size {
+		return false, err
+	}
+	sum, err := dockerHelperDigest(current)
+	return sum == digest, err
 }
 
 func sameDockerHelper(left, right *os.File) (bool, error) {
@@ -74,21 +113,11 @@ func sameDockerHelper(left, right *os.File) (bool, error) {
 	if l.Size() != r.Size() {
 		return false, nil
 	}
-	sum := func(file *os.File) ([sha256.Size]byte, error) {
-		hash := sha256.New()
-		var digest [sha256.Size]byte
-		if _, err := io.Copy(hash, file); err != nil {
-			return digest, err
-		}
-		copy(digest[:], hash.Sum(nil))
-		_, err := file.Seek(0, io.SeekStart)
-		return digest, err
-	}
-	first, err := sum(left)
+	first, err := dockerHelperDigest(left)
 	if err != nil {
 		return false, err
 	}
-	second, err := sum(right)
+	second, err := dockerHelperDigest(right)
 	return first == second, err
 }
 

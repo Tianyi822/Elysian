@@ -63,15 +63,15 @@ func Installed() (bool, error) {
 
 // StartDockerFirewall is reached by the candidate binary, including when the
 // update worker belongs to the previous version and never runs install.sh.
-func StartDockerFirewall(ctx context.Context, socket string, openHelper func(string) (*os.File, error)) error {
+func StartDockerFirewall(ctx context.Context, socket string, image HelperImage) error {
 	ctx, cancel := context.WithTimeout(ctx, dockerFirewallTimeout)
 	defer cancel()
 	return withFirewallLock(ctx, dockerLifecycleLock, func() error {
-		return startDockerFirewall(ctx, socket, openHelper)
+		return startDockerFirewall(ctx, socket, image)
 	})
 }
 
-func startDockerFirewall(ctx context.Context, socket string, openHelper func(string) (*os.File, error)) error {
+func startDockerFirewall(ctx context.Context, socket string, image HelperImage) error {
 	d := New()
 	owned, err := Installed()
 	if err != nil {
@@ -92,14 +92,14 @@ func startDockerFirewall(ctx context.Context, socket string, openHelper func(str
 	if err := d.checkDockerSetup(ctx, socket); err != nil {
 		return err
 	}
-	source, err := openHelper(filepath.Dir(dockerFirewallRoot))
+	if owned {
+		return d.installSystemd(ctx, &image)
+	}
+	source, err := image.Open(filepath.Dir(dockerFirewallRoot))
 	if err != nil {
 		return fmt.Errorf("加载 Docker 防火墙程序：%w", err)
 	}
 	defer source.Close()
-	if owned {
-		return d.installSystemd(ctx, source)
-	}
 	if err := withDockerFirewallLock(ctx, func() error {
 		if err := d.testDockerPlans(ctx, true); err != nil {
 			return err

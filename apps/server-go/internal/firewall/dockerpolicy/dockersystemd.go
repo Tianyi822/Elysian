@@ -140,7 +140,7 @@ func missingDockerSystemdFiles() ([]dockerUnitFile, error) {
 	return missing, nil
 }
 
-func (d *Firewall) installSystemd(ctx context.Context, source *os.File) (result error) {
+func (d *Firewall) installSystemd(ctx context.Context, image *HelperImage) (result error) {
 	missing, err := missingDockerSystemdFiles()
 	if err != nil {
 		return err
@@ -172,8 +172,8 @@ func (d *Firewall) installSystemd(ctx context.Context, source *os.File) (result 
 	}()
 	helper := filepath.Join(dockerFirewallRoot, dockerHelperName)
 	pendingHelper := false
-	if source != nil {
-		pendingHelper, err = stageDockerHelper(dockerFirewallRoot, source, 0)
+	if image != nil {
+		pendingHelper, err = stageDockerHelper(dockerFirewallRoot, *image, 0)
 		defer func() {
 			if result == nil || !pendingHelper {
 				return

@@ -263,7 +263,7 @@ func run() (runErr error) {
 			return fmt.Errorf("前端端口监听失败：%w", err)
 		}
 		defer publicListener.Close()
-		if err := dockerpolicy.StartDockerFirewall(context.Background(), cfg.DockerSocket, openDockerHelper); err != nil {
+		if err := dockerpolicy.StartDockerFirewall(context.Background(), cfg.DockerSocket, dockerHelper()); err != nil {
 			return fmt.Errorf("Docker 发布端口接管失败：%w", err)
 		}
 		publicServer = &http.Server{Handler: public, IdleTimeout: connectionIdleTimeout, ReadHeaderTimeout: connectionIdleTimeout}

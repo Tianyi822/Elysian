@@ -35,7 +35,7 @@ def build(args):
         # 容器没有 systemd，启动会跳过正式交接。仍须让主进程读完嵌入的程序，
         # 并使用实际解压的副本启动 watcher，以计入解压和映射开销。
         entry = source / 'apps/server-go/cmd/elysian/main.go'
-        if 'openDockerHelper' in entry.read_text():
+        if (entry.parent / 'helper_embed.go').exists():
             main = Path(tmp) / 'main.go'
             main.write_text(entry.read_text().replace('func main() {', '''func main() {
             if os.Getenv("ELYSIAN_IDLE_BENCH") == "1" {

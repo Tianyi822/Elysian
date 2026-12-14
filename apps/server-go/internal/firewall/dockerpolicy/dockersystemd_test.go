@@ -2,6 +2,8 @@ package dockerpolicy
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,13 +30,16 @@ func TestDockerWatcherHelperHandoffKeepsRollbackAcrossRetries(t *testing.T) {
 	write(current, "old")
 	next := filepath.Join(t.TempDir(), "next")
 	write(next, "new")
+	opens := 0
+	image := HelperImage{Size: 3, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("new"))), Open: func(string) (*os.File, error) {
+		opens++
+		return os.Open(next)
+	}}
 	for range 2 {
-		source, err := os.Open(next)
-		if err != nil {
-			t.Fatal(err)
+		pending, err := stageDockerHelper(dir, image, uint32(os.Getuid()))
+		if opens != 1 {
+			t.Fatalf("opened image %d times", opens)
 		}
-		pending, err := stageDockerHelper(dir, source, uint32(os.Getuid()))
-		_ = source.Close()
 		if err != nil || !pending {
 			t.Fatalf("staging did not retain recovery state: %v %v", pending, err)
 		}
@@ -49,13 +54,59 @@ func TestDockerWatcherHelperHandoffKeepsRollbackAcrossRetries(t *testing.T) {
 	if err := finishDockerHelper(dir); err != nil {
 		t.Fatal(err)
 	}
-	source, err := os.Open(current)
-	if err != nil {
+	dev := HelperImage{Open: func(string) (*os.File, error) { return os.Open(current) }}
+	if pending, err := stageDockerHelper(dir, dev, uint32(os.Getuid())); err != nil || pending {
+		t.Fatalf("the same binary should require no handoff: %v %v", pending, err)
+	}
+}
+
+func TestDockerHelperReuseRequiresTrustedFile(t *testing.T) {
+	dir := t.TempDir()
+	current := filepath.Join(dir, dockerHelperName)
+	uid := uint32(os.Getuid())
+	if err := os.WriteFile(current, []byte("same"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	defer source.Close()
-	if pending, err := stageDockerHelper(dir, source, uint32(os.Getuid())); err != nil || pending {
-		t.Fatalf("the same binary should require no handoff: %v %v", pending, err)
+	image := HelperImage{Size: 4, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("same"))), Open: func(string) (*os.File, error) {
+		t.Fatal("matching or untrusted file must not open the image")
+		return nil, nil
+	}}
+	if pending, err := stageDockerHelper(dir, image, uid); err != nil || pending {
+		t.Fatalf("same helper: %t %v", pending, err)
+	}
+	if _, err := stageDockerHelper(dir, image, uid+1); err == nil {
+		t.Fatal("wrong owner")
+	}
+	if err := os.Chmod(current, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stageDockerHelper(dir, image, uid); err == nil {
+		t.Fatal("unsafe permissions")
+	}
+	if err := os.Chmod(current, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(current, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stageDockerHelper(dir, image, uid); err == nil {
+		t.Fatal("multiple links")
+	}
+}
+
+func TestDockerHelperFailedExtractionPreservesCurrent(t *testing.T) {
+	dir := t.TempDir()
+	current := filepath.Join(dir, dockerHelperName)
+	if err := os.WriteFile(current, []byte("old"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	opens := 0
+	image := HelperImage{Size: 4, SHA256: "other", Open: func(string) (*os.File, error) { opens++; return nil, os.ErrInvalid }}
+	if pending, err := stageDockerHelper(dir, image, uint32(os.Getuid())); err == nil || pending || opens != 1 {
+		t.Fatalf("unexpected staging: %t %d %v", pending, opens, err)
+	}
+	if data, err := os.ReadFile(current); err != nil || string(data) != "old" {
+		t.Fatal("current changed")
 	}
 }
 

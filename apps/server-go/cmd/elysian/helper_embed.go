@@ -5,8 +5,9 @@ package main
 import (
 	_ "embed"
 	"io"
-	"os"
 	"strconv"
+
+	"elysian/server/internal/firewall/dockerpolicy"
 )
 
 //go:embed build/docker-firewall.gz
@@ -22,6 +23,7 @@ func embeddedDockerHelper() helperImage {
 
 func verifyDockerHelper() error { return embeddedDockerHelper().extract(io.Discard) }
 
-func openDockerHelper(dir string) (*os.File, error) {
-	return embeddedDockerHelper().open(dir)
+func dockerHelper() dockerpolicy.HelperImage {
+	image := embeddedDockerHelper()
+	return dockerpolicy.HelperImage{Size: image.size, SHA256: image.digest, Open: image.open}
 }
