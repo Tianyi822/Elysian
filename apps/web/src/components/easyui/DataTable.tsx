@@ -103,8 +103,8 @@ export interface DataTableProps<T> {
   toolbarWrapper?: (controls: ReactNode, selectionActive: boolean) => ReactNode;
   /** Rows mounted per batch; the rest mount as the body scrolls (default 20, Infinity = all) */
   pageSize?: number;
-  /** Desktop scroll height in px, or the remaining main/window height (default "viewport"). */
-  maxHeight?: number | "viewport";
+  /** Desktop pixel/viewport limit, or "container" to scroll inside a bounded parent in both layouts. */
+  maxHeight?: number | "viewport" | "container";
   /** Minimum desktop table width in px or as a CSS length; cards stay fluid. */
   minWidth?: number | string;
   density?: "comfortable" | "compact";
@@ -277,6 +277,8 @@ export function DataTable<T>({
   const reduce = useReducedMotion();
   const [rootRef, width] = useElementWidth<HTMLDivElement>(960);
   const cards = width < cardBreakpoint;
+  const fitContainer = maxHeight === "container";
+  const scrollable = !cards || fitContainer;
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const [viewportMaxHeight, setViewportMaxHeight] = useState<number>();
@@ -365,11 +367,11 @@ export function DataTable<T>({
     if (!hasMore || !active || !sentinel) return;
     const observer = new IntersectionObserver(
       (entries) => { if (entries.some(entry => entry.isIntersecting)) setLimit(current => current + pageSize); },
-      { root: cards ? null : scrollRef.current, rootMargin: "240px" },
+      { root: scrollable ? scrollRef.current : null, rootMargin: "240px" },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMore, active, cards, pageSize, limit]);
+  }, [hasMore, active, scrollable, pageSize, limit]);
 
   useLayoutEffect(() => {
     if (cards || maxHeight !== "viewport" || !active) return;
@@ -788,10 +790,10 @@ export function DataTable<T>({
   );
 
   return (
-    <div ref={rootRef} role="region" aria-label={ariaLabel} aria-busy={busy || undefined} className={cx("easyui-data-table w-full min-w-0 text-fg antialiased", className)}>
+    <div ref={rootRef} role="region" aria-label={ariaLabel} aria-busy={busy || undefined} className={cx("easyui-data-table w-full min-w-0 text-fg antialiased", fitContainer && "flex min-h-0 flex-col", className)}>
       {toolbarWrapper ? toolbarWrapper(controls, selectionActive) : controls}
       <div
-        className={cx(!cards && "overflow-hidden rounded-2xl bg-surface ", !cards && ring)}
+        className={cx(fitContainer && "flex min-h-0 flex-col", !cards && "overflow-hidden rounded-2xl bg-surface ", !cards && ring)}
         style={!cards ? { boxShadow: "0 1px 2px rgba(0,0,0,0.04), 0 24px 48px -32px rgba(0,0,0,0.2)" } : undefined}
       >
         {cards && header}
@@ -799,11 +801,11 @@ export function DataTable<T>({
           ref={scrollRef}
           layoutScroll
           onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)}
-          className={cx(!cards && "table-scrollbar overflow-auto overscroll-contain")}
-          style={!cards ? { maxHeight: maxHeight === "viewport" ? viewportMaxHeight : maxHeight } : undefined}
-          tabIndex={!cards ? 0 : undefined}
-          role={!cards ? "region" : undefined}
-          aria-label={!cards ? `${ariaLabel}（可滚动）` : undefined}
+          className={cx(scrollable && "table-scrollbar overflow-auto overscroll-contain")}
+          style={!cards && !fitContainer ? { maxHeight: maxHeight === "viewport" ? viewportMaxHeight : maxHeight } : undefined}
+          tabIndex={scrollable ? 0 : undefined}
+          role={scrollable ? "region" : undefined}
+          aria-label={scrollable ? `${ariaLabel}（可滚动）` : undefined}
         >
           <div
             role="table"

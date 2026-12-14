@@ -162,6 +162,19 @@ describe('表格使用窗口剩余高度', () => {
     expect(viewport).not.toHaveClass('overflow-auto')
   })
 
+  it('按容器限高时，切换为卡片后仍在列表内滚动并追加行', async () => {
+    render(<DataTable rows={rows} columns={columns} getRowId={getRowId} maxHeight="container" />)
+    const root = screen.getByRole('region', { name: '数据表格' })
+    const viewport = screen.getByRole('region', { name: '数据表格（可滚动）' })
+    expect(viewport.style.maxHeight).toBe('')
+    Object.defineProperty(root, 'clientWidth', { configurable: true, value: 500 })
+    resizeElement(root)
+    expect(viewport).toHaveClass('table-scrollbar', 'overflow-auto')
+    expect(viewport).not.toContainElement(screen.getByRole('button', { name: /^排序依据：/ }))
+    await scrollTablesToEnd()
+    expect(within(viewport).getByText('条目24')).toBeInTheDocument()
+  })
+
   it('卡片排序菜单与方向按钮无按压回弹，仍可用键盘选择排序并反转', async () => {
     const user = userEvent.setup()
     const onSortChange = vi.fn()
