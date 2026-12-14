@@ -1,92 +1,71 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { useParams } from 'react-router'
-import { filesPathSegments, normalizeFilesPath, pickPathDropCount } from './filesPath'
-import { useHeaderAccessoryWidth } from '../../app/layout/headerAccessoryWidth'
+import { Button } from '../../components/Button'
+import { IconButton } from '../../components/IconButton'
+import { ArrowUpFromLine } from '../../components/icons'
 import { observeElementSize } from '../../utils/observeElementSize'
-
-/**
- * 当前路径胶囊：固定标签说明含义，绝对路径紧随其后。
- *
- * 路径放不下时从前面逐段省略——运维要看的是「现在在哪个目录」，末段永远保留；
- * 完整路径放在 aria-label 与悬停提示里，读屏与鼠标都不读省略形态。
- * 段宽由隐藏探针量出，外壳宽度预算扣除标签、间距与描边后用于路径；测试环境尺寸全 0、
- * 预算为无限，按完整路径呈现。
- */
-const PATH_TEXT_CLASS = 'font-mono text-sm font-medium leading-none'
+import { filesPathSegments, parentFilesPath, pickPathDropCount, shortenDirectoryName } from './filesPath'
+import { useFilesNavigation } from './useFilesNavigation'
 
 export function FilesPathTitle() {
-  const rawPath = useParams()['*'] ?? ''
-  const path = normalizeFilesPath(rawPath)
-  const segments = filesPathSegments(path)
-  const availableWidth = useHeaderAccessoryWidth()
+  const { path, go } = useFilesNavigation()
+  const slotRef = useRef<HTMLDivElement>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const probeRef = useRef<HTMLSpanElement>(null)
+  const [display, setDisplay] = useState({ prefix: '', name: '/' })
 
-  const capsuleRef = useRef<HTMLDivElement>(null)
-  const labelRef = useRef<HTMLSpanElement>(null)
-  const probeRef = useRef<HTMLDivElement>(null)
-  const [metrics, setMetrics] = useState<{ segmentWidths: number[]; ellipsisWidth: number; chromeWidth: number } | null>(
-    null,
-  )
-
-  // 段宽只随路径（文本内容）变化；字体加载也会改变宽度，探针尺寸随之变、观察器再量一次。
   useLayoutEffect(() => {
+    const slot = slotRef.current
+    const title = titleRef.current
     const probe = probeRef.current
-    const capsule = capsuleRef.current
-    const label = labelRef.current
-    if (!probe || !capsule || !label) return
-
-    const measure = () => {
-      const segmentSpans = Array.from(probe.querySelectorAll<HTMLElement>('[data-segment]'))
-      const ellipsisSpan = probe.querySelector<HTMLElement>('[data-ellipsis]')
-      if (!ellipsisSpan) return
-      const style = getComputedStyle(capsule)
-      const spacing = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth, style.columnGap]
-        .reduce((total, value) => total + (Number.parseFloat(value) || 0), 0)
-      setMetrics({
-        segmentWidths: segmentSpans.map((span) => span.getBoundingClientRect().width),
-        ellipsisWidth: ellipsisSpan.getBoundingClientRect().width,
-        chromeWidth: label.getBoundingClientRect().width + spacing,
-      })
+    if (!slot || !title?.parentElement || !probe) return
+    const capsule = title.parentElement
+    // 只测末尾四级，多留一段供省略判定。
+    const segments = filesPathSegments(path).slice(-5)
+    const name = segments.at(-1) ?? ''
+    const measure = (text: string) => {
+      probe.textContent = text
+      return probe.getBoundingClientRect().width
     }
-
-    measure()
-    return observeElementSize([probe, label], measure)
+    let lastAvailable: number | undefined
+    const update = () => {
+      // 标题起点已扣除按钮和分隔线，右边界取整个可用槽，避免省略后反过来缩小预算。
+      const style = getComputedStyle(capsule)
+      const inset = (parseFloat(style.paddingRight) || 0) + (parseFloat(style.borderRightWidth) || 0)
+      const available = slot.clientWidth
+        ? slot.getBoundingClientRect().right - title.getBoundingClientRect().left - inset
+        : Infinity
+      if (available === lastAvailable) return
+      lastAvailable = available
+      const widths = segments.map(segment => measure('/' + segment))
+      const drop = pickPathDropCount(widths, measure('…'), available)
+      const prefix = (drop ? '…' : '') + segments.slice(drop, -1).map(segment => '/' + segment).join('')
+      const current = '/' + shortenDirectoryName(name, available - measure(prefix + '/'), measure)
+      setDisplay({ prefix, name: current })
+    }
+    update()
+    return observeElementSize([slot], update)
   }, [path])
 
-  const dropCount = metrics
-    ? pickPathDropCount(metrics.segmentWidths, metrics.ellipsisWidth, availableWidth - metrics.chromeWidth)
-    : 0
-  const text =
-    path === '/'
-      ? '/'
-      : (dropCount > 0 ? '…' : '') + segments.slice(dropCount).map((s) => `/${s}`).join('')
-
   return (
-    <div
-      ref={capsuleRef}
-      role="group"
-      aria-label="当前路径"
-      className="flex h-9 min-w-0 max-w-full items-center gap-3 rounded-full border border-panel-line bg-surface px-3"
-      style={Number.isFinite(availableWidth) ? { maxWidth: Math.max(0, availableWidth) } : undefined}
-    >
-      {/* 固有宽度探针：脱离布局，逐段量出「/名字」的渲染宽度，与可见标题共用字体与字重。 */}
-      <div
-        aria-hidden
-        className="pointer-events-none invisible absolute top-0 left-0 overflow-hidden"
-      >
-        <div ref={probeRef} className={`flex w-max ${PATH_TEXT_CLASS}`}>
-          <span data-ellipsis>…</span>
-          {segments.map((segment, index) => (
-            <span key={index} data-segment>{`/${segment}`}</span>
-          ))}
-        </div>
+    <div ref={slotRef} className="relative min-w-0 flex-1 font-mono text-sm font-medium leading-none">
+      <div aria-hidden className="invisible absolute inset-0 overflow-hidden whitespace-pre">
+        <span ref={probeRef} />
       </div>
-
-      <span ref={labelRef} className="shrink-0 border-r border-line pr-3 text-xs leading-4 text-fg-muted">
-        当前路径
-      </span>
-      <h1 title={path} aria-label={path} className={`truncate text-fg ${PATH_TEXT_CLASS}`}>
-        {text}
-      </h1>
+      <div role="group" aria-label="当前路径"
+        className="flex h-[var(--message-button-size)] w-fit max-w-full items-center gap-3 rounded-full border border-panel-line bg-surface pr-3">
+        <IconButton asChild label="上一级" tooltipSide="bottom">
+          <Button unstyled pressFeedback={false} type="button" aria-label="上一级"
+            disabled={path === '/'} onClick={() => go(parentFilesPath(path))}
+            className="focus-ring flex h-full shrink-0 items-center rounded-l-full text-fg transition-colors enabled:cursor-pointer enabled:hover:bg-surface-raised disabled:cursor-not-allowed disabled:opacity-50">
+            <span className="border-r border-line px-3">
+              <ArrowUpFromLine aria-hidden size={14} />
+            </span>
+          </Button>
+        </IconButton>
+        <h1 ref={titleRef} title={path} aria-label={path} className="truncate text-fg">
+          <span className="text-fg-muted">{display.prefix}</span>{display.name}
+        </h1>
+      </div>
     </div>
   )
 }

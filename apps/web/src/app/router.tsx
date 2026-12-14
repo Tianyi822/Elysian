@@ -3,7 +3,6 @@ import { createBrowserRouter, createMemoryRouter, Navigate, useSearchParams } fr
 import type { RouteObject } from 'react-router'
 import type { ComponentType } from 'react'
 import { ContainerViewSwitch } from '../features/container/ContainerViewSwitch'
-import { FilesPathTitle } from '../features/files/FilesPathTitle'
 import { LoginPage } from '../features/auth/LoginPage'
 import { LogsTabSwitch } from '../features/logs/LogsTabSwitch'
 import { SecurityTabSwitch } from '../features/security/SecurityTabSwitch'
@@ -119,10 +118,7 @@ export const routes: RouteObject[] = [
       },
       {
         path: 'files/*',
-        handle: {
-          headerAccessory: FilesPathTitle,
-          hideHeaderTitle: true,
-        } satisfies RouteHandle,
+        handle: { hideHeader: true, flushMain: true } satisfies RouteHandle,
         element: (
           <RequireArea area="files" title="文件管理">
             <FilesPage />

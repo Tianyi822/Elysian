@@ -71,7 +71,7 @@ describe('文件管理页', () => {
     expect(within(rowOf(region, '^root ')).getByText('700/root')).toBeInTheDocument()
   })
 
-  it('搜索框右侧紧跟刷新，上一级在工具栏最右侧，不显示总行数', async () => {
+  it('搜索框右侧紧跟路径栏，刷新位于最右侧，不显示总行数', async () => {
     const user = userEvent.setup()
     const gateway = createMockGateway({ eventStream: 'memory', eventIntervalMs: 60_000 })
     const list = vi.spyOn(gateway.files, 'list')
@@ -79,11 +79,19 @@ describe('文件管理页', () => {
     const region = await screen.findByRole('region', { name: '文件列表' })
     const search = within(region).getByRole('searchbox', { name: '搜索文件或目录' })
     const refresh = within(region).getByRole('button', { name: '刷新' })
-    const parent = within(region).getByRole('button', { name: '上一级' })
-    const toolbar = search.closest<HTMLElement>('.dt-toolbar-normal')!
+    const pathBar = screen.getByRole('group', { name: '当前路径' })
+    const parent = within(pathBar).getByRole('button', { name: '上一级' })
 
-    expect(search.closest('label')?.nextElementSibling).toContainElement(refresh)
-    expect(toolbar.lastElementChild).toContainElement(parent)
+    const toolbar = within(region).getByRole('group', { name: '文件工具栏' })
+    expect(toolbar).toContainElement(search)
+    expect(toolbar).toContainElement(refresh)
+    expect(toolbar).toContainElement(pathBar)
+    expect(search.compareDocumentPosition(parent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(parent.compareDocumentPosition(refresh) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(parent).not.toHaveAttribute('data-press-button')
+    expect(parent).toHaveTextContent(/^$/)
+    expect(parent.querySelector('svg')).toBeInTheDocument()
+    expect(within(pathBar).getByRole('heading', { name: '/var' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: '刷新' })).toEqual([refresh])
     expect(screen.getAllByRole('button', { name: '上一级' })).toEqual([parent])
     expect(within(region).queryByText(/^\d+\s*行$/)).not.toBeInTheDocument()
@@ -100,6 +108,31 @@ describe('文件管理页', () => {
     await waitFor(() => expect(banner).not.toBeInTheDocument())
     expect(list.mock.calls).toEqual([['/var'], ['/var'], ['/var']])
     expect(rowOf(region, 'log')).toBeInTheDocument()
+  })
+
+  it('窄屏搜索展开时自动聚焦，按 Escape 或关闭后清空搜索并恢复路径', async () => {
+    const user = userEvent.setup()
+    const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+      return this.classList.contains('files-toolbar') ? 263 : 0
+    })
+    try {
+      renderApp('/files/var')
+      const list = await screen.findByRole('region', { name: '文件列表' })
+      for (const closeBy of ['Escape', '关闭搜索']) {
+        await user.click(within(list).getByRole('button', { name: '搜索文件或目录' }))
+        const input = within(list).getByRole('searchbox')
+        expect(input).toHaveFocus()
+        expect(within(list).queryByRole('group', { name: '当前路径' })).toBeNull()
+        await user.type(input, 'log')
+        if (closeBy === 'Escape') await user.keyboard('{Escape}')
+        else await user.click(within(list).getByRole('button', { name: '关闭搜索' }))
+        expect(input).toHaveValue('')
+        expect(within(list).getByRole('heading', { name: '/var' })).toBeInTheDocument()
+        expect(within(list).getByRole('button', { name: '搜索文件或目录' })).toHaveFocus()
+      }
+    } finally {
+      width.mockRestore()
+    }
   })
 
   it('双击目录进入子目录：路径标题与列表随之变化，上一级可用', async () => {
@@ -126,7 +159,7 @@ describe('文件管理页', () => {
     expect(router.state.location.pathname).toBe('/files/var/log')
   })
 
-  it('上一级按钮返回父目录；根目录时禁用', async () => {
+  it('上一级按钮退出搜索并返回父目录，根目录时禁用', async () => {
     const user = userEvent.setup()
     renderApp('/files')
     expect(await screen.findByRole('button', { name: '上一级' })).toBeDisabled()
@@ -135,8 +168,12 @@ describe('文件管理页', () => {
     await user.dblClick(rowOf(region, 'home'))
     expect(await screen.findByRole('heading', { level: 1, name: '/home' })).toBeInTheDocument()
 
+    await user.type(await screen.findByRole('searchbox'), 'nginx')
+    await screen.findByRole('region', { name: '搜索结果' })
     await user.click(screen.getByRole('button', { name: '上一级' }))
     expect(await screen.findByRole('heading', { level: 1, name: '/' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '上一级' })).toBeDisabled()
+    expect(await screen.findByRole('searchbox')).toHaveValue('')
   })
 
   it('单击聚焦行，Enter 打开目录，保持与批选状态独立', async () => {
@@ -574,7 +611,10 @@ describe('文件管理页', () => {
     await user.click(within(rowOf(region, '^etc')).getByRole('checkbox'))
     await user.click(within(rowOf(region, '^var')).getByRole('checkbox'))
 
-    expect(await within(region).findByText('已选 2 项')).toBeInTheDocument()
+    expect(await within(region).findByRole('button', { name: '清除' })).toBeEnabled()
+    expect(within(region).getByRole('button', { name: '计算目录大小' })).toBeEnabled()
+    expect(within(region).getAllByRole('checkbox', { checked: true })).toHaveLength(2)
+    expect(within(region).queryByText(/^已选 \d+ 项$/)).not.toBeInTheDocument()
     expect(within(region).queryByRole('button', { name: /复制/ })).not.toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/files')
     expect(useFilesStore.getState().clipboard).toBeUndefined()
@@ -593,7 +633,10 @@ describe('文件管理页', () => {
     const second = within(nginxRows[1]!).getByRole('checkbox')
     await user.click(first)
     await user.click(second)
-    expect(await within(region).findByText('已选 2 项')).toBeInTheDocument()
+    expect(await within(region).findByRole('button', { name: '清除' })).toBeEnabled()
+    expect(first).toBeChecked()
+    expect(second).toBeChecked()
+    expect(within(region).queryByText(/^已选 \d+ 项$/)).not.toBeInTheDocument()
     await user.click(first)
     expect(first).toHaveAttribute('aria-checked', 'false')
     expect(second).toHaveAttribute('aria-checked', 'true')
@@ -628,7 +671,7 @@ describe('文件管理页', () => {
     await user.dblClick(rowOf(region, '^var'))
     expect(await screen.findByRole('heading', { level: 1, name: '/var' })).toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('searchbox', { name: '搜索文件或目录' })).toBeInTheDocument())
-    expect(screen.queryByText('已选 1 项')).not.toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: '文件列表' })).queryAllByRole('checkbox', { checked: true })).toHaveLength(0)
   })
 
   it('全选直接并发统计未计算的目录，不弹窗，单项失败不阻塞其他目录', async () => {

@@ -28,15 +28,17 @@ describe('路由表', () => {
     expect(await screen.findByRole('group', { name: '数据库类型' })).toBeInTheDocument()
   })
 
-  it('/files 渲染文件管理页，当前目录（根）占据标题位', async () => {
+  it('/files 渲染文件管理页，工具栏显示根目录', async () => {
     renderApp('/files')
-    expect(await screen.findByRole('heading', { level: 1, name: '/' })).toBeInTheDocument()
+    const list = await screen.findByRole('region', { name: '文件列表' })
+    expect(within(list).getByRole('heading', { level: 1, name: '/' })).toBeInTheDocument()
     expect(await screen.findByRole('region', { name: '文件管理' })).toBeInTheDocument()
   })
 
   it('/files/var/log 深链直达子目录，路径标题随地址变化', async () => {
     renderApp('/files/var/log')
-    expect(await screen.findByRole('heading', { level: 1, name: '/var/log' })).toBeInTheDocument()
+    const list = await screen.findByRole('region', { name: '文件列表' })
+    expect(within(list).getByRole('heading', { level: 1, name: '/var/log' })).toBeInTheDocument()
   })
 
   it('/logs 渲染日志区，顶栏出现三类日志的页签', async () => {

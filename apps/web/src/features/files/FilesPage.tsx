@@ -3,7 +3,7 @@ import { FILE_KIND_LABELS } from '@elysian/contracts'
 import type { FileEntry, FileSearchResult } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { formatDateTime } from '../../components/format'
-import { ArrowUpFromLine, File, Folder } from '../../components/icons'
+import { File, Folder } from '../../components/icons'
 import { LoadingOrb } from '../../components/LoadingOrb'
 import { DataTable, type DataTableColumn } from '../../components/DataTable'
 import { EmptyState, ErrorState, LoadingState } from '../../components/states/StateViews'
@@ -15,13 +15,12 @@ import { useFilesNavigation } from './useFilesNavigation'
 import { formatEntrySize, orderFileEntries } from './filesListing'
 import { FileRowMenu } from './FileRowMenu'
 import { FilesBackgroundMenu } from './FilesBackgroundMenu'
+import { FilesToolbar } from './FilesToolbar'
 import { FileDownloadDialog, FileUploadDialog } from './FileTransferDialogs'
 import { RenameDialog } from './RenameDialog'
 import { PermissionDialog } from './PermissionDialog'
 import { CTL_PRIMARY, CTL_TOOLBAR } from '../../components/formControl'
 import { Button } from '../../components/Button'
-import { IconButton } from '../../components/IconButton'
-import './filesToolbar.css'
 
 /** 重命名与权限对话框的挂起状态：两张表（目录列表与搜索结果）共用同一份。 */
 type DialogTarget = { entry: FileEntry; path: string } | null
@@ -78,33 +77,27 @@ export function FilesPage() {
   }
 
   const refreshButton = <RefreshButton className="dt-toolbar-control-icon" onPress={() => void load(gateway, path)} busy={refreshing} />
-  const parentButton = (
-    <IconButton asChild label="上一级" tooltipSide="bottom">
-      <Button variant="primary" type="button" aria-label="上一级" onClick={() => go(parentFilesPath(path))}
-        disabled={path === '/'} className="files-parent-button shrink-0 whitespace-nowrap">
-        <ArrowUpFromLine aria-hidden size={16} />
-        <span className="files-parent-label">上一级</span>
-      </Button>
-    </IconButton>
+
+  const renderToolbar = (controls?: ReactNode, selectionActive = false) => (
+    <>
+      <FilesToolbar selectionActive={selectionActive} refreshButton={refreshButton}>
+        {controls}
+      </FilesToolbar>
+      {clipboard && (
+        <div className={`${CTL_TOOLBAR} mb-4 flex items-center gap-2`}>
+          <Button variant="primary" type="button" onClick={() => void paste(gateway, path)}
+            title={`粘贴 ${clipboard.path}${clipboard.intent === 'move' ? '（移动）' : ''}`}
+            className={CTL_PRIMARY}>
+            粘贴
+          </Button>
+        </div>
+      )}
+      {status === 'ready' && errorMessage ? <StaleDataBanner className="mb-3" error={errorMessage} onRetry={() => void load(gateway, path)} /> : null}
+    </>
   )
 
   return (
-    <section aria-label="文件管理">
-      {(clipboard || status !== 'ready') && (
-        <div className={`${CTL_TOOLBAR} mb-4 flex items-center gap-2`}>
-          {clipboard ? (
-            <Button variant="primary"
-              type="button"
-              onClick={() => void paste(gateway, path)}
-              title={`粘贴 ${clipboard.path}${clipboard.intent === 'move' ? '（移动）' : ''}`}
-              className={CTL_PRIMARY}
-            >
-              粘贴
-            </Button>
-          ) : null}
-          {status !== 'ready' && <>{refreshButton}{parentButton}</>}
-        </div>
-      )}
+    <section aria-label="文件管理" className="px-[var(--message-edge)] pb-4 md:pb-6">
       <input
         ref={uploadInput}
         type="file"
@@ -117,7 +110,7 @@ export function FilesPage() {
           if (files.length) void uploadFiles(gateway, uploadTarget.current, files)
         }}
       />
-      {status === 'ready' && errorMessage ? <StaleDataBanner className="mb-3" error={errorMessage} onRetry={() => void load(gateway, path)} /> : null}
+      {status !== 'ready' && renderToolbar()}
       <FilesBackgroundMenu onUpload={() => chooseUpload(path)} disabled={status !== 'ready' || transferBusy}>
         {status === 'loading' || status === 'idle' ? (
           <LoadingState label="正在读取目录内容…" />
@@ -139,8 +132,7 @@ export function FilesPage() {
             keyword={searchKeyword}
             searching={searching}
             refreshing={refreshing}
-            searchAction={refreshButton}
-            toolbar={parentButton}
+            toolbarWrapper={renderToolbar}
             onSearch={(keyword) => void search(gateway, keyword)}
             onOpen={go}
             onRename={openRename}
@@ -181,8 +173,7 @@ function FileTable({
   keyword,
   searching,
   refreshing,
-  searchAction,
-  toolbar,
+  toolbarWrapper,
   onSearch,
   onOpen,
   onRename,
@@ -197,8 +188,7 @@ function FileTable({
   keyword: string
   searching: boolean
   refreshing: boolean
-  searchAction: ReactNode
-  toolbar: ReactNode
+  toolbarWrapper(controls: ReactNode, selectionActive: boolean): ReactNode
   onSearch(keyword: string): void
   onOpen(path: string): void
   onRename(entry: FileEntry, entryPath: string): void
@@ -316,9 +306,9 @@ function FileTable({
       getRowId={rowPath}
       getRowLabel={(entry) => isSearching ? `${entry.name}（${rowPath(entry)}）` : entry.name}
       ariaLabel={isSearching ? '搜索结果' : '文件列表'}
-      className="files-data-table dt-toolbar-inline-actions"
-      searchAction={searchAction}
-      toolbar={toolbar}
+      toolbarWrapper={toolbarWrapper}
+      showRowCount={false}
+      showSelectionCount={false}
       query={keyword}
       onQueryChange={onSearch}
       filterMode="external"
