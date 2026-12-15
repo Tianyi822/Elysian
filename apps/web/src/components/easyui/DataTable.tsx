@@ -482,6 +482,12 @@ export function DataTable<T>({
   const rowMin = density === "compact" ? "min-h-[44px]" : "min-h-[60px]";
 
   /* -------------------------------- toolbar -------------------------------- */
+  const selectionCount = showSelectionCount && (
+    <p className="dt-selection-count whitespace-nowrap text-[13px] font-medium text-fg" aria-live="polite">
+      已选 {selectedIds.length} 项
+    </p>
+  );
+  const clearSelection = () => { restoreSearchFocus.current = true; setSelected([]); };
   const selectionBar = (
     <motion.div
       key="sel"
@@ -491,18 +497,16 @@ export function DataTable<T>({
       transition={{ duration: 0.2, ease: EASE_OUT }}
       className="dt-toolbar-selection flex h-11 w-full items-center justify-between gap-3"
     >
-      {showSelectionCount && <p className="dt-selection-count text-[13px] font-medium text-fg" aria-live="polite">
-        已选 {selectedIds.length} 项
-      </p>}
-      {!toolbarNavigation && <div className="dt-selection-clear flex items-center gap-1.5">
+      {selectionCount}
+      <div className="dt-selection-clear flex items-center gap-1.5">
         <Button unstyled
           type="button"
-          onClick={() => { restoreSearchFocus.current = true; setSelected([]); }}
+          onClick={clearSelection}
           className={`h-9 rounded-xl px-3 text-[12.5px] font-medium text-fg-muted transition-colors duration-150 [@media(hover:hover)]:hover:bg-surface-raised [@media(hover:hover)]:hover:text-fg   ${focus}`}
         >
           清除
         </Button>
-      </div>}
+      </div>
     </motion.div>
   );
 
@@ -781,19 +785,23 @@ export function DataTable<T>({
   const selectionActive = selectable && selectedIds.length > 0;
   const controls = (
     <div className={cx("dt-toolbar relative mb-3", toolbar || toolbarNavigation ? "min-h-11" : "h-11", !!toolbarNavigation && "dt-toolbar-navigation-layout", selectionActive && "dt-toolbar-selection-active")} style={toolbar && !toolbarNavigation ? { minHeight: toolbarHeight } : undefined}>
-      {toolbarNavigation && <div className="dt-toolbar-navigation">
-        {toolbarNavigation}
-        <div role="group" aria-label="多选操作" className="dt-toolbar-navigation-actions" hidden={!selectionActive}>
+      {toolbarNavigation ? <>
+        <div className="dt-toolbar-navigation">{toolbarNavigation}</div>
+        {/* Keep the batch dialog mounted even when the last selected row disappears. */}
+        <div role="group" aria-label="多选操作" className="dt-selection-actions" hidden={!selectionActive}>
           {bulkActionSlot}
           <IconButton label="清除" variant="ghost" className="dt-action dt-action-icon"
-            onPress={() => { restoreSearchFocus.current = true; setSelected([]); }}><X aria-hidden size={16} /></IconButton>
+            onPress={clearSelection}><X aria-hidden size={16} /></IconButton>
+          {selectionActive && selectionCount}
         </div>
-      </div>}
-      {!toolbarNavigation && !showSelectionCount && bulkActionSlot}
-      <AnimatePresence mode="wait" initial={false}>
-        {selectionActive ? selectionBar : normalBar}
-      </AnimatePresence>
-      {!toolbarNavigation && showSelectionCount && bulkActionSlot}
+        {!selectionActive && normalBar}
+      </> : <>
+        {!showSelectionCount && bulkActionSlot}
+        <AnimatePresence mode="wait" initial={false}>
+          {selectionActive ? selectionBar : normalBar}
+        </AnimatePresence>
+        {showSelectionCount && bulkActionSlot}
+      </>}
     </div>
   );
 

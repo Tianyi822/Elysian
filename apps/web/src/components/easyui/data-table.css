@@ -49,14 +49,9 @@
   min-width: 0;
   max-width: 100%;
 }
-@container (width >= 52rem) {
-  .dt-toolbar-navigation-layout.dt-toolbar-selection-active {
-    grid-template-columns: max-content minmax(0, 1fr) max-content;
-  }
-}
 .dt-toolbar-navigation-layout .firewall-toolbar { --ctl-height: var(--dt-control-height); }
-.dt-toolbar-navigation-layout :is(.dt-selection-clear button, .dt-action) { height: var(--dt-control-height); }
-.dt-toolbar-navigation-layout > :is(.dt-toolbar-normal, .dt-toolbar-selection) {
+.dt-toolbar-navigation-layout .dt-action { height: var(--dt-control-height); }
+.dt-toolbar-navigation-layout > .dt-toolbar-normal {
   display: grid;
   grid-column: 1 / -1;
   grid-row: 1;
@@ -66,16 +61,17 @@
   height: auto;
   min-height: 0;
 }
-.dt-toolbar-navigation-layout :is(.dt-toolbar-search, .dt-toolbar-search-group, .dt-selection-count) { grid-column: 1; grid-row: 1; }
-.dt-toolbar-navigation-layout :is(.dt-toolbar-actions, .dt-selection-clear) { grid-column: 3; grid-row: 1; margin-left: 0; justify-self: end; }
-.dt-toolbar-navigation-actions {
+.dt-toolbar-navigation-layout :is(.dt-toolbar-search, .dt-toolbar-search-group) { grid-column: 1; grid-row: 1; }
+.dt-toolbar-navigation-layout .dt-toolbar-actions { grid-column: 3; grid-row: 1; margin-left: 0; justify-self: end; }
+.dt-selection-actions:not([hidden]) {
+  grid-column: 1 / -1;
+  grid-row: 2;
   display: flex;
-  flex-shrink: 0;
   align-items: center;
   gap: 8px;
 }
-.dt-toolbar-navigation-actions[hidden] { display: none; }
-.easyui-data-table .dt-toolbar-navigation-actions > .dt-bulk-slot {
+.dt-selection-actions .dt-selection-count { margin-inline-start: auto; }
+.easyui-data-table .dt-selection-actions > .dt-bulk-slot {
   position: static;
   height: var(--dt-control-height);
   max-width: none;
@@ -92,24 +88,21 @@
     grid-template-rows: var(--dt-control-height) minmax(44px, auto);
   }
   .dt-toolbar-navigation-layout > .dt-toolbar-navigation { grid-column: 1 / -1; }
-  .dt-toolbar-navigation-layout > :is(.dt-toolbar-normal, .dt-toolbar-selection) { grid-row: 2; }
-  .dt-toolbar-navigation-layout :is(.dt-toolbar-actions, .dt-selection-clear) { grid-column: 2; }
+  .dt-toolbar-navigation-layout > .dt-toolbar-normal { grid-row: 2; }
+  .dt-toolbar-navigation-layout .dt-toolbar-actions { grid-column: 2; }
 }
 @container (width < 30rem) {
   .dt-toolbar-navigation-layout {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: var(--dt-control-height) minmax(44px, auto) minmax(44px, auto);
   }
-  .dt-toolbar-navigation-layout > :is(.dt-toolbar-normal, .dt-toolbar-selection) { grid-row: 2 / span 2; }
-  .dt-toolbar-navigation-layout :is(.dt-toolbar-actions, .dt-selection-clear) { grid-column: 1; }
-  .dt-toolbar-navigation-layout .dt-toolbar-actions { justify-self: start; }
-  .dt-toolbar-navigation-layout :is(.dt-toolbar-search, .dt-toolbar-search-group, .dt-selection-count) { grid-row: 2; }
+  .dt-toolbar-navigation-layout > .dt-toolbar-normal { grid-row: 2 / span 2; }
+  .dt-toolbar-navigation-layout .dt-toolbar-actions { grid-column: 1; justify-self: start; }
+  .dt-toolbar-navigation-layout :is(.dt-toolbar-search, .dt-toolbar-search-group) { grid-row: 2; }
   .dt-toolbar-navigation-layout .dt-toolbar-search { width: 100%; max-width: none; }
   .dt-toolbar-navigation-layout.dt-toolbar-selection-active {
     grid-template-rows: var(--dt-control-height) minmax(44px, auto);
   }
-  .dt-toolbar-navigation-layout.dt-toolbar-selection-active > .dt-toolbar-selection { grid-row: 2; }
-  .dt-toolbar-navigation-layout.dt-toolbar-selection-active .dt-selection-count { grid-row: 1; }
 }
 /* Firewall has two actions: keep search and both controls on one compact row. */
 @container (width < 30rem) {
@@ -118,26 +111,20 @@
     grid-template-rows: var(--dt-control-height) minmax(44px, auto);
     column-gap: 8px;
   }
-  .firewall-data-table .dt-toolbar-navigation-layout > :is(.dt-toolbar-normal, .dt-toolbar-selection) { grid-row: 2; }
+  .firewall-data-table .dt-toolbar-navigation-layout > .dt-toolbar-normal { grid-row: 2; }
   .firewall-data-table .dt-toolbar-navigation-layout .dt-toolbar-search { grid-row: 1; min-width: 0; }
   .firewall-data-table .dt-toolbar-navigation-layout .dt-toolbar-actions { grid-column: 2; justify-self: end; }
   .firewall-data-table .dt-create-button { width: var(--dt-control-height); padding-inline: 0; border-radius: 50%; }
   .firewall-data-table .dt-create-icon { display: block; }
   .firewall-data-table .dt-create-label { display: none; }
 }
-/* 极窄的多选工具栏给删除、清除留出位置，保留完整的规则名称。 */
-@container (width < 22rem) {
-  .firewall-data-table .dt-toolbar-selection-active [data-easyui="animated-tabs"] { gap: 16px; }
-  .firewall-data-table .dt-toolbar-selection-active [data-tab-icon] { display: none; }
-}
-/* 规则类型贴左，搜索与操作靠右。多选按钮跟随导航，计数保留在右侧。 */
+/* 宽屏下规则类型贴左，搜索和常规操作靠右。 */
 @container (width >= 52rem) {
   .firewall-data-table .dt-toolbar-navigation-layout {
     grid-template-columns: minmax(0, 1fr) minmax(0, 320px) max-content;
   }
   .firewall-data-table .dt-toolbar-navigation { grid-column: 1; }
   .firewall-data-table .dt-toolbar-navigation-layout .dt-toolbar-search { grid-column: 2; }
-  .firewall-data-table .dt-toolbar-navigation-layout .dt-selection-count { grid-column: 3; }
 }
 .dt-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 19.6px; flex-shrink: 0; font-size: 12.5px; font-weight: 500; color: var(--color-fg); background: var(--color-surface-raised); }
 .dt-action:hover { background: var(--color-line); }
