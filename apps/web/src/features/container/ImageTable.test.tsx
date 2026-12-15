@@ -111,6 +111,18 @@ describe('ImageTable 删除确认', () => {
     expect(within(dialog).getByText('repo/myapp:1.0')).toBeInTheDocument()
   })
 
+  it('长镜像名称与标签在删除确认中允许任意位置换行，不超出弹窗', async () => {
+    vi.mocked(isDockerRuntime).mockReturnValue(true)
+    const user = userEvent.setup()
+    const name = `bash@sha256:${'a'.repeat(64)}`
+    renderTable([{ ...SAMPLE_IMAGE, name, tag: 'latest', otherTags: [`${name}:${'b'.repeat(64)}`] }])
+    await user.click(screen.getByRole('button', { name: `删除 ${name}:latest` }))
+    const dialog = await screen.findByRole('dialog', { name: /确认删除镜像/ })
+    expect(within(dialog).getByRole('heading', { name: new RegExp(name) })).toHaveClass('wrap-anywhere')
+    expect(within(dialog).getByText(`${name}:${'b'.repeat(64)}`)).toBeInTheDocument()
+    expect(dialog.querySelector('ul')).toHaveClass('wrap-anywhere')
+  })
+
   it('mock 运行时保留演示数据集说明', async () => {
     const user = userEvent.setup()
     renderTable([SAMPLE_IMAGE])

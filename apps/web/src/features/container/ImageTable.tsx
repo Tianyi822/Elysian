@@ -190,11 +190,11 @@ export function ImageTable({
         >
           {docker ? (
             <>
-              <p className="mt-1.5 text-xs text-fg-muted">
+              <p className="mt-1.5 text-xs text-fg-muted wrap-anywhere">
                 将移除该镜像的全部标签。正在使用它的容器会阻止删除。
               </p>
               {pendingDelete ? (
-                <ul className="mt-2 space-y-0.5 font-mono text-xs text-fg-muted">
+                <ul className="mt-2 min-w-0 space-y-0.5 font-mono text-xs text-fg-muted wrap-anywhere">
                   <li>{`${pendingDelete.name}:${pendingDelete.tag}`}</li>
                   {pendingDelete.otherTags?.map((tag) => (
                     <li key={tag}>{tag}</li>

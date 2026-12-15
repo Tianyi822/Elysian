@@ -28,7 +28,7 @@ interface ConfirmDialogProps {
 }
 
 export function ConfirmDialog({
-  open = true, title, titleClassName = 'text-sm font-semibold', description, describe = false, children,
+  open = true, title, titleClassName = 'text-sm font-semibold wrap-anywhere', description, describe = false, children,
   confirmLabel, cancelLabel = '取消', danger = false, busy = false, blockCloseWhileBusy = false,
   onClose, onConfirm, surface, footerClassName = 'mt-4 flex justify-end gap-2',
   cancelClassName = cancelStyle, confirmClassName = danger ? dangerStyle : 'px-3',
