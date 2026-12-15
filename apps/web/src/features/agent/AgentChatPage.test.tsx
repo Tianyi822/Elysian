@@ -129,7 +129,8 @@ describe('基本聊天界面', () => {
     backend.timelines.set(run.id, { runId: run.id, status: run.status, done: false, entries: [entry] })
     if (!disconnected) await act(async () => decision.resolve(approved))
     await act(async () => { await useAgentChatStore.getState().refresh(backend.api) })
-    expect(await log.findByRole('progressbar', { name: '镜像下载进度' }, { timeout: 3000 })).toHaveAttribute('value', '20')
+    fireEvent.click(toolButton)
+    expect(await log.findByRole('progressbar', { name: '镜像下载进度' }, { timeout: 3000 })).toHaveAttribute('aria-valuenow', '20')
     expect(log.queryByRole('button', { name: '重新核实' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '停止回复' })).toBeEnabled()
     run.status = 'waiting-task'

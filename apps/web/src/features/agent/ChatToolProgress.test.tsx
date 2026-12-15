@@ -14,7 +14,7 @@ describe('异步工具进度', () => {
     const { api } = chatTestApi()
     const completed: Tool = { ...tool, id: 'completed', modelCallId: 'done', callId: undefined, status: 'succeeded' }
     const draw = (currentBytes: number) => <ChatTimeline timeline={{
-      ...snapshot(tool), entries: [completed, { ...tool, progress: {
+      ...snapshot(tool), entries: [completed, { ...tool, callId: undefined, progress: {
         state: 'running', message: '正在下载镜像层', layerId: 'abcdef123456', currentBytes, totalBytes: 1024,
       } }],
     }} api={api} active stopped={false} onProgress={vi.fn()} />
@@ -27,6 +27,8 @@ describe('异步工具进度', () => {
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
     fireEvent.click(group)
     expect(screen.getAllByRole('button', { name: /docker_image_pull/ })).toHaveLength(2)
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: '展开工具 docker_image_pull 详情' })[1]!)
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25')
     fireEvent.click(group)
     view.rerender(draw(768))
@@ -56,18 +58,19 @@ describe('异步工具进度', () => {
     expect(view.container.querySelector('[data-loading-orb]')).not.toBeInTheDocument()
     expect(api.calls).not.toHaveBeenCalled()
   })
-  it('未展开也显示当前镜像层的真实进度，切层不继承旧比例，完成后保留展开的结果', async () => {
+  it('折叠时隐藏当前镜像层的真实进度，展开后显示且切层不继承旧比例', async () => {
     const { api } = chatTestApi()
     api.calls.mockResolvedValue([{ id: 'c', runId: 'r', tool: tool.tool, modelRequestId: 'm', modelCallId: 't', status: 'running', stepIndex: 0, args: {}, truncated: false }])
     const draw = (entry: Tool) => <ChatTimeline timeline={snapshot(entry)} api={api} active stopped={false} onProgress={vi.fn()} />
     const first: Tool = { ...tool, progress: { state: 'running', message: '正在下载镜像层', layerId: 'abcdef123456', currentBytes: 512, totalBytes: 1024 } }
     const view = render(draw(first))
-    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50')
-    expect(screen.getByText(/512 B \/ 1.0 KiB · 50%/)).toBeInTheDocument()
-    expect(screen.getByText(/当前层 abcdef123456/)).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
     expect(api.calls).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: `展开工具 ${tool.tool} 详情` }))
     await waitFor(() => expect(api.calls).toHaveBeenCalledOnce())
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50')
+    expect(screen.getByText(/512 B \/ 1.0 KiB · 50%/)).toBeInTheDocument()
+    expect(screen.getByText(/当前层 abcdef123456/)).toBeInTheDocument()
     view.rerender(draw({ ...tool, progress: { state: 'running', message: '正在解压镜像层', layerId: 'other-layer' } }))
     expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow')
     expect(screen.queryByText(/50%/)).not.toBeInTheDocument()
@@ -85,9 +88,11 @@ describe('异步工具进度', () => {
     ['container_app_build_submit', '打包构建上下文'],
     ['database_create', '正在执行数据库任务'],
     ['docker_image_pull', '正在准备镜像拉取'],
-  ])('刷新后 %s 从快照恢复阶段，不编造百分比', (name, message) => {
+  ])('刷新后 %s 从快照恢复阶段，展开后不编造百分比', (name, message) => {
     const { api } = chatTestApi()
-    render(<ChatTimeline timeline={snapshot({ ...tool, tool: name, progress: { state: 'running', message } })} api={api} active stopped={false} onProgress={vi.fn()} />)
+    render(<ChatTimeline timeline={snapshot({ ...tool, callId: undefined, tool: name, progress: { state: 'running', message } })} api={api} active stopped={false} onProgress={vi.fn()} />)
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: `展开工具 ${name} 详情` }))
     expect(screen.getByText(message)).toBeInTheDocument()
     expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow')
     expect(api.calls).not.toHaveBeenCalled()
@@ -95,15 +100,18 @@ describe('异步工具进度', () => {
 
   it('结果未确认时停止进度动画并常驻显示原因，旧任务没有进度字段仍能展示', () => {
     const { api } = chatTestApi()
+    const progressTool: Tool = { ...tool, callId: undefined }
     const draw = (entry: Tool) => <ChatTimeline timeline={snapshot(entry)} api={api} active stopped={false} onProgress={vi.fn()} />
-    const view = render(draw(tool))
+    const view = render(draw(progressTool))
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: `展开工具 ${tool.tool} 详情` }))
     expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow')
     expect(view.container.querySelector('[data-loading-orb="connecting"]')).not.toHaveAttribute('data-paused')
     const message = 'Docker 连续 5 分钟未返回拉取数据，结果未确认，禁止重新拉取或换源重投'
-    view.rerender(draw({ ...tool, progress: { state: 'unknown', message } }))
+    view.rerender(draw({ ...progressTool, progress: { state: 'unknown', message } }))
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
     expect(screen.getByText('结果未确认')).toBeInTheDocument()
-    expect(screen.getByRole('status')).toHaveTextContent(message)
+    expect(screen.getByText(message).closest('[role="status"]')).toHaveTextContent(message)
     expect(view.container.querySelector('[data-loading-orb]')).not.toBeInTheDocument()
   })
 })

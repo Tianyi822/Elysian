@@ -150,11 +150,6 @@
 .chat-tool-progress { margin: 6px 0 10px 28px; max-width: 480px; min-width: 0; color: var(--t-fg-muted); font-size: 12px; }
 .chat-tool-progress-label { display: flex; flex-wrap: wrap; gap: 4px 12px; overflow-wrap: anywhere; }
 .chat-tool-progress-bytes { font-variant-numeric: tabular-nums; }
-.chat-tool-progress-track { position: relative; overflow: hidden; height: 4px; margin-top: 7px; border-radius: 4px; background: var(--t-panel-line); }
-.chat-tool-progress-track > span { display: block; height: 100%; border-radius: inherit; background: var(--t-accent); }
-.chat-tool-progress-indeterminate { width: 30%; animation: chat-tool-progress 1.6s ease-in-out infinite; }
-@keyframes chat-tool-progress { from { transform: translateX(-100%); } to { transform: translateX(334%); } }
-@media (prefers-reduced-motion: reduce) { .chat-tool-progress-indeterminate { animation: none; margin-left: 35%; } }
 .chat-tool:is([data-status="failed"], [data-status="denied"], [data-status="expired"], [data-status="revoked"]):not([data-reading-result]) :is(.chat-tool-status, .chat-tool-status-icon) { color: var(--t-danger); }
 .chat-tool-details { display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding: 6px 8px 12px 28px; }
 .chat-tool-data { max-height: min(20rem, 55dvh); min-width: 0; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; border: 1px solid var(--t-line); border-radius: 8px; background: var(--t-surface); color: var(--t-fg); font-size: 13px; line-height: 1.55; }

@@ -105,13 +105,14 @@ function ChatTool({ entry, runId, api, onProgress, visible, handoff, approvalAct
         ? <Button variant="outline" size="sm" onClick={() => approvalActions.retry(handoff.approvalId)}>按原选择重试</Button>
         : <Button variant="outline" size="sm" isLoading={handoff.stage === 'verifying'} onClick={() => approvalActions.recheck(handoff.approvalId)}>重新核实</Button>}
     </div>}
-    {preparation && <ChatRuntimePreparation preparation={preparation} />}
     {entry.resourceWait && <div className="text-xs text-fg-muted" role="status">
       <p>{entry.resourceWait.message} · 已等待 {entry.resourceWait.elapsedSeconds} 秒</p>
       <p>{entry.resourceWait.resource}{entry.resourceWait.runId && ` · 运行 ${entry.resourceWait.runId}`}{entry.resourceWait.operationId && ` · 操作 ${entry.resourceWait.operationId}`}</p>
     </div>}
-    {showsProgress(entry) && <ChatToolProgress tool={entry.tool} progress={entry.progress} unknown={status === 'unknown'} />}
-    {expanded && <div id={regionId} role="region" aria-label={`${entry.tool} 详情`} className="chat-tool-details">
+    {expanded && <>
+      {preparation && <ChatRuntimePreparation preparation={preparation} />}
+      {showsProgress(entry) && <ChatToolProgress tool={entry.tool} progress={entry.progress} unknown={status === 'unknown'} />}
+      <div id={regionId} role="region" aria-label={`${entry.tool} 详情`} className="chat-tool-details">
       <ChatToolParameters tool={entry.tool} raw={entry.argumentsJson} call={result} />
       {!handoff && loading && <LoadingOrb size={14} label="读取工具结果" paused={!visible} />}
       {!waitingForResult && error && <div className="flex flex-wrap items-center gap-2">
@@ -124,7 +125,8 @@ function ChatTool({ entry, runId, api, onProgress, visible, handoff, approvalAct
       {evidence?.execution === 'not-started' && <p className="text-xs text-fg-muted">业务变更未执行</p>}
       {evidence?.suggestion && <p className="text-xs text-fg-muted">{evidence?.suggestion}</p>}
       {!!entry.attempts?.length && <><p className="text-xs text-fg-muted">尝试记录</p><ol className="text-xs text-fg-muted">{entry.attempts.map(attempt => <li key={attempt.number}>第 {attempt.number} 次：{attempt.error?.message ?? '已结束'}</li>)}</ol></>}
-    </div>}
+      </div>
+    </>}
   </div>
 }
 
