@@ -36,6 +36,7 @@ export {
   Copy,
   Database,
   Download,
+  EthernetPort,
   ExternalLink,
   Eye,
   EyeOff,

@@ -262,11 +262,12 @@ export const useFirewallStore = create<FirewallState>((set, get, store) => {
       const confirmed = await gateway.firewall.setToggles(next)
       if (auth !== captureAuthGeneration()) return
       set({ toggles: confirmed, toggling: false })
-      notify(
-        next.firewallEnabled !== previous.firewallEnabled
-          ? `防火墙已${next.firewallEnabled ? '开启' : '关闭'}${REAL_ACTION_LABEL}`
-          : `禁 ping 已${next.pingBlocked ? '开启' : '关闭'}${REAL_ACTION_LABEL}`,
-      )
+      const pingPolicy = confirmed.pingBlocked ? '拦截' : '允许'
+      const message = next.firewallEnabled !== previous.firewallEnabled
+        ? `防火墙已${confirmed.firewallEnabled ? '开启' : '关闭'}`
+        : confirmed.firewallEnabled ? `已${pingPolicy}入站 Ping`
+          : `已保存入站 Ping 策略「${pingPolicy}」，开启防火墙后生效`
+      notify(message + REAL_ACTION_LABEL)
       // 总开关会改写 UFW 状态并触发 Docker 转发同步，立刻回读发布端口与接管状态，避免沿用切换前的旧核验结果。
       if (confirmed.firewallEnabled !== previous.firewallEnabled) {
         await get().refreshDockerPorts(gateway, { afterWrite: true })

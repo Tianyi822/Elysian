@@ -563,68 +563,39 @@
     --icon-button-radius: var(--radius-lg);
   }
 
-  /* 防火墙状态条保留紧凑令牌；表格工具区在 data-table.css 中跟随搜索高度。 */
+  /* 规则工具区在 data-table.css 中跟随搜索高度。 */
   .firewall-toolbar {
     --panel-radius: var(--radius-xl);
     --ctl-height: 2rem;
   }
 
-  .firewall-status-bar {
-    container: firewall-status / inline-size;
-    font-size: 13px;
+  .firewall-settings {
+    container: firewall-settings / inline-size;
+    --ctl-height: var(--message-button-size, 2rem);
   }
 
-  .firewall-status-layout {
-    display: grid;
-    gap: 6px;
-    padding: 6px 12px 8px;
-  }
-
-  .firewall-status-controls,
-  .firewall-status-counts {
-    display: grid;
-    gap: 8px;
-  }
-
-  .firewall-status-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .firewall-status-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-
-  .firewall-status-control,
-  .firewall-status-indicators {
+  .firewall-setting {
     display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .firewall-status-control {
     justify-content: space-between;
-    min-block-size: 32px;
-    white-space: nowrap;
+    align-items: center;
+    gap: 12px;
+    padding-block: 12px;
   }
 
-  .firewall-status-count {
-    justify-content: center;
-    padding-inline: 4px;
-    gap: 4px;
-  }
+  .firewall-setting + .firewall-setting { border-top: 1px solid var(--color-line); }
 
-  .firewall-status-count,
-  .firewall-status-indicators .status-tag { font-size: inherit; }
-  .firewall-status-indicators { flex-wrap: wrap; }
-
-  @container firewall-status (width < 330px) {
-    .firewall-status-layout { padding-inline: 8px; font-size: 12px; }
-    .firewall-status-counts { gap: 4px; }
-  }
-
-  @container firewall-status (width >= 760px) {
-    .firewall-status-layout,
-    .firewall-status-controls,
-    .firewall-status-counts { display: flex; align-items: center; }
-    .firewall-status-layout { gap: 16px; padding-block: 4px; }
-    .firewall-status-controls { gap: 12px; }
-    .firewall-status-count { padding-inline: 8px; }
-    .firewall-status-indicators { flex-wrap: nowrap; }
+  @container firewall-settings (width >= 640px) {
+    .firewall-settings-body {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      padding-block: 16px;
+    }
+    .firewall-setting { padding: 0 24px 0 0; }
+    .firewall-setting + .firewall-setting {
+      padding: 0 0 0 24px;
+      border-top: 0;
+      border-inline-start: 1px solid var(--color-line);
+    }
   }
 
   /* 卡片内的信息格：标签加读数，或一行事实说明。 */

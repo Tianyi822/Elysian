@@ -115,7 +115,7 @@ describe('防火墙面板', () => {
     expect(row.getByRole('cell', { name: '沿用防火墙' })).toBeInTheDocument()
     expect(within(table).queryByRole('cell', { name: /^(80|0\.0\.0\.0|::)$/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Docker 发布端口' })).not.toBeInTheDocument()
-    expect(screen.getByText('Docker 转发已核验')).toBeInTheDocument()
+    expect(screen.queryByText('Docker 转发已核验')).not.toBeInTheDocument()
     await user.click(row.getByRole('button', { name: '删除' }))
     expect(messageHistoryText('status')).toContain('tcp 12080 没有独立规则可删除')
     const checkbox = row.getByRole('checkbox', { name: '选择 tcp 12080' })
@@ -136,7 +136,7 @@ describe('防火墙面板', () => {
     await waitFor(() => expect(add).toHaveFocus())
     await user.click(screen.getByRole('button', { name: '同步规则' }))
     expect(await screen.findByText(/容器信息更新于/)).toBeInTheDocument()
-    expect(screen.getByText('Docker 转发接管异常')).toBeInTheDocument()
+    expect(screen.getByText('Docker 转发规则已核验，自动同步服务异常。')).toBeInTheDocument()
     expect(add).toBeDisabled()
     expect(row.getByRole('cell', { name: '发布待核验' })).toBeInTheDocument()
   })
@@ -246,7 +246,7 @@ describe('防火墙面板', () => {
     expect(within(alert).getByRole('button', { name: '重新读取状态' })).toBeEnabled()
     expect(await within(table).findByText('策略待核验')).toBeInTheDocument()
     expect(within(table).getByText('frp · 0.0.0.0')).toBeInTheDocument()
-    expect(screen.getByText('Docker 转发接管异常')).toBeInTheDocument()
+    expect(screen.getByText('无法核验当前生效的 Docker 转发规则。')).toBeInTheDocument()
     expect(remove.mock.calls).toEqual([['saved']])
   })
 
@@ -295,53 +295,97 @@ describe('防火墙面板', () => {
     expect(await screen.findByText('没有结果')).toBeInTheDocument()
   })
 
-  it('开关切换即改状态并发 mock 通知', async () => {
+  it('防火墙设置位于规则表之前，切换视图后保持挂载', async () => {
     const user = userEvent.setup()
-    await openFirewallPage()
-
-    await user.click(screen.getByRole('switch', { name: '禁ping' }))
-
-    expect(screen.getByRole('switch', { name: '禁ping' })).toHaveAttribute(
-      'aria-checked',
-      'false',
-    )
-    expect(messageHistoryText('status')).toContain(
-      '禁 ping 已关闭（mock，待接入真实执行）',
-    )
+    await openFirewallPage(sessionGateway({
+      dockerPorts: async () => ({ inventory: 'ready', ports: [], guard: { state: 'verified', kernelVerified: true } }),
+    }))
+    const table = screen.getByRole('region', { name: '端口规则表' })
+    const tabs = within(table).getByRole('tablist', { name: '规则类型' })
+    const settings = screen.getByRole('region', { name: '防火墙设置' })
+    expect(within(settings).queryByText('防火墙设置')).not.toBeInTheDocument()
+    expect(settings.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(table).queryByRole('switch')).not.toBeInTheDocument()
+    expect(within(settings).getAllByRole('switch')).toHaveLength(1)
+    expect(within(settings).getByRole('switch', { name: '系统防火墙' })).toHaveAttribute('data-easyui', 'liquid-toggle')
+    expect(within(settings).getByText('演示数据')).toBeInTheDocument()
+    expect(within(settings).getByRole('group', { name: '入站 Ping' })).toHaveAttribute('data-easyui', 'pill-navigation')
+    expect(screen.queryByRole('group', { name: '规则计数' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Docker 转发已核验')).not.toBeInTheDocument()
+    expect(screen.queryByText('宿主转发状态不可核验')).not.toBeInTheDocument()
+    await user.click(within(tabs).getByRole('tab', { name: 'IP 规则' }))
+    expect(screen.getByRole('region', { name: '防火墙设置' })).toBe(settings)
   })
 
-  it('开关切换进行中两个开关都禁用：忙碌里的点击不会得到无反馈的忽略', async () => {
+  it('入站 Ping 显示允许与拦截，关闭期间只保存策略，重新开启后生效', async () => {
+    const user = userEvent.setup()
+    const setToggles = vi.fn<ElysianGateway['firewall']['setToggles']>(async next => next)
+    await openFirewallPage(sessionGateway({ setToggles }))
+    const settings = within(screen.getByRole('region', { name: '防火墙设置' }))
+    const firewall = settings.getByRole('switch', { name: '系统防火墙' })
+    const allow = settings.getByRole('button', { name: '允许' })
+    const block = settings.getByRole('button', { name: '拦截' })
+    expect(settings.getByText('已开启')).toBeInTheDocument()
+    expect(settings.queryByText('按已配置的规则过滤网络流量')).not.toBeInTheDocument()
+    expect(block).toHaveAttribute('aria-pressed', 'true')
+    expect(settings.queryByText(/来自外部的 Ping 请求/)).not.toBeInTheDocument()
+    await user.click(block)
+    expect(setToggles).not.toHaveBeenCalled()
+    await user.keyboard('{ArrowLeft}')
+    expect(allow).toHaveAttribute('aria-pressed', 'true')
+    expect(settings.queryByText(/来自外部的 Ping 请求/)).not.toBeInTheDocument()
+    expect(messageHistoryText('status')).toContain('已允许入站 Ping（mock，待接入真实执行）')
+    await user.click(firewall)
+    expect(firewall).toHaveAttribute('aria-checked', 'false')
+    expect(settings.getByText('已关闭')).toBeInTheDocument()
+    expect(allow).toHaveAttribute('aria-pressed', 'true')
+    expect(settings.getByText('待生效')).toBeInTheDocument()
+    await user.click(block)
+    expect(setToggles).toHaveBeenLastCalledWith(expect.objectContaining({ firewallEnabled: false, pingBlocked: true }))
+    expect(block).toHaveAttribute('aria-pressed', 'true')
+    expect(settings.getByText('待生效')).toBeInTheDocument()
+    expect(messageHistoryText('status')).toContain('已保存入站 Ping 策略「拦截」，开启防火墙后生效')
+    await user.click(firewall)
+    expect(settings.queryByText('待生效')).not.toBeInTheDocument()
+    expect(block).toHaveAttribute('aria-pressed', 'true')
+    expect(setToggles).toHaveBeenCalledTimes(4)
+  })
+
+  it('保存失败恢复原策略，并提供重新读取入口', async () => {
+    const user = userEvent.setup()
+    const setToggles = vi.fn().mockRejectedValue(new Error('拒绝保存'))
+    await openFirewallPage(sessionGateway({ setToggles }))
+    const settings = within(screen.getByRole('region', { name: '防火墙设置' }))
+    await user.click(settings.getByRole('button', { name: '允许' }))
+    expect(await screen.findByText('切换失败：拒绝保存')).toBeInTheDocument()
+    expect(settings.getByRole('button', { name: '拦截' })).toHaveAttribute('aria-pressed', 'true')
+    expect(settings.getByRole('button', { name: '允许' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: '重新读取状态' })).toBeEnabled()
+    expect(setToggles).toHaveBeenCalledTimes(1)
+  })
+
+  it('保存时锁定开关和两个策略选项，确认前不宣告策略已生效', async () => {
     const user = userEvent.setup()
     let release: (() => void) | undefined
-    const inflight = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    await openFirewallPage(
-      sessionGateway({
-        setToggles: async (next) => {
-          await inflight
-          return next
-        },
-      }),
-    )
-
-    const ping = screen.getByRole('switch', { name: '禁ping' })
-    expect(ping).toHaveAttribute('data-easyui', 'liquid-toggle')
-    // 数据集在同文件用例间共享，开关的初值按当场读到的算，通知文案才不会抄成一个方向。
-    const wasChecked = ping.getAttribute('aria-checked') === 'true'
+    const inflight = new Promise<void>((resolve) => { release = resolve })
+    await openFirewallPage(sessionGateway({
+      setToggles: async next => { await inflight; return next },
+    }))
+    const settings = within(screen.getByRole('region', { name: '防火墙设置' }))
+    const firewall = settings.getByRole('switch', { name: '系统防火墙' })
+    const ping = settings.getByRole('button', { name: '允许' })
     await user.click(ping)
-
-    // 请求在飞：两个开关都随 store 的 toggling 禁用，点击落不到被忽略的分支上。
+    expect(settings.getByText('保存中…')).toBeInTheDocument()
+    expect(settings.queryByText('已开启')).not.toBeInTheDocument()
+    expect(firewall).toBeDisabled()
+    expect(firewall).toHaveAttribute('aria-busy', 'true')
     expect(ping).toBeDisabled()
-    expect(ping).toHaveAttribute('aria-busy', 'true')
-    expect(screen.getByRole('switch', { name: '防火墙开关' })).toBeDisabled()
-
+    expect(settings.getByRole('button', { name: '拦截' })).toBeDisabled()
     release?.()
-    await waitFor(() => expect(screen.getByRole('switch', { name: '禁ping' })).toBeEnabled())
-    // 那一次点击确实到了 adapter（不是被忙碌分支吞掉），并且切换完成后开关恢复可用。
-    expect(messageHistoryText('status')).toContain(
-      `禁 ping 已${wasChecked ? '关闭' : '开启'}（mock，待接入真实执行）`,
-    )
+    await waitFor(() => expect(ping).toBeEnabled())
+    expect(firewall).toBeEnabled()
+    expect(ping).toHaveAttribute('aria-pressed', 'true')
+    expect(settings.getByText('已开启')).toBeInTheDocument()
   })
 
   it('添加端口规则：弹窗带演示标注，校验端口，创建后搜索可见并计入总数', async () => {
@@ -444,10 +488,10 @@ describe('防火墙面板', () => {
 
     const table = screen.getByRole('region', { name: '端口规则表' })
     const controls = within(table).getByRole('group', { name: '规则操作' })
-    const tabs = within(table).getByRole('group', { name: '规则类型' })
+    const tabs = within(table).getByRole('tablist', { name: '规则类型' })
     const add = within(controls).getByRole('button', { name: '添加端口规则' })
     const refresh = within(controls).getByRole('button', { name: '同步规则' })
-    const portTab = within(tabs).getByRole('button', { name: '端口规则' })
+    const portTab = within(tabs).getByRole('tab', { name: '端口规则' })
     // jsdom 不计算容器查询或实际尺寸，验证共享令牌与对应控件的样式接缝。
     const css = readFileSync('src/components/easyui/data-table.css', 'utf8')
     expect(css).toContain('.easyui-data-table.firewall-data-table { --dt-control-height: var(--message-button-size, 2rem); }')
@@ -459,7 +503,14 @@ describe('防火墙面板', () => {
     expect(add).toHaveClass('dt-create-button', 'shrink-0', 'whitespace-nowrap')
     expect(add.querySelector('.dt-create-icon')).not.toBeNull()
     expect(add).toHaveTextContent(/^添加规则$/)
-    expect(tabs).toHaveClass('shrink-0')
+    expect(tabs).toHaveAttribute('data-easyui', 'animated-tabs')
+    // 下划线随页签横向移动，按钮按压缩放会带着它上下偏移。
+    for (const tab of within(tabs).getAllByRole('tab')) {
+      expect(tab).not.toHaveAttribute('data-press-button')
+    }
+    const panel = within(table).getByRole('tabpanel', { name: '端口规则' })
+    expect(portTab).toHaveAttribute('aria-controls', panel.id)
+    expect(panel).toContainElement(within(table).getByRole('table'))
     expect(within(controls).queryByRole('button', { name: '端口防扫描' })).not.toBeInTheDocument()
     expect(refresh).toHaveClass('dt-toolbar-control-icon')
     expect(refresh).toBeEnabled()
@@ -467,36 +518,41 @@ describe('防火墙面板', () => {
 
     await user.click(portTab)
     await user.keyboard('{ArrowRight}')
-    const ipTab = within(tabs).getByRole('button', { name: 'IP 规则' })
+    const ipTab = within(tabs).getByRole('tab', { name: 'IP 规则' })
     expect(ipTab).toHaveFocus()
+    expect(panel).toHaveAccessibleName('IP 规则')
     expect(ipTab.querySelector('[data-easyui-indicator]')).not.toBeNull()
     expect(portTab.querySelector('[data-easyui-indicator]')).toBeNull()
     expect(screen.getByRole('group', { name: '规则操作' })).toBe(controls)
-    expect(screen.getByRole('group', { name: '规则类型' })).toBe(tabs)
+    expect(screen.getByRole('tablist', { name: '规则类型' })).toBe(tabs)
     expect(screen.getByRole('button', { name: '添加 IP 规则' })).toHaveTextContent(/^添加规则$/)
     await user.keyboard('{ArrowRight}')
-    expect(screen.getByRole('button', { name: '端口转发' })).toHaveFocus()
-    expect(screen.getByRole('group', { name: '规则类型' })).toBe(tabs)
+    expect(screen.getByRole('tab', { name: '端口转发' })).toHaveFocus()
+    expect(screen.getByRole('tablist', { name: '规则类型' })).toBe(tabs)
     expect(screen.getByRole('button', { name: '添加端口转发' })).toHaveTextContent(/^添加规则$/)
+    await user.keyboard('{Home}')
+    expect(portTab).toHaveFocus()
+    await user.keyboard('{End}')
+    expect(panel).toHaveAccessibleName('端口转发')
   })
 
   it('多选只替换搜索和规则动作，常驻页签可以直接切换类型并清除旧选择', async () => {
     const user = userEvent.setup()
     await openFirewallPage()
     const table = screen.getByRole('region', { name: '端口规则表' })
-    const tabs = within(table).getByRole('group', { name: '规则类型' })
-    const ipTab = within(tabs).getByRole('button', { name: 'IP 规则' })
+    const tabs = within(table).getByRole('tablist', { name: '规则类型' })
+    const ipTab = within(tabs).getByRole('tab', { name: 'IP 规则' })
     await user.click(within(table).getByRole('checkbox', { name: '全选已加载的匹配行' }))
     expect(await within(table).findByText(`已选 ${SEED_RULE_COUNT} 项`)).toBeInTheDocument()
     await waitFor(() => expect(within(table).queryByRole('searchbox')).not.toBeInTheDocument())
-    expect(screen.getByRole('group', { name: '规则类型' })).toBe(tabs)
-    expect(screen.getByRole('button', { name: 'IP 规则' })).toBe(ipTab)
+    expect(screen.getByRole('tablist', { name: '规则类型' })).toBe(tabs)
+    expect(screen.getByRole('tab', { name: 'IP 规则' })).toBe(ipTab)
     expect(within(table).queryByRole('button', { name: '添加端口规则' })).not.toBeInTheDocument()
 
     await user.click(ipTab)
     const ipTable = await screen.findByRole('region', { name: 'IP 规则表' })
-    expect(screen.getByRole('group', { name: '规则类型' })).toBe(tabs)
-    expect(ipTab).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('tablist', { name: '规则类型' })).toBe(tabs)
+    expect(ipTab).toHaveAttribute('aria-selected', 'true')
     expect(await within(ipTable).findByRole('searchbox', { name: '搜索来源或备注' })).toHaveValue('')
     expect(within(ipTable).queryByText(/^已选 \d+ 项$/)).not.toBeInTheDocument()
     expect(within(ipTable).getByRole('button', { name: '添加 IP 规则' })).toBeEnabled()
@@ -507,11 +563,11 @@ describe('防火墙面板', () => {
     const user = userEvent.setup()
     await openFirewallPage()
     const table = screen.getByRole('region', { name: '端口规则表' })
-    const tabs = within(table).getByRole('group', { name: '规则类型' })
+    const tabs = within(table).getByRole('tablist', { name: '规则类型' })
     await user.click(within(table).getByRole('checkbox', { name: '全选已加载的匹配行' }))
     await user.click(await within(table).findByRole('button', { name: '清除' }))
     await waitFor(() => expect(within(table).getByRole('searchbox')).toHaveFocus())
-    expect(screen.getByRole('group', { name: '规则类型' })).toBe(tabs)
+    expect(screen.getByRole('tablist', { name: '规则类型' })).toBe(tabs)
     expect(within(table).getByRole('button', { name: '添加端口规则' })).toBeEnabled()
   })
 
@@ -567,11 +623,7 @@ describe('防火墙面板', () => {
       expect(screen.getByRole('button', { name: '同步中…' })).toBeDisabled()
 
       await vi.advanceTimersByTimeAsync(800)
-      // 同步后重拉三类列表，通知里的总数取界面统计条的三个计数之和。
-      // 标签与读数同属一枚 EasyUI Badge，数字在兄弟节点上，所以读整枚标签。
-      const chipCount = (label: string) =>
-        Number(screen.getByText(label, { selector: '[data-easyui="badge"] > span' }).parentElement?.textContent?.match(/(\d+)/)?.[1] ?? '0')
-      const expected = chipCount('端口规则') + chipCount('IP 规则') + chipCount('端口转发')
+      const expected = SEED_RULES.length + SEED_IP_RULES.length + SEED_FORWARDS.length
       expect(messageHistoryText('status')).toContain(
         `已从操作系统同步防火墙规则，当前共 ${expected} 条（mock，待接入真实执行）`,
       )
@@ -609,20 +661,18 @@ describe('防火墙面板', () => {
       }),
     })
     expect(await screen.findByText('防火墙数据加载失败')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '防火墙设置' })).not.toBeInTheDocument()
 
     fail = false
     await user.click(screen.getByRole('button', { name: '重试' }))
     expect(await screen.findByText('没有结果')).toBeInTheDocument()
   })
 
-  it('IP 规则视图：统计与表格呈现种子数据，可新增一条', async () => {
+  it('IP 规则视图：表格呈现种子数据，可新增一条', async () => {
     const user = userEvent.setup()
     await openFirewallPage()
 
-    // 统计条按视图呈现三类计数
-    expect(screen.getByText('IP 规则', { selector: '[data-easyui="badge"] > span' }).parentElement).toHaveTextContent(`${SEED_IP_RULES.length}`)
-
-    await user.click(screen.getByRole('button', { name: 'IP 规则' }))
+    await user.click(screen.getByRole('tab', { name: 'IP 规则' }))
     const region = await screen.findByRole('region', { name: 'IP 规则表' })
     expect(within(region).getByText('185.220.101.7')).toBeInTheDocument()
 
@@ -646,7 +696,7 @@ describe('防火墙面板', () => {
     const user = userEvent.setup()
     await openFirewallPage()
 
-    await user.click(screen.getByRole('button', { name: '端口转发' }))
+    await user.click(screen.getByRole('tab', { name: '端口转发' }))
     const region = await screen.findByRole('region', { name: '端口转发表' })
     expect(within(region).getByText(`${SEED_FORWARDS[0]!.targetHost}:${SEED_FORWARDS[0]!.targetPort}`)).toBeInTheDocument()
 

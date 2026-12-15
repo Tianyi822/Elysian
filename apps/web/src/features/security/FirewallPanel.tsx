@@ -1,5 +1,5 @@
 import { TOOLTIP_CONTENT_CLASS } from '../../components/tooltipStyles'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { ToggleSwitch } from '../../components/ToggleSwitch'
 import { DataTable, type Id, type SortState } from '../../components/DataTable'
@@ -8,7 +8,6 @@ import { TableCreateButton } from '../../components/TableCreateButton'
 import { useMessageStore } from '../../stores/messageStore'
 import { usePanelStore } from '../../stores/panelStore'
 import { isProtectedPanelRule, portRuleGroup, portTableRows, type PortTableRow } from './securityTableLogic'
-import { Badge } from '../../components/easyui/Badge'
 import { RefreshButton } from '../../components/RefreshState'
 import {
   PANEL_PORT,
@@ -26,11 +25,12 @@ import { ErrorState, LoadingState } from '../../components/states/StateViews'
 import { StaleDataBanner } from '../../components/states/StaleDataBanner'
 import { DemoBadge } from '../../components/DemoBadge'
 import { CTL_TOOLBAR } from '../../components/formControl'
+import { AnimatedTabs } from '../../components/easyui/AnimatedTabs'
 import { ChipGroup } from '../../components/ChipGroup'
 import { StatusTag } from '../../components/StatusTag'
 import type { StatusTone } from '../../components/StatusTag'
 import { formatDateTime } from '../../components/format'
-import { Pencil, ShieldCheck, Trash2 } from '../../components/icons'
+import { ArrowLeftRight, EthernetPort, Globe, Pencil, ShieldCheck, Trash2 } from '../../components/icons'
 import { useFirewallStore, type FirewallView } from '../../stores/firewallStore'
 import { FirewallForwardDialog } from './FirewallForwardDialog'
 import { FirewallIpRuleDialog } from './FirewallIpRuleDialog'
@@ -40,7 +40,7 @@ import { isDockerRuntime } from '../../utils/isDockerRuntime'
 import { Button } from '../../components/Button'
 
 /**
- * 系统防火墙面板：开关、统计、三类规则（端口/IP/转发）表格。
+ * 系统防火墙面板：开关与三类规则（端口/IP/转发）表格。
  * 数据来自防火墙 adapter：Docker 运行时由 HTTP adapter 真实执行容器内 ufw，
  * 宿主机本地开发是内存演示（带「演示数据」标识）；动作完成提示按运行时如实描述。
  *
@@ -52,13 +52,6 @@ const STATUS_TONES: Record<FirewallRule['status'], StatusTone> = {
   unused: 'neutral',
 }
 
-const DOCKER_GUARD_STATUS: Record<DockerFirewallInventory['guard']['state'], [string, StatusTone]> = {
-  verified: ['Docker 转发已核验', 'success'],
-  degraded: ['Docker 转发接管异常', 'danger'],
-  disabled: ['UFW 已停用', 'warning'],
-  unsupported: ['宿主转发状态不可核验', 'neutral'],
-  unknown: ['Docker 转发状态未知', 'warning'],
-}
 const NO_PORT_RULE = '没有独立规则可删除'
 
 /** 策略配色：放行绿、拒绝红、限连黄——文字加颜色，不只靠颜色区分。 */
@@ -90,57 +83,54 @@ function PortCell({ rule, label }: { rule: Parameters<typeof firewallRuleScanEna
   </span>
 }
 
-/** EasyUI 中性 Badge：端口/IP/转发沿用真实计数，标签与数字紧凑呈现。 */
-function StatChip({ label, count }: { label: string; count: number }) {
+const PING_POLICIES = [
+  { value: 'allow', label: '允许' },
+  { value: 'block', label: '拦截' },
+] as const
+
+function FirewallSettings() {
+  const gateway = useGateway()
+  const toggles = useFirewallStore(s => s.toggles)
+  const toggling = useFirewallStore(s => s.toggling)
+  const toggle = useFirewallStore(s => s.toggle)
+  const { firewallEnabled, pingBlocked } = toggles
+  const pingPolicy = pingBlocked ? 'block' : 'allow'
+
   return (
-    <Badge variant="soft" tone="neutral" animateChanges={false} className="firewall-status-count">
-      <span>{label}</span>
-      <span className="tabular-nums text-fg">{count}</span>
-    </Badge>
+    <section aria-label="防火墙设置" className="firewall-settings mb-6 text-fg">
+      <div className="firewall-settings-body border-y border-line" aria-busy={toggling}>
+        <div className="firewall-setting">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h2 className="text-sm font-medium">系统防火墙</h2>
+            <span aria-live="polite">
+              {toggling ? <span className="text-xs text-fg-muted">保存中…</span>
+                : <StatusTag tone={firewallEnabled ? 'success' : 'neutral'} label={firewallEnabled ? '已开启' : '已关闭'} />}
+            </span>
+            {!isDockerRuntime() && <DemoBadge className="text-xs text-fg-muted" />}
+          </div>
+          <ToggleSwitch compact label="系统防火墙" checked={firewallEnabled} busy={toggling}
+            onCheckedChange={checked => void toggle(gateway, { ...toggles, firewallEnabled: checked })} />
+        </div>
+        <div className="firewall-setting">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h2 className="text-sm font-medium">入站 Ping</h2>
+            {!firewallEnabled && !toggling && <StatusTag label="待生效" />}
+          </div>
+          <ChipGroup ariaLabel="入站 Ping" items={PING_POLICIES} itemClassName="text-[13px] leading-none"
+            value={pingPolicy} disabled={toggling} onSelect={value => {
+              if (value !== pingPolicy) void toggle(gateway, { ...toggles, pingBlocked: value === 'block' })
+            }} />
+        </div>
+      </div>
+    </section>
   )
 }
 
-function ToggleRow({
-  label,
-  checked,
-  disabled = false,
-  onCheckedChange,
-}: {
-  label: string
-  checked: boolean
-  /** 切换进行中：开关禁用，点击不再落到 store 的忙碌分支上（那是无反馈的吞掉）。 */
-  disabled?: boolean
-  onCheckedChange: (checked: boolean) => void
-}) {
-  return (
-    <label
-      className={`firewall-status-control text-fg ${disabled ? 'opacity-50' : 'cursor-pointer'}`}
-    >
-      {label}
-      <ToggleSwitch compact label={label} checked={checked} disabled={disabled} busy={disabled} onCheckedChange={onCheckedChange} />
-    </label>
-  )
-}
-
-/** 三类规则的视图切换：分段按钮，切换时清空搜索。选中态是滑动的底色块。 */
-function ViewSwitch({
-  view,
-  onChange,
-}: {
-  view: FirewallView
-  onChange: (view: FirewallView) => void
-}) {
-  const options: readonly { value: FirewallView; label: string }[] = [
-    { value: 'port', label: '端口规则' },
-    { value: 'ip', label: 'IP 规则' },
-    { value: 'forward', label: '端口转发' },
-  ]
-  // shrink-0 是必需的：overflow 非 visible 的 flex 项自动最小尺寸为 0，
-  // 空间不够时整组会被压窄，里面的标签有 whitespace-nowrap 反而被裁切。
-  return (
-    <ChipGroup ariaLabel="规则类型" items={options} value={view} onSelect={onChange} className="shrink-0" />
-  )
-}
+const RULE_TABS = [
+  { id: 'port', label: '端口规则', icon: <EthernetPort size={15} /> },
+  { id: 'ip', label: 'IP 规则', icon: <Globe size={15} /> },
+  { id: 'forward', label: '端口转发', icon: <ArrowLeftRight size={15} /> },
+] as const
 
 const VIEW_TOOLBAR: Record<FirewallView, { addLabel: string; searchLabel: string }> = {
   port: { addLabel: '添加端口规则', searchLabel: '搜索端口、来源或备注' },
@@ -149,6 +139,7 @@ const VIEW_TOOLBAR: Record<FirewallView, { addLabel: string; searchLabel: string
 }
 
 export function FirewallPanel() {
+  const panelId = useId()
   const gateway = useGateway()
   const status = useFirewallStore((s) => s.status)
   const errorMessage = useFirewallStore((s) => s.errorMessage)
@@ -159,18 +150,15 @@ export function FirewallPanel() {
   const ipRules = useFirewallStore((s) => s.ipRules)
   const forwards = useFirewallStore((s) => s.forwards)
   const view = useFirewallStore((s) => s.tab)
-  const toggles = useFirewallStore((s) => s.toggles)
   const search = useFirewallStore((s) => s.search)
   const dialogRule = useFirewallStore((s) => s.dialogRule)
   const dialogIpRule = useFirewallStore((s) => s.dialogIpRule)
   const dialogForward = useFirewallStore((s) => s.dialogForward)
   const scanError = useFirewallStore((s) => s.scanError)
   const syncing = useFirewallStore((s) => s.syncing)
-  const toggling = useFirewallStore((s) => s.toggling)
   const load = useFirewallStore((s) => s.load)
   const setTab = useFirewallStore((s) => s.setTab)
   const setSearch = useFirewallStore((s) => s.setSearch)
-  const toggle = useFirewallStore((s) => s.toggle)
   const openCreate = useFirewallStore((s) => s.openCreate)
   const openCreateIp = useFirewallStore((s) => s.openCreateIp)
   const openCreateForward = useFirewallStore((s) => s.openCreateForward)
@@ -218,13 +206,10 @@ export function FirewallPanel() {
     if (portView) void refreshDockerPorts(gateway)
   }
   const firewallError = status === 'error'
-  const [guardLabel, guardTone] = DOCKER_GUARD_STATUS[guard?.state ?? 'unknown']
-  const showGuard = portView && (guard || dockerError) && guard?.state !== 'disabled'
-  const demo = !isDockerRuntime()
 
   const toolbar = VIEW_TOOLBAR[view]
   const tableNavigation = <div className={`${CTL_TOOLBAR} firewall-toolbar flex min-w-0 max-w-full`}>
-    <ViewSwitch view={view} onChange={setTab} />
+    <AnimatedTabs ariaLabel="规则类型" tabs={RULE_TABS} activeTab={view} onChange={setTab} panelId={panelId} />
   </div>
   const tableToolbar = (
     <div role="group" aria-label="规则操作" className={`${CTL_TOOLBAR} firewall-toolbar flex max-w-full items-center gap-2`}>
@@ -253,26 +238,8 @@ export function FirewallPanel() {
       {firewallError ? <ErrorState title="防火墙数据加载失败" description={errorMessage} onRetry={retry} />
         : errorMessage ? <StaleDataBanner className="mb-3" error={errorMessage} onRetry={retry} /> : null}
       {operationError ? <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-danger/40 p-3 text-xs text-danger"><p className="min-w-0 flex-1">{operationError}</p><Button variant="outline" type="button" className="rounded border border-line px-3 py-1.5 text-fg" onClick={retry}>重新读取状态</Button></div> : null}
+      {!firewallError && <FirewallSettings />}
       {scanError ? <p role="alert" className="mb-3 text-xs text-danger">防扫描：{scanError}<Button variant="link" type="button" className="ml-2 underline" onClick={() => void useFirewallStore.getState().refreshScan(gateway)}>重新读取状态</Button></p> : null}
-      {!firewallError && <div className={`${CTL_TOOLBAR} firewall-toolbar firewall-status-bar mb-4 panel-surface`}>
-        <div className="firewall-status-layout">
-          <div role="group" aria-label="防火墙开关设置" className="firewall-status-controls">
-            <ToggleRow label="防火墙开关" checked={toggles.firewallEnabled} disabled={toggling}
-              onCheckedChange={(checked) => void toggle(gateway, { ...toggles, firewallEnabled: checked })} />
-            <ToggleRow label="禁ping" checked={toggles.pingBlocked} disabled={toggling}
-              onCheckedChange={(checked) => void toggle(gateway, { ...toggles, pingBlocked: checked })} />
-          </div>
-          <div role="group" aria-label="规则计数" className="firewall-status-counts">
-            <StatChip label="端口规则" count={rules.length} />
-            <StatChip label="IP 规则" count={ipRules.length} />
-            <StatChip label="端口转发" count={forwards.length} />
-          </div>
-          {(showGuard || demo) && <div className="firewall-status-indicators">
-            {showGuard && <StatusTag label={guardLabel} tone={guardTone} />}
-            {demo && <DemoBadge className="text-fg-muted" />}
-          </div>}
-        </div>
-      </div>}
       {portView && guard?.state === 'degraded' && <p role="status" className="mb-3 text-xs text-danger">
         {guard.kernelVerified ? 'Docker 转发规则已核验，自动同步服务异常。' : '无法核验当前生效的 Docker 转发规则。'}
       </p>}
@@ -280,7 +247,7 @@ export function FirewallPanel() {
         {dockerError}。{checkedAt !== undefined ? `容器信息更新于 ${formatDateTime(new Date(checkedAt).toISOString())}。` : '暂无法显示容器信息。'}
       </p>}
       {(!firewallError || portView && portRows.length > 0) && <FirewallRulesTable rows={filtered} view={view} query={search} onQueryChange={setSearch}
-        toolbar={tableToolbar} toolbarNavigation={tableNavigation} dockerStale={Boolean(dockerError)}
+        panelId={panelId} toolbar={tableToolbar} toolbarNavigation={tableNavigation} dockerStale={Boolean(dockerError)}
         dockerGuard={guard} />}
 
       {dialogRule !== undefined ? <FirewallRuleDialog /> : null}
@@ -315,7 +282,7 @@ function RowActions({ kind, id, label, onEdit, editLabel = '修改', editDisable
   )
 }
 
-type TableQuery = { query: string; onQueryChange(value: string): void; toolbar: ReactNode; toolbarNavigation: ReactNode }
+type TableQuery = { panelId: string; query: string; onQueryChange(value: string): void; toolbar: ReactNode; toolbarNavigation: ReactNode }
 const ruleDate = (rule: { updatedAt: string | null }) => rule.updatedAt ? formatDateTime(rule.updatedAt) : '—'
 const ruleNote = (rule: { note: string | null }) => <span title={rule.note || undefined}>{rule.note || '—'}</span>
 
@@ -357,7 +324,7 @@ function FirewallBatch<T extends { id: string }>({ rows, kind, getLabel, onSucce
 }
 
 /** Keep the official toolbar and shared-layout indicator mounted across rule views. */
-function FirewallRulesTable({ rows: allRows, view, query, onQueryChange, toolbar, toolbarNavigation, dockerStale, dockerGuard }: TableQuery & {
+function FirewallRulesTable({ panelId, rows: allRows, view, query, onQueryChange, toolbar, toolbarNavigation, dockerStale, dockerGuard }: TableQuery & {
   view: FirewallView
   rows: { rules: readonly PortTableRow[]; ipRules: readonly FirewallIpRule[]; forwards: readonly FirewallForwardRule[] }
   dockerStale: boolean
@@ -376,6 +343,8 @@ function FirewallRulesTable({ rows: allRows, view, query, onQueryChange, toolbar
   }))
   const common = {
     className: 'firewall-data-table',
+    tabPanel: { id: panelId, labelledBy: `${panelId}-tab-${view}` },
+    cardSortVariant: 'spring' as const,
     query, onQueryChange, toolbar, toolbarNavigation, selectionKey: view,
     selected, onSelectionChange: setSelected,
     sort: sorting.view === view ? sorting.value : null,
