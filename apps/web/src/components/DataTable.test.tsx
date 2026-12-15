@@ -175,10 +175,10 @@ describe('表格使用窗口剩余高度', () => {
     expect(within(viewport).getByText('条目24')).toBeInTheDocument()
   })
 
-  it('卡片排序菜单与方向按钮无按压回弹，仍可用键盘选择排序并反转', async () => {
+  it.each(['default', 'spring'] as const)('卡片排序菜单 %s 支持键盘选择和反转，保留焦点与无回弹按钮', async variant => {
     const user = userEvent.setup()
     const onSortChange = vi.fn()
-    render(<DataTable rows={rows.slice(0, 3)} columns={columns} getRowId={getRowId} onSortChange={onSortChange} />)
+    render(<DataTable rows={rows.slice(0, 3)} columns={columns} getRowId={getRowId} onSortChange={onSortChange} cardSortVariant={variant} />)
     const root = screen.getByRole('region', { name: '数据表格' })
     Object.defineProperty(root, 'clientWidth', { configurable: true, value: 500 })
     resizeElement(root)
@@ -188,6 +188,17 @@ describe('表格使用窗口剩余高度', () => {
     expect(trigger).not.toHaveAttribute('data-press-button')
     expect(direction).toBeDisabled()
     trigger.focus()
+    await user.keyboard('{Enter}')
+    const menu = await screen.findByRole('menu', { name: '排序依据' })
+    if (variant === 'spring') {
+      expect(trigger).toHaveClass('text-[13px]')
+      expect(menu).toHaveAttribute('data-easyui', 'spring-select-menu')
+    } else {
+      expect(menu).not.toHaveAttribute('data-easyui', 'spring-select-menu')
+    }
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(onSortChange).not.toHaveBeenCalled()
     await user.keyboard('{Enter}')
     const option = await screen.findByRole('menuitemradio', { name: '排序：数值' })
     option.focus()

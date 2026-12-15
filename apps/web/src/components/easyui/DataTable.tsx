@@ -99,6 +99,8 @@ export interface DataTableProps<T> {
   showSelectionCount?: boolean;
   /** Persistent navigation, retained while selection replaces search/actions. */
   toolbarNavigation?: ReactNode;
+  tabPanel?: { id: string; labelledBy: string };
+  cardSortVariant?: "default" | "spring";
   /** Place the built-in search/selection controls in a page-specific header. */
   toolbarWrapper?: (controls: ReactNode, selectionActive: boolean) => ReactNode;
   /** Rows mounted per batch; the rest mount as the body scrolls (default 20, Infinity = all) */
@@ -260,6 +262,8 @@ export function DataTable<T>({
   showRowCount = true,
   showSelectionCount = true,
   toolbarNavigation,
+  tabPanel,
+  cardSortVariant,
   toolbarWrapper,
   pageSize = 20,
   maxHeight = "viewport",
@@ -559,10 +563,12 @@ export function DataTable<T>({
       {selectable && (!isRowSelectable || selectableRows.length > 0) && <Checkbox checked={allSelected} indeterminate={!allSelected && someSelected} onToggle={toggleAll} label="全选已加载的匹配行" />}
       <ButtonPressFeedback.Provider value={false}>
         <div className="ml-1 min-w-0 flex-1">
-          <SelectDropdown ariaLabel="排序依据" value={sort?.key ?? ""}
+          <SelectDropdown ariaLabel="排序依据" variant={cardSortVariant} value={sort?.key ?? ""}
             items={[{ value: "", label: "排序：默认顺序" }, ...sortable.map(c => ({ value: c.key, label: `排序：${c.header}` }))]}
             onSelect={key => setSort(key ? { key, dir: sort?.dir ?? "desc" } : null)}
-            triggerClassName={`dt-sort-trigger flex h-10 w-full items-center justify-between rounded-xl bg-surface-raised px-3 text-[16px] text-fg ${focus}`} />
+            triggerClassName={cardSortVariant === "spring"
+              ? `dt-sort-trigger h-10 ${focus}`
+              : `dt-sort-trigger flex h-10 w-full items-center justify-between rounded-xl bg-surface-raised px-3 text-[16px] text-fg ${focus}`} />
         </div>
         <Button unstyled
           type="button"
@@ -793,6 +799,9 @@ export function DataTable<T>({
     <div ref={rootRef} role="region" aria-label={ariaLabel} aria-busy={busy || undefined} className={cx("easyui-data-table w-full min-w-0 text-fg antialiased", fitContainer && "flex min-h-0 flex-col", className)}>
       {toolbarWrapper ? toolbarWrapper(controls, selectionActive) : controls}
       <div
+        id={tabPanel?.id}
+        role={tabPanel ? "tabpanel" : undefined}
+        aria-labelledby={tabPanel?.labelledBy}
         className={cx(fitContainer && "flex min-h-0 flex-col", !cards && "overflow-hidden rounded-2xl bg-surface ", !cards && ring)}
         style={!cards ? { boxShadow: "0 1px 2px rgba(0,0,0,0.04), 0 24px 48px -32px rgba(0,0,0,0.2)" } : undefined}
       >
