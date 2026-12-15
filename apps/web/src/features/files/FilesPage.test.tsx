@@ -148,6 +148,32 @@ describe('文件管理页', () => {
     expect(screen.getByRole('button', { name: '上一级' })).toBeEnabled()
   })
 
+  it('切换目录加载新列表期间工具栏与搜索框保持挂载，不卸载重建', async () => {
+    const user = userEvent.setup()
+    const gateway = createMockGateway({ eventStream: 'memory', eventIntervalMs: 60_000 })
+    const mockFiles = new MockFilesAdapter()
+    let resolveList: (entries: Awaited<ReturnType<MockFilesAdapter['list']>>) => void = () => {}
+    vi.spyOn(gateway.files, 'list').mockImplementation((path) => {
+      if (path === '/var') return new Promise((resolve) => { resolveList = resolve })
+      return mockFiles.list(path)
+    })
+    renderApp('/files', { gateway })
+    const region = await screen.findByRole('region', { name: '文件列表' })
+    const toolbar = within(region).getByRole('group', { name: '文件工具栏' })
+    const search = within(region).getByRole('searchbox', { name: '搜索文件或目录' })
+
+    await user.dblClick(rowOf(region, '^var '))
+    expect(await screen.findByText('正在读取目录内容…')).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: '文件工具栏' })).toBe(toolbar)
+    expect(screen.getByRole('searchbox', { name: '搜索文件或目录' })).toBe(search)
+
+    resolveList(await mockFiles.list('/var'))
+    expect(await screen.findByRole('heading', { level: 1, name: '/var' })).toBeInTheDocument()
+    const varRegion = await screen.findByRole('region', { name: '文件列表' })
+    expect(within(varRegion).getByRole('group', { name: '文件工具栏' })).toBe(toolbar)
+    expect(within(varRegion).getByRole('searchbox', { name: '搜索文件或目录' })).toBe(search)
+  })
+
   it('双击文件行不导航，地址与列表保持不变', async () => {
     const user = userEvent.setup()
     const { router } = renderApp('/files/var/log')

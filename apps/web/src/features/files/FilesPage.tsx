@@ -110,38 +110,25 @@ export function FilesPage() {
           if (files.length) void uploadFiles(gateway, uploadTarget.current, files)
         }}
       />
-      {status !== 'ready' && renderToolbar()}
       <FilesBackgroundMenu onUpload={() => chooseUpload(path)} disabled={status !== 'ready' || transferBusy}>
-        {status === 'loading' || status === 'idle' ? (
-          <LoadingState label="正在读取目录内容…" />
-        ) : status === 'error' ? (
-          <ErrorState
-            title="目录读取失败"
-            description={errorMessage}
-            action={
-              <Button variant="primary" type="button" onClick={() => go('/')} className={CTL_PRIMARY}>
-                返回根目录
-              </Button>
-            }
-          />
-        ) : (
-          <FileTable
-            entries={entries}
-            results={searchResults}
-            path={path}
-            keyword={searchKeyword}
-            searching={searching}
-            refreshing={refreshing}
-            toolbarWrapper={renderToolbar}
-            onSearch={(keyword) => void search(gateway, keyword)}
-            onOpen={go}
-            onRename={openRename}
-            onPermission={openPermission}
-            onDownload={onDownload}
-            onUpload={onUpload}
-            transferBusy={transferBusy}
-          />
-        )}
+        <FileTable
+          status={status}
+          errorMessage={errorMessage}
+          entries={entries}
+          results={searchResults}
+          path={path}
+          keyword={searchKeyword}
+          searching={searching}
+          refreshing={refreshing}
+          toolbarWrapper={renderToolbar}
+          onSearch={(keyword) => void search(gateway, keyword)}
+          onOpen={go}
+          onRename={openRename}
+          onPermission={openPermission}
+          onDownload={onDownload}
+          onUpload={onUpload}
+          transferBusy={transferBusy}
+        />
       </FilesBackgroundMenu>
       <FileDownloadDialog />
       <FileUploadDialog />
@@ -167,6 +154,8 @@ export function FilesPage() {
 type FileTableRow = FileEntry | FileSearchResult
 
 function FileTable({
+  status,
+  errorMessage,
   entries,
   results,
   path,
@@ -182,6 +171,8 @@ function FileTable({
   onUpload,
   transferBusy,
 }: {
+  status: 'idle' | 'loading' | 'ready' | 'error'
+  errorMessage?: string
   entries: readonly FileEntry[]
   results: readonly FileSearchResult[]
   path: string
@@ -204,9 +195,10 @@ function FileTable({
   const sizes = useFilesStore((state) => state.sizes)
   const computingPaths = useFilesStore((state) => state.computingPaths)
   const computeSizes = useFilesStore((state) => state.computeSizes)
+  const loading = status === 'loading' || status === 'idle'
   const rows = useMemo<readonly FileTableRow[]>(
-    () => isSearching ? (searching ? [] : results) : orderFileEntries(entries),
-    [entries, results, isSearching, searching],
+    () => status !== 'ready' ? [] : isSearching ? (searching ? [] : results) : orderFileEntries(entries),
+    [status, entries, results, isSearching, searching],
   )
   const rowPath = (entry: FileTableRow) => 'path' in entry ? entry.path : joinFilesPath(path, entry.name)
   const selectionKey = `${path}\0${keyword}`
@@ -325,11 +317,23 @@ function FileTable({
           计算目录大小
         </Button>
       )}
-      emptyState={searching
-        ? <LoadingState label="正在搜索…" />
-        : isSearching
-          ? <EmptyState title="没有找到匹配的条目" description={`可搜索的范围内没有名称或路径包含「${keyword.trim()}」的条目，换个关键词试试。`} />
-          : <EmptyState title="此目录为空" description="这个目录下没有任何文件或子目录。" />}
+      emptyState={loading
+        ? <LoadingState label="正在读取目录内容…" />
+        : status === 'error'
+          ? <ErrorState
+              title="目录读取失败"
+              description={errorMessage}
+              action={
+                <Button variant="primary" type="button" onClick={() => onOpen('/')} className={CTL_PRIMARY}>
+                  返回根目录
+                </Button>
+              }
+            />
+          : searching
+            ? <LoadingState label="正在搜索…" />
+            : isSearching
+              ? <EmptyState title="没有找到匹配的条目" description={`可搜索的范围内没有名称或路径包含「${keyword.trim()}」的条目，换个关键词试试。`} />
+              : <EmptyState title="此目录为空" description="这个目录下没有任何文件或子目录。" />}
       onRowClick={(entry) => setFocusedPath(rowPath(entry))}
       onRowFocus={(entry) => setFocusedPath(rowPath(entry))}
       onRowDoubleClick={open}
