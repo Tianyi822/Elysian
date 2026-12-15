@@ -29,7 +29,8 @@
     "SmoothAccordion.tsx": "src/components/ui/SmoothAccordion.tsx",
     "AnimatedTabs.tsx": "src/components/ui/AnimatedTabs.tsx",
     "SpringSelect.tsx": "src/components/ui/SpringSelect.tsx",
-    "Combobox.tsx": "src/components/ui/combobox.tsx"
+    "Combobox.tsx": "src/components/ui/combobox.tsx",
+    "Loader.tsx": "src/components/ui/Loader.tsx"
   },
   "adaptations": [
     "Adapt the EasyUI Combobox panel's measured sliding highlight and 520/40/0.6 spring for SpringSelect card sorting. Use 44px rows, 14px highlights and a 20px surface. Radix radio items own focus, selection and scrolling without a second search input. Keep the sort prefix on the trigger and honor reduced motion.",
@@ -70,7 +71,8 @@
     "Copy the official Sidebar source for desktop and mobile navigation. Keep the 248px default expanded width, 56px collapsed width, and width spring (420 stiffness, 36 damping, 0.8 mass). From 1024px an accessible separator adjusts the expanded width from 248px to 352px, and AppShell saves completed adjustments as a browser preference. Retain 56px default header, 36px default rows, 8px navigation padding, 2px row gaps, 8px item corners, the moving hover pill, shared-layout active pill, 150ms label fade, bottom collapse button, icon tooltips, 17rem/85vw mobile drawer, 2px overlay blur and left-swipe thresholds. Split shell/panel/drawer exports so AppShell retains its existing global-versus-chat collapse states, mutually exclusive navigation/conversation drawers and route-owned focus restoration. Retain React Router anchor semantics through renderLink and add optional per-item attributes/actions for the existing pointer and keyboard reorder implementation; keep one persistent preference list, pinned dashboard, drag cancellation, mounted links and focus. Exclude reorder handles from horizontal drawer dragging. Use non-nested Radix Dialog for focus trapping, Escape, outside dismissal and scroll lock; hide/inert exiting drawer contents while preserving official spring transitions. Scope exact upstream neutral palettes through sidebar theme tokens; adapt load, theme, follow-system and account actions to the official row/icon geometry without changing values or session/logout behavior. Reuse unstyled panel Button, Radix Tooltip portals, resilient size observation and reduced-motion fallbacks. Keep the desktop toggle mounted, close mobile navigation on crossing the desktop breakpoint and preserve editor/terminal shortcuts. Remove the old fixed-inner-width clipping/translated-toggle stylesheet and active-link border.",
     "Allow DataTable callers to exclude individual rows from selection, including Shift selection and select-all. Firewall port observations without a saved rule use this for read-only rows.",
     "Accept CSS lengths for the desktop DataTable minimum width. The image list derives its table minimum and responsive action column from the same track width, so horizontal scrolling preserves the full row and header surfaces.",
-    "Allow file lists to opt into container height. Keep the toolbar and card sort controls above the scrolling rows and observe the batch sentinel inside that scroller in both layouts. An optional toolbarWrapper lets the file page place the existing search and selection controls in its directory header. Set showSelectionCount to false to omit the selected row count and place bulk actions before Clear."
+    "Allow file lists to opt into container height. Keep the toolbar and card sort controls above the scrolling rows and observe the batch sentinel inside that scroller in both layouts. An optional toolbarWrapper lets the file page place the existing search and selection controls in its directory header. Set showSelectionCount to false to omit the selected row count and place bulk actions before Clear.",
+    "Copy the official Loader and adapt its arc, dots, line and rings variants to Elysian semantic theme tokens with reduced-motion support. Add optional fluid width and determinate value support to the line variant so chat runtime preparation and image-layer progress render an accessible progressbar with the official sliding segment or fill geometry."
   ],
   "fileRevisions": {
     "DonutChart.tsx": "bffca39c47c9d212356ba62cc8bee7571c7adc82",
@@ -85,6 +87,7 @@
     "ThinkingOrb.tsx": "f2287ce01ae6b6e7be28ca8d6a803dff91a20c96",
     "AnimatedTabs.tsx": "bffca39c47c9d212356ba62cc8bee7571c7adc82",
     "SpringSelect.tsx": "bffca39c47c9d212356ba62cc8bee7571c7adc82",
-    "Combobox.tsx": "f4d58248008e7095aba89734234360ed88652b8a"
+    "Combobox.tsx": "f4d58248008e7095aba89734234360ed88652b8a",
+    "Loader.tsx": "f7193ce6f96d38fb39734c0ed8be43567a7eee4a"
   }
 }
