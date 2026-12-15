@@ -108,11 +108,11 @@ function Drawer({ children, onClose, onCloseAutoFocus }: {
   </Dialog.Portal>;
 }
 
-/** Keep one trigger node through route changes, with the official icon geometry. */
+/** Match the notification button in both the header and the floating layout. */
 export const SidebarTrigger = React.forwardRef<HTMLButtonElement, ButtonProps>(function SidebarTrigger({ className, ...props }, ref) {
-  return <Button unstyled ref={ref} type="button" aria-label="打开主导航"
-    className={cn("grid size-9 place-items-center rounded-[8px] text-sidebar-muted transition-colors hover:bg-sidebar-hover hover:text-sidebar-fg focus-visible:ring-2 focus-visible:ring-focus md:hidden", className)} {...props}>
-    <PanelLeft aria-hidden className="size-[18px]" />
+  return <Button size="icon" variant="outline" ref={ref} type="button" aria-label="打开主导航"
+    className={cn("size-8 rounded-full md:hidden", className)} {...props}>
+    <PanelLeft aria-hidden size={14} />
   </Button>;
 });
 
@@ -143,10 +143,13 @@ export function SidebarPanel({
   const pressFeedback = React.useContext(ButtonPressFeedback);
   const transition = reduced ? { duration: 0 } : pressFeedback ? spring : motionTransitions.controlEase;
   const listRef = React.useRef<HTMLElement>(null);
+  const toggleRef = React.useRef<HTMLButtonElement>(null);
   const hoveredRef = React.useRef<HTMLElement | null>(null);
   const uid = React.useId();
   const [hoverBox, setHoverBox] = React.useState<{ y: number; h: number } | null>(null);
+  const [toggleHoverBox, setToggleHoverBox] = React.useState<{ y: number; h: number } | null>(null);
   const [hovering, setHovering] = React.useState(false);
+  const [toggleHovering, setToggleHovering] = React.useState(false);
 
   const [open, setOpen] = React.useState<Set<string>>(
     () =>
@@ -164,18 +167,46 @@ export function SidebarPanel({
     if (!el || !list || !el.isConnected) return;
     setHoverBox({ y: el.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop, h: el.offsetHeight });
   }, []);
+
+  const measureToggleHover = React.useCallback(() => {
+    const el = toggleRef.current;
+    if (!el || !el.isConnected) return;
+    const footerEl = el.closest('.sidebar-rail') as HTMLElement | null;
+    if (!footerEl) return;
+    setToggleHoverBox({ y: el.getBoundingClientRect().top - footerEl.getBoundingClientRect().top + footerEl.scrollTop, h: el.offsetHeight });
+  }, []);
+
   React.useLayoutEffect(() => {
     const list = listRef.current;
     if (!list) return;
     measureHover();
     return observeElementSize([list], measureHover);
   }, [collapsed, sections, measureHover]);
+
+  React.useLayoutEffect(() => {
+    const toggle = toggleRef.current;
+    if (!toggle) return;
+    measureToggleHover();
+    const footer = toggle.closest('.sidebar-rail') as HTMLElement | null;
+    return observeElementSize(footer ? [footer] : [], measureToggleHover);
+  }, [collapsed, measureToggleHover]);
+
   React.useEffect(() => { if (dragging) setHovering(false); }, [dragging]);
 
   const enter = (e: React.MouseEvent<HTMLElement> | React.FocusEvent<HTMLElement>) => {
     hoveredRef.current = e.currentTarget;
     measureHover();
     setHovering(true);
+  };
+
+  const enterToggle = (e: React.MouseEvent<HTMLButtonElement>) => {
+    toggleRef.current = e.currentTarget;
+    measureToggleHover();
+    setToggleHovering(true);
+  };
+
+  const leaveToggle = () => {
+    setToggleHovering(false);
   };
 
   const renderItem = (item: SidebarItem) => {
@@ -361,23 +392,44 @@ export function SidebarPanel({
 
         {(footer || onToggle) && (
           <ButtonPressFeedback value={false}>
-            <div className="sidebar-rail shrink-0 space-y-1 border-t border-sidebar-line p-2">
+            <div className="sidebar-rail relative shrink-0 space-y-1 border-t border-sidebar-line p-2">
+              {toggleHoverBox && onToggle && (
+                <motion.span
+                  aria-hidden
+                  data-sidebar-hover
+                  initial={false}
+                  animate={{ y: toggleHoverBox.y, height: toggleHoverBox.h, opacity: toggleHovering ? 1 : 0 }}
+                  transition={reduced ? { duration: 0 } : { y: spring, height: spring, opacity: { duration: 0.15 } }}
+                  className="pointer-events-none absolute inset-x-2 top-0 rounded-[8px] bg-sidebar-hover"
+                />
+              )}
               {footer}
               {onToggle && (
                 <Button unstyled
                   type="button"
+                  ref={toggleRef}
                   onClick={onToggle}
+                  onMouseEnter={enterToggle}
+                  onMouseLeave={leaveToggle}
                   aria-label={collapsed ? "展开侧边栏" : "收起侧边栏"}
                   aria-expanded={!collapsed}
                   data-sidebar-toggle
-                  className="sidebar-row sidebar-row-label flex h-9 w-full items-center gap-3 rounded-[8px] px-2.5 text-sm text-sidebar-muted outline-none transition-colors hover:bg-sidebar-hover hover:text-sidebar-fg focus-visible:ring-2 focus-visible:ring-focus/50"
+                  className="sidebar-row sidebar-row-label relative flex h-9 w-full items-center gap-3 rounded-[8px] px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-focus/50"
                 >
-                  <span className="sidebar-row-icon grid size-5 shrink-0 place-items-center">
-                    <PanelLeft aria-hidden className="size-[18px]" />
-                  </span>
                   <motion.span
                     initial={false}
-                    animate={{ opacity: collapsed ? 0 : 1 }}
+                    animate={{ color: toggleHovering ? 'var(--t-sidebar-fg)' : 'var(--t-sidebar-muted)' }}
+                    transition={reduced ? { duration: 0 } : { duration: 0.15 }}
+                    className="sidebar-row-icon grid size-5 shrink-0 place-items-center"
+                  >
+                    <PanelLeft aria-hidden className="size-[18px]" />
+                  </motion.span>
+                  <motion.span
+                    initial={false}
+                    animate={{
+                      opacity: collapsed ? 0 : 1,
+                      color: toggleHovering ? 'var(--t-sidebar-fg)' : 'var(--t-sidebar-muted)',
+                    }}
                     transition={{ duration: reduced ? 0 : 0.15 }}
                     className="flex-1 whitespace-nowrap text-left"
                   >

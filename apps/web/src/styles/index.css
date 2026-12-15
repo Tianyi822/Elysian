@@ -127,8 +127,8 @@
   --t-sidebar-fg: #ffffff;
   --t-sidebar-muted: #a3a3a3;
   --t-sidebar-subtle: #737373;
-  --t-sidebar-hover: #171717;
-  --t-sidebar-active: #262626;
+  --t-sidebar-hover: #262626;
+  --t-sidebar-active: #343434;
   --t-sidebar-overlay: rgb(10 10 10 / 40%);
 
   --t-nav-bg: rgb(24 24 26 / 100%);
@@ -225,8 +225,8 @@
   --t-sidebar-fg: #171717;
   --t-sidebar-muted: #737373;
   --t-sidebar-subtle: #a3a3a3;
-  --t-sidebar-hover: #f5f5f5;
-  --t-sidebar-active: rgb(229 229 229 / 70%);
+  --t-sidebar-hover: #ececec;
+  --t-sidebar-active: #dedee3;
   --t-sidebar-overlay: rgb(10 10 10 / 40%);
 
   --t-nav-bg: rgb(244 244 245 / 100%);
