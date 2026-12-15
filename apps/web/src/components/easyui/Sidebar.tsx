@@ -110,8 +110,8 @@ function Drawer({ children, onClose, onCloseAutoFocus }: {
 
 /** Match the notification button in both the header and the floating layout. */
 export const SidebarTrigger = React.forwardRef<HTMLButtonElement, ButtonProps>(function SidebarTrigger({ className, ...props }, ref) {
-  return <Button size="icon" variant="outline" ref={ref} type="button" aria-label="打开主导航"
-    className={cn("size-8 rounded-full md:hidden", className)} {...props}>
+  return <Button size="icon" variant="ghost" ref={ref} type="button" aria-label="打开主导航"
+    className={cn("shell-circle-control size-8 rounded-full md:hidden", className)} {...props}>
     <PanelLeft aria-hidden size={14} />
   </Button>;
 });

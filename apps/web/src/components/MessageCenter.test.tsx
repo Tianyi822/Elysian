@@ -31,6 +31,7 @@ describe('全局消息组件', () => {
     expect(within(panel).getAllByRole('listitem').map(item => item.dataset.messageId)).toEqual(expected.map(item => item.id))
     expect(panel.querySelector('time')?.textContent).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
     expect(document.querySelector('.message-trigger')).not.toHaveAttribute('data-unread')
+    expect(document.querySelector('.message-trigger')).toHaveClass('size-8', 'rounded-full', 'shell-circle-control')
   })
   it('打开列表直接显示已加载的记录，并保留 EasyUI Alert 色调和原文', async () => {
     renderCenter()

@@ -216,7 +216,7 @@ describe('模板外壳', () => {
     renderApp('/')
 
     const trigger = screen.getByRole('button', { name: '打开主导航' })
-    expect(trigger).toHaveClass('size-8', 'rounded-full', 'border-control-line')
+    expect(trigger).toHaveClass('size-8', 'rounded-full', 'shell-circle-control')
     await user.click(trigger)
     const drawer = screen.getByRole('dialog', { name: '主导航' })
     expect(within(drawer).getAllByRole('link')).toHaveLength(NAV_ITEMS.length)

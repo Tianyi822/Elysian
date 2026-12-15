@@ -38,7 +38,7 @@ export const NotificationBell = forwardRef<HTMLButtonElement, NotificationBellPr
     }, [arrivalKey, unread, reduced]);
 
     return (
-      <Button size="icon" variant="outline"
+      <Button size="icon" variant="ghost"
         data-easyui="notification-bell"
         ref={ref}
         type="button"
@@ -52,7 +52,7 @@ export const NotificationBell = forwardRef<HTMLButtonElement, NotificationBellPr
         aria-label="消息"
         data-unread={unread || undefined}
         className={cn(
-          'size-8 rounded-full aria-expanded:bg-surface-raised [&>span]:size-full',
+          'shell-circle-control size-8 rounded-full [&>span]:size-full',
           className
         )}
         {...props}
