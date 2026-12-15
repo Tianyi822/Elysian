@@ -233,7 +233,7 @@ describe('仪表盘筛选栏', () => {
 describe('仪表盘运行概览', () => {
   const overview = () => within(screen.getByRole('region', { name: '运行概览' }))
 
-  it('SQLite 文件数延迟时保留其他实例读数和三个快捷入口，零值带单位显示', async () => {
+  it('SQLite 文件数延迟时保留其他实例读数和全部快捷入口，零值带单位显示', async () => {
     const gateway = createMockGateway({ eventStream: 'memory' })
     let finish!: (count: number) => void
     vi.spyOn(gateway.databases, 'list').mockResolvedValue([])
@@ -244,7 +244,9 @@ describe('仪表盘运行概览', () => {
     expect(overview().getByText('MySQL').parentElement).toHaveTextContent('0实例')
     expect(overview().getByText('SQLite').parentElement).toHaveTextContent('SQLite 文件 正在读取')
     expect(overview().getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-      '/agent', '/docker?view=containers', '/docker?view=images',
+      '/agent', '/security?tab=firewall', '/websites',
+      '/docker?view=containers', '/docker?view=images',
+      '/databases?engine=MySQL', '/databases?engine=MariaDB', '/databases?engine=Redis', '/databases?engine=SQLite',
     ])
 
     await act(() => finish(0))
@@ -327,6 +329,39 @@ describe('仪表盘运行概览', () => {
     await user.keyboard('{Enter}')
     expect(router.state.location.search).toBe('?view=containers')
     expect(await screen.findByRole('list', { name: '容器列表' })).toBeInTheDocument()
+  })
+
+  it('防火墙、网站与数据库引擎入口直达对应页面和引擎页签', async () => {
+    const gateway = createMockGateway({ eventStream: 'memory' })
+    vi.spyOn(gateway.databases, 'list').mockResolvedValue([])
+    vi.spyOn(gateway.databases, 'listSqlite').mockResolvedValue([])
+    const user = userEvent.setup()
+    const { router } = renderApp('/', { gateway })
+    await screen.findByRole('region', { name: '运行概览' })
+    expect(overview().getByRole('link', { name: '防火墙端口' })).toHaveAttribute('href', '/security?tab=firewall')
+    expect(overview().getByRole('link', { name: '网站' })).toHaveAttribute('href', '/websites')
+    for (const engine of ['MySQL', 'MariaDB', 'Redis', 'SQLite']) {
+      expect(overview().getByRole('link', { name: engine })).toHaveAttribute('href', `/databases?engine=${engine}`)
+    }
+
+    await user.click(overview().getByRole('link', { name: '防火墙端口' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/security'))
+    await waitFor(() => expect(router.state.location.search).toBe(''))
+    expect(await screen.findByRole('region', { name: '端口规则表' })).toBeInTheDocument()
+
+    await act(() => router.navigate('/'))
+    await screen.findByRole('region', { name: '运行概览' })
+    await user.click(overview().getByRole('link', { name: '网站' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/websites'))
+    expect(await screen.findByRole('button', { name: '添加项目' })).toBeInTheDocument()
+
+    await act(() => router.navigate('/'))
+    await screen.findByRole('region', { name: '运行概览' })
+    await user.click(overview().getByRole('link', { name: 'MySQL' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/databases'))
+    await waitFor(() => expect(router.state.location.search).toBe(''))
+    const engineGroup = within(screen.getByRole('main')).getByRole('group', { name: '数据库类型' })
+    await waitFor(() => expect(within(engineGroup).getByRole('button', { name: 'MySQL' })).toHaveAttribute('aria-pressed', 'true'))
   })
 
   it('合并同项在途回读并丢弃旧登录的迟到结果', async () => {

@@ -68,10 +68,12 @@ function Summary({ title, icon, href, metric, unit }: {
   )
 }
 
-function DockerReading({ label, href, metric }: {
+function LinkedReading({ label, href, metric, unit, loadingLabel = label }: {
   label: string
   href: string
   metric?: CountMetric
+  unit?: string
+  loadingLabel?: string
 }) {
   const id = useId()
   return <Link to={href} aria-label={label} aria-describedby={id}
@@ -79,7 +81,7 @@ function DockerReading({ label, href, metric }: {
     <span className="flex items-center gap-1 underline-offset-4 group-hover/reading:underline">
       {label}<ChevronRight size={14} aria-hidden />
     </span>
-    <Count id={id} label={label} value={metric?.value} loading={!metric} />
+    <Count id={id} label={loadingLabel} value={metric?.value} loading={!metric} unit={unit} />
   </Link>
 }
 
@@ -96,33 +98,32 @@ export function DashboardOverview() {
         <StatCardSurface className="@4xl:col-span-3 @min-[88rem]:flex-row">
           <div className="grid divide-y divide-line @xl:grid-cols-3 @xl:divide-x @xl:divide-y-0 @min-[88rem]:flex-3 @min-[88rem]:grid-cols-[1fr_1.25fr_0.9fr]">
             <Summary title="Ely 会话" icon={Bot} href="/agent" metric={metrics.agent} unit="个进行中" />
-            <Summary title="防火墙端口" icon={ShieldCheck} metric={metrics.ports} unit="个已配置" />
-            <Summary title="网站" icon={Globe} metric={metrics.websites} unit="个项目" />
+            <Summary title="防火墙端口" icon={ShieldCheck} href="/security?tab=firewall" metric={metrics.ports} unit="个已配置" />
+            <Summary title="网站" icon={Globe} href="/websites" metric={metrics.websites} unit="个项目" />
           </div>
 
           <div className="grid flex-1 divide-y divide-line border-t border-line @xl:grid-cols-3 @xl:divide-x @xl:divide-y-0 @min-[88rem]:flex-4 @min-[88rem]:border-t-0 @min-[88rem]:border-l">
             <div className="px-4 py-3 @xl:py-4">
               <Heading icon={Container}>Docker</Heading>
               <div className="mt-2 grid grid-cols-2 gap-4">
-                <DockerReading label="容器" href="/docker?view=containers" metric={metrics.containers} />
-                <DockerReading label="镜像" href="/docker?view=images" metric={metrics.images} />
+                <LinkedReading label="容器" href="/docker?view=containers" metric={metrics.containers} />
+                <LinkedReading label="镜像" href="/docker?view=images" metric={metrics.images} />
               </div>
             </div>
             <div className="px-4 py-3 @xl:col-span-2 @xl:py-4">
               <Heading icon={Database}>数据库</Heading>
-              <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-3 text-sm text-fg-muted @xl:grid-cols-4">
+              <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-3 text-sm text-fg-muted @xl:grid-cols-4">
                 {engines.map(engine => {
                   const file = engine === 'SQLite'
-                  return <div key={engine} className="flex flex-col gap-1">
-                    <dt>{engine}</dt>
-                    <dd>
-                      <Count label={file ? 'SQLite 文件' : engine} unit={file ? '文件' : '实例'}
-                        value={file ? metrics.sqlite?.value : metrics.databases?.value?.[engine]}
-                        loading={file ? !metrics.sqlite : !metrics.databases} />
-                    </dd>
-                  </div>
+                  const metric = file
+                    ? metrics.sqlite
+                    : metrics.databases ? { value: metrics.databases.value?.[engine] } : undefined
+                  return <LinkedReading key={engine} label={engine}
+                    href={`/databases?engine=${encodeURIComponent(engine)}`}
+                    metric={metric} unit={file ? '文件' : '实例'}
+                    loadingLabel={file ? 'SQLite 文件' : engine} />
                 })}
-              </dl>
+              </div>
             </div>
           </div>
         </StatCardSurface>
