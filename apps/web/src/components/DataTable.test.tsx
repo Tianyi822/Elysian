@@ -1,11 +1,16 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render as baseRender, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
+import * as Tooltip from '@radix-ui/react-tooltip'
+import { useState, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DataTable, type Id } from './DataTable'
 import { TableBatchActions } from './TableBatchActions'
 import { advanceAuthGeneration } from '../utils/authGeneration'
 import { scrollTablesToEnd } from '../test/tableRows'
+
+const render = (ui: ReactNode) => baseRender(ui, {
+  wrapper: ({ children }: { children: ReactNode }) => <Tooltip.Provider>{children}</Tooltip.Provider>,
+})
 
 type Row = { key: string; name: string; value: number | null }
 const rows: Row[] = Array.from({ length: 25 }, (_, index) => ({ key: String(index), name: `条目${index}`, value: index === 24 ? null : 24 - index }))

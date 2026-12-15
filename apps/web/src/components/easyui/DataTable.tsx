@@ -499,13 +499,9 @@ export function DataTable<T>({
     >
       {selectionCount}
       <div className="dt-selection-clear flex items-center gap-1.5">
-        <Button unstyled
-          type="button"
-          onClick={clearSelection}
-          className={`h-9 rounded-xl px-3 text-[12.5px] font-medium text-fg-muted transition-colors duration-150 [@media(hover:hover)]:hover:bg-surface-raised [@media(hover:hover)]:hover:text-fg   ${focus}`}
-        >
-          清除
-        </Button>
+        <IconButton label="清除" variant="ghost" className="dt-action dt-action-icon" onPress={clearSelection}>
+          <X aria-hidden size={16} />
+        </IconButton>
       </div>
     </motion.div>
   );
@@ -788,10 +784,12 @@ export function DataTable<T>({
       {toolbarNavigation ? <>
         <div className="dt-toolbar-navigation">{toolbarNavigation}</div>
         {/* Keep the batch dialog mounted even when the last selected row disappears. */}
-        <div role="group" aria-label="多选操作" className="dt-selection-actions" hidden={!selectionActive}>
-          {bulkActionSlot}
-          <IconButton label="清除" variant="ghost" className="dt-action dt-action-icon"
-            onPress={clearSelection}><X aria-hidden size={16} /></IconButton>
+        <div className="dt-selection-actions" hidden={!selectionActive}>
+          <div role="group" aria-label="多选操作" className="dt-selection-group">
+            {bulkActionSlot}
+            <IconButton label="清除" variant="ghost" className="dt-action dt-action-icon"
+              onPress={clearSelection}><X aria-hidden size={16} /></IconButton>
+          </div>
           {selectionActive && selectionCount}
         </div>
         {!selectionActive && normalBar}
