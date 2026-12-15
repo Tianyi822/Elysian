@@ -110,8 +110,10 @@ func (w Worker) Run(ctx context.Context, id string) (retErr error) {
 	case <-timer.C:
 	}
 	r.State = "running"
-	if err = w.phase(&r, "checking"); err != nil {
-		return err
+	if !r.RetryDownload {
+		if err = w.phase(&r, "checking"); err != nil {
+			return err
+		}
 	}
 	if err = w.execute(ctx, &r); err == nil {
 		return nil
@@ -201,6 +203,8 @@ func (w Worker) preflight(ctx context.Context, old, next config.PanelNetwork, bu
 }
 
 func (w Worker) execute(ctx context.Context, r *taskRecord) error {
+	resumeDownload := r.RetryDownload
+	r.RetryDownload = false
 	preflight := preflightBudgetState{remaining: preflightBudget}
 	current, err := config.ReadPanelNetwork(w.Store.networkPath())
 	if err != nil {
@@ -209,8 +213,10 @@ func (w Worker) execute(ctx context.Context, r *taskRecord) error {
 	if current != r.OldPorts {
 		return fmt.Errorf("端口配置已变化，请刷新后重试")
 	}
-	if err = w.preflight(ctx, r.OldPorts, r.NewPorts, &preflight); err != nil {
-		return err
+	if !resumeDownload {
+		if err = w.preflight(ctx, r.OldPorts, r.NewPorts, &preflight); err != nil {
+			return err
+		}
 	}
 	r.PreviousBinary, err = filepath.EvalSymlinks(filepath.Join(w.install(), "current", "elysian"))
 	if err != nil {
@@ -220,12 +226,17 @@ func (w Worker) execute(ctx context.Context, r *taskRecord) error {
 		if r.UpdateSource == SourceGitee && r.UpdateDelivery != PrecompiledDelivery {
 			return fmt.Errorf("旧 Gitee 源码更新任务不可重新派发，请重新检查更新")
 		}
+		if resumeDownload && r.UpdateDelivery != PrecompiledDelivery {
+			return fmt.Errorf("只有预编译更新可以重新下载安装包")
+		}
 		selectedSource, selectErr := selectSource(w.Source, r.UpdateSource, w.Sources)
 		if selectErr != nil {
 			return selectErr
 		}
-		if err = w.checkBuildResources(ctx, r); err != nil {
-			return err
+		if !resumeDownload {
+			if err = w.checkBuildResources(ctx, r); err != nil {
+				return err
+			}
 		}
 		strategy := "历史更新"
 		if r.UpdateChannel == ChannelRelease {

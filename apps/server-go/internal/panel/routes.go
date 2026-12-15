@@ -476,6 +476,14 @@ func (m Manager) Router() chi.Router {
 		}
 		shared.SendJSON(w, 200, task)
 	})
+	r.Post("/tasks/{id}/download/retry", func(w http.ResponseWriter, r *http.Request) {
+		task, err := m.RetryDownload(r.Context(), chi.URLParam(r, "id"))
+		if err != nil {
+			middleware.WriteError(w, err)
+			return
+		}
+		shared.SendJSON(w, http.StatusAccepted, task)
+	})
 	r.Get("/tasks/by-request/{requestId}", func(w http.ResponseWriter, r *http.Request) {
 		requestID := chi.URLParam(r, "requestId")
 		if !requestPattern.MatchString(requestID) {

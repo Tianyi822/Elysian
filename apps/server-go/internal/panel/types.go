@@ -124,6 +124,7 @@ type taskRecord struct {
 	// 恢复）；外部占用只告警、不产生记录。ensureCLILink 变更后先落账再做版本校验。
 	CLICreated        bool             `json:"cliCreated,omitempty"`
 	CLIRelinkedFrom   string           `json:"cliRelinkedFrom,omitempty"`
+	RetryDownload     bool             `json:"retryDownload,omitempty"`
 	ResourcePlan      *ResourcePlan    `json:"resourcePlan,omitempty"`
 	ResourceTargets   []resourceTarget `json:"resourceTargets,omitempty"`
 	ResourceStops     []resourceStop   `json:"resourceStops,omitempty"`
