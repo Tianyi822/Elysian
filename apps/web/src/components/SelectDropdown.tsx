@@ -7,6 +7,7 @@ import { DROPDOWN_OPTION_CLASS, DROPDOWN_SURFACE_CLASS } from './dropdownStyles'
 import { bindMenuScroll, revealMenuItem } from './dropdownScroll'
 import { useImeEnterGuard } from './useImeEnterGuard'
 import { Button } from './Button'
+import { SpringSelectArrow, SpringSelectContent, springSelectTrigger } from './easyui/SpringSelect'
 
 /**
  * 表单与复杂候选使用的单选下拉：由 Radix 管理触发器和候选项，不呼出操作系统的下拉控件。
@@ -46,6 +47,7 @@ export function SelectDropdown<T extends string>({
   mono = false,
   className,
   triggerClassName,
+  variant = 'default',
   contentClassName,
   valueClassName,
   leadingIcon,
@@ -79,6 +81,7 @@ export function SelectDropdown<T extends string>({
    * 不能再叠一层默认的 inline-flex。
    */
   triggerClassName?: string
+  variant?: 'default' | 'spring'
   /** 追加到菜单浮层的类名，用于页面内的局部样式。 */
   contentClassName?: string
   /** 当前值文字的附加类名，顶栏收起态用来把值从触发器的次要色里提亮。 */
@@ -104,6 +107,8 @@ export function SelectDropdown<T extends string>({
   const focusAfterFilter = useRef<'first' | 'last' | null>(null)
   const searchable = Boolean(search)
   const detailed = items.some(item => item.description)
+  const spring = variant === 'spring'
+  const Content = spring ? SpringSelectContent : DropdownMenu.Content
   const focusOption = (direction: 'first' | 'last') => {
     const options = listRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]')
     const option = direction === 'first' ? options?.[0] : options?.[options.length - 1]
@@ -178,18 +183,19 @@ export function SelectDropdown<T extends string>({
           onPointerDownCapture={() => setPointerFocus(true)}
           onKeyDownCapture={() => setPointerFocus(false)}
           onBlur={() => setPointerFocus(false)}
-          className={`${triggerClass} data-[pointer-focus]:outline-none`}
+          data-easyui={spring ? 'spring-select' : undefined}
+          className={`${spring ? springSelectTrigger : ''} ${triggerClass} data-[pointer-focus]:outline-none`}
         >
           {leadingIcon}
           {label && !fullWidth && !triggerClassName ? (
             <span className={selected ? 'text-accent-fg' : 'text-fg-muted'}>{label}</span>
           ) : null}
           <span className={valueClass}>{valueLabel}</span>
-          <ChevronDown aria-hidden size={13} className="shrink-0" />
+          {spring ? <SpringSelectArrow open={open} /> : <ChevronDown aria-hidden size={13} className="shrink-0" />}
         </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content
+        <Content
           aria-label={ariaLabel}
           align={align}
           sideOffset={6}
@@ -203,7 +209,8 @@ export function SelectDropdown<T extends string>({
             }
           } : undefined}
           className={`${DROPDOWN_SURFACE_CLASS} ${
-            fullWidth ? 'w-[var(--radix-dropdown-menu-trigger-width)]' : detailed ? 'min-w-64 text-sm' : 'min-w-32 text-xs'
+            spring ? 'w-[var(--radix-dropdown-menu-trigger-width)] text-[13px]' :
+              fullWidth ? 'w-[var(--radix-dropdown-menu-trigger-width)]' : detailed ? 'min-w-64 text-sm' : 'min-w-32 text-xs'
           } ${contentClassName ?? ''}`}
         >
           {search ? <div className="border-b border-line p-2">
@@ -268,7 +275,7 @@ export function SelectDropdown<T extends string>({
                         searchInput.current?.focus()
                       }
                     } : undefined}
-                    className={DROPDOWN_OPTION_CLASS}
+                    className={spring ? `${DROPDOWN_OPTION_CLASS} justify-between` : DROPDOWN_OPTION_CLASS}
                   >
                     {item.icon && <span aria-hidden className="shrink-0 self-start pt-1.5">{item.icon}</span>}
                     {item.description ? <span className="min-w-0 flex-1 py-1">
@@ -294,7 +301,7 @@ export function SelectDropdown<T extends string>({
           {footerAction && <><DropdownMenu.Separator className="border-t border-line" /><DropdownMenu.Item className={`${DROPDOWN_OPTION_CLASS} m-1 text-sm`} onSelect={footerAction.onSelect}>
             {footerAction.icon}{footerAction.label}
           </DropdownMenu.Item></>}
-        </DropdownMenu.Content>
+        </Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
   )
