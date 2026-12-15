@@ -1,13 +1,16 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { motion, useReducedMotion } from 'framer-motion'
 import { Button } from '../../components/Button'
 import { IconButton } from '../../components/IconButton'
 import { FolderUp } from '../../components/icons'
+import { motionTransitions } from '../../components/easyui/motion-tokens'
 import { observeElementSize } from '../../utils/observeElementSize'
 import { filesPathSegments, parentFilesPath, pickPathDropCount, shortenDirectoryName } from './filesPath'
 import { useFilesNavigation } from './useFilesNavigation'
 
 export function FilesPathTitle() {
   const { path, go } = useFilesNavigation()
+  const reduce = useReducedMotion()
   const slotRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const probeRef = useRef<HTMLSpanElement>(null)
@@ -47,7 +50,12 @@ export function FilesPathTitle() {
   }, [path])
 
   return (
-    <div ref={slotRef} className="relative min-w-0 flex-1 font-mono text-sm font-medium leading-none">
+    <motion.div
+      ref={slotRef}
+      layout={reduce ? false : 'position'}
+      transition={reduce ? { duration: 0 } : motionTransitions.springSmooth}
+      className="relative min-w-0 flex-1 font-mono text-sm font-medium leading-none"
+    >
       <div aria-hidden className="invisible absolute inset-0 overflow-hidden whitespace-pre">
         <span ref={probeRef} />
       </div>
@@ -66,6 +74,6 @@ export function FilesPathTitle() {
           <span className="text-fg-muted">{display.prefix}</span>{display.name}
         </h1>
       </div>
-    </div>
+    </motion.div>
   )
 }

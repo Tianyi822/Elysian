@@ -11,6 +11,11 @@
   min-width: 0;
   margin: 0;
 }
+/* 多选时左侧只保留批量操作与清除，宽度跟内容收缩，路径栏随之左移。 */
+.files-toolbar:not([data-compact])[data-selecting] > .dt-toolbar {
+  flex: 0 0 auto;
+  width: max-content;
+}
 .files-toolbar[data-compact]:not([data-expanded], [data-selecting]) > .dt-toolbar {
   display: none;
 }

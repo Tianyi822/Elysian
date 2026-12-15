@@ -795,9 +795,11 @@ export function DataTable<T>({
         {!selectionActive && normalBar}
       </> : <>
         {!showSelectionCount && bulkActionSlot}
-        <AnimatePresence mode="wait" initial={false}>
-          {selectionActive ? selectionBar : normalBar}
-        </AnimatePresence>
+        {toolbarWrapper ? (selectionActive ? selectionBar : normalBar) : (
+          <AnimatePresence mode="wait" initial={false}>
+            {selectionActive ? selectionBar : normalBar}
+          </AnimatePresence>
+        )}
         {showSelectionCount && bulkActionSlot}
       </>}
     </div>
