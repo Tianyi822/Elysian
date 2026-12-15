@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '../../components/Button'
 import { IconButton } from '../../components/IconButton'
-import { ArrowUpFromLine } from '../../components/icons'
+import { FolderUp } from '../../components/icons'
 import { observeElementSize } from '../../utils/observeElementSize'
 import { filesPathSegments, parentFilesPath, pickPathDropCount, shortenDirectoryName } from './filesPath'
 import { useFilesNavigation } from './useFilesNavigation'
@@ -58,7 +58,7 @@ export function FilesPathTitle() {
             disabled={path === '/'} onClick={() => go(parentFilesPath(path))}
             className="focus-ring flex h-full shrink-0 items-center rounded-l-full text-fg transition-colors enabled:cursor-pointer enabled:hover:bg-surface-raised disabled:cursor-not-allowed disabled:opacity-50">
             <span className="border-r border-line px-3">
-              <ArrowUpFromLine aria-hidden size={14} />
+              <FolderUp aria-hidden size={15} />
             </span>
           </Button>
         </IconButton>
