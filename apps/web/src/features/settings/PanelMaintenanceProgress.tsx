@@ -79,7 +79,11 @@ function bytes(value: number): string {
 }
 
 function stepDetail(task: PanelTask, step: MaintenanceStep, phase: string): string {
-  if (task.state === 'queued') return '维护任务已排队，开始执行后会先检查当前环境。'
+  if (task.state === 'queued') {
+    return phase === 'downloading-release'
+      ? '维护任务已排队，即将重新下载安装包。'
+      : '维护任务已排队，开始执行后会先检查当前环境。'
+  }
 
   switch (step.key) {
     case 'checking':
