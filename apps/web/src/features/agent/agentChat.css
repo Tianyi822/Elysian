@@ -162,10 +162,11 @@
 @keyframes chat-text-appear { from { opacity: 0.5; } to { opacity: 1; } }
 .chat-thought-content { max-height: 192px; overflow-y: auto; overscroll-behavior: contain; margin: 6px 0 0 6px; padding: 2px 12px 2px 16px; border-left: 1px solid var(--t-panel-line); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-new:disabled { opacity: 0.5; cursor: not-allowed; }
+/* 滚动区直接延伸至输入区上边缘，不在上方预留空带；仅限制输入区最大高度时
+   扣掉页头高度与 16px 余量，展开到底时仍不贴住页头。 */
 .chat-compose-area {
-  --chat-compose-gap: 16px;
-  width: 100%; max-width: 848px; max-height: calc(100% - var(--shell-header-height) - var(--chat-compose-gap));
-  overflow-y: auto; margin: var(--chat-compose-gap) auto 0; padding: 0 24px 20px; flex-shrink: 0;
+  width: 100%; max-width: 848px; max-height: calc(100% - var(--shell-header-height) - 16px);
+  overflow-y: auto; margin: 0 auto; padding: 0 24px 20px; flex-shrink: 0;
 }
 .chat-editor-frame { min-width: 0; }
 .chat-editor-frame > .panel-surface { border-radius: inherit; }
