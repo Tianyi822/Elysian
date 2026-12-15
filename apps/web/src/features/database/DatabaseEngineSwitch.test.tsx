@@ -1,4 +1,4 @@
-import { act, screen, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DATABASE_TAB_ENGINES } from '@elysian/contracts'
@@ -105,6 +105,16 @@ describe('数据库类型切换', () => {
       'aria-pressed',
       'true',
     )
+  })
+
+  it('带引擎深链时落地指定引擎并从地址摘除', async () => {
+    useDatabaseStore.setState({ tab: 'MariaDB' })
+    const { router } = renderApp('/databases?engine=SQLite', { gateway: switchGateway() })
+    await screen.findByRole('region', { name: '数据库页头' })
+
+    await waitFor(() => expect(useDatabaseStore.getState().tab).toBe('SQLite'))
+    await waitFor(() => expect(router.state.location.search).toBe(''))
+    expect(within(segmentGroup()).getByRole('button', { name: 'SQLite' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('窄屏下拉由界面自绘：展开可选，选中后收起并更新当前项', async () => {

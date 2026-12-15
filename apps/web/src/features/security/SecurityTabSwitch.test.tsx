@@ -1,4 +1,4 @@
-import { act, screen, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { renderApp } from '../../test/renderApp'
@@ -72,6 +72,15 @@ describe('安全页签切换', () => {
     expect(useSecurityStore.getState().tab).toBe('users')
     expect(await screen.findByRole('region', { name: '主机账号表' })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: '端口规则表' })).not.toBeInTheDocument()
+  })
+
+  it('带页签深链时落地指定页签并从地址摘除', async () => {
+    useSecurityStore.setState({ tab: 'ssh' })
+    const { router } = renderApp('/security?tab=firewall')
+
+    await waitFor(() => expect(useSecurityStore.getState().tab).toBe('firewall'))
+    await waitFor(() => expect(router.state.location.search).toBe(''))
+    expect(within(segmentGroup()).getByRole('button', { name: '系统防火墙' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('页面未关闭时往返其他页面仍停在上次页签，重新打开面板回到第一个', async () => {

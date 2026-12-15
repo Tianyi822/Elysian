@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router'
+import { DATABASE_TAB_ENGINES, type DatabaseEngine } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { Button } from '../../components/Button'
 import { IconButton } from '../../components/IconButton'
@@ -18,7 +20,10 @@ import { SqliteFileCard } from './SqliteFileCard'
 
 export function DatabasePage() {
   const gateway = useGateway()
-  const engine = useDatabaseStore((state) => state.tab)
+  const [query, setQuery] = useSearchParams()
+  const storedEngine = useDatabaseStore((state) => state.tab)
+  const requestedEngine = DATABASE_TAB_ENGINES.find(candidate => candidate === query.get('engine'))
+  const engine = requestedEngine ?? storedEngine
   const sqlite = engine === 'SQLite'
   const sql = engine === 'MySQL' || engine === 'MariaDB'
   const kind = sqlite ? 'file' : 'container'
@@ -35,6 +40,16 @@ export function DatabasePage() {
   const [logicalEngine, setLogicalEngine] = useState<'MySQL' | 'MariaDB'>()
   const [taskRevision, setTaskRevision] = useState(0)
 
+  useEffect(() => {
+    if (!requestedEngine) return
+    useDatabaseStore.getState().setTab(requestedEngine as DatabaseEngine)
+    setQuery(current => {
+      if (!current.has('engine')) return current
+      const updated = new URLSearchParams(current)
+      updated.delete('engine')
+      return updated
+    }, { replace: true })
+  }, [requestedEngine, setQuery])
   useEffect(() => {
     void load(gateway, { silent: true })
     // 依赖检测幂等：切页重挂不重探，报告由探测层消费。
