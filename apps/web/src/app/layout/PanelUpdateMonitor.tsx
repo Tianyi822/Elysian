@@ -158,7 +158,7 @@ export function PanelUpdateMonitor() {
       }
     }
     const unsubscribe = usePanelStore.subscribe((state, previous) => {
-      if (!busy && (state.task?.id !== previous.task?.id || state.pending?.requestId !== previous.pending?.requestId)) wake()
+      if (!busy && (state.task?.id !== previous.task?.id || state.task?.state !== previous.task?.state || state.pending?.requestId !== previous.pending?.requestId)) wake()
       if (previous.connectionError && !state.connectionError) { recovering = false; disconnectedAt = undefined; if (!busy) wake() }
     })
     const wakeEvents = ['focus', 'pageshow', 'online'] as const
