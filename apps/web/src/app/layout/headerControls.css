@@ -20,6 +20,10 @@
   .aligned-header { --ctl-height: 1.75rem; }
 }
 
+/* 顶栏页签与右侧消息入口同为 32px 高：按钮高度随 --ctl-height 收敛，文字收一档。 */
+.header-tabs { --ctl-height: var(--message-button-size); }
+.header-tabs [data-pill-main] { font-size: 13px; line-height: 1; }
+
 /* 收纳导航的按钮和菜单几何由共享 EasyUI GooeySelect 提供。 */
 
 /* 固定消息入口的占位只作用于页头，不压缩下面的业务内容。 */
