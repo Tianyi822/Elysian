@@ -558,13 +558,15 @@ export function DataTable<T>({
   };
 
   /* ------------------------------ render: header ---------------------------- */
+  const optionPrefix = cardSortVariant === "spring" ? "" : "排序：";
   const header = cards ? (
     <div className={cx("flex items-center gap-3 px-1 pb-3")}>
       {selectable && (!isRowSelectable || selectableRows.length > 0) && <Checkbox checked={allSelected} indeterminate={!allSelected && someSelected} onToggle={toggleAll} label="全选已加载的匹配行" />}
       <ButtonPressFeedback.Provider value={false}>
         <div className="ml-1 min-w-0 flex-1">
           <SelectDropdown ariaLabel="排序依据" variant={cardSortVariant} value={sort?.key ?? ""}
-            items={[{ value: "", label: "排序：默认顺序" }, ...sortable.map(c => ({ value: c.key, label: `排序：${c.header}` }))]}
+            label={cardSortVariant === "spring" ? "排序：" : undefined}
+            items={[{ value: "", label: `${optionPrefix}默认顺序` }, ...sortable.map(c => ({ value: c.key, label: `${optionPrefix}${c.header}` }))]}
             onSelect={key => setSort(key ? { key, dir: sort?.dir ?? "desc" } : null)}
             triggerClassName={cardSortVariant === "spring"
               ? `dt-sort-trigger h-10 ${focus}`

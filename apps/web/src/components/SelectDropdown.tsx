@@ -7,6 +7,7 @@ import { DROPDOWN_OPTION_CLASS, DROPDOWN_SURFACE_CLASS } from './dropdownStyles'
 import { bindMenuScroll, revealMenuItem } from './dropdownScroll'
 import { useImeEnterGuard } from './useImeEnterGuard'
 import { Button } from './Button'
+import { ComboboxOptions, comboboxOptionClass } from './easyui/Combobox'
 import { SpringSelectArrow, SpringSelectContent, springSelectTrigger } from './easyui/SpringSelect'
 
 /**
@@ -109,6 +110,8 @@ export function SelectDropdown<T extends string>({
   const detailed = items.some(item => item.description)
   const spring = variant === 'spring'
   const Content = spring ? SpringSelectContent : DropdownMenu.Content
+  const Options = spring ? ComboboxOptions : DropdownMenu.RadioGroup
+  const listMaxHeight = spring ? '26rem' : '15rem'
   const focusOption = (direction: 'first' | 'last') => {
     const options = listRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]')
     const option = direction === 'first' ? options?.[0] : options?.[options.length - 1]
@@ -187,10 +190,10 @@ export function SelectDropdown<T extends string>({
           className={`${spring ? springSelectTrigger : ''} ${triggerClass} data-[pointer-focus]:outline-none`}
         >
           {leadingIcon}
-          {label && !fullWidth && !triggerClassName ? (
+          {label && !spring && !fullWidth && !triggerClassName ? (
             <span className={selected ? 'text-accent-fg' : 'text-fg-muted'}>{label}</span>
           ) : null}
-          <span className={valueClass}>{valueLabel}</span>
+          <span className={valueClass}>{spring && label}{valueLabel}</span>
           {spring ? <SpringSelectArrow open={open} /> : <ChevronDown aria-hidden size={13} className="shrink-0" />}
         </Button>
       </DropdownMenu.Trigger>
@@ -252,13 +255,15 @@ export function SelectDropdown<T extends string>({
           <div
             ref={attachScroll}
             onFocus={revealFocusedItem}
-            className="hover-scrollbar max-h-60 overflow-y-auto overscroll-contain p-1"
-            style={{ maxHeight: searchable ? 'min(15rem, calc(var(--radix-dropdown-menu-content-available-height, 20rem) - 5rem))' : 'min(15rem, var(--radix-dropdown-menu-content-available-height, 15rem))' }}
+            className={`hover-scrollbar overflow-y-auto overscroll-contain ${spring ? 'px-1.5 py-1' : 'p-1'}`}
+            style={{ maxHeight: searchable
+              ? 'min(15rem, calc(var(--radix-dropdown-menu-content-available-height, 20rem) - 5rem))'
+              : `min(${listMaxHeight}, var(--radix-dropdown-menu-content-available-height, ${listMaxHeight}))` }}
           >
             {visibleItems.length === 0 ? (
               <p className="px-2 py-1.5 text-xs text-fg-muted">{emptyLabel ?? '没有可选项'}</p>
             ) : (
-              <DropdownMenu.RadioGroup value={value ?? ''} onValueChange={(next) => onSelect(next as T)}>
+              <Options value={value ?? ''} onValueChange={(next) => onSelect(next as T)}>
                 {visibleItems.map((item, index) => (
                   <DropdownMenu.RadioItem
                     key={item.value}
@@ -275,7 +280,7 @@ export function SelectDropdown<T extends string>({
                         searchInput.current?.focus()
                       }
                     } : undefined}
-                    className={spring ? `${DROPDOWN_OPTION_CLASS} justify-between` : DROPDOWN_OPTION_CLASS}
+                    className={spring ? comboboxOptionClass : DROPDOWN_OPTION_CLASS}
                   >
                     {item.icon && <span aria-hidden className="shrink-0 self-start pt-1.5">{item.icon}</span>}
                     {item.description ? <span className="min-w-0 flex-1 py-1">
@@ -289,10 +294,10 @@ export function SelectDropdown<T extends string>({
                     >
                       {item.trailing}
                     </span> : null}
-                    {item.value === value ? <Check aria-hidden size={detailed ? 20 : 13} className="shrink-0" /> : null}
+                    {item.value === value ? <Check aria-hidden size={detailed ? 20 : spring ? 16 : 13} className="shrink-0" /> : null}
                   </DropdownMenu.RadioItem>
                 ))}
-              </DropdownMenu.RadioGroup>
+              </Options>
             )}
           </div>
           {search ? <p role="status" className="border-t border-line px-3 py-1.5 text-xs text-fg-muted tabular-nums">
