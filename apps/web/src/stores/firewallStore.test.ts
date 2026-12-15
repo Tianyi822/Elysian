@@ -38,6 +38,7 @@ function gatewayWith(overrides: Partial<ElysianGateway['firewall']> = {}): Elysi
       list: async () => [],
       listIpRules: async () => [],
       listForwards: async () => [],
+      dockerPorts: async () => ({ inventory: 'ready' as const, ports: [], guard: { state: 'unsupported' as const, kernelVerified: false } }),
       scanProtection: async () => useFirewallStore.getInitialState().scanProtection,
       setToggles: async (next: FirewallToggles) => ({ ...next }),
       ...overrides,
@@ -204,6 +205,35 @@ describe('同步与不确定结果', () => {
 })
 
 describe('开关切换的并发保护', () => {
+  it('重新开启防火墙后自动刷新 Docker 发布端口与转发接管状态', async () => {
+    useFirewallStore.setState({
+      toggles: { ...TOGGLES, firewallEnabled: false },
+      dockerPorts: { ports: [], guard: { state: 'disabled', kernelVerified: false }, loading: false },
+    })
+    const port = { containerId: 'c1', containerName: 'web', hostIp: '0.0.0.0', hostPort: 8080, containerPort: 80, protocol: 'tcp' as const }
+    const dockerPorts = vi.fn(async () => ({
+      inventory: 'ready' as const, ports: [port], guard: { state: 'verified' as const, kernelVerified: true },
+    }))
+    const gateway = gatewayWith({ dockerPorts })
+
+    await useFirewallStore.getState().toggle(gateway, { ...TOGGLES, firewallEnabled: true })
+
+    expect(dockerPorts).toHaveBeenCalledTimes(1)
+    expect(useFirewallStore.getState().dockerPorts).toMatchObject({
+      ports: [port], guard: { state: 'verified', kernelVerified: true }, loading: false,
+    })
+    expect(useFirewallStore.getState().dockerPorts.checkedAt).toBeTypeOf('number')
+  })
+
+  it('只切换禁 ping 时不重读 Docker 转发状态', async () => {
+    const dockerPorts = vi.fn(async () => ({
+      inventory: 'ready' as const, ports: [], guard: { state: 'verified' as const, kernelVerified: true },
+    }))
+    const gateway = gatewayWith({ dockerPorts })
+    await useFirewallStore.getState().toggle(gateway, { ...TOGGLES, pingBlocked: false })
+    expect(dockerPorts).not.toHaveBeenCalled()
+  })
+
   it('切换进行中置忙碌标志：期间再点直接忽略，只下发第一笔', async () => {
     const first = deferred<FirewallToggles>()
     const setToggles = vi.fn(() => first.promise)

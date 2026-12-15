@@ -267,6 +267,10 @@ export const useFirewallStore = create<FirewallState>((set, get, store) => {
           ? `防火墙已${next.firewallEnabled ? '开启' : '关闭'}${REAL_ACTION_LABEL}`
           : `禁 ping 已${next.pingBlocked ? '开启' : '关闭'}${REAL_ACTION_LABEL}`,
       )
+      // 总开关会改写 UFW 状态并触发 Docker 转发同步，立刻回读发布端口与接管状态，避免沿用切换前的旧核验结果。
+      if (confirmed.firewallEnabled !== previous.firewallEnabled) {
+        await get().refreshDockerPorts(gateway, { afterWrite: true })
+      }
     } catch (error) {
       if (auth !== captureAuthGeneration()) return
       const message = error instanceof Error ? `切换失败：${error.message}` : '切换失败'
