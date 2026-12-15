@@ -26,7 +26,9 @@
     "Stepper.tsx": "src/components/ui/stepper.tsx",
     "ThinkingOrb.tsx": "src/components/ui/ThinkingOrb.tsx",
     "Sheet.tsx": "src/components/ui/sheet.tsx",
-    "SmoothAccordion.tsx": "src/components/ui/SmoothAccordion.tsx"
+    "SmoothAccordion.tsx": "src/components/ui/SmoothAccordion.tsx",
+    "AnimatedTabs.tsx": "src/components/ui/AnimatedTabs.tsx",
+    "SpringSelect.tsx": "src/components/ui/SpringSelect.tsx"
   },
   "adaptations": [
     "Share StatCard surface and typography with the dashboard overview. Adapt the official DonutChart semi layout and SVG arc geometry as a static used-capacity gauge with semantic colors and an adjacent text readout.",
@@ -51,9 +53,10 @@
     "Use the existing EasyUI Button icon variant for the dashboard refresh action, preserving its tooltip, loading feedback and request deduplication.",
     "Use EasyUI ThinkingOrb through the shared LoadingOrb adapter for page loading, refresh, button busy states, inline waiting and chat. Keep the Connecting particle preset and monochrome rendering, adjust Canvas size inside each icon slot and follow the panel theme with the inverse palette for primary buttons. Keep paused statuses static, honor live reduced-motion updates, suspend offscreen and hidden-tab animation and preserve existing accessibility labels and task progress.",
     "Use PillNavigation for security header tabs while preserving the existing responsive dropdown and in-memory tab state.",
+    "Use controlled AnimatedTabs with an external DataTable panel for firewall rules. Use the icon slot and a sliding underline with the shared spring, roving keyboard navigation and scoped scrolling at 32px height. Adapt SpringSelect through the shared SelectDropdown for card sorting, retaining the spring arrow and surface, with Radix positioning, radio options and focus management. Both components honor reduced motion.",
     "Reuse LiquidToggle SVG blob and spring motion through a shared ToggleSwitch adapter for every boolean settings switch. Keep the upstream fixed 4px blob inset and width/height track API. Use a compact 48x26 track inside the shared 56x32 hit target with a resting blob of about 18px, center the SVG against the track border box, use muted neutral on/off palettes per theme, remove visible state labels, and retain controlled/disabled/busy semantics and spring-driven settling without idle intervals.",
     "Keep the dashboard header mounted for loading, error and empty history; update existing cards and SVGs in place, pair live samples by timestamp and interpolate numeric coordinates inside the SVG clip instead of remounting paths or morphing incompatible path strings and persist live demo samples into its frontend history buffer.",
-    "Unify primary page tabs, toolbar filters and form segments through PillNavigation adapters; preserve controlled state, disabled state, repeated-selection callbacks and responsive header dropdowns. Scope long-row scrolling within each pill bar; remove the obsolete AnimatedTabs copy and measured slider hook.",
+    "Unify primary page tabs, toolbar filters and form segments through PillNavigation adapters; preserve controlled state, disabled state, repeated-selection callbacks and responsive header dropdowns. Scope long-row scrolling within each pill bar.",
     "Use the existing EasyUI soft neutral Badge for firewall rule totals, replacing the divided custom stat chips while preserving live counts and immediate text updates.",
     "Copy IOSSearchBar behind the shared SearchInput adapter for every panel search surface. Keep its pill, focus state, quick-clear animation and Escape blur; add a stable accessible name, Chinese clear tooltip, composition-safe Enter, disabled clear and reduced-motion support. Map colors to semantic theme tokens and preserve the default 40px size and 220px-to-340px focus expansion. Add a 32px compact size for the firewall toolbar, with 14px desktop text and 16px mobile text. Clamp at the container width on narrow screens and omit the unbound shortcut hint.",
     "Copy PressButton for firewall text actions, preserving upstream default size, variants, pressStrength, anisotropic compression and spring return. Resolve the upstream radius tokens locally (10px/14px) instead of inheriting the workbench tokens. The firewall table context shares the search height across navigation, text actions and circular refresh: 36px at viewport widths from 640px, otherwise 40px; retain Tooltip and loading state. Remove obsolete toolbar control overrides, reserve the search expanded width in the intrinsic probe, and wrap tabs/actions/search groups without compressing EasyUI controls. The status strip retains 4px vertical padding.",
@@ -77,6 +80,8 @@
     "PeekCard.tsx": "f2287ce01ae6b6e7be28ca8d6a803dff91a20c96",
     "Sidebar.tsx": "a64cd82c1adc0b44ec4f495e45b3b4d76f1f0143",
     "Stepper.tsx": "a64cd82c1adc0b44ec4f495e45b3b4d76f1f0143",
-    "ThinkingOrb.tsx": "f2287ce01ae6b6e7be28ca8d6a803dff91a20c96"
+    "ThinkingOrb.tsx": "f2287ce01ae6b6e7be28ca8d6a803dff91a20c96",
+    "AnimatedTabs.tsx": "bffca39c47c9d212356ba62cc8bee7571c7adc82",
+    "SpringSelect.tsx": "bffca39c47c9d212356ba62cc8bee7571c7adc82"
   }
 }
