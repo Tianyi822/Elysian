@@ -138,3 +138,12 @@ it('校验 CLI 注册状态并复用同源重试接口', async () => {
   expect(result.cliRegistration?.status).toBe('succeeded')
   expect(fetcher).toHaveBeenCalledWith(expect.stringContaining(`/tasks/${task.id}/cli-registration/retry`), expect.objectContaining({ method: 'POST' }))
 })
+it('校验重新下载接口复用原任务并返回排队任务', async () => {
+  const queued = { ...task, kind: 'update', state: 'queued', phase: 'downloading-release', updateChannel: 'release', updateSource: 'github', releaseTag: 'v1.2.0', targetCommit: 'b'.repeat(40) }
+  const fetcher = vi.fn(async () => new Response(JSON.stringify(queued), { status: 202 }))
+  vi.stubGlobal('fetch', fetcher)
+  const result = await createHttpPanelAdapter().retryDownload(task.id)
+  expect(result.state).toBe('queued')
+  expect(result.phase).toBe('downloading-release')
+  expect(fetcher).toHaveBeenCalledWith(expect.stringContaining(`/tasks/${task.id}/download/retry`), expect.objectContaining({ method: 'POST' }))
+})

@@ -111,6 +111,7 @@ export function createHttpPanelAdapter(base = '/api/panel'): PanelAdapter {
     },
     commits: async (channel, source) => parsePanelCommits(await request(`${base}/commits?channel=${channel}&source=${source}`)),
     retryCLIRegistration: async (id) => parsePanelTask(await request(`${base}/tasks/${encodeURIComponent(id)}/cli-registration/retry`, 'POST', {})),
+    retryDownload: async (id) => parsePanelTask(await request(`${base}/tasks/${encodeURIComponent(id)}/download/retry`, 'POST', {})),
     ports: async (value, requestId) => parsePanelTask(await request(`${base}/ports`, 'PUT', { ...value, requestId })),
     restart: async (requestId) => parsePanelTask(await request(`${base}/restart`, 'POST', { requestId })),
     update: async ({ channel, source, targetCommit, releaseTag, resourcePlan }, requestId) => parsePanelTask(await request(`${base}/update`, 'POST', { channel, source, targetCommit, releaseTag, ...(resourcePlan ? { resourcePlan } : {}), requestId })),

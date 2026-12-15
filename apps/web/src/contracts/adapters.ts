@@ -682,6 +682,8 @@ export interface PanelAdapter {
  restart(requestId: string): Promise<PanelTask>
  update(target: PanelUpdateTarget, requestId: string): Promise<PanelTask>
  retryCLIRegistration(id: string): Promise<PanelTask>
+ /** 只对下载阶段失败的更新任务重新下载安装包，沿用原任务并跳过运行环境检查。 */
+ retryDownload(id: string): Promise<PanelTask>
  task(id: string, offset?: number, signal?: AbortSignal): Promise<PanelTaskReport>
  taskByRequest(requestId: string, signal?: AbortSignal): Promise<PanelTask | null>
  ready(origin: string, id: string, signal?: AbortSignal): Promise<boolean>
