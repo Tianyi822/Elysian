@@ -218,7 +218,7 @@ func mountService(r chi.Router, service websiteServiceInterface, deployments *de
 	}
 
 	r.Get("/", func(w http.ResponseWriter, req *http.Request) {
-		report, err := service.List(req.Context())
+		report, err := seam.PanelRead(req.Context(), "website_list", func() (websiteListReport, error) { return service.List(req.Context()) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -226,7 +226,7 @@ func mountService(r chi.Router, service websiteServiceInterface, deployments *de
 		shared.SendJSON(w, http.StatusOK, report)
 	})
 	r.Get("/runtimes", func(w http.ResponseWriter, req *http.Request) {
-		report, err := service.RuntimeCatalog(req.Context())
+		report, err := seam.PanelRead(req.Context(), "website_runtimes", func() (runtimeCatalogReport, error) { return service.RuntimeCatalog(req.Context()) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -281,7 +281,8 @@ func mountService(r chi.Router, service websiteServiceInterface, deployments *de
 			middleware.WriteError(w, err)
 			return
 		}
-		result, err := service.SetAccess(req.Context(), chi.URLParam(req, "id"), input)
+		id := chi.URLParam(req, "id")
+		result, err := seam.PanelAction(req.Context(), "website_access_set", map[string]any{"id": id, "access": input}, func() (mutateResult, error) { return service.SetAccess(req.Context(), id, input) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -299,7 +300,12 @@ func mountService(r chi.Router, service websiteServiceInterface, deployments *de
 			middleware.WriteError(w, shared.InvalidRequest("启停状态须为布尔值"))
 			return
 		}
-		project, err := service.SetRunning(req.Context(), chi.URLParam(req, "id"), running)
+		id := chi.URLParam(req, "id")
+		action := "website_stop"
+		if running {
+			action = "website_start"
+		}
+		project, err := seam.PanelAction(req.Context(), action, map[string]any{"id": id}, func() (websiteProject, error) { return service.SetRunning(req.Context(), id, running) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -307,7 +313,8 @@ func mountService(r chi.Router, service websiteServiceInterface, deployments *de
 		shared.SendJSON(w, http.StatusOK, project)
 	})
 	r.Get("/{id}/logs", func(w http.ResponseWriter, req *http.Request) {
-		lines, err := service.Logs(req.Context(), chi.URLParam(req, "id"))
+		id := chi.URLParam(req, "id")
+		lines, err := seam.PanelAction(req.Context(), "website_logs", map[string]any{"id": id}, func() ([]string, error) { return service.Logs(req.Context(), id) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -337,7 +344,9 @@ func mountService(r chi.Router, service websiteServiceInterface, deployments *de
 			middleware.WriteError(w, shared.InvalidRequest("必须确认删除站点及数据"))
 			return
 		}
-		if err := service.Remove(req.Context(), chi.URLParam(req, "id")); err != nil {
+		id := chi.URLParam(req, "id")
+		_, err = seam.PanelAction(req.Context(), "website_remove", map[string]any{"id": id}, func() (map[string]bool, error) { return nil, service.Remove(req.Context(), id) })
+		if err != nil {
 			middleware.WriteError(w, err)
 			return
 		}

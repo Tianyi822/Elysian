@@ -50,6 +50,7 @@ type AgentRequest struct {
 	ReleaseID  string           `json:"releaseId,omitempty"`
 	Mode       string           `json:"mode,omitempty"`
 	Domain     string           `json:"domain,omitempty"`
+	Access     *accessInput     `json:"access,omitempty"`
 	Deployment *deploymentInput `json:"deployment,omitempty"`
 }
 
@@ -63,10 +64,16 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 		return nil, shared.InvalidRequest("网站工具参数无效")
 	}
 	m := a.service.deployments
+	panel := seam.PanelScope(ctx) != ""
 	switch action {
+	case "list":
+		return a.service.List(ctx)
 	case "runtimes":
 		return a.service.RuntimeCatalog(ctx)
 	case "access":
+		if panel && input.Access != nil {
+			return a.service.SetAccess(ctx, input.ID, *input.Access)
+		}
 		access, err := validateWebsiteAccessRequest(map[string]any{"mode": input.Mode, "domain": input.Domain})
 		if err != nil {
 			return nil, err
@@ -81,6 +88,9 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 			break
 		}
 		task, err := m.rollbackRequest(ctx, input.ID, input.RequestID, input.ReleaseID)
+		if panel {
+			return task, err
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -91,6 +101,9 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 			return nil, err
 		}
 		lines, err := a.service.Logs(ctx, input.ID)
+		if seam.PanelScope(ctx) != "" {
+			return lines, err
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -114,6 +127,9 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 		return page, nil
 	case "start", "stop":
 		project, err := a.service.SetRunning(ctx, input.ID, action == "start")
+		if seam.PanelScope(ctx) != "" {
+			return project, err
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -128,6 +144,9 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 			break
 		}
 		source, err := m.getSource(input.SourceID)
+		if panel {
+			return source, err
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -139,6 +158,9 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 	case "deploy":
 		if m == nil || input.Deployment == nil {
 			break
+		}
+		if panel {
+			return m.submit(ctx, *input.Deployment)
 		}
 		// Secrets are entered by the human through the existing secure UI only.
 		if input.Deployment.Access.PrivateKeyPEM != nil || input.Deployment.Access.CertificatePEM != nil {
@@ -163,14 +185,13 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 		if m == nil {
 			break
 		}
-		m.mu.Lock()
-		rows := make([]deploymentTask, 0, len(m.tasks))
-		for _, task := range m.tasks {
-			if input.ID != "" && agentTaskTarget(*task) == input.ID {
-				rows = append(rows, *task)
-			}
+		if !panel && input.ID == "" {
+			return nil, shared.InvalidRequest("需要指定项目")
 		}
-		m.mu.Unlock()
+		rows := m.taskRows(input.ID)
+		if panel {
+			return rows, nil
+		}
 		sort.Slice(rows, func(i, j int) bool { return rows[i].CreatedAt > rows[j].CreatedAt })
 		if len(rows) > 100 {
 			rows = rows[:100]
@@ -184,9 +205,18 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 		if m == nil {
 			break
 		}
+		if panel && action == "task_logs" {
+			return m.logPage(input.TaskID, input.Offset)
+		}
 		task, err := m.getTask(input.TaskID)
 		if err != nil {
 			return nil, err
+		}
+		if panel {
+			if action == "cancel" {
+				m.cancelTask(task)
+			}
+			return task, nil
 		}
 		if input.ID == "" || agentTaskTarget(task) != input.ID {
 			return nil, shared.InvalidRequest("任务不属于该网站项目")
@@ -202,15 +232,7 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 			page["id"], page["rawWithheld"], page["reason"] = task.ID, true, "构建自由日志可能包含源码秘密；仅返回持久化结构化状态"
 			return page, nil
 		}
-		m.mu.Lock()
-		cancel := m.cancel[task.ID]
-		m.mu.Unlock()
-		if cancel != nil {
-			cancel()
-		}
-		if task.State == "awaiting-config" {
-			_ = m.mutate(task.ID, func(t *deploymentTask) { t.State = "cancelled"; t.Stage = "已取消" })
-		}
+		m.cancelTask(task)
 		return map[string]any{"id": task.ID, "requestId": task.Input.RequestID, "cancelRequested": true}, nil
 	}
 	return nil, shared.InvalidRequest("网站 Agent 能力不可用")

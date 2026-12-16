@@ -3,6 +3,7 @@ package websites
 import (
 	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/tools"
+	"elysian/server/internal/seam"
 	"encoding/json"
 	"errors"
 )
@@ -100,7 +101,7 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 				return nil, err
 			}
 			value, err := s.deps.Facade.Call(tools.Lifetime(c), spec.action, raw)
-			if err != nil || !spec.async {
+			if err != nil || !spec.async || seam.PanelScope(tools.Lifetime(c)) != "" {
 				return value, err
 			}
 			fields, ok := value.(map[string]any)

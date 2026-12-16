@@ -223,6 +223,9 @@ func (s *Service) descriptors() []tools.Descriptor {
 }
 
 func (s *Service) handleList(access *kardia.Context, _ tools.Arguments) (any, error) {
+	if ctx := tools.Lifetime(access); seam.PanelScope(ctx) != "" {
+		return s.deps.Facade.Call(ctx, "list", json.RawMessage(`{}`))
+	}
 	return s.List(access)
 }
 

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"elysian/server/internal/middleware"
+	"elysian/server/internal/seam"
 	"elysian/server/internal/shared"
 	"elysian/server/internal/tasklog"
 	"github.com/go-chi/chi/v5"
@@ -61,7 +62,8 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 		shared.SendJSON(w, 202, src)
 	})
 	r.Get("/sources/{sourceId}", func(w http.ResponseWriter, r *http.Request) {
-		src, err := m.getSource(chi.URLParam(r, "sourceId"))
+		id := chi.URLParam(r, "sourceId")
+		src, err := seam.PanelAction(r.Context(), "website_source_get", map[string]any{"sourceId": id}, func() (sourceRecord, error) { return m.getSource(id) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -70,7 +72,8 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 		shared.SendJSON(w, 200, src)
 	})
 	r.Get("/sources/{sourceId}/analysis", func(w http.ResponseWriter, r *http.Request) {
-		src, err := m.getSource(chi.URLParam(r, "sourceId"))
+		id := chi.URLParam(r, "sourceId")
+		src, err := seam.PanelAction(r.Context(), "website_source_get", map[string]any{"sourceId": id}, func() (sourceRecord, error) { return m.getSource(id) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -108,7 +111,7 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 			middleware.WriteError(w, err)
 			return
 		}
-		task, err := m.submit(r.Context(), in)
+		task, err := seam.PanelAction(r.Context(), "website_deployment_submit", map[string]any{"deployment": in}, func() (deploymentTask, error) { return m.submit(r.Context(), in) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -116,16 +119,12 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 		shared.SendJSON(w, 202, task)
 	})
 	r.Get("/deployments", func(w http.ResponseWriter, r *http.Request) {
-		m.mu.Lock()
-		rows := []deploymentTask{}
-		for _, t := range m.tasks {
-			b, _ := json.Marshal(t)
-			var copy deploymentTask
-			_ = json.Unmarshal(b, &copy)
-			rows = append(rows, copy)
+		rows, err := seam.PanelRead(r.Context(), "website_deployments_list", func() ([]deploymentTask, error) { return m.taskRows(""), nil })
+		if err != nil {
+			middleware.WriteError(w, err)
+			return
 		}
-		m.mu.Unlock()
-		rows, err := m.reportTasks(r.Context(), rows)
+		rows, err = m.reportTasks(r.Context(), rows)
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -134,7 +133,8 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 		shared.SendJSON(w, 200, rows)
 	})
 	r.Get("/deployments/{taskId}", func(w http.ResponseWriter, r *http.Request) {
-		task, err := m.getTask(chi.URLParam(r, "taskId"))
+		id := chi.URLParam(r, "taskId")
+		task, err := seam.PanelAction(r.Context(), "website_deployment_get", map[string]any{"taskId": id}, func() (deploymentTask, error) { return m.getTask(id) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -149,16 +149,13 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 	})
 	r.Get("/deployments/{taskId}/logs", func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "taskId")
-		if _, err := m.getTask(id); err != nil {
-			middleware.WriteError(w, err)
-			return
-		}
+
 		offset, _ := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
 		if offset < 0 {
 			shared.SendError(w, 400, "日志偏移无效")
 			return
 		}
-		page, err := tasklog.ReadPage(filepath.Join(m.logRoot, id+".log"), offset, 64<<10, tasklog.RawLines)
+		page, err := seam.PanelAction(r.Context(), "website_deployment_logs", map[string]any{"taskId": id, "offset": offset}, func() (tasklog.Page, error) { return m.logPage(id, offset) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -167,23 +164,16 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 	})
 	r.Post("/deployments/{taskId}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "taskId")
-		task, err := m.getTask(id)
+		_, err := seam.PanelAction(r.Context(), "website_deployment_cancel", map[string]any{"taskId": id}, func() (deploymentTask, error) {
+			task, err := m.getTask(id)
+			if err == nil {
+				m.cancelTask(task)
+			}
+			return task, err
+		})
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
-		}
-		m.mu.Lock()
-		cancel := m.cancel[id]
-		m.mu.Unlock()
-		if cancel != nil {
-			cancel()
-			if activeDeployment(task.State) {
-				_ = m.mutate(id, func(t *deploymentTask) { t.Stage = "正在取消并清理资源" })
-			}
-		}
-		if task.State == "awaiting-config" {
-			_ = m.mutate(id, func(t *deploymentTask) { t.State = "cancelled"; t.Stage = "已取消" })
-			_ = os.RemoveAll(filepath.Join(m.sourceRoot, id+"-output"))
 		}
 		shared.SendJSON(w, 202, map[string]bool{"ok": true})
 	})
@@ -242,7 +232,8 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 		shared.SendJSON(w, 202, copy)
 	})
 	r.Post("/deployments/rollback/{projectId}", func(w http.ResponseWriter, r *http.Request) {
-		task, err := m.rollback(r.Context(), chi.URLParam(r, "projectId"))
+		id := chi.URLParam(r, "projectId")
+		task, err := seam.PanelAction(r.Context(), "website_rollback", map[string]any{"id": id}, func() (deploymentTask, error) { return m.rollback(r.Context(), id) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -250,6 +241,13 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 		shared.SendJSON(w, 202, task)
 	})
 }
+func (m *deploymentManager) logPage(id string, offset int64) (tasklog.Page, error) {
+	if _, err := m.getTask(id); err != nil {
+		return tasklog.Page{}, err
+	}
+	return tasklog.ReadPage(filepath.Join(m.logRoot, id+".log"), offset, 64<<10, tasklog.RawLines)
+}
+
 func (m *deploymentManager) rollback(ctx context.Context, id string) (deploymentTask, error) {
 	return m.rollbackRequest(ctx, id, "", "")
 }
@@ -387,4 +385,37 @@ func (m *deploymentManager) rollbackRequest(ctx context.Context, id, requestID, 
 		})
 	}()
 	return t, nil
+}
+
+func (m *deploymentManager) cancelTask(task deploymentTask) {
+	id := task.ID
+	m.mu.Lock()
+	cancel := m.cancel[id]
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		if activeDeployment(task.State) {
+			_ = m.mutate(id, func(t *deploymentTask) { t.Stage = "正在取消并清理资源" })
+		}
+	}
+	if task.State == "awaiting-config" {
+		_ = m.mutate(id, func(t *deploymentTask) { t.State = "cancelled"; t.Stage = "已取消" })
+		_ = os.RemoveAll(filepath.Join(m.sourceRoot, id+"-output"))
+	}
+}
+
+func (m *deploymentManager) taskRows(project string) []deploymentTask {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows := []deploymentTask{}
+	for _, task := range m.tasks {
+		if project != "" && agentTaskTarget(*task) != project {
+			continue
+		}
+		raw, _ := json.Marshal(task)
+		var copy deploymentTask
+		_ = json.Unmarshal(raw, &copy)
+		rows = append(rows, copy)
+	}
+	return rows
 }
