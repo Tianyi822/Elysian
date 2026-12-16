@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -121,4 +122,87 @@ func TestNativeHostLifecycle(t *testing.T) {
 		t.Fatal(stopped, err)
 	}
 	service.StopRun("native-test")
+}
+
+// Exercise the actual service, including admission, the low-privilege launcher,
+// live host queries, shared pipe cancellation and the per-run process registry.
+func TestNativeReadOnlyQueries(t *testing.T) {
+	if os.Getenv("ELYSIAN_TEST_NATIVE_HOST") != "1" {
+		t.Skip("requires a provisioned Linux test host")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	service, err := Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close(ctx)
+	run := func(t *testing.T, command string, background bool) map[string]any {
+		t.Helper()
+		raw, _ := json.Marshal(Request{Command: command, Background: background})
+		p, err := Prepare(ctx, raw)
+		if err != nil || !p.ReadOnly {
+			t.Fatal(command, err)
+		}
+		value, err := service.Execute(ctx, raw, Dispatch{Run: "queries", ID: "query", Plan: &p, Consume: func() error { return nil }})
+		if err != nil {
+			t.Fatal(command, err)
+		}
+		return value.(map[string]any)
+	}
+	for _, command := range []string{
+		"uname -r", "hostname", "uptime -s", "whoami", "nproc", "pwd", "id -u", "groups", "arch", "date -u",
+		"ls -lah /usr/bin | head -n 2", "stat /usr/bin", "du -sh /usr/bin", "cat /etc/os-release | grep -F NAME",
+		"head /proc/meminfo", "tail /proc/stat", "wc -l /proc/stat", "grep -F cpu /proc/stat", "sha256sum /etc/os-release",
+		"realpath /etc/os-release", "basename /usr/bin", "dirname /usr/bin", "free -h", "lscpu", "vmstat 1 2",
+		"df -hT", "df -i /usr", "lsblk", "findmnt --target /", "ps | head -n 2", "pgrep -x nonexist123",
+		"dpkg-query -W bash",
+	} {
+		t.Run(command, func(t *testing.T) {
+			result := run(t, command, false)
+			output := strings.TrimSpace(result["output"].(string))
+			if result["status"] != "completed" || command == "whoami" && output != Account || command == "id -u" && output == "0" || command == "pgrep -x nonexist123" && result["exitCode"] != 1 {
+				t.Errorf("%s: %v", command, result)
+			}
+		})
+	}
+	if _, err := os.Readlink("/etc/os-release"); err == nil {
+		if result := run(t, "readlink /etc/os-release", false); result["status"] != "completed" {
+			t.Error(result)
+		}
+	}
+	for _, command := range []string{"ip -br addr", "ss -s", "iostat -x 1 2"} {
+		t.Run(command, func(t *testing.T) {
+			if _, err := exec.LookPath(strings.Fields(command)[0]); err != nil {
+				t.Skip(err)
+			}
+			if result := run(t, command, false); result["status"] != "completed" {
+				t.Error(result)
+			}
+		})
+	}
+	if _, err := os.Stat("/run/systemd/system"); err == nil {
+		for _, command := range []string{"systemctl status systemd-journald.service", "systemctl is-active systemd-journald.service", "systemctl is-enabled systemd-journald.service", "systemctl list-units | grep -F running", "systemctl list-unit-files", "systemctl list-timers", "systemctl is-failed systemd-journald.service"} {
+			if result := run(t, command, false); result["status"] != "completed" {
+				t.Error(command, result)
+			}
+		}
+	}
+	for _, command := range []string{"cat " + inputRoot + "/missing-query-fixture | wc -c", "ls /usr/bin/missing-query-fixture | head"} {
+		if result := run(t, command, false); result["status"] != "failed" || result["stderr"] == nil {
+			t.Error(command, result)
+		}
+	}
+	result := run(t, "vmstat 1 10 | wc -l", true)
+	if result["status"] != "running" {
+		t.Fatal(result)
+	}
+	processID := result["processId"].(string)
+	stopped, err := service.Output(ctx, "queries", processID, true)
+	if err != nil || stopped.(map[string]any)["status"] != "cancelled" {
+		t.Fatal(stopped, err)
+	}
 }
