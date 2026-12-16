@@ -20,6 +20,17 @@ func authorizeOperationScope(s CapabilitySnapshot, o Operation) error {
 	if allowed(c.Name) {
 		return nil
 	}
+	if c.Metadata.Domain == "host" {
+		switch c.Name {
+		case "host_exec":
+			if o.HostPlan == nil {
+				return bad("host-plan", "缺少宿主机执行计划")
+			}
+			return nil
+		case "host_process_cancel", "host_process_output":
+			return nil
+		}
+	}
 	args, err := jsonvalue.Object([]byte(o.ArgumentsJSON))
 	if err != nil {
 		return err

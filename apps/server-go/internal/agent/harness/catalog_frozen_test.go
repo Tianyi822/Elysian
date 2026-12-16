@@ -19,6 +19,7 @@ import (
 	"elysian/server/internal/agent/harness/sessionstore"
 	hstate "elysian/server/internal/agent/harness/state"
 	"elysian/server/internal/agent/harness/toolbridge"
+	"elysian/server/internal/agent/hostexec"
 	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/mcp"
 	"elysian/server/internal/agent/tools"
@@ -26,6 +27,7 @@ import (
 	dbtools "elysian/server/internal/agent/tools/database"
 	dockertools "elysian/server/internal/agent/tools/docker"
 	filetools "elysian/server/internal/agent/tools/files"
+	hosttools "elysian/server/internal/agent/tools/hostexec"
 	platformtools "elysian/server/internal/agent/tools/platform"
 	domainapps "elysian/server/internal/containerapps"
 	domaindb "elysian/server/internal/database"
@@ -52,6 +54,7 @@ func catalogTestBridgeSchemas(t *testing.T) []tools.PublicSchema {
 		t.Fatal(err)
 	}
 	bridge, err := toolbridge.NewWithPlugins(nil,
+		hosttools.Plugin(&hostexec.Service{}, func(context.Context) (*hostexec.Plan, *hostexec.Approval) { return nil, nil }),
 		apptools.Plugin(apptools.Deps{Facade: &domainapps.AgentFacade{}}, apptools.Config{MountRoot: t.TempDir()}),
 		dbtools.Plugin(dbtools.Deps{Facade: &domaindb.AgentFacade{}}, dbtools.Config{}),
 		filetools.Plugin(filetools.Deps{Facade: files}, filetools.Config{}),

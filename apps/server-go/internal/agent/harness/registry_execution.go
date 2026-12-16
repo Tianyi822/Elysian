@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	hstate "elysian/server/internal/agent/harness/state"
+	"elysian/server/internal/agent/hostexec"
 	"elysian/server/internal/agent/jsonvalue"
 	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/tools"
@@ -26,6 +27,14 @@ func (m *Manager) authorizeDispatch(ctx context.Context, s CapabilitySnapshot, o
 	}
 	authorized, err := m.toolAuthority.Authorize(ctx, binding, o, func(checkCtx context.Context) error {
 		guardErr := m.checkDispatchGuard()
+		if o.Capability.Metadata.Domain == "host" && !o.ReadOnly() {
+			if o.Capability.Name == "host_process_cancel" && (o.Human == nil || o.Human.Digest != hstate.DigestJSON(o.ArgumentsJSON)) {
+				return bad("host-approval", "进程与本次批准不符")
+			}
+			if o.Human == nil || o.DecisionSource != "human-approval" || o.ApprovalID == "" || m.deps.ApprovalActive == nil || !m.deps.ApprovalActive(*o.Human) || approvalExpired(Approval{ExpiresAt: o.Human.ExpiresAt}, m.deps.Now()) {
+				return bad("host-approval", "终端批准已过期或登录身份发生变化")
+			}
+		}
 		if err := m.store.DispatchError(); err != nil {
 			return err
 		}
@@ -212,6 +221,9 @@ func (m *Manager) executeRegistryOperation(ctx context.Context, s CapabilitySnap
 	}
 	value, err := m.executeRegistryWithRetry(ctx, s, o, args)
 	if err != nil {
+		if errors.Is(err, hostexec.ErrUnconfirmed) {
+			return CapabilityResult{Unknown: true}, err
+		}
 		var rejected *catalogRejection
 		if errors.As(err, &rejected) {
 			return CapabilityResult{}, rejected

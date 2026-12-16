@@ -1,0 +1,194 @@
+package harness
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"elysian/server/internal/agent/harness/model"
+	"elysian/server/internal/agent/harness/toolbridge"
+	"elysian/server/internal/agent/harness/worker"
+	"elysian/server/internal/agent/hostexec"
+	"elysian/server/internal/agent/tools"
+	toolhost "elysian/server/internal/agent/tools/hostexec"
+	"elysian/server/internal/shared/randomid"
+)
+
+func TestUnavailableTerminalLeavesPanelToolsUsable(t *testing.T) {
+	env := Environment{Tools: []string{"platform_sample", "host_exec", "host_process_output", "host_process_cancel"}, TrustedReadOnly: []string{"host_process_output"}}
+	agent := &dockerSelectionTools{schemas: []tools.PublicSchema{{Name: "platform_sample", Metadata: tools.Metadata{Exposure: "agent", Domain: "platform"}}}}
+	m := &Manager{deps: Deps{Tools: agent}}
+	current := m.withCurrentAgentTools(env)
+	if !slices.Equal(current.Tools, []string{"platform_sample"}) || len(current.TrustedReadOnly) != 0 {
+		t.Fatal(current)
+	}
+	for _, name := range []string{"host_exec", "host_process_output", "host_process_cancel", "host_unregistered"} {
+		agent.schemas = append(agent.schemas, tools.PublicSchema{Name: name, Metadata: tools.Metadata{Exposure: "agent", Domain: "host"}})
+	}
+	if restored := m.withCurrentAgentTools(current); !slices.Equal(restored.Tools, env.Tools) || len(restored.TrustedReadOnly) != 0 {
+		t.Fatal(restored)
+	}
+}
+
+// Exercise the actual registry, plan and dispatch gates without provisioning
+// a host account in the test container.
+type testHostExecutor struct{ hostexec.Service }
+
+func (*testHostExecutor) Execute(ctx context.Context, raw []byte, d hostexec.Dispatch) (any, error) {
+	p, err := d.Resolve(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	if err = d.Consume(); err != nil {
+		return nil, err
+	}
+	if p.Action != "replace" || p.Identity != "new" {
+		return nil, errors.New("unexpected test plan")
+	}
+	return map[string]string{"status": "completed"}, os.WriteFile(p.Target, []byte(p.After), 0600)
+}
+
+func TestHostRequiresHumanInFullMode(t *testing.T) {
+	for _, scenario := range []string{"approve", "denied", "expired", "login-changed", "target-changed", "storage-failed", "no-user"} {
+		t.Run(scenario, func(t *testing.T) { testHostApproval(t, scenario) })
+	}
+}
+func testHostApproval(t *testing.T, scenario string) {
+	if os.Geteuid() != 0 || os.Getenv("ELYSIAN_DOCKER") != "1" {
+		t.Skip("isolated Linux test container")
+	}
+	path := "/var/lib/ely-agent/" + randomid.UUIDv4()
+	if err := os.MkdirAll("/var/lib/ely-agent", 0755); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(path)
+	bridge, err := toolbridge.NewWithPlugins(nil, toolhost.Plugin(&testHostExecutor{}, func(ctx context.Context) (*hostexec.Plan, *hostexec.Approval) {
+		op := tools.Payload(ctx).(Operation)
+		return op.HostPlan, op.Human
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close(context.Background())
+	var count atomic.Int32
+	var stopped atomic.Value
+	var elapsed atomic.Int64
+	m, s, _ := agentManager(t, func(_ context.Context, _ model.Profile, r model.Request) (model.Response, error) {
+		if r.ToolChoice == "store_working_memory" {
+			return memoryReply(r), nil
+		}
+		if missingOperationTools(r, "host_exec") {
+			return searchReply("host_exec"), nil
+		}
+		if count.Add(1) == 1 {
+			args, _ := json.Marshal(map[string]string{"command": "echo hello > " + path})
+			return model.Response{FinishReason: "tool_calls", ToolCalls: []model.ToolCall{{ID: "host", Name: "host_exec", Arguments: args}}}, nil
+		}
+		return finalReply("done"), nil
+	}, func(d *Deps) {
+		d.Tools, d.Catalog = bridge, &Extensions{}
+		d.Now = func() time.Time { return time.Now().Add(time.Duration(elapsed.Load())) }
+		d.StopHostProcesses = func(id string) { stopped.Store(id) }
+		d.Approver = func(context.Context) *hostexec.Approval {
+			if scenario == "no-user" {
+				return nil
+			}
+			return &hostexec.Approval{User: "admin", Session: "session", Epoch: "epoch"}
+		}
+		d.ApprovalActive = func(a hostexec.Approval) bool {
+			return scenario != "login-changed" && a.Session == "session" && a.Epoch == "epoch"
+		}
+		d.Spawn = func(ctx context.Context) (worker.Process, error) {
+			return worker.Spawn(ctx, worker.Options{Path: os.Args[0], Args: []string{"-test.run=^TestRuntimeWorkerHelper$"}, Env: []string{"HOME=/tmp", "ELYSIAN_RUNTIME_TEST_CHILD=1"}})
+		}
+	})
+	router := m.Router()
+	run := agentHTTPJSON[Run](t, router, "POST", "/sessions/"+s.ID+"/tasks", AgentInput{RequestID: "host-human", Content: "写入测试文件", AuthorizationMode: "on-demand", ExtensionMode: "enabled", PermissionMode: PermissionFull}, http.StatusAccepted)
+	defer func() {
+		if t.Failed() {
+			curr, _ := m.Get(context.Background(), run.ID)
+			t.Logf("status=%s failure=%+v calls=%d", curr.Status, curr.Error, count.Load())
+		}
+	}()
+	approval := waitingApproval(t, m, run.ID)
+	if approval.Operation.HostPlan == nil || approval.Operation.HostPlan.Target != path || approval.Access != nil {
+		t.Fatal("missing approved plan")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("changed before approval")
+	}
+	expires, err := time.Parse(time.RFC3339Nano, approval.ExpiresAt)
+	if err != nil || time.Until(expires) > 5*time.Minute || time.Until(expires) < 4*time.Minute {
+		t.Fatal(approval.ExpiresAt)
+	}
+	switch scenario {
+	case "expired":
+		elapsed.Store(int64(6 * time.Minute))
+		if _, err := m.Decide(t.Context(), approval.ID, "approved"); err == nil || stopped.Load() != run.ID {
+			t.Fatal("expired grant accepted or process not stopped", err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("changed after expiry")
+		}
+		return
+	case "denied":
+		if _, err := m.Decide(t.Context(), approval.ID, "denied"); err != nil || stopped.Load() != run.ID {
+			t.Fatal("denied run did not stop processes", err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("changed after denial")
+		}
+		return
+	case "target-changed":
+		if err := os.WriteFile(path, []byte("new target"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	case "storage-failed", "no-user":
+		if scenario == "storage-failed" {
+			fixture(m).beforeWrite = func(op string) error {
+				if op == "approval-decision" {
+					return errors.New("approval storage fault")
+				}
+				return nil
+			}
+		}
+		if _, err := m.Decide(t.Context(), approval.ID, "approved"); err == nil {
+			t.Fatal("accepted invalid approval")
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("changed without confirmed decision %v", err)
+		}
+		return
+	}
+	agentHTTPJSON[Approval](t, router, "POST", "/approvals/"+approval.ID+"/decision", map[string]string{"decision": "approved"}, 200)
+	done := runtimeFinished(t, m, run.ID)
+	if scenario != "approve" {
+		if done.Status == StateSucceeded {
+			t.Fatal("stale approval succeeded")
+		}
+		data, err := os.ReadFile(path)
+		if scenario == "target-changed" && string(data) != "new target" || scenario == "login-changed" && !os.IsNotExist(err) {
+			t.Fatalf("target changed: %q %v", data, err)
+		}
+		return
+	}
+	if done.Status != StateSucceeded {
+		t.Fatalf("status %s: %+v", done.Status, done.Error)
+	}
+	if body, err := os.ReadFile(path); err != nil || string(body) != "hello\n" {
+		t.Fatal(string(body), err)
+	}
+	if _, err := m.Decide(context.Background(), approval.ID, "approved"); err != nil {
+		t.Fatal(err)
+	}
+	ops, err := m.Operations(context.Background(), run.ID)
+	if err != nil || len(ops) != 1 || ops[0].Human == nil || ops[0].DispatchID == "" {
+		t.Fatalf("unexpected dispatch %+v %v", ops, err)
+	}
+}

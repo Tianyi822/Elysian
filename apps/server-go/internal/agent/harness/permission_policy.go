@@ -62,6 +62,19 @@ func confirmedPlatformRead(c Capability) bool {
 
 func operationDecision(s CapabilitySnapshot, o Operation) (bool, string) {
 	c := o.Capability
+	if c.Source == "builtin" {
+		switch c.Name {
+		case "host_exec":
+			if o.HostPlan != nil && o.HostPlan.ReadOnly {
+				return true, "trusted-read-only"
+			}
+			return false, "human-approval"
+		case "host_process_cancel":
+			return false, "human-approval"
+		case "host_process_output":
+			return true, "trusted-read-only"
+		}
+	}
 	if c.Source == "builtin" && c.Metadata.Exposure != "" && c.Metadata.Exposure != "agent" {
 		return false, "human-approval"
 	}

@@ -205,6 +205,17 @@ func operationResourceClaims(snapshot CapabilitySnapshot, o Operation) ([]Resour
 		if !o.Capability.ReadOnly {
 			access = "write"
 		}
+		if plan := o.HostPlan; plan != nil {
+			if plan.ReadOnly {
+				access = "read"
+			}
+			if plan.Action == "replace" || plan.Action == "chmod" || plan.OutputFile != "" {
+				kind, key = "filesystem", plan.Target
+			}
+			if plan.Action == "service" || plan.Action == "service-status" {
+				key = "/service/" + plan.Target
+			}
+		}
 		if meta.ResourceKeyArgument != "" {
 			if object, ok := args.(map[string]any); ok {
 				if value, ok := object[meta.ResourceKeyArgument].(string); ok && resourceText(value, 4000) {

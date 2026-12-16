@@ -50,7 +50,7 @@ func (m *Manager) executeRegistryWithRetry(ctx context.Context, s CapabilitySnap
 	for attempt := 1; ; attempt++ {
 		value, err := m.toolRuntime.Execute(ctx, o.Capability.Name, args)
 		b, safe := tools.AsBusinessError(err)
-		if !hstate.SupportedRecoveryPolicy(s.RecoveryPolicy) || !o.Capability.ReadOnly || o.Capability.Metadata.Async || !safe || !b.Retryable || ctx.Err() != nil {
+		if !hstate.SupportedRecoveryPolicy(s.RecoveryPolicy) || !o.ReadOnly() || o.Capability.Metadata.Async || !safe || !b.Retryable || ctx.Err() != nil {
 			return value, err
 		}
 		m.mu.Lock()

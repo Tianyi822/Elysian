@@ -2,6 +2,7 @@ package harness
 
 import (
 	"context"
+	"elysian/server/internal/agent/hostexec"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +31,9 @@ type ToolHost interface {
 }
 
 type Deps struct {
+	StopHostProcesses     func(string)
+	Approver              func(context.Context) *hostexec.Approval
+	ApprovalActive        func(hostexec.Approval) bool
 	DescribeRecreate      func(context.Context, string, string) []string
 	DescribeTarget        func(context.Context, string) (ApprovalTarget, error)
 	LegacyAgentPolicies   bool // compatibility builds and legacy-policy regression fixtures only
@@ -533,6 +537,9 @@ func (m *Manager) Cancel(ctx context.Context, id string) (Run, error) {
 	if execution := m.executionLocked(r.ID); execution != nil && r.CancelRequestedAt != "" {
 		execution.cancel()
 	}
+	if m.deps.StopHostProcesses != nil && r.CancelRequestedAt != "" {
+		m.deps.StopHostProcesses(r.ID)
+	}
 	m.signal()
 	return r, nil
 }
@@ -945,6 +952,9 @@ func (m *Manager) runWorkerExecution(slot *workerSlot, p worker.Process, runCtx 
 			}
 			m.finishLocked(r.ID, state, reason, message)
 		}
+	}
+	if m.deps.StopHostProcesses != nil {
+		m.deps.StopHostProcesses(r.ID)
 	}
 	if !execution.unresponsive || execution.deleted {
 		delete(m.executions, r.ID)

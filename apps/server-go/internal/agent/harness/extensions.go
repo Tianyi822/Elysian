@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"crypto/sha256"
+	"elysian/server/internal/agent/hostexec"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -290,6 +291,17 @@ func (e *Extensions) Validate(c Capability, args json.RawMessage) error {
 }
 
 func (e *Extensions) Prepare(ctx context.Context, s CapabilitySnapshot, o Operation) (Operation, error) {
+	switch o.Capability.Name {
+	case "host_exec":
+		plan, err := hostexec.Prepare(ctx, []byte(o.ArgumentsJSON))
+		if err != nil {
+			return o, bad("host-plan", err.Error())
+		}
+		o.HostPlan = &plan
+		return o, nil
+	case "host_process_output", "host_process_cancel":
+		return o, nil
+	}
 	if s.AuthorizationMode == AuthorizationOnDemand {
 		return e.prepareDemandOperation(ctx, s, o)
 	}

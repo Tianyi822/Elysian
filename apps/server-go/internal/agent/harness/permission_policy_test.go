@@ -3,6 +3,8 @@ package harness
 import (
 	"context"
 	"elysian/server/internal/agent/harness/model"
+	"elysian/server/internal/agent/harness/state"
+	"elysian/server/internal/agent/hostexec"
 	"elysian/server/internal/agent/tools"
 	"testing"
 )
@@ -31,6 +33,10 @@ func TestPermissionMatrix(t *testing.T) {
 		{"platform-write", Operation{Capability: Capability{Name: "database_remove", Source: "builtin", Metadata: tools.Metadata{Exposure: "agent"}}}, false, false, true},
 		{"human-only", Operation{Capability: Capability{Name: "panel_update", Source: "builtin", Metadata: tools.Metadata{Exposure: "human"}}}, false, false, false},
 		{"human-only-read", Operation{Capability: Capability{Name: "database_admin_session", Source: "builtin", ReadOnly: true, Metadata: tools.Metadata{Exposure: "human", ReadOnly: true}}}, false, false, false},
+		{"host-read", Operation{Capability: Capability{Name: "host_exec", Source: "builtin"}, HostPlan: &hostexec.Plan{ReadOnly: true}}, true, true, true},
+		{"host-change", Operation{Capability: Capability{Name: "host_exec", Source: "builtin"}, HostPlan: &hostexec.Plan{Action: "replace"}}, false, false, false},
+		{"host-script", Operation{Capability: Capability{Name: "host_exec", Source: "builtin"}, HostPlan: &hostexec.Plan{Action: "script"}}, false, false, false},
+		{"host-cancel", Operation{Capability: Capability{Name: "host_process_cancel", Source: "builtin"}}, false, false, false},
 		{"mcp-write", Operation{Capability: Capability{Name: "mcp_anything", Source: "mcp-tool"}}, false, false, true},
 		{"mcp-untrusted-read", Operation{Capability: Capability{Name: "mcp_read", Source: "mcp-tool", ReadOnly: true}}, false, false, true},
 	}
@@ -90,6 +96,16 @@ func TestLegacyPermissionModeKeepsMCPApproval(t *testing.T) {
 		direct, _ := operationDecision(CapabilitySnapshot{PermissionMode: PermissionFull, PolicyVersion: version}, Operation{Capability: Capability{Name: "mcp_read", Source: "mcp-tool", ReadOnly: true}})
 		if direct {
 			t.Fatalf("旧快照被新版权限策略扩大: %q", version)
+		}
+	}
+}
+
+func TestHostQueryDoesNotCreateWriteBarrier(t *testing.T) {
+	for _, read := range []bool{true, false} {
+		op := Operation{Capability: Capability{Name: "host_exec", Source: "builtin", Metadata: tools.Metadata{Domain: "host", ResourceType: "platform"}}, ArgumentsJSON: "{}", HostPlan: &hostexec.Plan{ReadOnly: read}}
+		claims, _ := operationResourceClaims(CapabilitySnapshot{}, op)
+		if op.ReadOnly() != read || state.ExternalOperation(op) == read || len(claims) != 1 || (claims[0].Access == "read") != read {
+			t.Fatalf("read=%t claims=%+v", read, claims)
 		}
 	}
 }

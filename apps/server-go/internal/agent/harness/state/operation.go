@@ -1,6 +1,7 @@
 package state
 
 import (
+	"elysian/server/internal/agent/hostexec"
 	"encoding/json"
 	"sort"
 	"strings"
@@ -118,6 +119,8 @@ type OperationFileChange struct {
 }
 
 type Operation struct {
+	HostPlan                *hostexec.Plan          `json:"hostPlan,omitempty"`
+	Human                   *hostexec.Approval      `json:"human,omitempty"`
 	Recovery                *RunRecovery            `json:"recovery,omitempty"`
 	Preparation             *RuntimePreparation     `json:"preparation,omitempty"`
 	Access                  *AccessRequest          `json:"access,omitempty"`
@@ -164,17 +167,18 @@ type Operation struct {
 }
 
 type Approval struct {
-	Access          *AccessRequest  `json:"access,omitempty"`
-	AccessDecision  *AccessDecision `json:"accessDecision,omitempty"`
-	ScopeID         string          `json:"scopeId,omitempty"`
-	NodeID          string          `json:"nodeId,omitempty"`
-	Kind            string          `json:"kind,omitempty"`
-	WorkflowID      string          `json:"workflowId,omitempty"`
-	WorkflowStepID  string          `json:"workflowStepId,omitempty"`
-	WorkflowAttempt int             `json:"workflowAttempt,omitempty"`
-	ContentDigest   string          `json:"contentDigest,omitempty"`
-	Instruction     string          `json:"instruction,omitempty"`
-	InputJSON       string          `json:"inputJson,omitempty"`
+	Human           *hostexec.Approval `json:"human,omitempty"`
+	Access          *AccessRequest     `json:"access,omitempty"`
+	AccessDecision  *AccessDecision    `json:"accessDecision,omitempty"`
+	ScopeID         string             `json:"scopeId,omitempty"`
+	NodeID          string             `json:"nodeId,omitempty"`
+	Kind            string             `json:"kind,omitempty"`
+	WorkflowID      string             `json:"workflowId,omitempty"`
+	WorkflowStepID  string             `json:"workflowStepId,omitempty"`
+	WorkflowAttempt int                `json:"workflowAttempt,omitempty"`
+	ContentDigest   string             `json:"contentDigest,omitempty"`
+	Instruction     string             `json:"instruction,omitempty"`
+	InputJSON       string             `json:"inputJson,omitempty"`
 
 	ID          string    `json:"id"`
 	RunID       string    `json:"runId"`
@@ -583,6 +587,7 @@ var DomainBoundaries = map[string]string{
 	"skill-load":    "已选技能的资料加载",
 	"mcp-tool":      "已接入 MCP 工具的搜索与调用",
 	"mcp-resource":  "MCP 资源读取",
+	"host":          "Linux 宿主终端。优先使用面板业务工具，终端变更与脚本必须逐次人工批准",
 }
 
 func SearchTerms(query string) []string {

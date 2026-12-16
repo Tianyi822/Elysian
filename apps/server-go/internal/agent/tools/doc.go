@@ -25,9 +25,9 @@
 // Registry 描述符是原生工具公开 schema 的来源。Harness 按可见性筛选，
 // 在接受 Run 时固定定义和摘要，并据此核验派发。已发布定义的兼容规则由
 // harness/catalogfrozen 保存。
-// Runtime 只管理进入 tools.Registry 的插件；任务工作区与 Bash 需要审批、
-// 工作区版本和受限执行容器，因此由 harness 固定快照后调用 execution.Executor，
-// 不把宿主路径或 Docker socket 注入工具处理器。
+// 装配层持有 Runtime 和 Authority。宿主机工具通过 hostexec 插件注册，
+// 由 Harness 裁决权限并绑定执行计划，后端消费单次授权。
+// MCP stdio 继续使用 execution.Executor 管理容器。
 //
 // 三条约定贯穿全部能力子包：
 //

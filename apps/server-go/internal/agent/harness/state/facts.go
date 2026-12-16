@@ -326,9 +326,17 @@ func ResourceSetsConflict(a, b []ResourceClaim) bool {
 	return false
 }
 
+// ReadOnly is a property of the concrete plan. The registered host_exec schema
+// remains immutable and also covers privileged changes.
+func (o Operation) ReadOnly() bool {
+	if o.Capability.Source == "builtin" && o.Capability.Name == "host_exec" && o.HostPlan != nil {
+		return o.HostPlan.ReadOnly
+	}
+	return o.Capability.ReadOnly
+}
 func ExternalOperation(o Operation) bool {
 	if o.Capability.Source == "builtin" {
-		return !o.Capability.ReadOnly
+		return !o.ReadOnly()
 	}
 	// Workspace reads/writes are committed through the task workspace CAS in
 	// the same parent transaction, so they do not represent an external system

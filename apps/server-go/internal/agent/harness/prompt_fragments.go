@@ -26,6 +26,7 @@ type promptFragment struct {
 var agentPromptFragments = []promptFragment{
 	{id: "platform-sample", requires: []promptCapability{{name: "platform_sample", source: "builtin"}},
 		text: "\n查询平台占用、平台性能或类似问题时，默认以 Elysian 面板自身占用为主，用 platform_sample 以 scope=both 读取进程内存并附运行环境 CPU、内存、负载和磁盘概览。说明采样时间与范围，Linux 内核视角不等于物理宿主；没有面板进程 CPU 等指标时说明不可得，不能用系统值冒充或近似代替。"},
+	{id: "host-exec", requires: []promptCapability{{name: "host_exec", source: "builtin"}}, text: "\n运维操作优先使用对应的面板工具。需要宿主终端时用 host_exec。明确目标和影响后再提议变更。脚本、终端变更与停止后台进程在完全开放模式下仍需面板用户逐次确认。禁止通过其他工具代为执行未批准的终端请求。"},
 	{id: "resource-preflight", text: "\n创建容器、实例等资源前，先用只读工具核对现有资源和宿主容量。用户明确要求新建时，以创建新资源为交付目标；用户的目标可由现有资源满足且未要求新建时，优先复用。容量不足或其他条件不具备时，把读数和可行方案交给用户选择。"},
 	{id: "deployment-port", text: deploymentPortPrompt},
 	{id: "database-delivery", requires: []promptCapability{{name: "database_instance_create", source: "builtin"}},

@@ -272,7 +272,7 @@ func (a *agentExecution) executeOperation(ctx context.Context, index int, propos
 	defer close(done)
 	callCtx, cancel := context.WithTimeout(ctx, time.Duration(run.Limits.CallTimeoutSeconds)*time.Second)
 	defer cancel()
-	result, err := a.dispatchOperation(callCtx, execution, o, c.ReadOnly, run.Limits)
+	result, err := a.dispatchOperation(callCtx, execution, o, o.ReadOnly(), run.Limits)
 	if err != nil {
 		return err
 	}
@@ -327,7 +327,7 @@ func (a *agentExecution) resolveInvocationLocked(ctx, dbCtx context.Context, exe
 			return err
 		}
 		if preparer, ok := m.deps.Catalog.(operationPreparer); ok {
-			if a.run.Snapshot.AuthorizationMode == AuthorizationOnDemand {
+			if a.run.Snapshot.AuthorizationMode == AuthorizationOnDemand || c.Name == "host_exec" {
 				m.mu.Unlock()
 				*o, err = preparer.Prepare(ctx, *a.run.Snapshot, *o)
 				m.mu.Lock()
@@ -506,6 +506,9 @@ func (a *agentExecution) consumeApprovalLocked(ctx, dbCtx context.Context, execu
 		o.ApprovalID = m.deps.NewID()
 		approval := Approval{Kind: "operation", WorkflowID: run.WorkflowID, WorkflowStepID: run.WorkflowStepID, WorkflowAttempt: run.WorkflowAttempt, ID: o.ApprovalID, RunID: o.RunID, OperationID: o.ID, Status: "pending", CreatedAt: o.CreatedAt, ExpiresAt: stamp(m.deps.Now().Add(24 * time.Hour)), Operation: *o}
 		approval.ScopeID, approval.NodeID = run.ScopeID, run.NodeID
+		if o.Capability.Metadata.Domain == "host" {
+			approval.ExpiresAt = stamp(m.deps.Now().Add(5 * time.Minute))
+		}
 		approval.Access = o.Access
 		_, err = m.store.ChangeRun(dbCtx, run.ID, "approval-intent", func(tx sessionstore.Tx, r *Run) error {
 			if err := saveOperation(dbCtx, tx, *o); err != nil {
@@ -543,6 +546,11 @@ func (a *agentExecution) consumeApprovalLocked(ctx, dbCtx context.Context, execu
 			return false, nil, bad("approval-invalid", "审批已失效或操作发生变化")
 		}
 		approval = &aa
+		if o.Capability.Metadata.Domain == "host" {
+			if aa.Human == nil {
+				return false, nil, bad("host-approval", "必须由面板用户确认本次终端操作")
+			}
+		}
 		o.DecisionSource = "human-approval"
 	}
 	return direct, approval, nil
@@ -626,6 +634,7 @@ func (a *agentExecution) recordOperationDispatchLocked(ctx, dbCtx context.Contex
 			return err
 		}
 		if approval != nil {
+			o.Human = approval.Human
 			approval.Status = "consumed"
 			if err := saveApproval(dbCtx, tx, *approval); err != nil {
 				return err
@@ -647,7 +656,7 @@ func (a *agentExecution) recordOperationDispatchLocked(ctx, dbCtx context.Contex
 		if err := saveOperation(dbCtx, tx, *o); err != nil {
 			return err
 		}
-		if !c.ReadOnly || state.ExternalOperation(*o) {
+		if !o.ReadOnly() || state.ExternalOperation(*o) {
 			if err := saveBarrier(dbCtx, tx, barrier); err != nil {
 				return err
 			}
@@ -884,7 +893,7 @@ func (a *agentExecution) settleOperationResult(ctx, dbCtx context.Context, execu
 			}
 
 		}
-		if !c.ReadOnly || state.ExternalOperation(o) || result.r.Unknown {
+		if !o.ReadOnly() || state.ExternalOperation(o) || result.r.Unknown {
 			if result.r.Unknown {
 				barrier.Status = "unknown"
 			} else {
