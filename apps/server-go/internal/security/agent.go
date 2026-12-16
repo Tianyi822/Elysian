@@ -2,6 +2,7 @@ package security
 
 import (
 	"context"
+	"elysian/server/internal/seam"
 	"errors"
 )
 
@@ -39,9 +40,21 @@ func (f *AgentFacade) check(ctx context.Context) error {
 	return f.authorize(ctx)
 }
 
+type sshViewKey struct{}
+
 func (f *AgentFacade) Snapshot(ctx context.Context) (any, error) {
 	if err := f.check(ctx); err != nil {
 		return nil, err
+	}
+	if seam.PanelScope(ctx) != "" {
+		switch ctx.Value(sshViewKey{}) {
+		case "overview":
+			return f.ssh.Overview()
+		case "settings":
+			return f.ssh.Settings()
+		case "auth":
+			return f.ssh.RootAuth()
+		}
 	}
 	overview, err := f.ssh.Overview()
 	if err != nil {
@@ -70,6 +83,9 @@ func (f *AgentFacade) Users(ctx context.Context) (any, error) {
 		return nil, err
 	}
 	rows, err := f.users.List()
+	if seam.PanelScope(ctx) != "" {
+		return rows, err
+	}
 	if err != nil {
 		return nil, errors.New("读取托管账号失败")
 	}
@@ -88,6 +104,9 @@ func (f *AgentFacade) LoginRecords(ctx context.Context) (any, error) {
 		return nil, err
 	}
 	rows, err := f.ssh.ListLoginRecords()
+	if seam.PanelScope(ctx) != "" {
+		return rows, err
+	}
 	if err != nil {
 		return nil, errors.New("读取 SSH 登录记录失败")
 	}

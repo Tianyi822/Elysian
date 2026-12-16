@@ -9,6 +9,7 @@ package security
 // DELETE /:id 与 POST /sync 不读体（无 415/413/空体 400 拦截）。
 
 import (
+	"elysian/server/internal/seam"
 	"fmt"
 	"net/http"
 
@@ -41,7 +42,7 @@ func NewUsersRouter(deps Deps) chi.Router {
 	r.Use(middleware.SameOriginGuard())
 
 	r.Get("/", func(w http.ResponseWriter, req *http.Request) {
-		users, err := svc.List()
+		users, err := seam.PanelRead(req.Context(), "security_users", svc.List)
 		if err != nil {
 			middleware.WriteError(w, err)
 			return

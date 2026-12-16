@@ -64,15 +64,15 @@ func NewSshRouter(deps Deps) chi.Router {
 	r.Use(middleware.SameOriginGuard())
 
 	r.Get("/overview", func(w http.ResponseWriter, req *http.Request) {
-		overview, err := svc.Overview()
+		overview, err := seam.PanelRead(context.WithValue(req.Context(), sshViewKey{}, "overview"), "security_snapshot", svc.Overview)
 		sendResult(w, overview, err)
 	})
 	r.Get("/settings", func(w http.ResponseWriter, req *http.Request) {
-		settings, err := svc.Settings()
+		settings, err := seam.PanelRead(context.WithValue(req.Context(), sshViewKey{}, "settings"), "security_snapshot", svc.Settings)
 		sendResult(w, settings, err)
 	})
 	r.Get("/root-auth", func(w http.ResponseWriter, req *http.Request) {
-		auth, err := svc.RootAuth()
+		auth, err := seam.PanelRead(context.WithValue(req.Context(), sshViewKey{}, "auth"), "security_snapshot", svc.RootAuth)
 		sendResult(w, auth, err)
 	})
 
@@ -272,7 +272,7 @@ func NewSshRouter(deps Deps) chi.Router {
 	})
 
 	r.Get("/login-records", func(w http.ResponseWriter, req *http.Request) {
-		records, err := svc.ListLoginRecords()
+		records, err := seam.PanelRead(req.Context(), "security_login_records", svc.ListLoginRecords)
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
