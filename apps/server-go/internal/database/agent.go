@@ -148,6 +148,17 @@ func (f *AgentFacade) checkProvision(ctx context.Context) error {
 	return f.authorize(ctx)
 }
 
+// InstanceList shares discovery but keeps Web-only fields out of the model projection.
+func (f *AgentFacade) InstanceList(ctx context.Context, engine, version string) (any, error) {
+	if seam.PanelScope(ctx) == "" {
+		return f.Instances(ctx, engine, version)
+	}
+	if err := f.checkProvision(ctx); err != nil {
+		return nil, err
+	}
+	return f.service.List(ctx)
+}
+
 // Instances 返回本机数据库实例的 Agent 投影，不含凭据值。
 func (f *AgentFacade) Instances(ctx context.Context, engine, version string) (InstancesReport, error) {
 	if err := f.checkProvision(ctx); err != nil {

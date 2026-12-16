@@ -74,13 +74,36 @@ func TestWebDatabaseRemovalPreservesRegistrationUntilOrphanCleanup(t *testing.T)
 		return next(req)
 	}
 	docker := newDockerAPI(transport, func(context.Context) ([]contract.ContainerImage, error) { return testImageList(), nil })
-	registry := newMemoryDatabaseRegistry([]databaseRecord{{ID: "managed", ContainerID: testContainerID, Engine: engineMySQL, VersionTag: "8.4", Source: sourceManaged, VolumeName: stoppedManagedVolumeName}})
-	facade := &AgentFacade{service: newDatabaseService(serviceDeps{registry: registry, docker: docker})}
+	registry := newMemoryDatabaseRegistry([]databaseRecord{{ID: "managed", ContainerName: "db-test", ContainerID: testContainerID, Engine: engineMySQL, VersionTag: "8.4", Source: sourceManaged, VolumeName: stoppedManagedVolumeName}})
+	facade := &AgentFacade{operationRoot: t.TempDir() + "/tasks", service: newDatabaseService(serviceDeps{registry: registry, docker: docker})}
 	if err := facade.RemoveStoppedInstance(t.Context(), testContainerID, stoppedManagedVolumeName); err == nil || !containerGone || volumeGone {
 		t.Fatalf("必须保留部分失败的实际结果：%v", err)
 	}
 	if rows, _ := registry.list(); len(rows) != 1 {
 		t.Fatal("专属卷删除失败不得移除登记")
+	}
+	facade.operationWG.Wait()
+	if len(facade.operations) != 1 {
+		t.Fatal("删除没有进入共享账本")
+	}
+	for _, task := range facade.operations {
+		if task.State != ProvisionUnknown || !task.IsDeletion() {
+			t.Fatalf("删除结果 %+v", task)
+		}
+		if err := facade.RemoveStoppedInstance(t.Context(), testContainerID, stoppedManagedVolumeName); err == nil {
+			t.Fatal("未知结果期间不得重新删除")
+		}
+		router := newRouter(routerDeps{available: true, service: facade.service, provisioning: facade})
+		path := "/" + testContainerID + "/logical-database-tasks"
+		list := doRequest(t, router, "GET", path, sameOriginHeaders(), nil)
+		var rows []webLogicalTask
+		if list.Code != 200 || json.Unmarshal(list.Body.Bytes(), &rows) != nil || len(rows) != 1 || rows[0].Action != "delete-instance" || rows[0].ID != task.ID {
+			t.Fatalf("缺少待核实的 Web 删除任务 %s", list.Body)
+		}
+		checked := doRequest(t, router, "POST", path+"/"+task.ID+"/reconcile", sameOriginHeaders(), nil)
+		if checked.Code != 200 || volumeGone || facade.operations[task.ID].Resolution == nil {
+			t.Fatalf("删除核实 %d %s", checked.Code, checked.Body)
+		}
 	}
 	volumeBusy = false
 	if err := facade.RemoveStoppedInstance(t.Context(), testContainerID, stoppedManagedVolumeName); err != nil {

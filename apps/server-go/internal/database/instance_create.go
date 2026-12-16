@@ -31,6 +31,7 @@ type InstanceCreateInput struct {
 }
 
 type instanceCreateReceipt struct {
+	webInstance     containerInstance
 	Action          string                     `json:"action"`
 	Instance        InstanceView               `json:"instance"`
 	CredentialsNote string                     `json:"credentialsNote"`
@@ -69,11 +70,11 @@ func (f *AgentFacade) SubmitInstanceCreate(ctx context.Context, input InstanceCr
 		return ProvisionTask{}, provisionRejected(err)
 	}
 	return f.submitProvision(ctx, input.RequestID, digest, func(ctx context.Context) (provisionSpec, error) {
-		return f.service.prepareInstanceCreate(ctx, input, target)
+		return f.service.prepareInstanceCreate(ctx, input, target, "")
 	})
 }
 
-func (s *databaseService) prepareInstanceCreate(ctx context.Context, input InstanceCreateInput, target string) (provisionSpec, error) {
+func (s *databaseService) prepareInstanceCreate(ctx context.Context, input InstanceCreateInput, target, imageID string) (provisionSpec, error) {
 	tags, err := s.localImageTags(ctx, input.Engine)
 	if err != nil {
 		return provisionSpec{}, err
@@ -81,7 +82,7 @@ func (s *databaseService) prepareInstanceCreate(ctx context.Context, input Insta
 	if !slices.Contains(tags, input.Version) {
 		return provisionSpec{}, shared.InvalidRequest("本地缺少官方镜像 " + engineRepository[input.Engine] + ":" + input.Version + "，请先经审批拉取；未创建实例")
 	}
-	instance, err := s.prepareInstance(ctx, provisionInstance{name: input.InstanceName,
+	instance, err := s.prepareInstance(ctx, provisionInstance{name: input.InstanceName, imageID: imageID,
 		tier: input.ResourceTier, networkScope: input.NetworkScope, hostPort: input.HostPort})
 	if err != nil {
 		return provisionSpec{}, err
@@ -95,6 +96,9 @@ func (s *databaseService) prepareInstanceCreate(ctx context.Context, input Insta
 	}
 	for _, row := range rows {
 		if row.ContainerName == input.InstanceName {
+			if imageID != "" {
+				return provisionSpec{}, shared.Conflict("数据库容器已登记")
+			}
 			return provisionSpec{}, shared.InvalidRequest("实例名称 " + input.InstanceName + " 已被登记使用，未创建实例")
 		}
 	}
@@ -146,7 +150,7 @@ func (s *databaseService) executeInstanceCreate(ctx context.Context, spec provis
 	if err := ctx.Err(); err != nil {
 		return instanceCreateReceipt{}, err
 	}
-	receipt := instanceCreateReceipt{Action: "create", Instance: instanceView(instance), CredentialsNote: "管理员凭据可在数据库页该实例卡片复制"}
+	receipt := instanceCreateReceipt{webInstance: instance, Action: "create", Instance: instanceView(instance), CredentialsNote: "管理员凭据可在数据库页该实例卡片复制"}
 	if spec.create.networkScope == scopeAnyHost {
 		if instance.Address == nil || instance.Address.Host != "0.0.0.0" || instance.Address.Port != spec.create.hostPort {
 			return instanceCreateReceipt{}, shared.Conflict("数据库实例的宿主端口映射无法核实")

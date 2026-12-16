@@ -40,7 +40,6 @@ type createResponse struct {
 // Service 数据库容器操作集。
 type Service interface {
 	List(ctx context.Context) ([]containerInstance, error)
-	Create(ctx context.Context, input createRequest) (createResponse, error)
 	Reveal(ctx context.Context, id string) (databaseSecret, error)
 	RevealUser(ctx context.Context, id, database, username string) (databaseSecret, error)
 	Adopt(ctx context.Context, containerID, username, password string) (containerInstance, error)
@@ -87,8 +86,6 @@ type serviceDeps struct {
 type databaseService struct {
 	mutationMu     sync.Mutex
 	deps           serviceDeps
-	mu             sync.Mutex
-	inProgress     map[string]bool
 	operationGuard seam.ContainerOperationGuard
 }
 
@@ -97,7 +94,7 @@ func newDatabaseService(deps serviceDeps) *databaseService {
 	if deps.now == nil {
 		deps.now = time.Now
 	}
-	return &databaseService{deps: deps, inProgress: map[string]bool{}}
+	return &databaseService{deps: deps}
 }
 
 // isoNow 以 TS toISOString 的毫秒精度形态输出时刻。
@@ -496,94 +493,6 @@ func (s *databaseService) List(ctx context.Context) ([]containerInstance, error)
 	return instances, nil
 }
 
-// Create 创建数据库容器（时序敏感：先落登记再做收尾，失败保留待处理登记）。
-func (s *databaseService) Create(ctx context.Context, input createRequest) (createResponse, error) {
-	key := input.Engine + ":" + input.ContainerName
-	s.mu.Lock()
-	if s.inProgress[key] {
-		s.mu.Unlock()
-		return createResponse{}, shared.Conflict("相同数据库正在创建")
-	}
-	s.inProgress[key] = true
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.inProgress, key)
-		s.mu.Unlock()
-	}()
-	s.mutationMu.Lock()
-	defer s.mutationMu.Unlock()
-	return s.create(ctx, input)
-}
-
-func (s *databaseService) create(ctx context.Context, input createRequest) (createResponse, error) {
-	rows, err := s.deps.registry.list()
-	if err != nil {
-		return createResponse{}, err
-	}
-	for _, row := range rows {
-		if row.ContainerName == input.ContainerName {
-			return createResponse{}, shared.Conflict("数据库容器已登记")
-		}
-	}
-	release, err := s.beginProvisionMutation(ctx, "", input.ContainerName)
-	if err != nil {
-		return createResponse{}, err
-	}
-	defer release()
-	if err := s.checkContainerMutation(ctx, "", input.ContainerName); err != nil {
-		return createResponse{}, err
-	}
-	adminUsername := "root"
-	if input.Engine == engineRedis {
-		adminUsername = "default"
-	}
-	admin := databaseSecret{Username: adminUsername, Password: randomAdminPassword()}
-	created, err := s.deps.docker.create(ctx, createInput{
-		engine: input.Engine, versionTag: input.VersionTag, imageID: input.ImageID,
-		containerName: input.ContainerName, accessScope: input.AccessScope,
-		hostPort: input.HostPort, bootstrapPwd: admin.Password,
-	})
-	if err != nil {
-		return createResponse{}, err
-	}
-	row := databaseRecord{
-		ID: newUUID(), Engine: input.Engine, Name: input.ContainerName, VersionTag: input.VersionTag,
-		ContainerID: created.containerID, VolumeName: created.volumeName, Source: sourceManaged,
-		AccessScope: input.AccessScope, Admin: admin, User: databaseSecret{},
-		CreatedAt: isoNow(s.deps.now), State: stateNeedsAttention, ContainerName: input.ContainerName,
-	}
-	// 容器已产生后先登记待处理状态，后续任何失败都能在页面找到恢复入口。
-	if err := s.deps.registry.put(row); err != nil {
-		return createResponse{}, err
-	}
-	if !created.started {
-		reason := "容器启动失败；可在容器页修复后重新核对"
-		if created.startFailure != "" {
-			reason = "容器启动失败（" + created.startFailure + "）；可在容器页修复后重新核对"
-		}
-		return createResponse{}, fmt.Errorf("数据库创建未完成；容器 %s 已登记为待处理：%s", containerIDPrefix(created.containerID), reason)
-	}
-	row.State = stateActive
-	if err := s.deps.registry.put(row); err != nil {
-		return createResponse{}, err
-	}
-	info, err := s.deps.docker.inspect(ctx, created.containerID)
-	if err != nil {
-		return createResponse{}, err
-	}
-	instance, ok := s.projectContainer(ctx, info, []databaseRecord{row}, "")
-	if !ok {
-		return createResponse{}, errors.New("数据库容器投影失败")
-	}
-	var firewallPort *contract.FirewallPortSync
-	if input.AccessScope == scopeAnyHost && input.HostPort != nil {
-		sync := s.openFirewallPort(ctx, *input.HostPort, fmt.Sprintf("Elysian 数据库 %s", input.ContainerName))
-		firewallPort = &sync
-	}
-	return createResponse{Instance: instance, FirewallPort: firewallPort}, nil
-}
-
 // openFirewallPort 幂等开放任意主机访问端口；防火墙片不可用恒 skipped。
 func (s *databaseService) openFirewallPort(ctx context.Context, port int, note string) contract.FirewallPortSync {
 	if s.deps.portOpener == nil {
@@ -737,10 +646,6 @@ func (s *databaseService) RemoveContainer(ctx context.Context, id string) error 
 
 // removeContainer 删容器主体；调用方必须已持有 mutationMu（容器接缝 Lifecycle 复用）。
 func (s *databaseService) removeContainer(ctx context.Context, id string) error {
-	return s.removeRegisteredContainer(ctx, id, "")
-}
-
-func (s *databaseService) removeRegisteredContainer(ctx context.Context, id, expectedVolume string) error {
 	rows, err := s.rowsByContainer(id)
 	if err != nil {
 		return err
@@ -757,24 +662,8 @@ func (s *databaseService) removeRegisteredContainer(ctx context.Context, id, exp
 	if managed == nil {
 		return &shared.InvalidRequestError{Status: 403, Message: "只能删除面板创建的数据库容器和专属卷"}
 	}
-	stoppedOnly := expectedVolume != ""
-	if stoppedOnly && managed.VolumeName != expectedVolume {
-		return shared.Conflict("数据库专属卷已变化，请刷新 Docker 页后重新确认")
-	}
-	// 容器与卷的身份由 removeManaged 硬核对（五元标签 + 镜像身份 + 挂载）；
-	// 容器已被外部删除时允许清理登记的专属孤儿卷。
-	remove := s.deps.docker.removeManaged
-	if stoppedOnly {
-		remove = s.deps.docker.removeManagedStopped
-	}
-	if err := remove(ctx, managed.ContainerID, managed.VolumeName, managed.Engine, managed.VersionTag); err != nil {
+	if err := s.deps.docker.removeManaged(ctx, managed.ContainerID, managed.VolumeName, managed.Engine, managed.VersionTag); err != nil {
 		return err
-	}
-	if stoppedOnly {
-		if err := s.deps.docker.verifyRemoved(ctx, managed.ContainerID, managed.VolumeName); err != nil {
-			return err
-		}
-		return s.deps.registry.removeByContainer(id)
 	}
 	for _, row := range rows {
 		if err := s.deps.registry.remove(row.ID); err != nil {

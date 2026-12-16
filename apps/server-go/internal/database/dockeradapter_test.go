@@ -405,6 +405,7 @@ const stoppedManagedVolumeName = "elysian-db-00000000-0000-0000-0000-00000000000
 func stoppedRemoveTransport(t *testing.T, volumeLabels map[string]any) *scriptedTransport {
 	t.Helper()
 	inspect := baseInspectBody()
+	inspect["Name"] = "/db-test"
 	inspect["State"] = map[string]any{"Running": false, "Status": "exited"}
 	inspect["Config"] = map[string]any{
 		"Image": "mysql:8.4",

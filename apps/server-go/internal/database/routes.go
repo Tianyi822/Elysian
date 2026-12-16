@@ -140,7 +140,7 @@ func (rt *router) list(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	rows, err := service.List(r.Context())
+	rows, err := seam.PanelRead(r.Context(), "database_instances", func() ([]containerInstance, error) { return service.List(r.Context()) })
 	if err != nil {
 		return err
 	}

@@ -229,6 +229,29 @@ func TestValidateCreateRequestMessages(t *testing.T) {
 	}
 }
 
+func webCreationFixture(t *testing.T, fixture *serviceFixture, request createRequest) *AgentFacade {
+	fixture.service.deps.admin = &fakeAdmin{}
+	fixture.service.deps.listImages = func(context.Context) ([]contract.ContainerImage, error) {
+		return []contract.ContainerImage{{ID: request.ImageID, Name: engineRepository[request.Engine], Tag: request.VersionTag}}, nil
+	}
+	fixture.docker.assertEngineFn = func(ctx context.Context, id, engine, version string) (map[string]any, error) {
+		info, err := fixture.docker.inspect(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		info["Name"] = "/" + request.ContainerName
+		labels := obj(obj(info["Config"])["Labels"])
+		labels["elysian.managed"] = "true"
+		labels["elysian.database"] = "true"
+		labels["elysian.database.volume"] = stoppedManagedVolumeName
+		labels["elysian.database.version"] = version
+		return info, nil
+	}
+	f := &AgentFacade{service: fixture.service, operationRoot: filepath.Join(t.TempDir(), "tasks")}
+	t.Cleanup(func() { f.operationWG.Wait() })
+	return f
+}
+
 func TestCreateNewContainerRegistersAdminAndActivates(t *testing.T) {
 	hostPort := 43306
 	fixture := newServiceFixture("", []contract.Container{}, nil)
@@ -237,11 +260,20 @@ func TestCreateNewContainerRegistersAdminAndActivates(t *testing.T) {
 		return containerBody(id, "mysql:8.4", true, map[string]string{"elysian.database.engine": "MySQL", "elysian.database.version": "8.4"}, []string{"elysian-db-shared"}, enginePortBindings("0.0.0.0", "43306"), testVolumeMount(stoppedManagedVolumeName)), nil
 	}
 	request := createRequest{Engine: engineMySQL, VersionTag: "8.4", ContainerName: "mysql-main", ImageID: testImageIDBare, AccessScope: scopeAnyHost, HostPort: &hostPort}
-	response, err := fixture.service.Create(context.Background(), request)
+	facade := webCreationFixture(t, fixture, request)
+	response, err := facade.createInstance(t.Context(), request)
 	if err != nil {
 		t.Fatalf("创建失败：%v", err)
 	}
-	if len(fixture.docker.createCalls) != 1 || fixture.docker.createCalls[0].bootstrapPwd == "" || fixture.docker.createCalls[0].engine != engineMySQL {
+	if len(facade.operations) != 1 {
+		t.Fatal("Web 创建没有进入共享部署账本")
+	}
+	for _, task := range facade.operations {
+		if task.State != ProvisionSucceeded || !task.IsInstanceCreate() || task.InstanceID != testContainerID {
+			t.Fatalf("创建回执 %+v", task)
+		}
+	}
+	if len(fixture.docker.createCalls) != 1 || fixture.docker.createCalls[0].imageID != request.ImageID || fixture.docker.createCalls[0].memoryBytes != 0 || fixture.docker.createCalls[0].bootstrapPwd == "" || fixture.docker.createCalls[0].engine != engineMySQL {
 		t.Fatalf("create 调用不符：%+v", fixture.docker.createCalls)
 	}
 	rows, err := fixture.registry.list()
@@ -279,7 +311,8 @@ func TestCreateRedisUsesDefaultAdminWithoutOrdinaryUser(t *testing.T) {
 		return containerBody(id, "redis:7.4", true, map[string]string{"elysian.database.engine": "Redis", "elysian.database.version": "7.4"}, []string{"elysian-db-shared"}, nil, testVolumeMount(stoppedManagedVolumeName)), nil
 	}
 	request := createRequest{Engine: engineRedis, VersionTag: "7.4", ContainerName: "redis-main", ImageID: testImageIDBare, AccessScope: scopeContainerNet}
-	response, err := fixture.service.Create(context.Background(), request)
+	facade := webCreationFixture(t, fixture, request)
+	response, err := facade.createInstance(t.Context(), request)
 	if err != nil {
 		t.Fatalf("Redis 创建失败：%v", err)
 	}
@@ -299,7 +332,8 @@ func TestCreateStartFailureKeepsPendingRegistration(t *testing.T) {
 	fixture := newServiceFixture("", []contract.Container{}, nil)
 	fixture.docker.createResult = createResult{containerID: testContainerID, volumeName: stoppedManagedVolumeName, started: false, startFailure: "面板数据库网络 elysian-db-shared 不存在"}
 	request := createRequest{Engine: engineMySQL, VersionTag: "8.4", ContainerName: "mysql-main", ImageID: testImageIDBare, AccessScope: scopeContainerNet}
-	_, err := fixture.service.Create(context.Background(), request)
+	facade := webCreationFixture(t, fixture, request)
+	_, err := facade.createInstance(t.Context(), request)
 	if err == nil || !strings.Contains(err.Error(), "已登记为待处理") || !strings.Contains(err.Error(), "面板数据库网络") {
 		t.Fatalf("启动失败应保留待处理登记并说明原因：%v", err)
 	}
@@ -312,7 +346,8 @@ func TestCreateStartFailureKeepsPendingRegistration(t *testing.T) {
 func TestCreateRejectsDuplicateRegisteredContainerName(t *testing.T) {
 	fixture := newServiceFixture("", []contract.Container{}, []databaseRecord{{ID: "row-1", Engine: engineMySQL, ContainerID: strings.Repeat("c", 64), ContainerName: "mysql-main"}})
 	request := createRequest{Engine: engineMySQL, VersionTag: "8.4", ContainerName: "mysql-main", ImageID: testImageIDBare, AccessScope: scopeContainerNet}
-	_, err := fixture.service.Create(context.Background(), request)
+	facade := webCreationFixture(t, fixture, request)
+	_, err := facade.createInstance(t.Context(), request)
 	var invalid *shared.InvalidRequestError
 	if !errors.As(err, &invalid) || invalid.Status != 409 || invalid.Message != "数据库容器已登记" {
 		t.Fatalf("同名容器应 409：%v", err)
@@ -324,6 +359,7 @@ func TestConcurrentCreateSameKeyRejected(t *testing.T) {
 	release := make(chan struct{})
 	started := make(chan struct{})
 	request := createRequest{Engine: engineMySQL, VersionTag: "8.4", ContainerName: "mysql-main", ImageID: testImageIDBare, AccessScope: scopeContainerNet}
+	facade := webCreationFixture(t, fixture, request)
 	fixture.docker.createFn = func(createInput) (createResult, error) {
 		started <- struct{}{}
 		<-release
@@ -334,12 +370,12 @@ func TestConcurrentCreateSameKeyRejected(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := fixture.service.Create(context.Background(), request)
+		_, err := facade.createInstance(t.Context(), request)
 		done <- err
 	}()
 	<-started
 	// 第一个创建未结束时，同键创建在去重守卫处 409。
-	_, secondErr := fixture.service.Create(context.Background(), request)
+	_, secondErr := facade.createInstance(t.Context(), request)
 	var invalid *shared.InvalidRequestError
 	if !errors.As(secondErr, &invalid) || invalid.Status != 409 || invalid.Message != "相同数据库正在创建" {
 		close(release)

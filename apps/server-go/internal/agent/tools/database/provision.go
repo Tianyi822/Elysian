@@ -7,6 +7,7 @@ import (
 	"elysian/server/internal/agent/toolmeta"
 	"elysian/server/internal/agent/tools"
 	domain "elysian/server/internal/database"
+	"elysian/server/internal/seam"
 	"elysian/server/internal/shared"
 )
 
@@ -28,7 +29,10 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 			Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
 				engine, _ := tools.StringArg(args, "engine")
 				version, _ := tools.StringArg(args, "version")
-				value, err := s.deps.Facade.Instances(tools.Lifetime(c), engine, version)
+				value, err := s.deps.Facade.InstanceList(tools.Lifetime(c), engine, version)
+				if seam.PanelScope(tools.Lifetime(c)) != "" {
+					return value, err
+				}
 				return value, agentBusinessError(err)
 			},
 		},
@@ -61,6 +65,12 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 			}},
 			Metadata: tools.Metadata{Domain: "database", Backend: "domain", Action: "instance_create", Effect: "write", Exposure: "agent", ResourceType: "database", ResourceKeyArgument: "instanceName", Version: "1", Async: true, TaskDomain: domain.ProvisionTaskDomain, TaskRequestArgument: "requestId"},
 			Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
+				if ctx := tools.Lifetime(c); seam.PanelScope(ctx) != "" {
+					if err := tools.ConsumeBackend(ctx, tools.DispatchID(ctx)); err != nil {
+						return nil, err
+					}
+					return s.deps.Facade.CreateInstance(ctx, args["body"])
+				}
 				input, err := DecodeInstanceCreateInput(args)
 				if err != nil {
 					return nil, &tools.BusinessError{Code: "tool-arguments-rejected", Message: err.Error() + "；未创建任何资源", NotDispatched: true}
@@ -91,6 +101,9 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 			}},
 			Metadata: tools.Metadata{Domain: "database", Backend: "domain", Action: "provision", Effect: "write", Exposure: "agent", ResourceType: "database", ResourceKeyArgument: "database", Version: "1", Async: true, TaskDomain: domain.ProvisionTaskDomain, TaskRequestArgument: "requestId"},
 			Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
+				if ctx := tools.Lifetime(c); seam.PanelScope(ctx) != "" {
+					return s.deps.Facade.SubmitLogical(ctx, args["input"])
+				}
 				input, err := domain.DecodeProvisionInput(args)
 				if err != nil {
 					return nil, &tools.BusinessError{Code: "tool-arguments-rejected", Message: err.Error() + "；本次业务操作未执行，请修正参数后重新提议", NotDispatched: true}

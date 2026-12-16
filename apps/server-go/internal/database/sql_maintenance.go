@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"elysian/server/internal/middleware"
+	"elysian/server/internal/seam"
 	"elysian/server/internal/shared"
 )
 
@@ -58,7 +59,17 @@ func (rt *router) removeLogical(w http.ResponseWriter, r *http.Request) error {
 	if obj(body)["confirm"] != "DELETE_LOGICAL_DATABASE" {
 		return shared.InvalidRequest("必须确认删除逻辑库及其专属账号")
 	}
-	return rt.applySQLMaintenance(w, r, sqlDeleteDatabase, chi.URLParam(r, "logicalId"))
+	f, id, err := rt.webLogicalInstance(r)
+	if err != nil {
+		return err
+	}
+	logical := chi.URLParam(r, "logicalId")
+	_, err = seam.PanelAction(r.Context(), "database_logical_delete", map[string]any{"id": id, "logicalId": logical}, func() (bool, error) { return true, f.RemoveLogical(r.Context(), id, logical) })
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func (rt *router) applySQLMaintenance(w http.ResponseWriter, r *http.Request, action, logicalID string) error {

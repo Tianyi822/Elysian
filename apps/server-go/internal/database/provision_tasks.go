@@ -96,6 +96,7 @@ type ProvisionTask struct {
 	CancelRequested bool                 `json:"cancelRequested,omitempty"`
 	Writes          []provisionWrite     `json:"writes,omitempty"`
 	Resolution      *ProvisionResolution `json:"resolution,omitempty"`
+	WebSynchronous  bool                 `json:"webSynchronous,omitempty"`
 	WebLogical      bool                 `json:"webLogical,omitempty"`
 	Deletion        *databaseDeletion    `json:"deletion,omitempty"`
 }

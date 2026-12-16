@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"elysian/server/internal/middleware"
+	"elysian/server/internal/seam"
 	"elysian/server/internal/shared"
 )
 
@@ -24,6 +25,7 @@ type webLogicalInput struct {
 }
 
 type webLogicalTask struct {
+	Action     string `json:"action,omitempty"`
 	ID         string `json:"id"`
 	InstanceID string `json:"instanceId"`
 	RequestID  string `json:"requestId"`
@@ -36,6 +38,22 @@ type webLogicalTask struct {
 func projectWebLogicalTask(task ProvisionTask) webLogicalTask {
 	database := task.Target[strings.LastIndex(task.Target, "/")+1:]
 	view := webLogicalTask{ID: task.ID, InstanceID: task.InstanceID, RequestID: task.RequestID, Database: database, State: task.State, Message: task.Message, UpdatedAt: task.UpdatedAt}
+	if task.WebSynchronous {
+		view.Action, view.Database = "create-instance", task.InstanceName
+		if task.Deletion != nil {
+			view.Action = "delete-instance"
+			if task.Deletion.LogicalID != "" {
+				view.Action, view.Database = "delete-logical", task.Deletion.Database
+			}
+		}
+		if task.Resolution != nil {
+			view.State, view.Message = ProvisionFailed, "已核实原任务结束，请刷新核对剩余资源"
+			if task.Resolution.Decision == "confirmed-completed" {
+				view.State, view.Message = ProvisionSucceeded, "操作已核实完成"
+			}
+		}
+		return view
+	}
 	if task.Resolution != nil && task.Resolution.Decision == "confirmed-completed" {
 		view.State, view.Message = ProvisionSucceeded, "已核实数据库、用户与授权"
 	} else if task.Resolution != nil {
@@ -123,7 +141,7 @@ func (rt *router) createLogical(w http.ResponseWriter, r *http.Request) error {
 	if err := validateSchemaDatabase(input.Database); err != nil {
 		return err
 	}
-	task, err := f.submitWebLogical(r.Context(), input)
+	task, err := seam.PanelAction(r.Context(), "database_provision", map[string]any{"input": input}, func() (ProvisionTask, error) { return f.submitWebLogical(r.Context(), input) })
 	if err != nil {
 		var rejected *AgentProvisionError
 		if errors.As(err, &rejected) && rejected.NotDispatched {
@@ -149,7 +167,7 @@ func (rt *router) logicalTasks(w http.ResponseWriter, r *http.Request) error {
 	tasks := []webLogicalTask{}
 	if err == nil {
 		for _, task := range f.operations {
-			if task.WebLogical && task.InstanceID == instanceID && (requestID == "" || task.RequestID == requestID) {
+			if (task.WebLogical || task.WebSynchronous && task.State == ProvisionUnknown && task.Resolution == nil) && task.InstanceID == instanceID && (requestID == "" || task.RequestID == requestID) {
 				tasks = append(tasks, projectWebLogicalTask(task))
 			}
 		}
@@ -188,11 +206,11 @@ func (rt *router) reconcileLogical(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	if !task.WebLogical || task.InstanceID != instanceID {
+	if (!task.WebLogical && !task.WebSynchronous) || task.InstanceID != instanceID {
 		return shared.NotFound("该实例没有对应的建库任务")
 	}
 	if task.State == ProvisionUnknown && task.Resolution == nil {
-		resolution := ProvisionResolution{ID: "web/" + task.ID, TaskID: task.ID, RequestID: task.RequestID, Target: task.Target, Digest: task.Digest, Evidence: "管理员发起核实，面板回读实例内的库、账号、授权及原操作结束证据", Decision: "confirmed-completed"}
+		resolution := ProvisionResolution{ID: "web/" + task.ID, TaskID: task.ID, RequestID: task.RequestID, Target: task.Target, Digest: task.Digest, Evidence: "管理员发起核实，面板回读目标资源及原操作结束证据", Decision: "confirmed-completed"}
 		if err := f.ReconcileProvision(ctx, resolution); err != nil {
 			resolution.Decision = "confirmed-stopped"
 			if err := f.ReconcileProvision(ctx, resolution); err != nil {
@@ -206,4 +224,11 @@ func (rt *router) reconcileLogical(w http.ResponseWriter, r *http.Request) error
 	}
 	shared.SendJSON(w, http.StatusOK, projectWebLogicalTask(task))
 	return nil
+}
+
+func (f *AgentFacade) SubmitLogical(ctx context.Context, value any) (ProvisionTask, error) {
+	if err := f.checkProvision(ctx); err != nil {
+		return ProvisionTask{}, err
+	}
+	return f.submitWebLogical(ctx, value.(webLogicalInput))
 }

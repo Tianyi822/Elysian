@@ -5,6 +5,7 @@ import (
 	"elysian/server/internal/agent/toolmeta"
 	"elysian/server/internal/agent/tools"
 	domain "elysian/server/internal/database"
+	"elysian/server/internal/seam"
 	"elysian/server/internal/shared"
 )
 
@@ -32,6 +33,18 @@ func (s *Service) deleteDescriptor(logical bool, requestID tools.Schema) tools.D
 			ResourceType: "database", ResourceKeyArgument: "id", Version: "1", Async: true,
 			TaskDomain: domain.ProvisionTaskDomain, TaskRequestArgument: "requestId"},
 		Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
+			if ctx := tools.Lifetime(c); seam.PanelScope(ctx) != "" {
+				if err := tools.ConsumeBackend(ctx, tools.DispatchID(ctx)); err != nil {
+					return nil, err
+				}
+				id, _ := tools.StringArg(args, "id")
+				if logical {
+					logicalID, _ := tools.StringArg(args, "logicalId")
+					return true, s.deps.Facade.RemoveLogical(ctx, id, logicalID)
+				}
+				volume, _ := tools.StringArg(args, "volumeName")
+				return true, s.deps.Facade.RemoveStoppedInstance(ctx, id, volume)
+			}
 			input, err := DecodeDeleteInput(name, args)
 			if err != nil {
 				return nil, &tools.BusinessError{Code: "tool-arguments-rejected", Message: err.Error(), NotDispatched: true}

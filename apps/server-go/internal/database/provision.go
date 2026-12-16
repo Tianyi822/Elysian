@@ -82,11 +82,13 @@ type provisionSpec struct {
 	instanceOnly bool
 	webLogical   bool
 	deletion     *databaseDeletion
+	webDone      chan webProvisionResult
 }
 
 // provisionInstance 描述要新建的受管实例。
 type provisionInstance struct {
 	name         string
+	imageID      string
 	tier         string
 	networkScope string
 	hostPort     int
@@ -216,7 +218,7 @@ func (s *databaseService) prepareProvision(ctx context.Context, input ProvisionI
 // prepareInstance 核对新建实例需要的档位、网络范围、宿主端口与容量。
 func (s *databaseService) prepareInstance(ctx context.Context, instance provisionInstance) (*provisionInstance, error) {
 	tier, ok := shared.ResourceTierByName(instance.tier)
-	if !ok {
+	if !ok && instance.imageID == "" {
 		return nil, shared.InvalidRequest("资源档位必须是 small、medium 或 large；新建实例需要用户选定 resourceTier 与 networkScope")
 	}
 	switch instance.networkScope {
@@ -248,9 +250,11 @@ func (s *databaseService) prepareInstance(ctx context.Context, instance provisio
 			return nil, shared.InvalidRequest("查询宿主端口占用失败，未创建实例；请稍后重试")
 		}
 	}
-	memory, reason := s.sampleHostMemory(ctx)
-	if message := shared.CapacityRejection(memory, reason, " "+tier.Name+" 档", tier.MemoryBytes); message != "" {
-		return nil, shared.InvalidRequest(message)
+	if instance.imageID == "" {
+		memory, reason := s.sampleHostMemory(ctx)
+		if message := shared.CapacityRejection(memory, reason, " "+tier.Name+" 档", tier.MemoryBytes); message != "" {
+			return nil, shared.InvalidRequest(message)
+		}
 	}
 	instance.tier = tier.Name
 	return &instance, nil
@@ -424,9 +428,15 @@ func (f *AgentFacade) submitProvision(ctx context.Context, requestID, digest str
 		return ProvisionTask{}, errors.New("数据库部署服务已停止")
 	}
 	if err := f.checkProvisionConflictLocked(instanceID, instanceName); err != nil {
+		if spec.webDone != nil && spec.create != nil {
+			var conflict *shared.InvalidRequestError
+			if errors.As(err, &conflict) && conflict.Status == 409 {
+				return ProvisionTask{}, shared.Conflict("相同数据库正在创建")
+			}
+		}
 		return ProvisionTask{}, provisionRejected(err)
 	}
-	task := ProvisionTask{ID: id, RequestID: requestID, Target: spec.target, InstanceID: instanceID, InstanceName: instanceName, Digest: digest, State: ProvisionRunning, Stage: "accepted", UpdatedAt: f.stamp(), WebLogical: spec.webLogical, Deletion: spec.deletion}
+	task := ProvisionTask{ID: id, RequestID: requestID, Target: spec.target, InstanceID: instanceID, InstanceName: instanceName, Digest: digest, State: ProvisionRunning, Stage: "accepted", UpdatedAt: f.stamp(), WebLogical: spec.webLogical, WebSynchronous: spec.webDone != nil, Deletion: spec.deletion}
 	if err := f.publishProvisionLocked(id, task); err != nil {
 		return ProvisionTask{}, err
 	}
@@ -471,7 +481,7 @@ func (f *AgentFacade) submitProvision(ctx context.Context, requestID, digest str
 				}
 			}
 		}()
-		_ = f.updateProvision(id, func(t *ProvisionTask) {
+		saveErr := f.updateProvision(id, func(t *ProvisionTask) {
 			var failure *provisionFailure
 			switch {
 			case runErr == nil:
@@ -496,6 +506,9 @@ func (f *AgentFacade) submitProvision(ctx context.Context, requestID, digest str
 				t.State, t.ErrorCode, t.Message = ProvisionUnknown, "database-provision-unknown", "数据库部署结果未确认，请核实实际状态，禁止自动重试"
 			}
 		})
+		if spec.webDone != nil {
+			spec.webDone <- webProvisionResult{result, errors.Join(runErr, saveErr)}
+		}
 	}()
 	return task, nil
 }
@@ -604,7 +617,7 @@ func (s *databaseService) createProvisionInstance(ctx context.Context, plan prov
 	}
 	imageID := ""
 	for _, image := range images {
-		if databaseImageHasTag(image, engine, version) {
+		if (spec.imageID == "" || spec.imageID == image.ID) && databaseImageHasTag(image, engine, version) {
 			imageID = image.ID
 			break
 		}
@@ -621,13 +634,19 @@ func (s *databaseService) createProvisionInstance(ctx context.Context, plan prov
 			return databaseRecord{}, provisionFailureOf(ProvisionEffectNotDispatched, "容器名称 "+spec.name+" 已被登记使用，未创建实例")
 		}
 	}
-	tier, ok := shared.ResourceTierByName(spec.tier)
-	if !ok {
-		return databaseRecord{}, provisionFailureOf(ProvisionEffectNotDispatched, "资源档位无效，未创建实例")
-	}
-	memory, reason := s.sampleHostMemory(ctx)
-	if message := shared.CapacityRejection(memory, reason, " "+tier.Name+" 档", tier.MemoryBytes); message != "" {
-		return databaseRecord{}, provisionFailureOf(ProvisionEffectNotDispatched, message)
+	var tier shared.ResourceTier
+	var pidsLimit int
+	if spec.imageID == "" {
+		var ok bool
+		tier, ok = shared.ResourceTierByName(spec.tier)
+		if !ok {
+			return databaseRecord{}, provisionFailureOf(ProvisionEffectNotDispatched, "资源档位无效，未创建实例")
+		}
+		memory, reason := s.sampleHostMemory(ctx)
+		if message := shared.CapacityRejection(memory, reason, " "+tier.Name+" 档", tier.MemoryBytes); message != "" {
+			return databaseRecord{}, provisionFailureOf(ProvisionEffectNotDispatched, message)
+		}
+		pidsLimit = 256
 	}
 	admin := databaseSecret{Username: defaultAdminUsername(engine, nil), Password: randomAdminPassword()}
 	var hostPort *int
@@ -650,7 +669,7 @@ func (s *databaseService) createProvisionInstance(ctx context.Context, plan prov
 	created, err := s.deps.docker.create(ctx, createInput{
 		engine: engine, versionTag: version, imageID: imageID, containerName: spec.name, accessScope: spec.networkScope,
 		hostPort: hostPort, bootstrapPwd: admin.Password, onCreated: recordCreated,
-		tier: spec.tier, memoryBytes: tier.MemoryBytes, nanoCpus: tier.NanoCpus, pidsLimit: 256,
+		tier: spec.tier, memoryBytes: tier.MemoryBytes, nanoCpus: tier.NanoCpus, pidsLimit: pidsLimit,
 	})
 	if err != nil {
 		var invalid *shared.InvalidRequestError
@@ -672,6 +691,9 @@ func (s *databaseService) createProvisionInstance(ctx context.Context, plan prov
 		}
 	}
 	if !created.started {
+		if plan.webDone != nil {
+			return row, provisionFailureOf(ProvisionEffectPartial, "数据库创建未完成，容器 "+containerIDPrefix(created.containerID)+" 已登记为待处理，启动失败（"+created.startFailure+"），可在容器页修复后重新核对")
+		}
 		if err := s.deps.docker.removeManaged(ctx, created.containerID, created.volumeName, engine, version); err != nil {
 			return row, err
 		}
