@@ -28,6 +28,7 @@ import (
 	"elysian/server/internal/agent/execution"
 	"elysian/server/internal/agent/harness/sessionstore/sqlite"
 	"elysian/server/internal/agent/harness/worker"
+	"elysian/server/internal/agent/hostexec"
 	"elysian/server/internal/agent/recovery"
 	"elysian/server/internal/app"
 	"elysian/server/internal/applog"
@@ -52,6 +53,12 @@ const shutdownTimeout = 10 * time.Second
 const connectionIdleTimeout = 255 * time.Second
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == hostexec.Child {
+		if err := hostexec.Enter(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	err := run()
 	if err == nil {
 		return
@@ -224,7 +231,14 @@ func run() (runErr error) {
 	}
 
 	// 启动序列第三步：装配。
-	runtime, err := app.New(cfg, appLogs)
+	var terminal *hostexec.Service
+	if cfg.NativeAgentEnabled() {
+		terminal, err = hostexec.Open(context.Background())
+		if err != nil {
+			appLogs.Runtime("error", "server.agent", "宿主终端已停用："+err.Error())
+		}
+	}
+	runtime, err := app.NewWithTerminal(cfg, appLogs, terminal)
 	if err != nil {
 		return fmt.Errorf("装配 HTTP 服务失败：%w", err)
 	}

@@ -26,6 +26,17 @@ func TestStrictlyOne(t *testing.T) {
 	}
 }
 
+func TestNativeAgentOnlyOnProductionHost(t *testing.T) {
+	for _, cfg := range []Config{{}, {Docker: true, dockerEnvFile: true}, {BareMetal: true, dockerEnvFile: true}, {BareMetal: true, AuthDev: true}, {BareMetal: true, Docker: true}} {
+		if cfg.NativeAgentEnabled() {
+			t.Fatalf("unexpected account provisioning: %+v", cfg)
+		}
+	}
+	if !(&Config{BareMetal: true}).NativeAgentEnabled() {
+		t.Fatal("missing native terminal")
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
 	cfg := load(func(string) string { return "" }, false)
 	if cfg.Docker || cfg.BareMetal || cfg.AuthDev || cfg.CookieSecure {

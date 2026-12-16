@@ -86,6 +86,11 @@ type Config struct {
 	agentRuntimeLoaded bool
 }
 
+// NativeAgentEnabled excludes development and container launches from account provisioning.
+func (c *Config) NativeAgentEnabled() bool {
+	return c.Mode() == ModeBareMetal && !c.Docker && !c.dockerEnvFile && !c.AuthDev
+}
+
 // Load 读取全部环境变量与 /.dockerenv 存在性；文件配置由启动装配显式加载。
 func Load() *Config {
 	_, err := os.Stat(dockerEnvMarker)
