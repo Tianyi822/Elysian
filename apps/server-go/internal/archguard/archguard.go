@@ -47,7 +47,7 @@ var packages = map[Role][]string{
 		"agent/harness/sessionstore", "agent/harness/sessionstore/sqlite", "agent/harness/skills",
 		"agent/harness/state", "agent/harness/toolbridge", "agent/harness/worker", "agent/harness/workspace",
 		"agent/jsonvalue", "agent/kardia", "agent/kardia/clock", "agent/mcp", "agent/recovery",
-		"agent/toolmeta", "agent/tools", "agent/webfetch",
+		"agent/toolmeta", "agent/tools", "agent/webfetch", "agent/hostexec",
 	},
 	Assembly:     {"app"},
 	EntrySupport: {"cli", "cli/client", "cli/termui", "platformhelper"},

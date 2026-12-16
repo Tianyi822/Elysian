@@ -1,0 +1,235 @@
+package hostexec
+
+import (
+	"context"
+	"debug/elf"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
+)
+
+const Child = "__host-exec"
+
+var environment = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/nonexistent", "LANG=C", "LC_ALL=C", "SYSTEMD_PAGER=cat", "DEBIAN_FRONTEND=noninteractive"}
+
+// Enter runs only in a fresh PID namespace, after the kernel installed the
+// unprivileged credentials. Restrictions follow this thread through execve.
+func Enter(argv []string) error {
+	runtime.LockOSThread()
+	if os.Getpid() != 1 || os.Getuid() == 0 || os.Getgid() == 0 || len(argv) < 2 {
+		return errScope
+	}
+	// The parent is outside this PID namespace. Go's SysProcAttr.Pdeathsig
+	// compares getppid() with the outer PID and would kill this child.
+	if err := watchParent(3); err != nil {
+		return err
+	}
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		return err
+	}
+	readDir := argv[0]
+	argv = argv[1:]
+	if err := restrictFiles(argv[0], readDir); err != nil {
+		return err
+	}
+	if err := restrictCalls(); err != nil {
+		return err
+	}
+	return unix.Exec(argv[0], argv, environment)
+}
+
+func watchParent(fd int) error {
+	defer unix.Close(fd)
+	if err := unix.Prctl(unix.PR_SET_PDEATHSIG, uintptr(unix.SIGKILL), 0, 0, 0); err != nil {
+		return err
+	}
+	// Covers the interval between clone and PR_SET_PDEATHSIG.
+	n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0)
+	if err != nil || n != 0 {
+		return errors.New("面板父进程不可用")
+	}
+	return nil
+}
+
+func restrictFiles(program, readDir string) error {
+	// ABI 3 covers truncate. Deny filesystem mutation including metadata via
+	// the syscall filter. Only the selected executable gets EXECUTE.
+	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	if errno != 0 || abi < 3 {
+		return errors.New("需要 Landlock ABI 3")
+	}
+	rights := uint64((1 << 15) - 1)
+	if abi >= 5 {
+		rights |= unix.LANDLOCK_ACCESS_FS_IOCTL_DEV
+	}
+	fd, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&rights)), unsafe.Sizeof(rights), 0)
+	if errno != 0 {
+		return errno
+	}
+	defer unix.Close(int(fd))
+	add := func(path string, access uint64) error {
+		file, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return err
+		}
+		defer unix.Close(file)
+		rule := struct {
+			Access uint64
+			FD     int32
+		}{access, int32(file)}
+		_, _, errno := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, fd, unix.LANDLOCK_RULE_PATH_BENEATH, uintptr(unsafe.Pointer(&rule)), 0, 0, 0)
+		if errno != 0 {
+			return errno
+		}
+		return nil
+	}
+	const read = unix.LANDLOCK_ACCESS_FS_READ_FILE
+	if err := add(program, read|unix.LANDLOCK_ACCESS_FS_EXECUTE); err != nil {
+		return err
+	}
+	binary, err := elf.Open(program)
+	if err != nil {
+		return err
+	}
+	defer binary.Close()
+	for _, segment := range binary.Progs {
+		if segment.Type != elf.PT_INTERP {
+			continue
+		}
+		data, err := io.ReadAll(segment.Open())
+		if err != nil {
+			return err
+		}
+		loader := strings.TrimRight(string(data), "\x00")
+		if err := add(loader, read|unix.LANDLOCK_ACCESS_FS_EXECUTE); err != nil {
+			return err
+		}
+	}
+	for _, dir := range []string{"/lib", "/usr/lib", "/usr/lib64", "/usr/share/nodejs", "/usr/share/zoneinfo"} {
+		if err := add(dir, read|unix.LANDLOCK_ACCESS_FS_READ_DIR); err != nil && !errors.Is(err, unix.ENOENT) {
+			return err
+		}
+	}
+	for _, file := range append([]string{"/etc/ld.so.cache", "/etc/localtime", "/dev/null", "/dev/urandom", "/proc/self/mountinfo", "/proc/self/mounts", "/proc/stat"}, publicFiles...) {
+		if err := add(file, read); err != nil && !errors.Is(err, unix.ENOENT) {
+			return err
+		}
+	}
+	if readDir != "" {
+		if readDir != inputRoot {
+			return errScope
+		}
+		if err := add(readDir, read|unix.LANDLOCK_ACCESS_FS_READ_DIR); err != nil {
+			return err
+		}
+	}
+	if program == "/usr/bin/whoami" {
+		if err := add("/etc/passwd", read); err != nil {
+			return err
+		}
+	}
+	_, _, errno = unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, fd, 0, 0)
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+func restrictCalls() error {
+	arch := uint32(unix.AUDIT_ARCH_X86_64)
+	if runtime.GOARCH == "arm64" {
+		arch = unix.AUDIT_ARCH_AARCH64
+	}
+	const load = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
+	const eq = unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K
+	const ret = unix.BPF_RET | unix.BPF_K
+	const fionbio = 0x5421 // Linux amd64 and arm64
+	deny := unix.SockFilter{Code: ret, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)}
+	filters := []unix.SockFilter{
+		{Code: load, K: 4}, {Code: eq, K: arch, Jt: 1}, {Code: ret, K: unix.SECCOMP_RET_KILL_PROCESS}, {Code: load},
+		{Code: unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K, K: 0x40000000, Jf: 1}, deny,
+		// Node uses FIONBIO to make the standard pipes nonblocking.
+		{Code: eq, K: unix.SYS_IOCTL, Jf: 6},
+		{Code: load, K: 16}, {Code: unix.BPF_JMP | unix.BPF_JGT | unix.BPF_K, K: 2, Jt: 3},
+		{Code: load, K: 24}, {Code: eq, K: fionbio, Jf: 1},
+		{Code: ret, K: unix.SECCOMP_RET_ALLOW}, deny,
+		{Code: eq, K: unix.SYS_CLONE3, Jf: 1}, {Code: ret, K: unix.SECCOMP_RET_ERRNO | uint32(unix.ENOSYS)},
+		{Code: eq, K: unix.SYS_CLONE, Jf: 3}, {Code: load, K: 16}, {Code: unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K, K: unix.CLONE_NEWUSER | unix.CLONE_NEWNS | unix.CLONE_NEWPID | unix.CLONE_NEWNET | unix.CLONE_NEWIPC | unix.CLONE_NEWUTS | unix.CLONE_NEWCGROUP, Jf: 1}, deny, {Code: load},
+	}
+	blocked := []uint32{
+		unix.SYS_SOCKET, unix.SYS_SOCKETPAIR, unix.SYS_CONNECT, unix.SYS_SENDMSG, unix.SYS_RECVMSG, unix.SYS_IO_URING_SETUP,
+		unix.SYS_PTRACE, unix.SYS_PROCESS_VM_WRITEV, unix.SYS_PROCESS_VM_READV, unix.SYS_PIDFD_GETFD, unix.SYS_PIDFD_OPEN,
+		unix.SYS_MOUNT, unix.SYS_UNSHARE, unix.SYS_SETNS, unix.SYS_OPEN_BY_HANDLE_AT, unix.SYS_BPF, unix.SYS_PERF_EVENT_OPEN,
+		unix.SYS_KEYCTL, unix.SYS_ADD_KEY, unix.SYS_REQUEST_KEY, unix.SYS_USERFAULTFD,
+		unix.SYS_FCHMOD, unix.SYS_FCHMODAT, unix.SYS_FCHMODAT2, unix.SYS_FCHOWN, unix.SYS_FCHOWNAT, unix.SYS_UTIMENSAT,
+		unix.SYS_SETXATTR, unix.SYS_LSETXATTR, unix.SYS_FSETXATTR, unix.SYS_REMOVEXATTR, unix.SYS_LREMOVEXATTR, unix.SYS_FREMOVEXATTR,
+		unix.SYS_FLOCK, unix.SYS_FANOTIFY_INIT, unix.SYS_INOTIFY_INIT1, unix.SYS_MEMFD_CREATE,
+	}
+	if runtime.GOARCH == "amd64" {
+		blocked = append(blocked, 90, 92, 94, 132, 235, 261, 253)
+	}
+	for _, nr := range blocked {
+		filters = append(filters, unix.SockFilter{Code: eq, K: nr, Jf: 1}, deny)
+	}
+	filters = append(filters, unix.SockFilter{Code: ret, K: unix.SECCOMP_RET_ALLOW})
+	prog := unix.SockFprog{Len: uint16(len(filters)), Filter: &filters[0]}
+	return unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, uintptr(unsafe.Pointer(&prog)), 0, 0)
+}
+
+func (s *Service) isolated(ctx context.Context, p Plan, out *process) (err error) {
+	if s.cred == nil || s.cred.Uid == 0 || s.cred.Gid == 0 {
+		return errScope
+	}
+	dir, err := os.MkdirTemp(s.cgroup, "ely-")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.Remove(dir)) }()
+	for name, value := range map[string]string{"pids.max": "64", "memory.max": "268435456"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil {
+			return err
+		}
+	}
+	cg, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer cg.Close()
+	fd, err := unix.PidfdOpen(os.Getpid(), 0)
+	if err != nil {
+		return err
+	}
+	parent := os.NewFile(uintptr(fd), "panel")
+	defer parent.Close()
+	cmd := exec.CommandContext(ctx, "/proc/self/exe", append([]string{Child, p.ReadDir}, p.Argv...)...)
+	cmd.ExtraFiles = []*os.File{parent}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: s.cred, Cloneflags: unix.CLONE_NEWPID | unix.CLONE_NEWNS | unix.CLONE_NEWNET | unix.CLONE_NEWIPC | unix.CLONE_NEWUTS, UseCgroupFD: true, CgroupFD: int(cg.Fd())}
+	cmd.Env = environment
+	cmd.Dir = "/"
+	cmd.Stdout, cmd.Stderr = out, out
+	if p.Script != "" {
+		cmd.Stdin = strings.NewReader(p.Script)
+		if p.OutputFile != "" {
+			cmd.Stderr = &process{}
+		}
+	}
+	cmd.Cancel = func() error {
+		if err := os.WriteFile(filepath.Join(dir, "cgroup.kill"), []byte("1"), 0600); err != nil {
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("隔离进程退出: %w", err)
+	}
+	return nil
+}
