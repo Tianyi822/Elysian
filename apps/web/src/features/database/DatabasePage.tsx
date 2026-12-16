@@ -112,7 +112,7 @@ export function DatabasePage() {
         ) : (
           /* 列数量内容区的实测宽度（容器查询）而非视口：侧边栏收展改变可用宽度，卡片随之增减，不会出现「空间变大卡片反而变小」的倒挂。 */
           <div className="@container">
-            {sql && filtered.filter(row => row.source && row.status !== 'missing').map(row => <DatabaseLogicalTasks key={row.id} instance={row} revision={taskRevision} />)}
+            {filtered.filter(row => row.source).map(row => <DatabaseLogicalTasks key={row.id} instance={row} revision={taskRevision} />)}
             <ul
               aria-label={sql ? `${engine} 数据库列表` : `${engine} 数据库容器列表`}
               className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-4"

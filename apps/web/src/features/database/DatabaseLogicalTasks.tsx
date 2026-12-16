@@ -47,14 +47,17 @@ export function DatabaseLogicalTasks({ instance, revision }: { instance: Databas
   const latest = tasks.find(task => task.state === 'failed' || task.state === 'succeeded')
   if (latest?.state === 'failed') visible.push(latest)
   if (visible.length === 0) return null
-  return <section aria-label={`${instance.name} 的建库任务`} className="mb-3 space-y-2 rounded-xl border border-line px-3 py-2 text-sm">
-    <h3 className="text-xs font-medium text-fg-muted wrap-anywhere">{instance.name} · 建库任务</h3>
+  const title = visible.some(task => task.action) ? '数据库任务' : '建库任务'
+  const actionLabels = { 'delete-instance': '删除实例及专属卷', 'delete-logical': '删除逻辑库', 'create-instance': '创建实例' }
+  return <section aria-label={`${instance.name} 的${title}`} className="mb-3 space-y-2 rounded-xl border border-line px-3 py-2 text-sm">
+    <h3 className="text-xs font-medium text-fg-muted wrap-anywhere">{instance.name} · {title}</h3>
     {degraded && <p role="status" className="text-xs text-warning">暂时无法读取最新任务状态。</p>}
     {error && <p role="alert" className="text-xs text-danger wrap-anywhere">{error}</p>}
     <ul className="space-y-2">
       {visible.map(task => <li key={task.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {task.action && <span>{actionLabels[task.action]}</span>}
         <code className="min-w-0 wrap-anywhere">{task.database}</code>
-        <StatusTag tone={task.state === 'failed' ? 'danger' : 'warning'} label={task.state === 'running' ? '正在创建' : task.state === 'unknown' ? '结果待核实' : '创建未完成'} />
+        <StatusTag tone={task.state === 'failed' ? 'danger' : 'warning'} label={task.state === 'running' ? '正在创建' : task.state === 'unknown' ? '结果待核实' : task.action ? '操作未完成' : '创建未完成'} />
         {task.message && <span className="text-xs text-fg-muted wrap-anywhere">{task.message}</span>}
         {task.state === 'unknown' && <Button type="button" variant="outline" size="sm" disabled={busy !== undefined} isLoading={busy === task.id} onClick={() => void reconcile(task)}>重新核实</Button>}
       </li>)}

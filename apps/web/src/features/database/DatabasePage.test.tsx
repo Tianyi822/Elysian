@@ -253,6 +253,22 @@ function pageGateway(overrides: Partial<ElysianGateway['databases']> = {}): {
 }
 
 describe('数据库页面', () => {
+  it('容器消失后仍可核实待确认的删除，核实不会再次删除', async () => {
+    const task = { id: 'delete-1', instanceId: MARIADB_ROW.id, database: MARIADB_ROW.name, requestId: 'req', updatedAt: MARIADB_ROW.updatedAt, action: 'delete-instance' as const, state: 'unknown' as const }
+    const reconcileLogical = vi.fn(async () => ({ ...task, state: 'succeeded' as const }))
+    const { gateway } = pageGateway({
+      list: async () => [{ ...MARIADB_ROW, status: 'missing' }],
+      listLogicalTasks: async () => [task],
+      reconcileLogical,
+    })
+    renderApp('/databases', { gateway })
+    const panel = await screen.findByRole('region', { name: 'mariadb-primary 的数据库任务' })
+    expect(panel).toHaveTextContent('删除实例及专属卷')
+    fireEvent.click(within(panel).getByRole('button', { name: '重新核实' }))
+    await waitFor(() => expect(reconcileLogical).toHaveBeenCalledWith(task.instanceId, task.id))
+    expect(reconcileLogical).toHaveBeenCalledTimes(1)
+  })
+
   it('前台每 15 秒静默刷新，后台暂停，恢复可见立即补读', async () => {
     const { gateway } = pageGateway()
     const list = vi.spyOn(gateway.databases, 'list')

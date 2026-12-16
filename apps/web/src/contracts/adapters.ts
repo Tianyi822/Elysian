@@ -353,6 +353,7 @@ export type DatabaseCreateResult = {
 
 export type DatabaseLogicalCreateInput = { database: string; username?: string; requestId: string }
 export type DatabaseLogicalTask = {
+  action?: 'create-instance' | 'delete-instance' | 'delete-logical'
   id: string; instanceId: string; requestId: string; database: string
   state: 'running' | 'succeeded' | 'failed' | 'unknown'; updatedAt: string; message?: string
 }
