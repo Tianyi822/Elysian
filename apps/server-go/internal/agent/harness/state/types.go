@@ -2,8 +2,6 @@ package state
 
 import (
 	"encoding/json"
-	"fmt"
-	"strings"
 
 	"elysian/server/internal/agent/harness/model"
 	"elysian/server/internal/agent/tools"
@@ -303,7 +301,7 @@ type StorageHealth struct {
 	Recovery string `json:"recovery,omitempty"`
 }
 
-// TerminalResult 是运行内核生成的公开结果，不代表模型答复或已完成的外部操作。
+// TerminalResult 区分模型对本轮的答复和无法取得答复时的系统状态。
 type TerminalResult struct {
 	Origin  string     `json:"origin"`
 	Content string     `json:"content"`
@@ -330,37 +328,4 @@ type RunReport struct {
 	Remaining   []string     `json:"remaining"`
 	Next        string       `json:"next"`
 	Analysis    string       `json:"analysis,omitempty"`
-}
-
-func (r *RunReport) Text() string {
-	text := r.Outcome + "\n\n问题：" + r.Reason + fmt.Sprintf("\n\n执行情况：%d 项调用已确认成功，%d 项失败，%d 项结果未确认。", r.Completed, r.Failed, r.Unconfirmed)
-	if r.Objective != "" {
-		text = "目标：" + r.Objective + "\n\n" + text
-	}
-	if r.Stage != "" {
-		text += "\n停止阶段：" + r.Stage
-	}
-	if len(r.Steps) > 0 {
-		text += "\n\n处理记录："
-		for _, s := range r.Steps {
-			state := map[string]string{StateSucceeded: "已确认成功", StateFailed: "失败", "unknown": "结果未确认", "not-executed": "未执行"}[s.Status]
-			if state == "" {
-				state = "未确认完成"
-			}
-			text += fmt.Sprintf("\n- `%s`：%s", s.Tool, state)
-			if s.Attempts > 1 {
-				text += fmt.Sprintf("，尝试 %d 次", s.Attempts)
-			}
-			if s.Error != nil {
-				text += "；" + s.Error.Message
-			}
-		}
-	}
-	if len(r.Remaining) > 0 {
-		text += "\n\n未完成：" + strings.Join(r.Remaining, "；") + "。"
-	}
-	if r.Analysis != "" {
-		text += "\n\n原因分析（模型根据以上事实生成）：" + r.Analysis
-	}
-	return text + "\n\n下一步：" + r.Next
 }
