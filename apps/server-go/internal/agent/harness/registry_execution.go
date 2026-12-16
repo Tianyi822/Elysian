@@ -270,6 +270,11 @@ func (m *Manager) executeRegistryOperation(ctx context.Context, s CapabilitySnap
 		return CapabilityResult{}, errors.New("工具结果类型无效")
 	}
 	raw, truncated, err := projectResult(value, limit)
+	if o.Capability.Metadata.Domain == "host" {
+		if result, ok := value.(map[string]any); ok && result["truncated"] == true {
+			truncated = true
+		}
+	}
 	return CapabilityResult{Value: raw, Truncated: truncated}, err
 }
 
