@@ -34,18 +34,20 @@ type Request struct {
 }
 type Plan struct {
 	Request
-	Action        string   `json:"action"`
-	User          string   `json:"user"`
-	Target        string   `json:"target"`
-	Impact        string   `json:"impact"`
-	ReadOnly      bool     `json:"readOnly"`
-	Argv          []string `json:"argv"`
-	Identity      string   `json:"identity"`
-	Directory     string   `json:"directory,omitempty"`
-	PackageSHA256 string   `json:"packageSha256,omitempty"`
-	Before        string   `json:"before,omitempty"`
-	After         string   `json:"after,omitempty"`
-	Digest        string   `json:"digest"`
+	Action         string   `json:"action"`
+	User           string   `json:"user"`
+	Target         string   `json:"target"`
+	Impact         string   `json:"impact"`
+	ReadOnly       bool     `json:"readOnly"`
+	Argv           []string `json:"argv"`
+	Identity       string   `json:"identity"`
+	Filter         []string `json:"filter,omitempty"`
+	FilterIdentity string   `json:"filterIdentity,omitempty"`
+	Directory      string   `json:"directory,omitempty"`
+	PackageSHA256  string   `json:"packageSha256,omitempty"`
+	Before         string   `json:"before,omitempty"`
+	After          string   `json:"after,omitempty"`
+	Digest         string   `json:"digest"`
 }
 type Approval struct {
 	User      string `json:"user"`
@@ -57,14 +59,29 @@ type Approval struct {
 
 var errScope = errors.New("终端操作范围不可验证，请使用面板工具或提交受限脚本")
 var outputPath = regexp.MustCompile("^/var/lib/ely-agent/[a-zA-Z0-9_-]{1,64}([.][a-zA-Z0-9_-]+)?$")
-var unit = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_-]*[.]service$")
+var unit = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_.@:-]*[.]service$")
 
-func parseCommand(command string) ([]string, string, error) {
+func parseCommand(command string) (argv, filter []string, path string, err error) {
 	f, err := syntax.NewParser().Parse(strings.NewReader(command), "")
 	if err != nil || len(f.Stmts) != 1 {
-		return nil, "", errScope
+		return nil, nil, "", errScope
 	}
 	st := f.Stmts[0]
+	if pipe, ok := st.Cmd.(*syntax.BinaryCmd); ok {
+		if pipe.Op != syntax.Pipe || st.Background || st.Negated || st.Coprocess || len(st.Redirs) != 0 || len(pipe.X.Redirs) != 0 || len(pipe.Y.Redirs) != 0 {
+			return nil, nil, "", errScope
+		}
+		filter, _, err = staticCall(pipe.Y)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		st = pipe.X
+	}
+	argv, path, err = staticCall(st)
+	return
+}
+
+func staticCall(st *syntax.Stmt) ([]string, string, error) {
 	call, ok := st.Cmd.(*syntax.CallExpr)
 	if !ok || st.Background || st.Negated || st.Coprocess || len(call.Assigns) != 0 || len(call.Args) == 0 || len(st.Redirs) > 1 {
 		return nil, "", errScope
@@ -149,16 +166,23 @@ func classify(r Request) (Plan, error) {
 	if r.Command == "" || r.Interpreter != "" || len(r.Args) > 0 || r.OutputFile != "" || r.ReadDir != "" {
 		return p, errors.New("请提供完整命令或脚本及解释器")
 	}
-	a, path, err := parseCommand(r.Command)
+	a, filter, path, err := parseCommand(r.Command)
 	if err != nil {
 		return p, err
 	}
 	p.Argv = a
+	if filter != nil {
+		p.Filter, err = filterArgs(filter)
+		if err != nil {
+			return p, err
+		}
+		p.Filter[0] = "/usr/bin/" + filter[0]
+	}
 	if path != "" || a[0] == "chmod" {
 		if path == inputRoot || (a[0] == "chmod" && len(a) == 3 && a[2] == inputRoot) {
 			return p, errScope
 		}
-		if r.Background {
+		if r.Background || filter != nil {
 			return p, errScope
 		}
 		p.User, p.ReadOnly = "root", false
@@ -172,69 +196,22 @@ func classify(r Request) (Plan, error) {
 		}
 		return p, nil
 	}
-	switch a[0] {
-	case "uname":
-		if len(a) > 2 || len(a) == 2 && !slices.Contains([]string{"-a", "-r", "-m", "-s"}, a[1]) {
+	if a[0] == "apt-get" {
+		if filter != nil {
 			return p, errScope
 		}
-	case "uptime", "whoami", "hostname", "nproc":
-		if len(a) != 1 {
-			return p, errScope
-		}
-	case "cat":
-		if len(a) != 2 || !slices.Contains(publicFiles, a[1]) {
-			return p, errScope
-		}
-		p.Target = a[1]
-	case "free", "df":
-		if len(a) > 2 || len(a) == 2 && a[1] != "-h" {
-			return p, errScope
-		}
-		if a[0] == "df" {
-			a = append(a, "/")
-		}
-	case "systemctl":
-		if len(a) != 3 || !unit.MatchString(a[2]) {
-			return p, errors.New("请指定单个完整的 .service 名称")
-		}
-		p.Target = a[2]
-		switch a[1] {
-		case "status", "is-active":
-			p.Action = "service-status"
-			a = []string{"systemctl", "show", "--no-pager", "--property=Id,LoadState,ActiveState,SubState,MainPID", p.Target}
-		case "start", "stop", "restart":
-			if r.Background || !slices.Contains([]string{"nginx.service", "caddy.service", "cron.service", "rsyslog.service"}, a[2]) {
-				return p, errScope
-			}
-			p.Action, p.ReadOnly, p.User, p.Impact = "service", false, "root", "服务可用性可能受影响"
-		default:
-			return p, errScope
-		}
-	case "ps":
-		if len(a) != 1 {
-			return p, errScope
-		}
-		p.Action = "host-query"
-		a = []string{"ps", "-eo", "pid,uid,stat,comm"}
-	case "ss":
-		if len(a) != 2 || a[1] != "-lntu" {
-			return p, errScope
-		}
-		p.Action = "host-query"
-	case "apt-get":
 		return packagePlan(p)
-	default:
-		return p, errScope
 	}
-	if r.Background && p.Action != "query" {
-		return p, errScope
+	if a[0] == "systemctl" && len(a) > 1 && slices.Contains([]string{"start", "stop", "restart"}, a[1]) {
+		if filter != nil || r.Background || len(a) != 3 || !slices.Contains([]string{"nginx.service", "caddy.service", "cron.service", "rsyslog.service"}, a[2]) {
+			return p, errScope
+		}
+		p.Action, p.ReadOnly, p.User, p.Target, p.Impact = "service", false, "root", a[2], "服务可用性可能受影响"
+		a[0] = "/usr/bin/systemctl"
+		return p, nil
 	}
-	a[0] = "/usr/bin/" + a[0]
-	p.Argv = a
-	return p, nil
+	return queryPlan(p)
 }
-
-var publicFiles = []string{"/etc/os-release", "/proc/version", "/proc/meminfo", "/proc/loadavg", "/proc/uptime", "/proc/cpuinfo"}
 
 func directoryIdentity(path string) (string, error) {
 	info, err := os.Lstat(path)
@@ -249,6 +226,17 @@ func trustedDirectory(info os.FileInfo) (string, error) {
 		return "", errScope
 	}
 	return fmt.Sprintf("%d:%d", st.Dev, st.Ino), nil
+}
+func programIdentity(argv []string) (string, error) {
+	id, err := fileIdentity(argv[0])
+	if os.IsNotExist(err) && argv[0] == "/usr/bin/ip" {
+		argv[0] = "/usr/sbin/ip"
+		id, err = fileIdentity(argv[0])
+	}
+	if os.IsNotExist(err) {
+		return "", fmt.Errorf("宿主机未安装 %s，命令不可用", filepath.Base(argv[0]))
+	}
+	return id, err
 }
 func fileIdentity(path string) (string, error) {
 	info, err := os.Stat(path)
@@ -303,7 +291,10 @@ func prepareRequest(ctx context.Context, r Request) (Plan, error) {
 			}
 		}
 	default:
-		p.Identity, err = fileIdentity(p.Argv[0])
+		p.Identity, err = programIdentity(p.Argv)
+		if err == nil && len(p.Filter) != 0 {
+			p.FilterIdentity, err = programIdentity(p.Filter)
+		}
 		if err == nil && p.ReadDir != "" {
 			id, e := directoryIdentity(p.ReadDir)
 			if e != nil {

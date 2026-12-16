@@ -37,6 +37,20 @@ func TestCommandBoundary(t *testing.T) {
 	}
 }
 
+func TestListDirectoryPlan(t *testing.T) {
+	for _, command := range []string{"ls /boot/grub", "ls -lah -- /boot/grub/", "ls -1 -A '/boot/grub'"} {
+		p, err := classify(Request{Command: command})
+		if err != nil || !p.ReadOnly || p.User != Account || p.Action != "query" || p.Target != "/boot/grub" || p.Argv[0] != "/usr/bin/ls" || p.Argv[len(p.Argv)-1] != p.Target {
+			t.Errorf("%q: %+v %v", command, p, err)
+		}
+	}
+	for _, command := range []string{"ls", "ls .", "ls /bootleg", "ls /boot/../root", "ls /root", "ls /etc/ssh", "ls /boot /usr/bin", "ls -R /boot", "ls -L /boot", "ls /boot | cat", "ls /boot > /etc/motd", "ls $(whoami)", "cat /boot/grub/grub.cfg"} {
+		if _, err := classify(Request{Command: command}); err == nil {
+			t.Errorf("unsafe %q", command)
+		}
+	}
+}
+
 func TestApprovalBeforeEffect(t *testing.T) {
 	requireOutputRoot(t)
 	ctx := context.Background()
@@ -217,7 +231,7 @@ func TestHostQueryCredentialsAndCancellation(t *testing.T) {
 	}
 	s := Service{cred: &syscall.Credential{Uid: 65534, Gid: 65534}}
 	out := &process{}
-	if err := s.perform(t.Context(), Plan{Action: "host-query", Argv: []string{"/usr/bin/id", "-u"}}, out, nil); err != nil || strings.TrimSpace(out.buf.String()) != "65534" {
+	if err := s.run(t.Context(), Plan{Action: "host-query", Argv: []string{"/usr/bin/id", "-u"}}, out); err != nil || strings.TrimSpace(out.buf.String()) != "65534" {
 		t.Fatal(out.buf.String(), err)
 	}
 	child, cancel := context.WithCancel(t.Context())
