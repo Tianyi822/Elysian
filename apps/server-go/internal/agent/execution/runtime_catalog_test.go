@@ -33,7 +33,7 @@ func runtimeTestEngine(t *testing.T, handler http.HandlerFunc) *Executor {
 	return e
 }
 
-func TestRuntimeResolvePinsOfficialVersionDigestPlatformWithoutWrites(t *testing.T) {
+func TestMCPResolvePinsDigestPlatformWithoutWrites(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	seenRegistry := false
 	e := runtimeTestEngine(t, func(w http.ResponseWriter, r *http.Request) {
@@ -45,15 +45,15 @@ func TestRuntimeResolvePinsOfficialVersionDigestPlatformWithoutWrites(t *testing
 			_, _ = io.WriteString(w, `{"OSType":"linux","Architecture":"aarch64"}`)
 		case strings.HasPrefix(r.URL.Path, "/v1.41/images/"):
 			w.WriteHeader(404)
-		case r.URL.Path == "/v1.41/distribution/docker.io/library/python:3.12.9-slim-bookworm/json":
+		case r.URL.Path == "/v1.41/distribution/docker.io/library/python@"+digest+"/json":
 			seenRegistry = true
 			_ = json.NewEncoder(w).Encode(map[string]any{"Descriptor": map[string]string{"Digest": digest}, "Platforms": []any{map[string]string{"os": "linux", "architecture": "arm64", "variant": "v8"}}})
 		default:
 			t.Fatalf("unexpected resolution: %s", r.URL.Path)
 		}
 	})
-	env, err := e.ResolveRuntime(context.Background(), "python")
-	if err != nil || !seenRegistry || env.Profile.Image != "docker.io/library/python@"+digest || env.Platform != "linux/arm64" || !env.RequiresDownload || env.Version != "3.12.9-slim-bookworm" {
+	env, err := e.ResolveMCPRuntime(context.Background(), "docker.io/library/python@"+digest)
+	if err != nil || !seenRegistry || env.Profile.Image != "docker.io/library/python@"+digest || env.Platform != "linux/arm64" || !env.RequiresDownload || env.Version != "configured" {
 		t.Fatalf("resolution not pinned: %+v %v", env, err)
 	}
 	if env.Profile.CPUMillis != 500 || env.Profile.MemoryBytes != 256<<20 || env.Profile.PIDs != 64 {
@@ -76,7 +76,7 @@ func TestRuntimeResolveReusesInstalledExactOfficialImage(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"Os": "linux", "Architecture": "amd64", "RepoDigests": []string{strings.TrimPrefix(image, "docker.io/library/")}, "Config": map[string]any{}})
 	})
-	env, err := e.ResolveRuntime(context.Background(), "bash")
+	env, err := e.ResolveMCPRuntime(context.Background(), image)
 	if err != nil || env.RequiresDownload || env.Profile.Image != image {
 		t.Fatalf("local reuse failed: %+v %v", env, err)
 	}

@@ -28,17 +28,6 @@ type RuntimeProgress struct {
 	Total   int64  `json:"total"`
 }
 
-type runtimePreset struct {
-	repository, version, runtime, command string
-}
-
-// These are exact official release tags, never moving major/latest aliases.
-var runtimePresets = map[string]runtimePreset{
-	"bash":   {"docker.io/library/bash", "5.2.37", "bash", "bash"},
-	"python": {"docker.io/library/python", "3.12.9-slim-bookworm", "python", "python3"},
-	"node":   {"docker.io/library/node", "22.14.0-bookworm-slim", "node", "node"},
-}
-
 func runtimeProfile(runtime, image, command string) config.Profile {
 	return config.Profile{ID: "runtime-" + runtime, Revision: 1, Enabled: true, Name: runtime + " 运行环境", Image: image, Runtime: runtime, Command: []string{command}, TimeoutSeconds: 300, CPUMillis: 500, MemoryBytes: 256 << 20, PIDs: 64}
 }
@@ -143,49 +132,8 @@ func (e *Executor) distributionDigest(ctx context.Context, image, platform strin
 	return "", problem(400, "execution-runtime-platform", "运行环境没有当前 Docker 主机架构的官方镜像")
 }
 
-// ResolveRuntime reads local Docker metadata first and then registry metadata.
-// It never pulls, starts a container, or changes persisted configuration.
-func (e *Executor) ResolveRuntime(ctx context.Context, runtime string) (RuntimeEnvironment, error) {
-	var result RuntimeEnvironment
-	preset, ok := runtimePresets[runtime]
-	if !ok {
-		return result, problem(400, "execution-runtime", "运行环境仅支持 Bash、Python 或 Node")
-	}
-	platform, err := e.runtimePlatform(ctx)
-	if err != nil {
-		return result, err
-	}
-	tag := preset.repository + ":" + preset.version
-	local, err := e.inspectRuntimeImage(ctx, tag, platform)
-	if err != nil {
-		return result, err
-	}
-	image := ""
-	if local != nil {
-		for _, candidate := range local.RepoDigests {
-			candidate = canonicalRuntimeImage(candidate)
-			if strings.HasPrefix(candidate, preset.repository+"@") && digestImage.MatchString(candidate) {
-				image = candidate
-				break
-			}
-		}
-	}
-	if image == "" {
-		digest, err := e.distributionDigest(ctx, tag, platform)
-		if err != nil {
-			return result, err
-		}
-		image = preset.repository + "@" + digest
-	}
-	result = RuntimeEnvironment{Profile: runtimeProfile(runtime, image, preset.command), Version: preset.version, Platform: platform}
-	result.Profile.Name = runtime + " " + preset.version
-	installed, err := e.inspectRuntimeImage(ctx, image, platform)
-	result.RequiresDownload = installed == nil
-	return result, err
-}
-
 // ResolveMCPRuntime only accepts the exact repository digest declared by the
-// server. It uses the same read-only preflight as the official presets.
+// server.
 func (e *Executor) ResolveMCPRuntime(ctx context.Context, image string) (RuntimeEnvironment, error) {
 	var result RuntimeEnvironment
 	if !digestImage.MatchString(image) {
