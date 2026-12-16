@@ -24,18 +24,31 @@ export function ChatApprovals({ state, onChanged, onCancel }: { state: ChatAppro
     {!loading && !errorMessage && !approvals.length && <p className="text-fg-muted">暂无待审批操作。</p>}
     {approvals.map(approval => {
       const operation = approval.operation
+      const host = operation.hostPlan
       const grant = operation.execution?.grant
       const targetLabel = approval.target && [approval.target.label, ...approval.target.notes].join(' · ')
       if (approval.access) return <RuntimeAccessCard key={approval.id} title={operation.capability.source === 'mcp' ? operation.capability.originalName ?? operation.capability.name : operation.capability.name} access={approval.access} operation={operation} targetLabel={targetLabel}
         busy={acting || loading || !!errorMessage} pending={!acting && status === 'ready' ? pending[approval.id] : undefined} onDecision={decision => void decideAccess(approval, decision, onChanged)} onCancel={onCancel} />
       return <ApprovalCard key={approval.id} title={operation.capability.name} operation={operation} targetLabel={targetLabel}>
+        {host && <section aria-label="宿主机执行计划" className="min-w-0 space-y-2 wrap-anywhere">
+          <p className="font-medium">{host.user} · {host.target}{host.background && ' · 后台运行'}</p>
+          <p className="whitespace-pre-wrap text-danger">{host.impact}</p>
+          <pre className="whitespace-pre-wrap font-mono" dir="ltr">{host.script ?? host.command}</pre>
+          <p>执行参数 <code dir="ltr">{JSON.stringify(host.argv)}</code></p>
+          {host.after !== undefined && <div className="space-y-1">
+            <p>变更前</p><pre className="whitespace-pre-wrap text-fg-muted">{host.before ?? '空或不存在'}</pre>
+            <p>变更后</p><pre className="whitespace-pre-wrap">{host.after}</pre>
+          </div>}
+          <p className="text-xs text-fg-muted">仅限本次操作，有效至 {new Date(approval.expiresAt).toLocaleString()}</p>
+        </section>}
+        {operation.capability.name === 'host_process_cancel' && <p>停止当前任务中以 ely-agent 运行的进程及其子进程 <code>{operation.argumentsJson}</code>，有效至 {new Date(approval.expiresAt).toLocaleString()}</p>}
         {!!operation.resourceClaims?.length && <ul aria-label="操作目标" className="space-y-1 font-mono">{operation.resourceClaims.map((claim, index) => <li key={index} className="wrap-anywhere">{claim.kind} / {claim.authority} / {claim.key} · {claim.access}{claim.subtree && ' · 含子项'}</li>)}</ul>}
         {grant && !!(grant.directories.length || grant.network.length) && <div className="space-y-1 text-sm leading-5 wrap-anywhere">
           <h4 className="font-medium">授权范围</h4>
           {grant.directories.map((directory, index) => <code key={directory.path} className="block text-xs">{directory.path} → /grants/{index} · {directory.access}</code>)}
           {grant.network.map(endpoint => <code key={`${endpoint.host}:${endpoint.port}`} className="block text-xs">{endpoint.scheme}://{endpoint.host}:{endpoint.port}</code>)}
         </div>}
-        {(!operation.capability.readOnly && (operation.capability.source === 'builtin' || grant?.directories.some(d => d.access === 'rw'))) && <p className="text-xs text-danger">可能产生不可回滚的外部修改或删除。</p>}
+        {(!host && operation.capability.name !== 'host_process_cancel' && !operation.capability.readOnly && (operation.capability.source === 'builtin' || grant?.directories.some(d => d.access === 'rw'))) && <p className="text-xs text-danger">可能产生不可回滚的外部修改或删除。</p>}
         <ApprovalDetails operation={operation} runtimeDetails={
           <div className="space-y-2">
             <p>任务工作区 v{operation.workspaceRevision}</p>

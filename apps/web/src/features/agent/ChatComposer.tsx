@@ -20,7 +20,7 @@ import { reasoningLabel, type ChatModelOption, type useChatModels } from './useC
 const PERMISSION_MODES: readonly { value: AgentChatPermissionMode; label: string; description: string; Icon: IconComponent }[] = [
   { value: 'ask', label: '请求批准', description: '需要批准的操作，按服务端规则请求确认。', Icon: Hand },
   { value: 'assist', label: '帮我批准', description: '自动批准可恢复的工作区写入，以及无宿主写权限、无出网的隔离执行。', Icon: ShieldCheck },
-  { value: 'full', label: '完全开放', description: '自动批准已启用能力所需的操作与运行时权限，系统禁区与资源限制继续生效。', Icon: ShieldAlert },
+  { value: 'full', label: '完全开放', description: '已开放的面板工具自动执行。宿主机终端变更与脚本仍需逐次确认。', Icon: ShieldAlert },
 ]
 
 type Props = {

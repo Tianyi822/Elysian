@@ -54,6 +54,12 @@ export function parseApproval(value: unknown): AgentApproval {
     const content = (value: unknown) => { const v = row(value); return { ...(v.bytes === undefined ? {} : { bytes: integer(v.bytes) }), digest: text(v.digest), ...(v.text === undefined ? {} : { text: text(v.text) }) } }
     return { path: text(change.path), ...(change.before === undefined ? {} : { before: content(change.before) }), ...(change.after === undefined ? {} : { after: content(change.after) }) }
   })
+  if (o.hostPlan !== undefined) {
+    const plan = row(o.hostPlan)
+    for (const key of ['action', 'user', 'target', 'impact', 'digest']) text(plan[key])
+    for (const key of ['script', 'interpreter', 'command', 'before', 'after', 'outputFile', 'readDir']) if (plan[key] !== undefined) text(plan[key])
+    operation.hostPlan = { ...plan, argv: list(plan.argv, text), readOnly: enabled(plan.readOnly) }
+  }
   if (o.execution !== undefined) {
     const e = row(o.execution)
     operation.execution = { profile: parseProfile(e.profile), ...(e.grant ? { grant: parseGrant(e.grant) } : {}) }

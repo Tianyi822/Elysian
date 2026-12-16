@@ -1269,7 +1269,7 @@ describe('基本聊天界面', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '选择思考等级：高' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: '权限模式：请求批准' }))
     expect(screen.getAllByRole('option')).toHaveLength(3)
-    expect(screen.getByRole('option', { name: '完全开放' })).toHaveAccessibleDescription('自动批准已启用能力所需的操作与运行时权限，系统禁区与资源限制继续生效。')
+    expect(screen.getByRole('option', { name: '完全开放' })).toHaveAccessibleDescription('已开放的面板工具自动执行。宿主机终端变更与脚本仍需逐次确认。')
     expect(screen.queryByRole('menuitem', { name: '本会话授权…' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('option', { name: '帮我批准' }))
     expect(useAgentChatStore.getState().session?.permissionMode).toBe('assist')

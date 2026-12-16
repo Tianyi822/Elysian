@@ -37,6 +37,20 @@ function ChatApprovals({ api, runId, onChanged, onCancel }: { api: AgentChatGove
 beforeEach(async () => { useMessageStore.getState().clear(); sessionStorage.clear() })
 
 describe('聊天审批和执行范围', () => {
+  it('宿主机脚本只允许逐次确认，展示原文、执行身份和输出文件', async () => {
+    const api = governance()
+    const script = 'print("hello")'
+    const hostPlan = { action: 'script', script, user: 'ely-agent', target: '/var/lib/ely-agent/report.txt', impact: '保存标准输出', argv: ['/usr/bin/python3', '-I', '-B', '-'], readOnly: false, digest: 'plan' }
+    vi.mocked(api.approvals).mockResolvedValue([{ ...approval, operation: { ...approval.operation!, capability: { ...approval.operation!.capability, source: 'builtin', name: 'host_exec' }, execution: undefined, argumentsJson: JSON.stringify({ script }), hostPlan } }])
+    render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
+    const card = await screen.findByLabelText('宿主机执行计划')
+    for (const expected of [script, hostPlan.user, hostPlan.target, hostPlan.impact, '有效至', '/usr/bin/python3']) expect(card).toHaveTextContent(expected)
+    expect(screen.queryByText('本次会话始终允许')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '批准' }))
+    await waitFor(() => expect(api.decide).toHaveBeenCalledWith('approval', 'approved'))
+    expect(api.decideAccess).not.toHaveBeenCalled()
+  })
+
   it.each([false, true])('在操作参数前显示 Docker 目标，按需授权为 %s', async (onDemand) => {
     const api = governance()
     vi.mocked(api.approvals).mockResolvedValueOnce([{

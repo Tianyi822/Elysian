@@ -76,6 +76,23 @@ export const AGENT_OPERATION_STATUS_LABELS: Record<AgentOperationStatus, string>
   planned: '已规划', 'waiting-approval': '等待审批', 'waiting-resource': '等待资源', 'waiting-task': '等待平台任务', dispatched: '已派发', completed: '已确认完成', unknown: '结果未确认',
 }
 export type AgentOperation = {
+  hostPlan?: {
+    action: string
+    user: string
+    target: string
+    impact: string
+    command?: string
+    script?: string
+    interpreter?: string
+    argv: string[]
+    readDir?: string
+    outputFile?: string
+    before?: string
+    after?: string
+    background?: boolean
+    digest: string
+    readOnly: boolean
+  }
   preparation?: { state: 'pulling' | 'ready' | 'failed' | 'unknown'; current?: number; total?: number; error?: string }
   fileChanges?: readonly { path: string; before?: { bytes?: number; digest: string; text?: string }; after?: { bytes?: number; digest: string; text?: string } }[]
   task?: { domain: string; id: string; requestId?: string }
