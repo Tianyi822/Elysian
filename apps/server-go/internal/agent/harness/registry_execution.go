@@ -229,7 +229,15 @@ func (m *Manager) executeRegistryOperation(ctx context.Context, s CapabilitySnap
 			return CapabilityResult{}, rejected
 		}
 		if business, ok := tools.AsBusinessError(err); ok && ctx.Err() == nil && (recoverableBusinessError(o.Capability, business) || hstate.SupportedRecoveryPolicy(s.RecoveryPolicy) && (business.NotDispatched || o.Capability.Source == "builtin" && business.NoBusinessEffect)) {
-			return CapabilityResult{BusinessError: businessFailure(business)}, nil
+			result := CapabilityResult{BusinessError: businessFailure(business)}
+			if value != nil {
+				raw, truncated, projectErr := projectResult(value, limit)
+				if projectErr != nil {
+					return CapabilityResult{}, projectErr
+				}
+				result.Value, result.Truncated = raw, truncated
+			}
+			return result, nil
 		}
 		// 仅内置网页工具定义的安全业务错误可继续交给模型，不透传底层错误。
 		var webError *webfetch.Error

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	domain "elysian/server/internal/agent/hostexec"
 	"elysian/server/internal/agent/kardia"
@@ -16,6 +17,41 @@ type executor interface {
 	Execute(context.Context, []byte, domain.Dispatch) (any, error)
 	Output(context.Context, string, string, bool) (any, error)
 	Close(context.Context) error
+}
+
+func noEffectFailure(code, message, stage string, notStarted bool) *tools.BusinessError {
+	execution := "finished"
+	if notStarted {
+		execution = "not-started"
+	}
+	return &tools.BusinessError{
+		Code: code, Message: message, NoBusinessEffect: true,
+		Evidence: &tools.ExecutionEvidence{Execution: execution, Changes: "none", Recovery: "correct", Stage: stage},
+	}
+}
+
+func hostExecFailure(plan *domain.Plan, err error, consumed, consumeFailed bool) error {
+	if err == nil {
+		return nil
+	}
+	if consumeFailed || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, domain.ErrUnconfirmed) {
+		return err
+	}
+	if !consumed {
+		message := "宿主终端操作未执行"
+		if text := strings.TrimSpace(err.Error()); text != "" {
+			message = text + "；本次操作未执行"
+		}
+		return noEffectFailure("host-exec-rejected", message, "host-preflight", true)
+	}
+	if plan != nil && plan.Action == "script" {
+		message := "脚本执行失败，未产生业务变更"
+		if text := strings.TrimSpace(err.Error()); text != "" {
+			message = "脚本执行失败：" + text + "，未产生业务变更"
+		}
+		return noEffectFailure("host-script-failed", message, "host-script", false)
+	}
+	return err
 }
 
 func Plugin(service executor, grants Grants) *kardia.Plugin {
@@ -40,27 +76,50 @@ func Plugin(service executor, grants Grants) *kardia.Plugin {
 				if run == "" {
 					return nil, errors.New("宿主终端需要任务身份")
 				}
-				consume := func() error { return tools.ConsumeBackend(ctx, id) }
 				plan, human := grants(ctx)
 				if spec.name == "host_exec" {
 					raw, err := json.Marshal(args)
 					if err != nil {
 						return nil, err
 					}
-					return service.Execute(ctx, raw, domain.Dispatch{
+					consumed, consumeFailed := false, false
+					consume := func() error {
+						if err := tools.ConsumeBackend(ctx, id); err != nil {
+							consumeFailed = true
+							return err
+						}
+						consumed = true
+						return nil
+					}
+					result, err := service.Execute(ctx, raw, domain.Dispatch{
 						Run: run, ID: id, Plan: plan, Human: human, Consume: consume,
 						Revalidate: func() error { return tools.Revalidate(ctx) },
 					})
+					if err != nil {
+						return result, hostExecFailure(plan, err, consumed, consumeFailed)
+					}
+					return result, nil
 				}
 				cancel := spec.name == "host_process_cancel"
 				if cancel && human == nil {
 					return nil, errors.New("取消进程需要本人确认")
 				}
-				if err := consume(); err != nil {
+				if err := tools.ConsumeBackend(ctx, id); err != nil {
 					return nil, err
 				}
 				processID, _ := tools.StringArg(args, "processId")
-				return service.Output(ctx, run, processID, cancel)
+				result, err := service.Output(ctx, run, processID, cancel)
+				if err != nil {
+					if errors.Is(err, domain.ErrUnconfirmed) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+						return nil, err
+					}
+					message := strings.TrimSpace(err.Error())
+					if message == "" {
+						message = "当前任务中没有此进程"
+					}
+					return nil, noEffectFailure("host-process-missing", message, "host-process", false)
+				}
+				return result, nil
 			}})
 		}
 		if err := tools.RegisterAll(c, descriptors...); err != nil {

@@ -106,6 +106,88 @@ func TestHostListCorrectsRejectedPlanWithoutApproval(t *testing.T) {
 	}
 }
 
+type scriptFailHostExecutor struct{ hostexec.Service }
+
+func (*scriptFailHostExecutor) Execute(ctx context.Context, raw []byte, d hostexec.Dispatch) (any, error) {
+	p, err := d.Resolve(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	if err = d.Consume(); err != nil {
+		return nil, err
+	}
+	if p.Action != "script" {
+		return nil, errors.New("unexpected test plan")
+	}
+	return map[string]any{"status": "failed", "exitCode": 1, "stderr": "PermissionError: [Errno 13] Permission denied: '/boot/grub'", "truncated": false}, errors.New("exit status 1")
+}
+
+func TestHostScriptFailureIsReturnedToModelWithoutStoppingRun(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/python3"); err != nil {
+		t.Skip(err)
+	}
+	bridge, err := toolbridge.NewWithPlugins(nil, toolhost.Plugin(&scriptFailHostExecutor{}, func(ctx context.Context) (*hostexec.Plan, *hostexec.Approval) {
+		op := tools.Payload(ctx).(Operation)
+		return op.HostPlan, op.Human
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close(t.Context())
+	var proposals atomic.Int32
+	m, session, _ := agentManager(t, func(_ context.Context, _ model.Profile, request model.Request) (model.Response, error) {
+		if missingOperationTools(request, "host_exec") {
+			return searchReply("host_exec"), nil
+		}
+		if proposals.Add(1) == 1 {
+			args, _ := json.Marshal(map[string]any{"script": "import os\nprint(os.listdir('/boot/grub'))", "interpreter": "python"})
+			return model.Response{FinishReason: "tool_calls", ToolCalls: []model.ToolCall{{ID: "script", Name: "host_exec", Arguments: args}}}, nil
+		}
+		text := allRequestText(request)
+		if !strings.Contains(text, "host-script-failed") || !strings.Contains(text, "Permission denied") {
+			t.Errorf("模型未收到脚本失败与错误输出：%s", text)
+		}
+		return finalReply("脚本无法读取该目录，未产生业务变更。"), nil
+	}, func(d *Deps) {
+		continuousDeps(d)
+		d.Tools, d.Catalog = bridge, &Extensions{}
+		d.Approver = func(context.Context) *hostexec.Approval {
+			return &hostexec.Approval{User: "admin", Session: "session", Epoch: "epoch"}
+		}
+		d.ApprovalActive = func(a hostexec.Approval) bool { return a.Session == "session" && a.Epoch == "epoch" }
+	})
+	run := agentHTTPJSON[Run](t, m.Router(), "POST", "/sessions/"+session.ID+"/tasks", AgentInput{RequestID: "host-script-fail", Content: "看看 /boot/grub 下有什么", AuthorizationMode: "on-demand", ExtensionMode: "enabled", PermissionMode: PermissionAsk}, http.StatusAccepted)
+	approval := waitingApproval(t, m, run.ID)
+	if approval.Operation.HostPlan == nil || approval.Operation.HostPlan.Action != "script" {
+		t.Fatalf("未生成脚本审批：%+v", approval.Operation.HostPlan)
+	}
+	if _, err := m.Decide(t.Context(), approval.ID, "approved"); err != nil {
+		t.Fatal(err)
+	}
+	done := runtimeFinished(t, m, run.ID)
+	if done.Status != StateSucceeded || proposals.Load() != 2 {
+		t.Fatalf("脚本失败中断了运行：status=%s err=%+v proposals=%d", done.Status, done.Error, proposals.Load())
+	}
+	calls, err := m.Calls(t.Context(), run.ID, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hostCall *Call
+	for i := range calls.Items {
+		if calls.Items[i].Tool == "host_exec" {
+			hostCall = &calls.Items[i]
+		}
+	}
+	if hostCall == nil || hostCall.Status != StateFailed || hostCall.Error == nil || hostCall.Error.Code != "host-script-failed" ||
+		hostCall.Error.Evidence == nil || hostCall.Error.Evidence.Changes != "none" || !strings.Contains(string(hostCall.Result), "Permission denied") {
+		t.Fatalf("脚本失败回执不完整：%+v", hostCall)
+	}
+	page, err := m.Messages(t.Context(), session.ID, "", 10)
+	if err != nil || len(page.Items) != 2 || page.Items[1].Origin != "" || page.Items[1].Content != "脚本无法读取该目录，未产生业务变更。" {
+		t.Fatalf("公开回复不是模型答复：%+v %v", page, err)
+	}
+}
+
 func TestHostPipelinePermissionModes(t *testing.T) {
 	plan, err := hostexec.Prepare(t.Context(), []byte(`{"command":"ls -1 /usr/bin | grep -F uname"}`))
 	if err != nil {
