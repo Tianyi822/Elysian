@@ -162,6 +162,9 @@ func TestNativeBusinessErrorsDoNotHideExecutionFailures(t *testing.T) {
 				if request.ToolChoice == "store_working_memory" {
 					return memoryReply(request), nil
 				}
+				if request.ToolChoice == "none" {
+					return finalReply("工具执行失败，未取得结果。"), nil
+				}
 				requests.Add(1)
 				return toolReply("docker_images_list"), nil
 			}, func(d *Deps) { d.Tools = bridge })
@@ -171,6 +174,51 @@ func TestNativeBusinessErrorsDoNotHideExecutionFailures(t *testing.T) {
 				t.Fatalf("非业务错误仍继续执行：%s requests=%d", finished.Status, requests.Load())
 			}
 		})
+	}
+}
+
+func TestUntypedToolFailureUsesModelReplyInsteadOfGenericRuntimeText(t *testing.T) {
+	plugin := &kardia.Plugin{Name: "native-summary-test", Inject: kardia.InjectMap{tools.ServiceName: nil}, Apply: func(c *kardia.Context, _ any) (kardia.Disposable, error) {
+		return nil, tools.RegisterAll(c, tools.Descriptor{Name: "docker_images_list", Description: "读取镜像", Parameters: tools.Schema{Type: tools.SchemaObject},
+			Metadata: tools.Metadata{Domain: "docker", Backend: "domain", Action: "list", Exposure: "agent", Effect: "read", ReadOnly: true, Default: true},
+			Handler: func(c *kardia.Context, _ tools.Arguments) (any, error) {
+				if err := tools.ConsumeBackend(tools.Lifetime(c), tools.DispatchID(tools.Lifetime(c))); err != nil {
+					return nil, err
+				}
+				return nil, errors.New("SECRET_INTERNAL")
+			}})
+	}}
+	bridge, err := toolbridge.NewWithPlugins(nil, plugin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bridge.Close(context.Background()) })
+	var summaries atomic.Int32
+	m, session, _ := agentManager(t, func(_ context.Context, _ model.Profile, request model.Request) (model.Response, error) {
+		if request.ToolChoice == "none" {
+			summaries.Add(1)
+			if len(request.Tools) != 0 {
+				t.Error("失败总结不应携带工具")
+			}
+			return finalReply("读取镜像时发生内部错误，未能取得结果。"), nil
+		}
+		return toolReply("docker_images_list"), nil
+	}, func(d *Deps) { d.Tools = bridge })
+	run := submitAgentTest(t, m, session, "native-summary", "读取镜像")
+	finished := runtimeFinished(t, m, run.ID)
+	if finished.Status != StateFailed || summaries.Load() != 1 {
+		t.Fatalf("失败总结未按一次请求生成：status=%s summaries=%d", finished.Status, summaries.Load())
+	}
+	page, err := m.Messages(context.Background(), session.ID, "", 10)
+	if err != nil || len(page.Items) != 2 || page.Items[1].Origin != "" || page.Items[1].Content != "读取镜像时发生内部错误，未能取得结果。" {
+		t.Fatalf("公开回复仍是固定占位：%+v %v", page, err)
+	}
+	output, err := m.ChatSnapshot(context.Background(), run.ID)
+	if err != nil || output.Timeline.TerminalResult == nil || output.Timeline.TerminalResult.Origin != "model" || output.Timeline.TerminalResult.Content != page.Items[1].Content {
+		t.Fatalf("时间线终态结果与模型答复不一致：%+v %v", output, err)
+	}
+	if strings.Contains(page.Items[1].Content, "工具执行失败，后续步骤已停止") || strings.Contains(page.Items[1].Content, "SECRET_INTERNAL") {
+		t.Fatal("固定占位或内部诊断泄露到公开回复")
 	}
 }
 

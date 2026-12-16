@@ -230,7 +230,13 @@ func (a *agentExecution) summarizeFailure(ctx context.Context, cause error) {
 		return
 	}
 	var failure *Error
-	if !errors.As(cause, &failure) || budgetStopFor(a.run, failure.Code) != nil || hstate.ContinuousRun(a.run) && (strings.HasPrefix(failure.Code, "storage-") || strings.HasPrefix(failure.Code, "record-storage") || transientModelFailure(failure.Code) || failure.Code == "model-unavailable" || failure.Code == "model-auth-failed" || failure.Code == "model-http-failed" || failure.Code == "model-unresponsive") {
+	if !errors.As(cause, &failure) {
+		if errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
+			return
+		}
+		failure = &Error{Code: "tool-failed", Message: "工具执行失败，未取得可确认的执行结果"}
+	}
+	if budgetStopFor(a.run, failure.Code) != nil || hstate.ContinuousRun(a.run) && (strings.HasPrefix(failure.Code, "storage-") || strings.HasPrefix(failure.Code, "record-storage") || transientModelFailure(failure.Code) || failure.Code == "model-unavailable" || failure.Code == "model-auth-failed" || failure.Code == "model-http-failed" || failure.Code == "model-unresponsive") {
 		return
 	}
 	m := a.manager
