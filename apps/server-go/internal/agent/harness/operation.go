@@ -342,6 +342,11 @@ func (a *agentExecution) resolveInvocationLocked(ctx, dbCtx context.Context, exe
 				*o, err = preparer.Prepare(ctx, *a.run.Snapshot, *o)
 			}
 			if err != nil {
+				var failure *Error
+				if c.Name == "host_exec" && run.WorkflowID == "" && state.EvidenceRecoveryRun(run) && errors.As(err, &failure) && failure.Code == "host-plan" {
+					o.Error = &Failure{Code: failure.Code, Message: failure.Message, Evidence: &tools.ExecutionEvidence{Execution: "not-started", Changes: "none", Stage: "host-plan"}}
+					return m.recordRejectedOperation(dbCtx, run, o, "host/plan-rejected")
+				}
 				return err
 			}
 		}

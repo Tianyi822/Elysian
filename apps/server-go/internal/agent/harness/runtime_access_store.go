@@ -229,10 +229,14 @@ func (m *Manager) RevokeSessionAuthorization(ctx context.Context, sessionID, id 
 	return a, cleanupErr
 }
 
-// Rejected requests are real tool results, without a dispatch, resource lease, or side effect.
-// The caller holds Manager.mu. Replaying the same model call reuses its completed result.
 func (m *Manager) finishAccessDenied(ctx context.Context, run Run, o Operation) error {
-	_, err := m.store.ChangeRun(ctx, run.ID, "access-denied-result", func(tx sessionstore.Tx, r *Run) error {
+	o.Error = &Failure{Code: "access-denied", Message: "用户拒绝此权限；请使用更小范围或其他办法，不得重复申请相同权限"}
+	return m.recordRejectedOperation(ctx, run, &o, "access/denied")
+}
+
+// The caller holds Manager.mu. Record a tool result without dispatching or taking a lease.
+func (m *Manager) recordRejectedOperation(ctx context.Context, run Run, o *Operation, event string) error {
+	_, err := m.store.ChangeRun(ctx, run.ID, "operation-rejected", func(tx sessionstore.Tx, r *Run) error {
 		if r.CancelRequestedAt != "" || r.Status != StateRunning {
 			return context.Canceled
 		}
@@ -240,17 +244,15 @@ func (m *Manager) finishAccessDenied(ctx context.Context, run Run, o Operation) 
 			return bad("call-budget", "工具调用次数达到上限")
 		}
 		now := stamp(m.deps.Now())
-		o.Status = "completed"
-		o.EndedAt = now
-		o.Error = &Failure{Code: "access-denied", Message: "用户拒绝此权限；请使用更小范围或其他办法，不得重复申请相同权限"}
-		call := Call{ID: o.CallID, RunID: o.RunID, OperationID: o.ID, ModelRequestID: o.ModelRequestID, ModelCallID: o.ModelCallID, Tool: o.Capability.Name, ArgumentsJSON: o.ArgumentsJSON, Status: StateFailed, StartedAt: now, EndedAt: now, StepIndex: r.Usage.Calls, Error: o.Error, Result: json.RawMessage(`{"denied":true}`)}
+		o.Status, o.EndedAt = "completed", now
+		call := Call{ID: o.CallID, RunID: o.RunID, OperationID: o.ID, ModelRequestID: o.ModelRequestID, ModelCallID: o.ModelCallID, Tool: o.Capability.Name, ArgumentsJSON: o.ArgumentsJSON, Status: StateFailed, StartedAt: now, EndedAt: now, StepIndex: r.Usage.Calls, Error: o.Error, Evidence: o.Error.Evidence, Result: json.RawMessage(`{"denied":true}`)}
 		if resourceBudgetRun(*r) {
 			if err := ensureResultBudget(ctx, tx, *r, len(call.Result)); err != nil {
 				return err
 			}
 			r.Usage.ResultBytes += len(call.Result)
 		}
-		if err := saveOperation(ctx, tx, o); err != nil {
+		if err := saveOperation(ctx, tx, *o); err != nil {
 			return err
 		}
 		if err := saveCall(ctx, tx, call); err != nil {
@@ -258,7 +260,7 @@ func (m *Manager) finishAccessDenied(ctx context.Context, run Run, o Operation) 
 		}
 		r.Usage.Calls++
 		r.Resume = &RecoveryCursor{ResponseID: o.ModelRequestID, CallIndex: o.CallIndex + 1}
-		return tx.Event(ctx, r, "access/denied", call.ID, &call.StepIndex, nil)
+		return tx.Event(ctx, r, event, call.ID, &call.StepIndex, nil)
 	})
 	return storageFailure(err)
 }

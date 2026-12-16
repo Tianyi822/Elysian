@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -48,10 +49,75 @@ func (*testHostExecutor) Execute(ctx context.Context, raw []byte, d hostexec.Dis
 	if err = d.Consume(); err != nil {
 		return nil, err
 	}
+	if p.ReadOnly && p.Command == "ls /boot/grub" && p.User == hostexec.Account && d.Human == nil {
+		return map[string]string{"status": "completed", "output": "grub.cfg\nfonts\n"}, nil
+	}
 	if p.Action != "replace" || p.Identity != "new" {
 		return nil, errors.New("unexpected test plan")
 	}
 	return map[string]string{"status": "completed"}, os.WriteFile(p.Target, []byte(p.After), 0600)
+}
+
+func TestHostListCorrectsRejectedPlanWithoutApproval(t *testing.T) {
+	bridge, err := toolbridge.NewWithPlugins(nil, toolhost.Plugin(&testHostExecutor{}, func(ctx context.Context) (*hostexec.Plan, *hostexec.Approval) {
+		op := tools.Payload(ctx).(Operation)
+		return op.HostPlan, op.Human
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close(t.Context())
+	var proposals atomic.Int32
+	m, session, _ := agentManager(t, func(_ context.Context, _ model.Profile, request model.Request) (model.Response, error) {
+		if request.ToolChoice == "store_working_memory" {
+			return memoryReply(request), nil
+		}
+		if missingOperationTools(request, "host_exec") {
+			return searchReply("host_exec"), nil
+		}
+		command := "ls -R /boot/grub"
+		switch proposals.Add(1) {
+		case 1:
+		case 2:
+			if !strings.Contains(allRequestText(request), "not-started") || !strings.Contains(allRequestText(request), "host-plan") {
+				t.Error("missing preflight receipt")
+			}
+			command = "ls /boot/grub"
+		default:
+			if !strings.Contains(allRequestText(request), "grub.cfg") {
+				t.Error("missing directory listing")
+			}
+			return finalReply("目录下有 grub.cfg 和 fonts。"), nil
+		}
+		args, _ := json.Marshal(map[string]string{"command": command})
+		return model.Response{FinishReason: "tool_calls", ToolCalls: []model.ToolCall{{ID: "ls", Name: "host_exec", Arguments: args}}}, nil
+	}, func(d *Deps) {
+		continuousDeps(d)
+		d.Tools, d.Catalog = bridge, &Extensions{}
+	})
+	run := agentHTTPJSON[Run](t, m.Router(), "POST", "/sessions/"+session.ID+"/tasks", AgentInput{RequestID: "host-list", Content: "看看 /boot/grub 下有什么", AuthorizationMode: "on-demand", ExtensionMode: "enabled"}, http.StatusAccepted)
+	done := runtimeFinished(t, m, run.ID)
+	if done.Status != StateSucceeded || proposals.Load() != 3 {
+		t.Fatalf("status=%s err=%+v proposals=%d", done.Status, done.Error, proposals.Load())
+	}
+	page, err := m.Messages(t.Context(), session.ID, "", 10)
+	if err != nil || len(page.Items) != 2 || page.Items[1].Content != "目录下有 grub.cfg 和 fonts。" {
+		t.Fatalf("unexpected reply %+v %v", page, err)
+	}
+}
+
+func TestHostPipelinePermissionModes(t *testing.T) {
+	plan, err := hostexec.Prepare(t.Context(), []byte(`{"command":"ls -1 /usr/bin | grep -F uname"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := Operation{Capability: Capability{Name: "host_exec", Source: "builtin"}, HostPlan: &plan}
+	for _, mode := range []PermissionMode{PermissionAsk, PermissionAssist, PermissionFull} {
+		snapshot := CapabilitySnapshot{PermissionMode: mode, PolicyVersion: PermissionPolicyVersion}
+		if direct, source := operationDecision(snapshot, op); !direct || source != "trusted-read-only" {
+			t.Fatal(mode, source)
+		}
+	}
 }
 
 func TestHostRequiresHumanInFullMode(t *testing.T) {
