@@ -2,6 +2,7 @@ package firewall
 
 import (
 	"context"
+	"elysian/server/internal/seam"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -18,6 +19,32 @@ type AgentFacade struct {
 	ports     []int
 	mu        sync.Mutex
 	closeOnce sync.Once
+}
+
+func ruleSnapshot(service Service) (rootBody, error) {
+	toggles, err := service.Toggles()
+	if err != nil {
+		return rootBody{}, err
+	}
+	rules, err := service.List()
+	return rootBody{Toggles: toggles, Rules: rules}, err
+}
+func (f *AgentFacade) PanelSnapshot(ctx context.Context, ip bool) (any, error) {
+	if err := f.check(ctx); err != nil {
+		return nil, err
+	}
+	if ip {
+		return f.service.ListIpRules()
+	}
+	return ruleSnapshot(f.service)
+}
+func (f *AgentFacade) CreateRule(ctx context.Context, input RuleInput) (FirewallRule, error) {
+	if err := f.check(ctx); err != nil {
+		return FirewallRule{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.service.Create(input)
 }
 
 // AssembleAgent constructs the same service for HTTP and the narrow Agent view.
@@ -171,12 +198,15 @@ func (f *AgentFacade) UnblockIP(ctx context.Context, id string) (any, error) {
 		return nil, err
 	}
 	ip, err := netip.ParseAddr(id)
-	if err != nil || ip.String() != id || !ip.IsGlobalUnicast() {
+	if seam.PanelScope(ctx) == "" && (err != nil || ip.String() != id || !ip.IsGlobalUnicast()) {
 		return nil, errors.New("解封目标必须是单个规范 IP")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	_, err = f.service.UnblockIp(id)
+	scan, err := f.service.UnblockIp(id)
+	if seam.PanelScope(ctx) != "" {
+		return scan, err
+	}
 	if err != nil {
 		return nil, errors.New("解封 IP 失败，请回读确认实际状态")
 	}

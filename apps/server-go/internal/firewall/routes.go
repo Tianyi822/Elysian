@@ -169,15 +169,11 @@ func newRouterWithService(svc Service, deps Deps) chi.Router {
 	})
 
 	r.Get("/", middleware.HandleError(func(w http.ResponseWriter, req *http.Request) error {
-		toggles, err := svc.Toggles()
+		result, err := seam.PanelRead(req.Context(), "firewall_snapshot", func() (rootBody, error) { return ruleSnapshot(svc) })
 		if err != nil {
 			return err
 		}
-		rules, err := svc.List()
-		if err != nil {
-			return err
-		}
-		shared.SendJSON(w, http.StatusOK, rootBody{Toggles: toggles, Rules: rules})
+		shared.SendJSON(w, http.StatusOK, result)
 		return nil
 	}))
 
@@ -207,7 +203,7 @@ func newRouterWithService(svc Service, deps Deps) chi.Router {
 		if err != nil {
 			return err
 		}
-		rule, err := svc.Create(input)
+		rule, err := seam.PanelAction(req.Context(), "firewall_rule_ensure", map[string]any{"rule": input}, func() (FirewallRule, error) { return svc.Create(input) })
 		if err != nil {
 			return err
 		}
@@ -269,8 +265,8 @@ func newRouterWithService(svc Service, deps Deps) chi.Router {
 	}))
 
 	// IP 规则（纯来源封禁）。
-	r.Get("/ip-rules", middleware.HandleError(func(w http.ResponseWriter, _ *http.Request) error {
-		rules, err := svc.ListIpRules()
+	r.Get("/ip-rules", middleware.HandleError(func(w http.ResponseWriter, req *http.Request) error {
+		rules, err := seam.PanelAction(req.Context(), "firewall_snapshot", map[string]any{"ip": true}, svc.ListIpRules)
 		if err != nil {
 			return err
 		}
@@ -418,7 +414,8 @@ func newRouterWithService(svc Service, deps Deps) chi.Router {
 		if !ok || strings.TrimSpace(ip) == "" {
 			return shared.InvalidRequest("IP 无效")
 		}
-		scan, err := svc.UnblockIp(strings.TrimSpace(ip))
+		id := strings.TrimSpace(ip)
+		scan, err := seam.PanelAction(req.Context(), "firewall_ip_unblock", map[string]any{"id": id}, func() (FirewallScanProtection, error) { return svc.UnblockIp(id) })
 		if err != nil {
 			return err
 		}

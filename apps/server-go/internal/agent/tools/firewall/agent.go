@@ -3,6 +3,8 @@ package firewall
 import (
 	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/tools"
+	domain "elysian/server/internal/firewall"
+	"elysian/server/internal/seam"
 )
 
 func (s *Service) agentDescriptors() []tools.Descriptor {
@@ -28,8 +30,15 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 			id, _ := tools.StringArg(args, "id")
 			switch spec.action {
 			case "snapshot":
+				if ctx := tools.Lifetime(c); seam.PanelScope(ctx) != "" {
+					ip, _ := tools.BoolArg(args, "ip")
+					return s.deps.Facade.PanelSnapshot(ctx, ip)
+				}
 				return s.deps.Facade.Snapshot(tools.Lifetime(c))
 			case "rule-ensure":
+				if ctx := tools.Lifetime(c); seam.PanelScope(ctx) != "" {
+					return s.deps.Facade.CreateRule(ctx, args["rule"].(domain.RuleInput))
+				}
 				return s.deps.Facade.EnsureRule(tools.Lifetime(c), id)
 			default:
 				return s.deps.Facade.UnblockIP(tools.Lifetime(c), id)
