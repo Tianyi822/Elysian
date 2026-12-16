@@ -4,7 +4,7 @@ export type AgentResourceAccess = 'read' | 'write'
 /** 资源身份不含规则修订；更新配置不能绕过同一资源的互斥。 */
 export type AgentResourceClaim = { kind: string; authority: string; key: string; access: AgentResourceAccess; subtree?: boolean }
 export type AgentResourceSelector = {
-  source: 'mcp-tool' | 'mcp-resource' | 'mcp-prompt' | 'script'
+  source: 'mcp-tool' | 'mcp-resource' | 'mcp-prompt'
   ref: AgentRevisionRef
   originalName?: string
   catalogDigest?: string

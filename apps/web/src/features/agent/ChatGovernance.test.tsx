@@ -11,14 +11,14 @@ import { useMessageStore } from '../../stores/messageStore'
 import { chatTestApi } from '../../test/agentChatFixtures'
 import { ChatTimeline } from './ChatTimeline'
 
-const profile: AgentExecutionProfile = { id: 'bash', revision: 3, enabled: true, name: '受限 Bash', image: `bash@sha256:${'a'.repeat(64)}`, runtime: 'bash', command: ['/bin/bash'], timeoutSeconds: 60, cpuMillis: 1000, memoryBytes: 134217728, pids: 64, createdAt: '2026-10-16T00:00:00Z' }
+const profile: AgentExecutionProfile = { id: 'bash', revision: 3, enabled: true, name: '工作区 MCP', image: `bash@sha256:${'a'.repeat(64)}`, runtime: 'bash', command: ['/bin/bash'], timeoutSeconds: 60, cpuMillis: 1000, memoryBytes: 134217728, pids: 64, createdAt: '2026-10-16T00:00:00Z' }
 const grant: AgentExecutionGrant = { id: 'business', revision: 2, enabled: true, name: '网站目录', directories: [{ path: '/srv/projects/shop', access: 'rw' }], network: [], privateCidrs: [], resources: [{ domain: 'website', id: 'shop', access: 'write' }], createdAt: profile.createdAt }
 const approval: AgentApproval = { id: 'approval', runId: 'run', operationId: 'operation', status: 'pending', createdAt: profile.createdAt, expiresAt: '2026-10-17T00:00:00Z', operation: {
   id: 'operation', runId: 'run', taskId: 'task', modelRequestId: 'request', callIndex: 0, modelCallId: 'call', argumentsJson: '{"command":"rm -f old.txt; mv new.txt live.txt"}',
-  capability: { name: 'task_bash_command', description: '受限 Bash', parameters: {}, source: 'bash', ref: { id: 'bash', revision: 3 }, readOnly: false }, snapshotDigest: 'digest', workspaceRevision: 7,
-  execution: { profile, grant, scriptDigest: '' }, policy: 'approval-required', status: 'waiting-approval', approvalId: 'approval', callId: 'call', createdAt: profile.createdAt,
+  capability: { name: 'mcp_workspace_edit', description: '工作区 MCP', parameters: {}, source: 'mcp-tool', ref: { id: 'bash', revision: 3 }, readOnly: false }, snapshotDigest: 'digest', workspaceRevision: 7,
+  execution: { profile, grant }, policy: 'approval-required', status: 'waiting-approval', approvalId: 'approval', callId: 'call', createdAt: profile.createdAt,
 } }
-const access: AgentRuntimeAccess = { revision: 1, digest: 'scope-digest', scopeKey: 'scope', kind: 'script', directories: grant.directories, network: [], privateCidrs: [], resources: grant.resources, sessionAllowed: true, runtime: { name: 'Bash', image: profile.image, platform: 'linux/amd64', requiresDownload: true } }
+const access: AgentRuntimeAccess = { revision: 1, digest: 'scope-digest', scopeKey: 'scope', kind: 'mcp', directories: grant.directories, network: [], privateCidrs: [], resources: grant.resources, sessionAllowed: true, runtime: { name: 'Bash', image: profile.image, platform: 'linux/amd64', requiresDownload: true } }
 const governance = (): AgentChatGovernance => ({ decideAccess: vi.fn(async () => ({ ...approval, status: 'approved' as const, access })), approvals: vi.fn(async () => [approval]), decide: vi.fn(async (_id, decision) => ({ ...approval, status: decision, decision })) })
 
 function ChatApprovals({ api, runId, onChanged, onCancel }: { api: AgentChatGovernance; runId: string; onChanged(): void; onCancel(): void }) {
@@ -159,7 +159,7 @@ describe('聊天审批和执行范围', () => {
     view.unmount()
     expect(signal.aborted).toBe(true)
     await act(async () => resolve([approval]))
-    expect(screen.queryByText('task_bash_command')).not.toBeInTheDocument()
+    expect(screen.queryByText('mcp_workspace_edit')).not.toBeInTheDocument()
   })
 
   it('文件审批呈现固定版本的修改前后和删除，不将空文件当作不存在', async () => {
@@ -254,7 +254,7 @@ describe('聊天审批和执行范围', () => {
     render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
     const timeline = within(await screen.findByLabelText('回复过程'))
     expect(timeline.queryByRole('progressbar', { name: '镜像下载进度' })).not.toBeInTheDocument()
-    fireEvent.click(timeline.getByRole('button', { name: '展开工具 task_bash_command 详情' }))
+    fireEvent.click(timeline.getByRole('button', { name: '展开工具 mcp_workspace_edit 详情' }))
     expect(timeline.getByRole('progressbar', { name: '镜像下载进度' })).toHaveAttribute('aria-valuenow', '30')
     expect(screen.queryByRole('button', { name: '确认并继续' })).not.toBeInTheDocument()
     expect(api.decideAccess).not.toHaveBeenCalled()

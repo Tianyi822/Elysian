@@ -67,7 +67,7 @@ export type AgentCapabilitySnapshot = {
   resourceRules?: readonly AgentResourceRule[]
   digest: string
 }
-export type AgentExecutionPlan = { profile: AgentExecutionProfile; grant?: AgentExecutionGrant; scriptDigest: string }
+export type AgentExecutionPlan = { profile: AgentExecutionProfile; grant?: AgentExecutionGrant }
 export type AgentRecoveryCursor = { responseId: string; callIndex: number }
 
 export const AGENT_OPERATION_STATUSES = ['planned', 'waiting-approval', 'waiting-resource', 'waiting-task', 'dispatched', 'completed', 'unknown'] as const
@@ -330,7 +330,7 @@ export type AgentRuntimeAccess = AgentRequestedAccess & {
   revision: number
   digest: string
   scopeKey: string
-  kind: 'platform' | 'file' | 'script' | 'mcp'
+  kind: 'platform' | 'file' | 'mcp'
   runtime?: { name: string; image: string; platform: string; requiresDownload: boolean }
   sessionAllowed: boolean
   reason?: string

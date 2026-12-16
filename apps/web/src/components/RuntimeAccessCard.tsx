@@ -29,7 +29,7 @@ function RuntimeAccessDetails({ access, operation, profile = operation?.executio
           </div>
         </div>}
         {access.runtime && <><code className="block">{access.runtime.image}</code><p>{access.runtime.platform}</p></>}
-        {access.directories.map((directory, index) => <code key={directory.path} className="block">{directory.path}{(access.kind === 'script' || access.kind === 'mcp') ? ` → /grants/${index}` : '（宿主业务目录）'} · {directory.access}</code>)}
+        {access.directories.map((directory, index) => <code key={directory.path} className="block">{directory.path}{access.kind === 'mcp' ? ` → /grants/${index}` : '（宿主业务目录）'} · {directory.access}</code>)}
         {profile && <p>{profile.cpuMillis / 1000} CPU · {Math.round(profile.memoryBytes / 1048576)} MiB · {profile.pids} PID · 最长 {profile.timeoutSeconds} 秒</p>}
         {operation && <p>任务工作区 v{operation.workspaceRevision}</p>}
       </div>} />

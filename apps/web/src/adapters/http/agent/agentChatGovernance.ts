@@ -14,7 +14,7 @@ const enabled = (value: unknown): boolean => { if (typeof value !== 'boolean') t
 
 export function parseRuntimeAccess(value: unknown): AgentRuntimeAccess {
   const r = row(value)
-  if (!['platform', 'file', 'script', 'mcp'].includes(text(r.kind))) throw invalid()
+  if (!['platform', 'file', 'mcp'].includes(text(r.kind))) throw invalid()
   const grant = parseGrant({ ...r, id: '', revision: 0, enabled: true, name: '', createdAt: '' })
   const runtime = r.runtime === undefined ? undefined : row(r.runtime)
   return { revision: integer(r.revision), digest: text(r.digest), scopeKey: text(r.scopeKey), kind: r.kind as AgentRuntimeAccess['kind'], directories: grant.directories, network: grant.network, privateCidrs: grant.privateCidrs, resources: grant.resources,
@@ -56,7 +56,7 @@ export function parseApproval(value: unknown): AgentApproval {
   })
   if (o.execution !== undefined) {
     const e = row(o.execution)
-    operation.execution = { profile: parseProfile(e.profile), ...(e.grant ? { grant: parseGrant(e.grant) } : {}), scriptDigest: text(e.scriptDigest) }
+    operation.execution = { profile: parseProfile(e.profile), ...(e.grant ? { grant: parseGrant(e.grant) } : {}) }
   }
   const { target: rawTarget, ...approval } = r
   let target: AgentApprovalTarget | undefined
