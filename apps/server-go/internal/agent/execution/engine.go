@@ -191,15 +191,15 @@ func (e *Executor) Open(ctx context.Context, server mcp.Server) (mcp.Duplex, err
 	return e.OpenStdio(ctx, StdioRequest{ID: id, Profile: profile, Grant: grant, Command: server.Stdio.Command, Environment: server.Stdio.Environment, ServerID: server.ID, ServerRevision: server.Revision})
 }
 func (e *Executor) OpenStdio(ctx context.Context, request StdioRequest) (*Process, error) {
-	return e.start(ctx, request.ID, request.Profile, request.Grant, frame{Kind: "start", Mode: "stdio", Command: request.Command, Environment: request.Environment, serverID: request.ServerID, serverRevision: request.ServerRevision}, nil, nil, nil)
+	return e.start(ctx, request.ID, request.Profile, request.Grant, frame{Kind: "start", Mode: "stdio", Command: request.Command, Environment: request.Environment, serverID: request.ServerID, serverRevision: request.ServerRevision})
 }
 
-func (e *Executor) start(ctx context.Context, id string, p config.Profile, grant *config.Grant, start frame, skill, workspace io.Reader, output io.Writer) (*Process, error) {
+func (e *Executor) start(ctx context.Context, id string, p config.Profile, grant *config.Grant, start frame) (*Process, error) {
 	if !identityPattern.MatchString(id) {
 		return nil, problem(400, "execution-id", "执行编号无效")
 	}
 	authorizationID := id
-	if start.Mode == "stdio" && start.serverID != "" {
+	if start.serverID != "" {
 		var err error
 		authorizationID, err = e.mcpDispatchID(ctx)
 		if err != nil {
@@ -260,15 +260,11 @@ func (e *Executor) start(ctx context.Context, id string, p config.Profile, grant
 	if revoked {
 		return nil, problem(403, "execution-revoked", "执行授权或 MCP 服务已撤销")
 	}
-	baseContext := ctx
-	if start.Mode == "stdio" {
-		baseContext = e.lifetime
-	}
 	timeout := timeoutFor(p)
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < timeout {
 		timeout = time.Until(deadline)
 	}
-	rctx, cancel := context.WithTimeout(baseContext, timeout)
+	rctx, cancel := context.WithTimeout(e.lifetime, timeout)
 	stopStartup := context.AfterFunc(ctx, cancel)
 	defer stopStartup()
 	accepted := false
@@ -296,13 +292,9 @@ func (e *Executor) start(ctx context.Context, id string, p config.Profile, grant
 	if runtimeAuth != nil && runtimeAuth.Platform != "" && image.OS+"/"+image.Architecture != runtimeAuth.Platform {
 		return nil, problem(409, "execution-runtime-platform", "本机镜像架构与已批准运行环境不符")
 	}
-	body := map[string]any{"Image": p.Image, "User": "65532:65532", "WorkingDir": "/workspace", "Entrypoint": []string{"/bundle/elysian/supervisor"}, "Cmd": []string{"agent-exec-supervisor"}, "Env": []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/tmp", "TMPDIR=/tmp"}, "Labels": labels, "OpenStdin": true, "StdinOnce": false, "AttachStdin": true, "AttachStdout": true, "AttachStderr": true, "Tty": false, "StopSignal": "SIGKILL", "HostConfig": map[string]any{"NetworkMode": "none", "ReadonlyRootfs": true, "Privileged": false, "CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges:true"}, "Memory": p.MemoryBytes, "MemorySwap": p.MemoryBytes, "NanoCpus": int64(p.CPUMillis) * 1000000, "PidsLimit": p.PIDs, "Binds": binds, "Tmpfs": map[string]string{"/tmp": "rw,nosuid,nodev,noexec,size=67108864,mode=1777", "/workspace": "rw,nosuid,nodev,size=134217728,mode=0700,uid=65532,gid=65532"}, "RestartPolicy": map[string]string{"Name": "no"}, "LogConfig": map[string]string{"Type": "none"}}}
+	body := map[string]any{"Image": p.Image, "User": "65532:65532", "WorkingDir": "/tmp", "Entrypoint": []string{"/bundle/elysian/supervisor"}, "Cmd": []string{"agent-exec-supervisor"}, "Env": []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/tmp", "TMPDIR=/tmp"}, "Labels": labels, "OpenStdin": true, "StdinOnce": false, "AttachStdin": true, "AttachStdout": true, "AttachStderr": true, "Tty": false, "StopSignal": "SIGKILL", "HostConfig": map[string]any{"NetworkMode": "none", "ReadonlyRootfs": true, "Privileged": false, "CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges:true"}, "Memory": p.MemoryBytes, "MemorySwap": p.MemoryBytes, "NanoCpus": int64(p.CPUMillis) * 1000000, "PidsLimit": p.PIDs, "Binds": binds, "Tmpfs": map[string]string{"/tmp": "rw,nosuid,nodev,noexec,size=67108864,mode=1777"}, "RestartPolicy": map[string]string{"Name": "no"}, "LogConfig": map[string]string{"Type": "none"}}}
 	body["Healthcheck"] = map[string]any{"Test": []string{"NONE"}}
-	if start.Mode == "stdio" {
-		body["WorkingDir"] = "/tmp"
-		delete(body["HostConfig"].(map[string]any)["Tmpfs"].(map[string]string), "/workspace")
-	}
-	volume, err := e.prepareBundle(rctx, id, p.Image, labels, skill, workspace)
+	volume, err := e.prepareBundle(rctx, id, p.Image, labels)
 	if err != nil {
 		return nil, err
 	}
@@ -340,7 +332,7 @@ func (e *Executor) start(ctx context.Context, id string, p config.Profile, grant
 		}
 		return nil, err
 	}
-	process := newProcess(e, rctx, cancel, created.ID, id, conn, reader, grant, output)
+	process := newProcess(e, rctx, cancel, created.ID, id, conn, reader, grant)
 	process.volume = volume
 	// Runtime identity is immutable after publishing to active under e.mu.
 	process.serverID = start.serverID

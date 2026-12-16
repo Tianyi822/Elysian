@@ -4,7 +4,6 @@ package execution
 
 import (
 	"context"
-	"io"
 	"net"
 	"time"
 
@@ -12,11 +11,9 @@ import (
 )
 
 const (
-	MaxOutputBytes    = 2 << 20
-	MaxWorkspaceBytes = 128 << 20
-	MaxWorkspaceFiles = 4096
-	MaxSkillBytes     = 64 << 20
-	MaxFrameBytes     = 512 << 10
+	MaxOutputBytes = 2 << 20
+
+	MaxFrameBytes = 512 << 10
 )
 
 type Options struct {
@@ -42,53 +39,6 @@ type Options struct {
 	DialContext func(context.Context, string, string) (net.Conn, error)
 }
 
-type ScriptRequest struct {
-	ID               string
-	Profile          config.Profile
-	Grant            *config.Grant
-	ScriptPath       string
-	Args             []string
-	SkillArchive     io.Reader
-	WorkspaceArchive io.Reader
-	// 宿主只在 RunScript 成功且数据库 CAS 成功后发布该内容。
-	WorkspaceOutput io.Writer
-}
-
-// CommandRequest runs shell text through Bash inside the isolated workspace.
-type CommandRequest struct {
-	ID               string
-	Profile          config.Profile
-	Grant            *config.Grant
-	Command          string
-	WorkspaceArchive io.Reader
-	WorkspaceOutput  io.Writer
-}
-
-// WorkspaceScriptRequest runs a script already present in the task workspace.
-// The path is resolved inside /workspace after archive extraction; absolute
-// paths and traversal are rejected before the container is created.
-type WorkspaceScriptRequest struct {
-	ID               string
-	Profile          config.Profile
-	Grant            *config.Grant
-	ScriptPath       string
-	Args             []string
-	WorkspaceArchive io.Reader
-	WorkspaceOutput  io.Writer
-}
-
-type ScriptResult struct {
-	ContainerID    string `json:"containerId"`
-	ExitCode       int    `json:"exitCode"`
-	Stdout         string `json:"stdout"`
-	Stderr         string `json:"stderr"`
-	WorkspaceBytes int64  `json:"workspaceBytes"`
-}
-
-// CommandResult is the same bounded process result shape used by skill
-// scripts. Keep the alias so callers can describe the operation accurately
-// without duplicating result handling or serialization rules.
-type CommandResult = ScriptResult
 type StdioRequest struct {
 	ID             string
 	Profile        config.Profile

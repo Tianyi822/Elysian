@@ -2,12 +2,11 @@ package execution
 
 import (
 	"context"
-	"io"
 	"strings"
 	"time"
 )
 
-func (e *Executor) prepareBundle(ctx context.Context, identity, image string, labels map[string]string, skill, workspace io.Reader) (string, error) {
+func (e *Executor) prepareBundle(ctx context.Context, identity, image string, labels map[string]string) (string, error) {
 	volume := "elysian-agent-" + strings.TrimPrefix(proxyID(), "proxy-")
 	if volume == "elysian-agent-" {
 		return "", engineError()
@@ -39,7 +38,7 @@ func (e *Executor) prepareBundle(ctx context.Context, identity, image string, la
 		_ = cleanup()
 		return "", stopError()
 	}
-	if err := e.upload(ctx, created.ID, skill, workspace); err != nil {
+	if err := e.upload(ctx, created.ID); err != nil {
 		if cleanup() != nil {
 			return "", stopError()
 		}

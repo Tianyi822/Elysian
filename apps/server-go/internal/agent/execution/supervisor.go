@@ -65,13 +65,8 @@ func serveSupervisor(ctx context.Context, input io.Reader, output io.Writer) err
 		return protocolError()
 	}
 	var start frame
-	if decodeFrame(scanner.Bytes(), &start) != nil || start.Kind != "start" || (start.Mode != "script" && start.Mode != "stdio") || validateCommand(start.Command, start.Environment) != nil {
+	if decodeFrame(scanner.Bytes(), &start) != nil || start.Kind != "start" || start.Mode != "stdio" || validateCommand(start.Command, start.Environment) != nil {
 		return protocolError()
-	}
-	if start.Mode == "script" {
-		if err := copyInitialWorkspace(ctx, "/bundle/initial-workspace", "/workspace"); err != nil {
-			return protocolError()
-		}
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -81,10 +76,7 @@ func serveSupervisor(ctx context.Context, input io.Reader, output io.Writer) err
 	go func() { _ = proxyServer.Serve(listener) }()
 	defer proxyServer.Close()
 	cmd := exec.CommandContext(ctx, start.Command[0], start.Command[1:]...)
-	cmd.Dir = "/workspace"
-	if start.Mode == "stdio" {
-		cmd.Dir = "/tmp"
-	}
+	cmd.Dir = "/tmp"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process != nil {
@@ -186,12 +178,6 @@ func serveSupervisor(ctx context.Context, input io.Reader, output io.Writer) err
 			return protocolError()
 		}
 		exitCode = exited.ExitCode()
-	}
-	if start.Mode == "script" {
-		if err = writeWorkspace(ctx, "/workspace", &workspaceFrameWriter{s: s}); err != nil {
-			_ = s.send(frame{Kind: "error"})
-			return protocolError()
-		}
 	}
 	return s.send(frame{Kind: "exit", ExitCode: exitCode})
 }
@@ -313,24 +299,6 @@ func (s *supervisor) copyStream(kind string, r io.Reader) error {
 			return err
 		}
 	}
-}
-
-type workspaceFrameWriter struct{ s *supervisor }
-
-func (w *workspaceFrameWriter) Write(b []byte) (int, error) {
-	total := 0
-	for len(b) > 0 {
-		n := len(b)
-		if n > 32<<10 {
-			n = 32 << 10
-		}
-		if err := w.s.send(frame{Kind: "workspace", Data: b[:n]}); err != nil {
-			return total, err
-		}
-		b = b[n:]
-		total += n
-	}
-	return total, nil
 }
 
 func proxyID() string {

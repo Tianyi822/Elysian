@@ -3,7 +3,7 @@ package execution
 import (
 	"archive/tar"
 	"bufio"
-	"bytes"
+
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -14,7 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
+
 	"strings"
 	"sync"
 	"testing"
@@ -241,9 +241,6 @@ func (f *fakeEngine) serve(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				frames := []frame{{Kind: "stdout", Data: []byte("运行成功\n")}, {Kind: "stderr", Data: []byte("诊断\n")}}
-				if start.Mode == "script" {
-					frames = append(frames, frame{Kind: "workspace", Data: testTar("result.txt", "done")})
-				}
 				frames = append(frames, frame{Kind: "exit", ExitCode: 0})
 				if protocol != nil {
 					frames = protocol(start)
@@ -268,88 +265,29 @@ func (f *fakeEngine) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(404)
 	}
 }
-func testTar(name, content string) []byte {
-	var b bytes.Buffer
-	tw := tar.NewWriter(&b)
-	_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0600, Typeflag: tar.TypeReg, Size: int64(len(content))})
-	_, _ = tw.Write([]byte(content))
-	_ = tw.Close()
-	return b.Bytes()
-}
 func testProfile() config.Profile {
 	return config.Profile{Name: "测试运行时", Image: "python@sha256:" + strings.Repeat("a", 64), Runtime: "python", Command: []string{"python3"}, Enabled: true, TimeoutSeconds: 30, CPUMillis: 1000, MemoryBytes: 512 << 20, PIDs: 128}
 }
 
-func bashProfile() config.Profile {
-	p := testProfile()
-	p.Runtime = "bash"
-	p.Command = []string{"bash", "--noprofile", "--norc"}
-	return p
-}
-
-func TestBashCommandKeepsFixedEntrypointAndWorkspaceIsolation(t *testing.T) {
-	e, f := newFakeExecutor(t)
-	var started frame
-	f.protocol = func(start frame) []frame {
-		started = start
-		return []frame{{Kind: "stdout", Data: []byte("ok\n")}, {Kind: "exit", ExitCode: 0}}
-	}
-	var output bytes.Buffer
-	result, err := e.RunCommand(context.Background(), CommandRequest{
-		ID:               "bash-command",
-		Profile:          bashProfile(),
-		Command:          "rm -f input.txt; printf ok",
-		WorkspaceArchive: bytes.NewReader(testTar("input.txt", "input")),
-		WorkspaceOutput:  &output,
-	})
+func stdioResult(t *testing.T, e *Executor, profile config.Profile) error {
+	t.Helper()
+	ctx := context.Background()
+	p, err := e.OpenStdio(ctx, StdioRequest{ID: "stdio-test", Profile: profile, Command: []string{"python3", "server.py"}})
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
-	if result.ExitCode != 0 || result.Stdout != "ok\n" {
-		t.Fatalf("result=%+v", result)
+	go io.Copy(io.Discard, p.Stdout())
+	go io.Copy(io.Discard, p.Stderr())
+	_, _, err = p.Wait(ctx)
+	if stop := p.Close(ctx); stop != nil {
+		return stop
 	}
-	if started.Mode != "script" || !reflect.DeepEqual(started.Command, []string{"bash", "--noprofile", "--norc", "-c", "rm -f input.txt; printf ok", "elysian-command"}) {
-		t.Fatalf("command escaped profile entrypoint: %#v", started.Command)
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.creates) != 2 || len(f.labels) != 0 || len(f.volumes) != 0 {
-		t.Fatalf("lifecycle creates=%d containers=%d volumes=%d", len(f.creates), len(f.labels), len(f.volumes))
-	}
-	host := f.creates[1]["HostConfig"].(map[string]any)
-	if host["NetworkMode"] != "none" || host["ReadonlyRootfs"] != true {
-		t.Fatalf("unsafe command container: %#v", host)
-	}
+	return err
 }
-
-func TestWorkspaceScriptRejectsTraversalBeforeContainer(t *testing.T) {
+func TestStdioContainerPolicies(t *testing.T) {
 	e, f := newFakeExecutor(t)
-	var output bytes.Buffer
-	_, err := e.RunWorkspaceScript(context.Background(), WorkspaceScriptRequest{
-		ID:               "workspace-script",
-		Profile:          bashProfile(),
-		ScriptPath:       "../outside.sh",
-		WorkspaceArchive: bytes.NewReader(testTar("run.sh", "echo ok")),
-		WorkspaceOutput:  &output,
-	})
-	if err == nil {
-		t.Fatal("workspace traversal accepted")
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.creates) != 0 || len(f.volumes) != 0 {
-		t.Fatal("unsafe workspace script created execution resources")
-	}
-}
-func TestScriptContainerPoliciesAndCopyOut(t *testing.T) {
-	e, f := newFakeExecutor(t)
-	var output bytes.Buffer
-	result, err := e.RunScript(context.Background(), ScriptRequest{ID: "run-test", Profile: testProfile(), ScriptPath: "scripts/main.py", SkillArchive: bytes.NewReader(testTar("scripts/main.py", "print('ok')")), WorkspaceArchive: bytes.NewReader(testTar("input.txt", "test")), WorkspaceOutput: &output})
-	if err != nil {
+	if err := stdioResult(t, e, testProfile()); err != nil {
 		t.Fatal(err)
-	}
-	if result.ExitCode != 0 || result.Stdout != "运行成功\n" || result.Stderr != "诊断\n" || result.WorkspaceBytes != int64(output.Len()) {
-		t.Fatalf("result=%+v", result)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -376,8 +314,7 @@ func TestScriptContainerPoliciesAndCopyOut(t *testing.T) {
 func TestUnconfirmedDeletionNeverSucceeds(t *testing.T) {
 	e, f := newFakeExecutor(t)
 	f.retain = true
-	var out bytes.Buffer
-	_, err := e.RunScript(context.Background(), ScriptRequest{ID: "run-unknown", Profile: testProfile(), ScriptPath: "scripts/main.py", SkillArchive: bytes.NewReader(testTar("scripts/main.py", "pass")), WorkspaceOutput: &out})
+	err := stdioResult(t, e, testProfile())
 	var known *Error
 	if !errors.As(err, &known) || !known.OutcomeUnknown || known.Code != "execution-stop-unconfirmed" {
 		t.Fatalf("err=%v", err)
@@ -407,13 +344,12 @@ func TestCancellationStopsContainer(t *testing.T) {
 	}
 }
 
-func TestScriptTimeoutIsUnknownAndStopsContainer(t *testing.T) {
+func TestStdioTimeoutIsUnknownAndStopsContainer(t *testing.T) {
 	e, f := newFakeExecutor(t)
 	f.hang = true
 	profile := testProfile()
 	profile.TimeoutSeconds = 1
-	var out bytes.Buffer
-	_, err := e.RunScript(context.Background(), ScriptRequest{ID: "timeout-test", Profile: profile, ScriptPath: "scripts/main.py", SkillArchive: bytes.NewReader(testTar("scripts/main.py", "pass")), WorkspaceOutput: &out})
+	err := stdioResult(t, e, profile)
 	var known *Error
 	if !errors.As(err, &known) || !known.OutcomeUnknown || known.Code != "execution-timeout" {
 		t.Fatalf("timeout err=%v", err)
@@ -458,23 +394,6 @@ func TestStdioRevocationUsesExactServerRevision(t *testing.T) {
 		t.Fatal("被撤销连接仍创建了容器")
 	}
 }
-func TestUnsafeArchiveCannotStart(t *testing.T) {
-	for _, name := range []string{"../escape", "/absolute", "dir/../../x", "a\\b"} {
-		t.Run(name, func(t *testing.T) {
-			e, f := newFakeExecutor(t)
-			var out bytes.Buffer
-			_, err := e.RunScript(context.Background(), ScriptRequest{ID: "unsafe-test", Profile: testProfile(), ScriptPath: "scripts/main.py", SkillArchive: bytes.NewReader(testTar(name, "bad")), WorkspaceOutput: &out})
-			if err == nil {
-				t.Fatal("unsafe archive accepted")
-			}
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			if len(f.started) != 0 || len(f.labels) != 0 || len(f.volumes) != 0 {
-				t.Fatal("unsafe archive ran or leaked")
-			}
-		})
-	}
-}
 func TestTargetDNSPinnedAndPrivateGrant(t *testing.T) {
 	e, _ := newFakeExecutor(t)
 	endpoint := config.NetworkEndpoint{Scheme: "https", Host: "service.example.com", Port: 443}
@@ -507,15 +426,6 @@ func TestTargetDNSPinnedAndPrivateGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn.Close()
-}
-func TestWorkspaceExportRejectsSymlink(t *testing.T) {
-	root := t.TempDir()
-	if err := os.Symlink("/etc/passwd", filepath.Join(root, "leak")); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeWorkspace(context.Background(), root, io.Discard); err == nil {
-		t.Fatal("linked workspace exported")
-	}
 }
 func TestSupervisorRejectsHostProcess(t *testing.T) {
 	if os.Getpid() == 1 {
