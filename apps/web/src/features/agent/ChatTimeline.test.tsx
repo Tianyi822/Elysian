@@ -17,6 +17,23 @@ const runtimeContent = '本轮任务未能完成。\n\n原因：执行容器通�
 beforeEach(() => useMessageStore.getState().clear())
 
 describe('分段回复过程', () => {
+  it('中断后直接显示模型原文，消息回读不重复、不覆盖过程片段', async () => {
+    const user = userEvent.setup()
+    const { api } = chatTestApi()
+    const content = '我没能列出 `/boot/grub`，目前无法确认目录内容。'
+    const timeline: AgentChatTimelineSnapshot = { runId: 'run-1', status: 'interrupted', done: true, finalResponseId: 'm0',
+      entries: [text(0, 'content', '我先看一下目录。')], terminalResult: { origin: 'model', content }, error: { code: 'no-progress', message: '重复尝试' } }
+    const draw = (message?: AgentMessage) => <Tooltip.Provider><ChatTimeline timeline={timeline} answer={message} api={api} active={false} stopped={false} onProgress={vi.fn()} /></Tooltip.Provider>
+    const view = render(draw())
+    expect(screen.getByText('/boot/grub')).toBeInTheDocument()
+    view.rerender(draw({ ...answer, content, runStatus: 'interrupted' }))
+    expect(screen.getByText('我先看一下目录。')).toBeInTheDocument()
+    expect(screen.getAllByText('/boot/grub')).toHaveLength(1)
+    expect(screen.queryByText(/运行结果|运行未完成|重复尝试/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '复制回复内容' }))
+    await expect(navigator.clipboard.readText()).resolves.toBe(content)
+  })
+
   it('失败结果在过程末尾显示，公开消息回读后只保留一次且不替换模型片段', async () => {
     const user = userEvent.setup()
     const { api } = chatTestApi()

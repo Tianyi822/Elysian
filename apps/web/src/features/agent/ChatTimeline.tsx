@@ -210,8 +210,9 @@ export function ChatTimeline({ timeline, answer, active, stopped, stopping, api,
   approvalActions?: ApprovalActions
 }) {
   const hasFinal = timeline.entries.some(entry => entry.kind === 'content' && entry.modelRequestId === timeline.finalResponseId)
-  const result = timeline.done && timeline.terminalResult && (!stopped || timeline.terminalResult.report) ? timeline.terminalResult.content : !stopped && answer?.origin === 'runtime' ? answer.content : undefined
+  const result = timeline.done && timeline.terminalResult && (!stopped || timeline.terminalResult.report) ? timeline.terminalResult : !stopped && answer?.origin === 'runtime' ? answer : undefined
   const modelAnswer = answer?.origin === 'runtime' || result ? undefined : answer
+  const reply = result?.origin === 'model' ? result : !hasFinal && timeline.done ? modelAnswer : undefined
   const entries = [...timeline.entries]
   const handoffByEntry = new Map<string, ChatApprovalHandoff>()
   for (const handoff of handoffs ?? []) {
@@ -230,7 +231,7 @@ export function ChatTimeline({ timeline, answer, active, stopped, stopping, api,
   }
   const groups = groupTimelineEntries(entries)
   const current = groups.at(-1)
-  useLayoutEffect(onProgress, [timeline.done, result, onProgress])
+  useLayoutEffect(onProgress, [timeline.done, result?.content, onProgress])
   return <div className="chat-timeline" aria-label="回复过程">
     {groups.map(entry => {
       if (Array.isArray(entry)) return <ChatToolGroup key={entry[0]!.id} entries={entry} handoffs={handoffByEntry}
@@ -242,16 +243,16 @@ export function ChatTimeline({ timeline, answer, active, stopped, stopping, api,
         thinking={active && !stopped && !stopping && entry === current && entry.kind === 'reasoning' && entry.status === 'running'}
         quarantined={final ? modelAnswer.quarantined : undefined} showIncomplete={entry.incomplete && !stopped && (entry.kind === 'content' || !hasBody)} onProgress={onProgress} />
     })}
-    {modelAnswer && !hasFinal && timeline.done && <article className="chat-message chat-message-assistant" aria-label="助手回复">
-      <div className="chat-message-body"><ChatMarkdown text={modelAnswer.content} />
-        {modelAnswer.quarantined && <p className="mt-2 text-xs text-danger">此回复包含未核实或已撤回的资料。</p>}
-      </div><ChatMessageCopy value={modelAnswer.content} noun="回复内容" />
+    {reply && <article className="chat-message chat-message-assistant" aria-label="助手回复">
+      <div className="chat-message-body"><ChatMarkdown text={reply.content} />
+        {answer?.quarantined && <p className="mt-2 text-xs text-danger">此回复包含未核实或已撤回的资料。</p>}
+      </div><ChatMessageCopy value={reply.content} noun="回复内容" />
     </article>}
     {!result && timeline.done && (timeline.status === 'failed' || timeline.status === 'interrupted') && !!timeline.error?.message &&
       <p role="status" className={`text-xs ${timeline.status === 'failed' ? 'text-danger' : 'text-fg-muted'}`}>运行未完成：{timeline.error.message}</p>}
     {stopped && <p role="status" className="text-xs text-fg-muted">已停止</p>}
     {showPlan && <ChatPlan budgetStopped={!!timeline.budgetStop} plan={timeline.plan} status={timeline.status} stopping={stopping} onProgress={onProgress} />}
-    {result && <ChatRuntimeResult content={result} />}
+    {result?.origin === 'runtime' && <ChatRuntimeResult content={result.content} />}
     <ChatRecovery timeline={timeline} api={api} />
     {timeline.status === 'recovery-required' && timeline.error?.code === 'continuous-policy-frozen' && <p role="status" className="text-sm text-fg-muted">{timeline.error.message}</p>}
   </div>
