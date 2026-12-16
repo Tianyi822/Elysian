@@ -7,12 +7,21 @@ import (
 	"strings"
 	"time"
 
+	"elysian/server/internal/seam"
 	"elysian/server/internal/shared"
 )
 
 type AgentFacade struct {
 	handler   Handler
 	authorize func(context.Context) error
+}
+
+// Workspace reads enter through the descriptor's shared authorization wrapper.
+func (a *AgentFacade) ReadWorkspace(slug, path string) (any, error) {
+	return a.handler.workspace().read(slug, path)
+}
+func (a *AgentFacade) CheckCompose(slug, path string) (CheckResult, error) {
+	return a.handler.workspace().checkCompose(slug, path)
 }
 
 type AgentTaskStatus struct {
@@ -57,6 +66,9 @@ func (a *AgentFacade) BuildLogs(ctx context.Context, slug, id, cursor string, li
 	if a.handler.Builds == nil {
 		return nil, errors.New("镜像构建任务服务不可用")
 	}
+	if seam.PanelScope(ctx) != "" {
+		return a.handler.Builds.ReadLogWindow(slug, id, cursor)
+	}
 	task, err := a.handler.Builds.Get(slug, id)
 	if err != nil {
 		return nil, err
@@ -93,11 +105,17 @@ func (a *AgentFacade) Preview(ctx context.Context, slug string, input BuildPlanI
 		if err != nil {
 			return nil, err
 		}
+		if seam.PanelScope(ctx) != "" {
+			return preview, nil
+		}
 		return map[string]any{"mode": preview.Mode, "slug": preview.Slug, "target": preview.Target, "dockerfile": preview.Dockerfile, "context": preview.Context, "imageRepository": preview.ImageRepository, "contextFiles": preview.ContextFiles, "contextBytes": preview.ContextBytes, "repositoryOccupied": preview.RepositoryOccupied, "warningCount": len(preview.Warnings)}, nil
 	}
 	preview, err := PreviewComposeBuild(ctx, a.handler.Engine, dir, slug, input.Compose, a.handler.Policy)
 	if err != nil {
 		return nil, err
+	}
+	if seam.PanelScope(ctx) != "" {
+		return preview, nil
 	}
 	services := make([]any, 0, len(preview.Services))
 	for _, item := range preview.Services {
@@ -184,70 +202,39 @@ func (a *AgentFacade) Write(ctx context.Context, slug, path, content, expectedDi
 	if err := a.Authorize(ctx); err != nil {
 		return nil, err
 	}
-	if !AgentReadablePath(path) || !validWorkspaceDigest(expectedDigest) {
+	if seam.PanelScope(ctx) == "" && (!AgentReadablePath(path) || !validWorkspaceDigest(expectedDigest)) {
 		return nil, shared.InvalidRequest("Agent 文件变更需要非秘密路径与有效内容快照")
 	}
-	release, err := a.handler.workspace().lockEditable(ctx, slug)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	dir, err := a.handler.Registry.Directory(slug)
-	if err != nil {
-		return nil, err
-	}
-	digest, err := WorkspaceDigest(dir)
-	if err != nil {
-		return nil, err
-	}
-	if digest != expectedDigest {
-		return nil, shared.Conflict("工作区内容已变化，请重新读取并审批")
-	}
-	if remove {
-		if err := DeleteFile(dir, path); err != nil {
-			return nil, err
-		}
-		return map[string]bool{"removed": true}, nil
-	}
-	return WriteContent(dir, path, content)
+	return a.handler.workspace().edit(ctx, slug, path, content, expectedDigest, remove)
 }
 
 func (a *AgentFacade) Create(ctx context.Context, slug, name string) (Record, error) {
 	if err := a.Authorize(ctx); err != nil {
 		return Record{}, err
 	}
-	release, err := a.handler.Registry.LockWorkspace(ctx, slug)
+	return a.handler.createWorkspace(ctx, slug, name)
+}
+func (h Handler) createWorkspace(ctx context.Context, slug, name string) (Record, error) {
+	release, err := h.Registry.LockWorkspace(ctx, slug)
 	if err != nil {
 		return Record{}, err
 	}
 	defer release()
-	return a.handler.Registry.Create(slug, name, time.Now())
+	now := h.Time
+	if now == nil {
+		now = time.Now
+	}
+	return h.Registry.Create(slug, name, now())
 }
 
 func (a *AgentFacade) Remove(ctx context.Context, slug, expectedDigest string) error {
 	if err := a.Authorize(ctx); err != nil {
 		return err
 	}
-	if !validWorkspaceDigest(expectedDigest) {
+	if seam.PanelScope(ctx) == "" && !validWorkspaceDigest(expectedDigest) {
 		return shared.InvalidRequest("删除工作区需要有效内容快照")
 	}
-	release, err := a.handler.workspace().lockEditable(ctx, slug)
-	if err != nil {
-		return err
-	}
-	defer release()
-	dir, err := a.handler.Registry.Directory(slug)
-	if err != nil {
-		return err
-	}
-	digest, err := WorkspaceDigest(dir)
-	if err != nil {
-		return err
-	}
-	if digest != expectedDigest {
-		return shared.Conflict("工作区内容已变化，请重新确认删除范围")
-	}
-	return a.handler.Registry.Delete(slug)
+	return a.handler.workspace().remove(ctx, slug, expectedDigest)
 }
 
 func (a *AgentFacade) Submit(ctx context.Context, slug string, input BuildPlanInput) (BuildTask, error) {
@@ -257,7 +244,7 @@ func (a *AgentFacade) Submit(ctx context.Context, slug string, input BuildPlanIn
 	if err := input.validateBuildInputShape(true); err != nil {
 		return BuildTask{}, err
 	}
-	if !validWorkspaceDigest(input.ExpectedDigest) || !a.handler.buildsReady() {
+	if (seam.PanelScope(ctx) == "" && !validWorkspaceDigest(input.ExpectedDigest)) || !a.handler.buildsReady() {
 		return BuildTask{}, shared.InvalidRequest("Agent 构建需要工作区快照和可用构建服务")
 	}
 	dir, err := a.handler.Registry.Directory(slug)

@@ -3,7 +3,6 @@ package containerapps
 import (
 	"context"
 	"errors"
-	"io"
 
 	"elysian/server/internal/shared"
 )
@@ -53,15 +52,64 @@ func (s workspaceService) removeLocked(slug string) error {
 	return nil
 }
 
-func writeWorkspaceText(dir, rel string, reader io.Reader) (FileEntry, error) {
-	body, err := io.ReadAll(io.LimitReader(reader, maxTextBytes+1))
+func checkDigest(dir, expected string) error {
+	if expected == "" {
+		return nil
+	}
+	digest, err := WorkspaceDigest(dir)
 	if err != nil {
-		return FileEntry{}, err
+		return err
 	}
-	if int64(len(body)) > maxTextBytes {
-		return FileEntry{}, &TooLargeError{Limit: maxTextBytes}
+	if digest != expected {
+		return shared.Conflict("工作区内容已变化，请重新读取并审批")
 	}
-	return WriteContent(dir, rel, string(body))
+	return nil
+}
+func (s workspaceService) remove(ctx context.Context, slug, expected string) error {
+	release, err := s.lockEditable(ctx, slug)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if expected != "" {
+		dir, err := s.registry.Directory(slug)
+		if err != nil {
+			return err
+		}
+		if err := checkDigest(dir, expected); err != nil {
+			return err
+		}
+	}
+	return s.removeLocked(slug)
+}
+func (s workspaceService) edit(ctx context.Context, slug, path, content, expected string, remove bool) (any, error) {
+	release, err := s.lockEditable(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	dir, rel, err := s.resolvePath(slug, path)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDigest(dir, expected); err != nil {
+		return nil, err
+	}
+	if remove {
+		if err := DeleteFile(dir, rel); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"removed": true}, nil
+	}
+	return WriteContent(dir, rel, content)
+}
+func (s workspaceService) read(slug, path string) (contentBody, error) {
+	dir, rel, err := s.resolvePath(slug, path)
+	if err != nil {
+		return contentBody{}, err
+	}
+	content, entry, err := ReadContent(dir, rel)
+	return contentBody{Path: entry.Path, Content: content, File: entry}, err
 }
 
 func (s workspaceService) checkCompose(slug, path string) (CheckResult, error) {

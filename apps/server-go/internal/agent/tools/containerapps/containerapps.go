@@ -1,17 +1,9 @@
-// Package containerapps 把容器应用工作区与镜像构建任务的只读面封装成 kardia 插件。
-//
-// 工作区登记表（containerapps.Registry）是按需读写文件的值对象，没有常驻资源，
-// 因此本包可以按配置的挂载根自造；构建任务机（containerapps.BuildManager）带一
-// 个 30 天清理定时器且没有导出 Close，只能由宿主注入——注入缺省时构建类工具不
-// 登记，其余工具照常可用（ADR-0023）。
-//
-// 工作区写文件、上传、删除与真实构建提交本轮不暴露：它们改动宿主磁盘或触发长
-// 任务，等审批层落地后再开。构建预览（PreviewDockerfileBuild/PreviewComposeBuild）
-// 同样推迟：它需要 Engine 传输器与完整构建请求，收益低于复杂度。
+// Package containerapps registers workspace operations and image build tasks.
 package containerapps
 
 import (
 	"context"
+	"elysian/server/internal/seam"
 	"errors"
 
 	"elysian/server/internal/agent/kardia"
@@ -260,6 +252,9 @@ func (s *Service) descriptors() []tools.Descriptor {
 					slug, _ := tools.StringArg(args, "slug")
 					id, _ := tools.StringArg(args, "task")
 					task, err := s.facade.Cancel(tools.Lifetime(c), slug, id)
+					if seam.PanelScope(tools.Lifetime(c)) != "" {
+						return task, err
+					}
 					if err != nil {
 						return nil, err
 					}
@@ -273,6 +268,9 @@ func (s *Service) descriptors() []tools.Descriptor {
 					return nil, err
 				}
 				value, err := handler(c, args)
+				if seam.PanelScope(tools.Lifetime(c)) != "" {
+					return value, err
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -444,12 +442,18 @@ func (s *Service) handleListWorkspaceFiles(access *kardia.Context, args tools.Ar
 func (s *Service) handleReadWorkspaceFile(access *kardia.Context, args tools.Arguments) (any, error) {
 	slug, _ := tools.StringArg(args, "slug")
 	rel, _ := tools.StringArg(args, "path")
+	if seam.PanelScope(tools.Lifetime(access)) != "" {
+		return s.facade.ReadWorkspace(slug, rel)
+	}
 	return s.ReadWorkspaceFile(access, slug, rel)
 }
 
 func (s *Service) handleComposeCheck(access *kardia.Context, args tools.Arguments) (any, error) {
 	slug, _ := tools.StringArg(args, "slug")
 	compose, _ := tools.StringArg(args, "compose")
+	if s.facade != nil {
+		return s.facade.CheckCompose(slug, compose)
+	}
 	return s.CheckCompose(access, slug, compose)
 }
 

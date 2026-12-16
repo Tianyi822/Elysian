@@ -4,6 +4,7 @@ import (
 	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/tools"
 	domainapps "elysian/server/internal/containerapps"
+	"elysian/server/internal/seam"
 	"encoding/json"
 	"errors"
 )
@@ -123,43 +124,39 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 	properties := map[string]tools.Schema{"slug": text, "mode": {Type: tools.SchemaString, Enum: tools.EnumOf("dockerfile", "compose")}, "requestId": text, "expectedDigest": text, "target": text, "dockerfile": text, "context": text, "compose": text, "services": {Type: tools.SchemaArray, Items: &text}}
 	descriptors = append(descriptors, tools.Descriptor{Name: "app_build_preview", Description: "预览Dockerfile或compose构建的目标、上下文限额和镜像命名空间占用，不启动构建", Parameters: tools.Schema{Type: tools.SchemaObject, Required: []string{"slug", "mode"}, Properties: properties}, Metadata: tools.Metadata{Domain: "container-app", Backend: "domain", Action: "preview", Effect: "read", Exposure: "agent", ReadOnly: true, ResourceType: "container-app", ResourceKeyArgument: "slug", Version: "1"}, Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
 		slug, _ := tools.StringArg(args, "slug")
-		input := map[string]any{}
-		for key, value := range args {
-			if key != "slug" {
-				input[key] = value
-			}
-		}
-		raw, err := json.Marshal(input)
+		request, err := buildRequest(args)
 		if err != nil {
-			return nil, err
-		}
-		var request domainapps.BuildPlanInput
-		if err = json.Unmarshal(raw, &request); err != nil {
 			return nil, err
 		}
 		return s.facade.Preview(tools.Lifetime(c), slug, request)
 	}})
 	descriptors = append(descriptors, tools.Descriptor{Name: "app_build_submit", Description: "审批后提交绑定工作区内容摘要的镜像构建，异步等待真实任务终态", Parameters: tools.Schema{Type: tools.SchemaObject, Required: []string{"slug", "mode", "requestId", "expectedDigest"}, Properties: properties}, Metadata: tools.Metadata{Domain: "container-app", Action: "build", Effect: "write", Exposure: "agent", Async: true, TaskDomain: "container-app-build", TaskRequestArgument: "requestId", ResourceType: "container-app", ResourceKeyArgument: "slug", Version: "1"}, Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
 		slug, _ := tools.StringArg(args, "slug")
-		input := map[string]any{}
-		for key, value := range args {
-			if key != "slug" {
-				input[key] = value
-			}
-		}
-		raw, err := json.Marshal(input)
+		request, err := buildRequest(args)
 		if err != nil {
-			return nil, err
-		}
-		var request domainapps.BuildPlanInput
-		if err = json.Unmarshal(raw, &request); err != nil {
 			return nil, err
 		}
 		task, err := s.facade.Submit(tools.Lifetime(c), slug, request)
 		if err != nil {
 			return nil, err
 		}
+		if seam.PanelScope(tools.Lifetime(c)) != "" {
+			return task, nil
+		}
 		return tools.Submission{Value: domainapps.AgentBuildSummary(task), Task: tools.TaskReference{Domain: "container-app-build", ID: task.ID, RequestID: task.RequestID}}, nil
 	}})
 	return descriptors
+}
+
+func buildRequest(args tools.Arguments) (domainapps.BuildPlanInput, error) {
+	if input, ok := args["input"].(domainapps.BuildPlanInput); ok {
+		return input, nil
+	}
+	var input domainapps.BuildPlanInput
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return input, err
+	}
+	err = json.Unmarshal(raw, &input)
+	return input, err
 }

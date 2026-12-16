@@ -3,6 +3,7 @@ package containerapps
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -106,9 +107,9 @@ func (h Handler) buildEndpoint(ready http.HandlerFunc) http.HandlerFunc {
 }
 
 // view 组装单个工作区的界面视图。
-func (h Handler) view(record Record) (AppView, error) {
+func (h Handler) view(ctx context.Context, record Record) (AppView, error) {
 	dir := WorkspaceDir(h.Registry.MountRoot, record.Slug)
-	files, err := ListFiles(dir)
+	files, err := seam.PanelAction(ctx, "workspace_list_files", map[string]any{"slug": record.Slug}, func() ([]FileEntry, error) { return ListFiles(dir) })
 	if err != nil {
 		return AppView{}, err
 	}
@@ -122,14 +123,14 @@ func (h Handler) view(record Record) (AppView, error) {
 }
 
 func (h Handler) list(w http.ResponseWriter, r *http.Request) {
-	records, err := h.Registry.List()
+	records, err := seam.PanelRead(r.Context(), "app_list", h.Registry.List)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	apps := make([]AppView, 0, len(records))
 	for _, record := range records {
-		view, viewErr := h.view(record)
+		view, viewErr := h.view(r.Context(), record)
 		if viewErr != nil {
 			writeError(w, viewErr)
 			return
@@ -148,16 +149,12 @@ func (h Handler) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	now := h.Time
-	if now == nil {
-		now = time.Now
-	}
-	record, err := h.Registry.Create(input.Slug, input.DisplayName, now())
+	record, err := seam.PanelAction(r.Context(), "app_workspace_create", map[string]any{"slug": input.Slug, "name": input.DisplayName}, func() (Record, error) { return h.createWorkspace(r.Context(), input.Slug, input.DisplayName) })
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	view, err := h.view(record)
+	view, err := h.view(r.Context(), record)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -167,14 +164,8 @@ func (h Handler) create(w http.ResponseWriter, r *http.Request) {
 
 func (h Handler) remove(w http.ResponseWriter, r *http.Request) {
 	slug := chi.URLParam(r, "slug")
-	workspace := h.workspace()
-	release, lockErr := workspace.lockEditable(r.Context(), slug)
-	if lockErr != nil {
-		writeError(w, lockErr)
-		return
-	}
-	defer release()
-	if err := workspace.removeLocked(slug); err != nil {
+	_, err := seam.PanelAction(r.Context(), "app_workspace_remove", map[string]any{"slug": slug}, func() (map[string]bool, error) { return nil, h.workspace().remove(r.Context(), slug, "") })
+	if err != nil {
 		writeError(w, err)
 		return
 	}
@@ -182,12 +173,13 @@ func (h Handler) remove(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) listFiles(w http.ResponseWriter, r *http.Request) {
-	record, err := h.Registry.Lookup(chi.URLParam(r, "slug"))
+	slug := chi.URLParam(r, "slug")
+	record, err := seam.PanelAction(r.Context(), "app_lookup", map[string]any{"slug": slug}, func() (Record, error) { return h.Registry.Lookup(slug) })
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	view, err := h.view(record)
+	view, err := h.view(r.Context(), record)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -223,68 +215,52 @@ func (h Handler) uploadFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) deleteFile(w http.ResponseWriter, r *http.Request) {
-	slug := chi.URLParam(r, "slug")
-	workspace := h.workspace()
-	release, lockErr := workspace.lockEditable(r.Context(), slug)
-	if lockErr != nil {
-		writeError(w, lockErr)
-		return
-	}
-	defer release()
-	dir, rel, err := workspace.resolvePath(slug, r.URL.Query().Get("path"))
+	_, err := h.editText(r, "", true)
 	if err != nil {
-		writeError(w, err)
-		return
-	}
-	if err = DeleteFile(dir, rel); err != nil {
 		writeError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
-
 func (h Handler) readContent(w http.ResponseWriter, r *http.Request) {
-	dir, rel, err := h.workspace().resolvePath(chi.URLParam(r, "slug"), r.URL.Query().Get("path"))
+	slug, path := chi.URLParam(r, "slug"), r.URL.Query().Get("path")
+	body, err := seam.PanelAction(r.Context(), "workspace_read_file", map[string]any{"slug": slug, "path": path}, func() (contentBody, error) { return h.workspace().read(slug, path) })
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	content, entry, err := ReadContent(dir, rel)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	shared.SendJSON(w, http.StatusOK, contentBody{Path: entry.Path, Content: content, File: entry})
+	shared.SendJSON(w, http.StatusOK, body)
 }
-
+func (h Handler) editText(r *http.Request, content string, remove bool) (any, error) {
+	slug, path := chi.URLParam(r, "slug"), r.URL.Query().Get("path")
+	args := map[string]any{"slug": slug, "path": path}
+	if remove {
+		args["remove"] = true
+	} else {
+		args["content"] = content
+	}
+	return seam.PanelAction(r.Context(), "app_workspace_write", args, func() (any, error) { return h.workspace().edit(r.Context(), slug, path, content, "", remove) })
+}
 func (h Handler) writeContent(w http.ResponseWriter, r *http.Request) {
-	slug := chi.URLParam(r, "slug")
-	workspace := h.workspace()
-	release, lockErr := workspace.lockEditable(r.Context(), slug)
-	if lockErr != nil {
-		writeError(w, lockErr)
-		return
-	}
-	defer release()
-	dir, rel, err := workspace.resolvePath(slug, r.URL.Query().Get("path"))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
 	if ContentType(r) != "text/plain" {
 		writeError(w, &TextTypeError{})
 		return
 	}
-	entry, err := writeWorkspaceText(dir, rel, r.Body)
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxTextBytes+1))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	entry, err := h.editText(r, string(raw), false)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	shared.SendJSON(w, http.StatusOK, entry)
 }
-
 func (h Handler) checkCompose(w http.ResponseWriter, r *http.Request) {
-	result, err := h.workspace().checkCompose(chi.URLParam(r, "slug"), r.URL.Query().Get("path"))
+	slug, path := chi.URLParam(r, "slug"), r.URL.Query().Get("path")
+	result, err := seam.PanelAction(r.Context(), "compose_check", map[string]any{"slug": slug, "compose": path}, func() (CheckResult, error) { return h.workspace().checkCompose(slug, path) })
 	if err != nil {
 		writeError(w, err)
 		return
@@ -369,6 +345,15 @@ func (h Handler) previewBuild(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if call := seam.PanelCall(r.Context()); call != nil {
+		preview, err := call(r.Context(), "app_build_preview", map[string]any{"slug": slug, "input": input})
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		shared.SendJSON(w, http.StatusOK, preview)
+		return
+	}
 	switch input.Mode {
 	case buildModeDockerfile:
 		preview, err := PreviewDockerfileBuild(r.Context(), h.Engine, workspaceDir, slug, input, h.Policy)
@@ -400,7 +385,10 @@ func (h Handler) submitBuild(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	task, _, err := h.Builds.Submit(r.Context(), workspaceDir, slug, input)
+	task, err := seam.PanelAction(r.Context(), "app_build_submit", map[string]any{"slug": slug, "input": input}, func() (BuildTask, error) {
+		task, _, err := h.Builds.Submit(r.Context(), workspaceDir, slug, input)
+		return task, err
+	})
 	if err != nil {
 		h.recordBuildOperation(r, slug, "提交应用镜像构建", http.StatusAccepted, err)
 		writeError(w, err)
@@ -417,7 +405,12 @@ func (h Handler) listBuilds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	shared.SendJSON(w, http.StatusOK, map[string]any{"builds": h.Builds.List(slug)})
+	builds, err := seam.PanelAction(r.Context(), "build_list", map[string]any{"slug": slug}, func() ([]BuildTask, error) { return h.Builds.List(slug), nil })
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	shared.SendJSON(w, http.StatusOK, map[string]any{"builds": builds})
 }
 
 // getBuild GET /{slug}/builds/{taskId}：单任务（no-store）。
@@ -426,7 +419,8 @@ func (h Handler) getBuild(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	task, err := h.Builds.Get(slug, chi.URLParam(r, "taskId"))
+	id := chi.URLParam(r, "taskId")
+	task, err := seam.PanelAction(r.Context(), "build_get", map[string]any{"slug": slug, "task": id}, func() (BuildTask, error) { return h.Builds.Get(slug, id) })
 	if err != nil {
 		writeError(w, err)
 		return
@@ -442,7 +436,8 @@ func (h Handler) getBuildLogs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := h.Builds.ReadLogWindow(slug, chi.URLParam(r, "taskId"), r.URL.Query().Get("offset"))
+	id, cursor := chi.URLParam(r, "taskId"), r.URL.Query().Get("offset")
+	page, err := seam.PanelAction(r.Context(), "app_build_logs", map[string]any{"slug": slug, "taskId": id, "cursor": cursor}, func() (any, error) { return h.Builds.ReadLogWindow(slug, id, cursor) })
 	if err != nil {
 		writeError(w, err)
 		return
@@ -458,7 +453,8 @@ func (h Handler) cancelBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	taskID := chi.URLParam(r, "taskId")
-	if err := h.Builds.Cancel(slug, taskID); err != nil {
+	_, err := seam.PanelAction(r.Context(), "build_cancel", map[string]any{"slug": slug, "task": taskID}, func() (BuildTask, error) { return BuildTask{}, h.Builds.Cancel(slug, taskID) })
+	if err != nil {
 		h.recordBuildOperation(r, slug, "取消应用镜像构建", http.StatusAccepted, err)
 		writeError(w, err)
 		return
