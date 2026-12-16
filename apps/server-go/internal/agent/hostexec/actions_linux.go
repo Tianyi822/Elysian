@@ -279,14 +279,6 @@ func (s *Service) perform(ctx context.Context, p Plan, out *process, revalidate 
 			return errors.New("软件安装版本未确认")
 		}
 		return nil
-	case "service-status", "host-query":
-		if s.cred == nil {
-			return errScope
-		}
-		cmd := shared.SystemCommandContext(ctx, p.Argv[0], p.Argv[1:]...)
-		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = "/", environment, out, out
-		cmd.SysProcAttr.Credential = s.cred
-		return cmd.Run()
 	}
 	return errScope
 }
