@@ -15,6 +15,7 @@ import (
 	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/tools"
 	domainpanel "elysian/server/internal/panel"
+	"elysian/server/internal/seam"
 )
 
 // ServiceName 是本能力在 kardia 上的服务名。
@@ -100,14 +101,14 @@ func (s *Service) Info(access *kardia.Context) (domainpanel.Info, error) {
 		}
 	}
 	info, err := s.deps.Manager.Info()
-	if s.deps.Authorize != nil {
+	if s.deps.Authorize != nil && seam.PanelScope(tools.Lifetime(access)) == "" {
 		info.ActiveTask, info.LastTask = nil, nil
 	}
 	return info, err
 }
 
 // CheckUpdate 按更新策略查一次上游，返回可更新到的目标提交或标签。
-func (s *Service) CheckUpdate(access *kardia.Context, channel string) (domainpanel.Update, error) {
+func (s *Service) CheckUpdate(access *kardia.Context, channel, source string) (domainpanel.Update, error) {
 	if s.deps.Authorize != nil {
 		if err := s.deps.Authorize(tools.Lifetime(access)); err != nil {
 			return domainpanel.Update{}, err
@@ -117,16 +118,16 @@ func (s *Service) CheckUpdate(access *kardia.Context, channel string) (domainpan
 	if err != nil {
 		return domainpanel.Update{}, err
 	}
-	if s.deps.Authorize != nil {
+	if s.deps.Authorize != nil && seam.PanelScope(tools.Lifetime(access)) == "" {
 		ctx, cancel := context.WithTimeout(tools.Lifetime(access), 20*time.Second)
 		defer cancel()
 		return s.deps.Manager.Source.Check(ctx, picked)
 	}
-	return s.deps.Manager.Check(tools.Lifetime(access), picked)
+	return s.deps.Manager.CheckFrom(tools.Lifetime(access), picked, domainpanel.UpdateSource(source))
 }
 
 // History 返回所选策略下的上游提交列表，limit<=0 时取配置缺省值。
-func (s *Service) History(access *kardia.Context, channel string, limit int) ([]domainpanel.CommitLog, error) {
+func (s *Service) History(access *kardia.Context, channel, source string, limit int) ([]domainpanel.CommitLog, error) {
 	if s.deps.Authorize != nil {
 		if err := s.deps.Authorize(tools.Lifetime(access)); err != nil {
 			return nil, err
@@ -142,7 +143,7 @@ func (s *Service) History(access *kardia.Context, channel string, limit int) ([]
 	if limit > 100 {
 		return nil, errors.New("更新历史最多读取 100 条")
 	}
-	return s.deps.Manager.Source.History(tools.Lifetime(access), picked, limit)
+	return s.deps.Manager.HistoryFrom(tools.Lifetime(access), picked, domainpanel.UpdateSource(source), limit)
 }
 
 func (s *Service) channel(channel string) (domainpanel.UpdateChannel, error) {
@@ -200,13 +201,15 @@ func (s *Service) handleInfo(access *kardia.Context, _ tools.Arguments) (any, er
 
 func (s *Service) handleCheckUpdate(access *kardia.Context, args tools.Arguments) (any, error) {
 	channel, _ := tools.StringArg(args, "channel")
-	return s.CheckUpdate(access, channel)
+	source, _ := tools.StringArg(args, "source")
+	return s.CheckUpdate(access, channel, source)
 }
 
 func (s *Service) handleHistory(access *kardia.Context, args tools.Arguments) (any, error) {
 	channel, _ := tools.StringArg(args, "channel")
 	limit, _ := tools.IntArg(args, "limit")
-	logs, err := s.History(access, channel, limit)
+	source, _ := tools.StringArg(args, "source")
+	logs, err := s.History(access, channel, source, limit)
 	if err != nil {
 		return nil, err
 	}

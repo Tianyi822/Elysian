@@ -11,6 +11,7 @@ import (
 
 	storesqlite "elysian/server/internal/agent/harness/sessionstore/sqlite"
 	"elysian/server/internal/config"
+	"elysian/server/internal/seam"
 )
 
 func TestUpdateUsesGitHubForDefaultAndLegacyAutoRequests(t *testing.T) {
@@ -149,5 +150,30 @@ func TestDefaultSourceFailureDoesNotFallBack(t *testing.T) {
 	}
 	if source.checks != 3 {
 		t.Fatalf("失败后重复尝试：%d", source.checks)
+	}
+}
+
+func TestPanelUpdateRoutesDispatchSelectedSource(t *testing.T) {
+	_, _, host := setupWorker(t, "update")
+	m := Manager{Host: host, Enabled: true}
+	for _, item := range []struct{ path, tool string }{{"/update", "panel_update_check"}, {"/commits", "panel_update_history"}} {
+		for _, choice := range []string{"github", "gitee"} {
+			called := false
+			ctx := seam.WithPanelTools(t.Context(), func(ctx context.Context, name string, args map[string]any) (any, error) {
+				called = true
+				if name != item.tool || args["source"] != choice || args["channel"] != "commit" {
+					t.Fatalf("%s %+v", name, args)
+				}
+				if name == "panel_update_check" {
+					return Update{}, nil
+				}
+				return []CommitLog{}, nil
+			})
+			res := httptest.NewRecorder()
+			m.Router().ServeHTTP(res, httptest.NewRequestWithContext(ctx, "GET", item.path+"?channel=commit&source="+choice, nil))
+			if res.Code != 200 || !called {
+				t.Fatal(item, choice, res.Code, res.Body.String())
+			}
+		}
 	}
 }

@@ -2,6 +2,7 @@ package panel
 
 import (
 	"context"
+	"elysian/server/internal/seam"
 	"fmt"
 	"io"
 	"net/http"
@@ -369,12 +370,20 @@ func (m Manager) Submit(ctx context.Context, kind string, input submitInput, ori
 	return result, err
 }
 
+func (m Manager) HistoryFrom(ctx context.Context, channel UpdateChannel, source UpdateSource, limit int) ([]CommitLog, error) {
+	selected, err := selectSource(m.Source, source, m.Sources)
+	if err != nil {
+		return nil, err
+	}
+	return selected.History(ctx, channel, limit)
+}
+
 func (m Manager) Router() chi.Router {
 	r := chi.NewRouter()
 	r.Use(middleware.EndpointErrorHandler)
 	r.Use(middleware.SameOriginGuard())
 	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
-		info, err := m.Info()
+		info, err := seam.PanelRead(r.Context(), "panel_info", m.Info)
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -396,7 +405,7 @@ func (m Manager) Router() chi.Router {
 			shared.SendError(w, 503, "仅支持 systemd 安装版")
 			return
 		}
-		u, err := m.CheckFrom(r.Context(), channel, source)
+		u, err := seam.PanelAction(r.Context(), "panel_update_check", map[string]any{"channel": string(channel), "source": string(source)}, func() (Update, error) { return m.CheckFrom(r.Context(), channel, source) })
 		if err != nil {
 			shared.SendError(w, 502, err.Error())
 			return
@@ -437,12 +446,7 @@ func (m Manager) Router() chi.Router {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		selected, err := selectSource(m.Source, source, m.Sources)
-		if err != nil {
-			shared.SendError(w, 400, err.Error())
-			return
-		}
-		commits, err := selected.History(ctx, channel, 50)
+		commits, err := seam.PanelAction(ctx, "panel_update_history", map[string]any{"channel": string(channel), "source": string(source), "limit": 50}, func() ([]CommitLog, error) { return m.HistoryFrom(ctx, channel, source, 50) })
 		if err != nil {
 			shared.SendError(w, 502, err.Error())
 			return
