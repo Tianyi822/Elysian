@@ -1,5 +1,5 @@
 // Package tools 把 Elysian 现有的域能力封装成 kardia（Cordis 的 Go 移植）可以
-// 管理的插件与工具，是 Agent 侧调用运维能力的唯一入口。
+// 管理的插件与工具，供面板 HTTP 路由与 Agent 共用。
 //
 // 本包是库层：不接入 internal/app、不注册 HTTP 路由、不改动 kardia 与任何域包。
 // 宿主负责构造域对象、装载插件、持有 fiber 并在退出

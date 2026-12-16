@@ -29,6 +29,7 @@ import (
 	execconfig "elysian/server/internal/agent/execution/config"
 	"elysian/server/internal/agent/harness"
 	"elysian/server/internal/agent/harness/sessionstore/sqlite"
+	"elysian/server/internal/agent/harness/toolbridge"
 	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/recovery"
 	"elysian/server/internal/agent/tools"
@@ -272,6 +273,14 @@ func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, fact
 	if websiteDeps.AgentFacade != nil {
 		plugins = append(plugins, toolwebsites.Plugin(toolwebsites.Deps{Facade: websiteDeps.AgentFacade}, toolwebsites.Config{}))
 	}
+	bridge, err := toolbridge.NewWithPlugins(stack.Views, plugins...)
+	if err != nil {
+		return nil, err
+	}
+	authority := tools.NewAuthority()
+	if err := bridge.SetAuthority(authority); err != nil {
+		return nil, errors.Join(err, bridge.Close(context.Background()))
+	}
 	factory := harnessFactory(func(config *config.Config, views seam.DockerViews) (http.Handler, func(context.Context) error, error) {
 		legacy := database.LegacyTaskLedger{StateDir: paths.StateDir}
 		inspect := agentTaskInspector(websiteDeps.AgentFacade, appAgent, stack.Agent, legacy, databaseDeps.AgentFacade)
@@ -320,7 +329,7 @@ func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, fact
 		return assembleProductionHarness(config, views, harnessAssemblyOptions{
 			DescribeTarget:   describeTarget,
 			DescribeRecreate: describeRecreate,
-			Paths:            paths.Default, Home: paths.ElysianHome, Plugins: plugins,
+			Paths:            paths.Default, Home: paths.ElysianHome, Bridge: bridge, Authority: authority,
 			CancelTask:  agentTaskCanceller(websiteDeps.AgentFacade, appAgent, stack.Agent, legacy, databaseDeps.AgentFacade),
 			InspectTask: inspect, VerifyTask: agentTaskVerifier(stack.Agent, databaseDeps.AgentFacade),
 			LookupTask:    agentTaskLookup(websiteDeps.AgentFacade, appAgent, stack.Agent, legacy, databaseDeps.AgentFacade),
@@ -351,6 +360,7 @@ func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, fact
 	if closeAgent != nil {
 		runtime.closeFuncs = append(runtime.closeFuncs, closeAgent)
 	}
+	runtime.closeFuncs = append(runtime.closeFuncs, bridge.Close)
 	if containerFirewall != nil {
 		runtime.closeFuncs = append(runtime.closeFuncs, firewall.WatchContainerFirewall(containerFirewall, func(err error) {
 			appLogs.Runtime("warn", "server.firewall", "Docker 放行规则清理未确认："+err.Error())
@@ -403,6 +413,7 @@ func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, fact
 		api.Use(logs.OperationAuditMiddleware(appLogs))
 		api.Use(panelSessionGuard(authDeps))
 		api.Use(panelManager.WriteGuard)
+		api.Use(panelTools(bridge.Runtime(), authority))
 		api.Mount("/api/panel", panelManager.Router())
 		api.Mount(agentMount, agentRouter)
 

@@ -20,7 +20,6 @@ import (
 	"elysian/server/internal/agent/harness/skills"
 	"elysian/server/internal/agent/harness/toolbridge"
 	"elysian/server/internal/agent/harness/workspace"
-	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/mcp"
 	"elysian/server/internal/agent/recovery"
 	"elysian/server/internal/agent/tools"
@@ -79,7 +78,8 @@ type harnessAssemblyOptions struct {
 	Home             string
 	NewManager       func(harness.Deps) (http.Handler, func(context.Context) error, error)
 	Recover          func(context.Context, *execution.Executor) error
-	Plugins          []*kardia.Plugin
+	Bridge           *toolbridge.Bridge
+	Authority        *tools.Authority
 	CancelTask       func(context.Context, tools.TaskReference) error
 	InspectTask      func(context.Context, tools.TaskReference) (tools.TaskStatus, error)
 	LookupTask       func(context.Context, tools.TaskReference) (tools.TaskReference, error)
@@ -116,14 +116,18 @@ func assembleProductionHarness(cfg *config.Config, views seam.DockerViews, optio
 			resultErr = errors.Join(resultErr, resources.Close(context.Background()))
 		}
 	}()
-	bridge, err := toolbridge.NewWithPlugins(views, options.Plugins...)
-	if err != nil {
-		return nil, nil, err
-	}
-	register(bridge.Close)
-	authority := tools.NewAuthority()
-	if err = bridge.SetAuthority(authority); err != nil {
-		return nil, nil, err
+	bridge, authority := options.Bridge, options.Authority
+	if bridge == nil {
+		var err error
+		bridge, err = toolbridge.NewWithPlugins(views)
+		if err != nil {
+			return nil, nil, err
+		}
+		register(bridge.Close)
+		authority = tools.NewAuthority()
+		if err = bridge.SetAuthority(authority); err != nil {
+			return nil, nil, err
+		}
 	}
 	for _, schema := range bridge.Schemas() {
 		if err := catalogfrozen.ValidateCurrent(schema); err != nil {

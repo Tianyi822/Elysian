@@ -7,6 +7,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -134,16 +135,27 @@ func TestContainerWorkspaceMountedLifecycle(t *testing.T) {
 	previousConfigDir := paths.ConfigDir
 	paths.ConfigDir = t.TempDir()
 	t.Cleanup(func() { paths.ConfigDir = previousConfigDir })
-	handler, err := newAssembly(&config.Config{ListenHost: "127.0.0.1", MountRoot: t.TempDir()}, &fakeLogsService{}, auth.Deps{
-		Enabled: false, Credentials: fakeCredentialsStore{}, Sessions: auth.NewMemorySessionStore(nil),
+	sessions := auth.NewMemorySessionStore(nil)
+	session, _, err := sessions.Create("none", "", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := newAssembly(&config.Config{ListenHost: "127.0.0.1", MountRoot: t.TempDir()}, &fakeLogsService{}, auth.Deps{Enabled: true, Credentials: fakeCredentialsStore{}, Sessions: sessions}, func(*config.Config, seam.DockerViews) (http.Handler, func(context.Context) error, error) {
+		return nil, nil, errors.New("Agent unavailable")
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = handler.Close(context.Background()) })
 	request := func(method, target, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, sameOriginRequest(method, target, body))
+		req := sameOriginRequest(method, target, body)
+		req.Header.Set("Cookie", "elysian_session="+session.ID)
+		if method == http.MethodPut {
+			req.Header.Set("Content-Type", "text/plain")
+		}
+		handler.ServeHTTP(rec, req)
 		if rec.Code != status {
 			t.Fatalf("%s %s = %d %s，期望 %d", method, target, rec.Code, rec.Body.String(), status)
 		}
@@ -160,6 +172,13 @@ func TestContainerWorkspaceMountedLifecycle(t *testing.T) {
 		t.Fatalf("新工作区应返回空文件数组：%s", created.Body.String())
 	}
 	request(http.MethodGet, "/api/container-apps/route-check/files", "", http.StatusOK)
+	request(http.MethodGet, "/api/agent/runs", "", 503)
+	request(http.MethodGet, "/api/platform/memory", "", 200)
+	request(http.MethodPut, "/api/container-apps/route-check/content?path=a.txt", "hello", 200)
+	if body := request(http.MethodGet, "/api/container-apps/route-check/content?path=a.txt", "", 200).Body.String(); !strings.Contains(body, "hello") {
+		t.Fatal(body)
+	}
+	request(http.MethodDelete, "/api/container-apps/route-check/files?path=a.txt", "", 204)
 	// Docker 不可用只限制构建，文件管理仍能创建、读取与删除。
 	request(http.MethodGet, "/api/container-apps/route-check/builds", "", http.StatusServiceUnavailable)
 	request(http.MethodDelete, "/api/container-apps/route-check/", "", http.StatusNoContent)
