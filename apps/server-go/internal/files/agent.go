@@ -15,6 +15,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
+
+	"elysian/server/internal/seam"
 )
 
 const agentTextLimit = 256 * 1024
@@ -317,6 +319,12 @@ func (scope *agentRootScope) parent(path string, directory bool) (int, string, e
 }
 
 func (f *AgentFacade) List(ctx context.Context, root, path string) (any, error) {
+	if seam.PanelScope(ctx) != "" {
+		if err := f.authorize(ctx); err != nil {
+			return nil, err
+		}
+		return f.service.List(ctx, path)
+	}
 	fd, _, err := f.parent(ctx, root, path, false, true)
 	if err != nil {
 		return nil, err
@@ -512,9 +520,20 @@ func (f *agentFile) verify(parent int, name string) error {
 	return nil
 }
 
-// Change accepts one regular file only. There is no recursive removal, target
-// overwrite, cross-root move, permission change, or raw host command escape.
+// Web copy and move take the shared mutation lock inside the file service.
+// The Agent path takes it here and checks the source version under the lock.
 func (f *AgentFacade) Change(ctx context.Context, root, path, target, expected, action string) (any, error) {
+	if seam.PanelScope(ctx) != "" {
+		if err := f.authorize(ctx); err != nil {
+			return nil, err
+		}
+		switch action {
+		case "copy":
+			return f.service.CopyEntry(ctx, path, target)
+		case "move":
+			return f.service.MoveEntry(ctx, path, target)
+		}
+	}
 	if expected == "" || expected == "missing" {
 		return nil, errors.New("必须提供源文件的精确内容版本")
 	}

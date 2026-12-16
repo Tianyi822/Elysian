@@ -8,6 +8,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"elysian/server/internal/seam"
 )
 
 func testAgentFiles(t *testing.T) (*AgentFacade, string, *int) {
@@ -28,6 +31,29 @@ func agentVersion(t *testing.T, f *AgentFacade, root, path string) string {
 		t.Fatal(err)
 	}
 	return value.(map[string]any)["version"].(string)
+}
+
+func TestPanelFileActionsUseServiceLockOnce(t *testing.T) {
+	f, root, calls := testAgentFiles(t)
+	ctx := seam.WithPanelScope(t.Context(), "web")
+	for _, action := range []string{"copy", "move"} {
+		done := make(chan error, 1)
+		go func() {
+			_, err := f.Change(ctx, "", "/", root, "", action)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), "根目录") {
+				t.Fatalf("%s did not reach the service: %v", action, err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s blocked on the shared mutation lock", action)
+		}
+	}
+	if *calls != 2 {
+		t.Fatalf("authorization count=%d", *calls)
+	}
 }
 
 func TestAgentFilesVersionedMutationsAndOneAuthorization(t *testing.T) {

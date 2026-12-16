@@ -82,7 +82,7 @@ func NewRouter(deps Deps) chi.Router {
 			middleware.WriteError(w, err)
 			return
 		}
-		entries, err := svc.List(r.Context(), dirPath)
+		entries, err := seam.PanelAction(r.Context(), "file_list", map[string]any{"root": "/", "path": dirPath}, func() ([]fileEntry, error) { return svc.List(r.Context(), dirPath) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -129,7 +129,7 @@ func NewRouter(deps Deps) chi.Router {
 			middleware.WriteError(w, err)
 			return
 		}
-		entry, err := svc.CopyEntry(r.Context(), srcPath, destDirPath)
+		entry, err := seam.PanelAction(r.Context(), "file_copy", map[string]any{"path": srcPath, "target": destDirPath}, func() (fileEntry, error) { return svc.CopyEntry(r.Context(), srcPath, destDirPath) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -152,7 +152,7 @@ func NewRouter(deps Deps) chi.Router {
 			middleware.WriteError(w, err)
 			return
 		}
-		entry, err := svc.MoveEntry(r.Context(), srcPath, destDirPath)
+		entry, err := seam.PanelAction(r.Context(), "file_move", map[string]any{"path": srcPath, "target": destDirPath}, func() (fileEntry, error) { return svc.MoveEntry(r.Context(), srcPath, destDirPath) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
