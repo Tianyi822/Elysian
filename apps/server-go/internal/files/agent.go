@@ -111,7 +111,7 @@ func forbiddenAgentRoot(path string) bool {
 }
 
 func agentProtectedPath(path string) bool {
-	for _, base := range []string{"/etc", "/proc", "/sys", "/dev", "/boot", "/bin", "/sbin", "/usr", "/lib", "/lib64", "/run", "/root", "/var/run", "/var/log", "/var/cache", "/var/spool", "/var/lib/docker", "/var/lib/containerd", "/var/lib/elysian", "/var/lib/apt", "/var/lib/dpkg", "/var/lib/systemd"} {
+	for _, base := range []string{"/etc", "/proc", "/sys", "/dev", "/boot", "/bin", "/sbin", "/usr", "/lib", "/lib64", "/run", "/root", "/var/run", "/var/log", "/var/cache", "/var/spool", "/var/lib/docker", "/var/lib/containerd", "/var/lib/elysian", "/var/lib/ely-agent", "/var/lib/apt", "/var/lib/dpkg", "/var/lib/systemd"} {
 		if path == base || strings.HasPrefix(path, base+"/") {
 			return true
 		}

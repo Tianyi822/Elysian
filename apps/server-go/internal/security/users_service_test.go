@@ -305,6 +305,23 @@ func TestUpdate降级与停用恢复(t *testing.T) {
 	}
 }
 
+func TestReservedHostAgent(t *testing.T) {
+	svc, fake, _ := newTestUsersService()
+	input := HostUserInput{LoginMethod: "password", Status: "active", IsAdmin: true, Password: passOf("Str0ngPass!1")}
+	if _, err := svc.Create("ely-agent", input); err == nil {
+		t.Fatal("reserved account accepted")
+	}
+	fake.mu.Lock()
+	fake.passwd = append(fake.passwd, "ely-agent:x:1008:1008::/nonexistent:/usr/sbin/nologin")
+	fake.mu.Unlock()
+	if _, err := svc.Update("ely-agent", input); err == nil {
+		t.Fatal("reserved account editable")
+	}
+	if err := svc.Remove("ely-agent"); err == nil || writeCommandCount(fake) != 0 {
+		t.Fatal("reserved account modified", err)
+	}
+}
+
 func TestUpdate保护边界零写命令(t *testing.T) {
 	svc, fake, _ := newTestUsersService()
 	_, err := svc.Update("root", HostUserInput{LoginMethod: "none", Status: "active"})

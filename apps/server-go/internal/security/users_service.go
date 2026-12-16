@@ -209,7 +209,7 @@ func (s *usersService) manageablePasswd(userId string) (*PasswdRecord, error) {
 	if entry == nil {
 		return nil, shared.InvalidRequest(fmt.Sprintf("未找到系统账号：%s", userId))
 	}
-	if entry.Name == "root" || entry.UID < ManagedUIDMin || entry.UID > ManagedUIDMax {
+	if entry.Name == "root" || entry.Name == "ely-agent" || entry.UID < ManagedUIDMin || entry.UID > ManagedUIDMax {
 		return nil, shared.InvalidRequest(fmt.Sprintf(
 			"拒绝操作系统账号：%s（仅管理 uid %d-%d 的账号）", userId, ManagedUIDMin, ManagedUIDMax,
 		))
@@ -276,6 +276,9 @@ func (s *usersService) List() ([]HostUser, error) {
 // 命令序列 useradd →（isAdmin 时）gpasswd -a →（有密码时）chpasswd →（disabled 时）
 // usermod -e 1 -L；完成后回读真实状态。
 func (s *usersService) Create(name string, input HostUserInput) (HostUser, error) {
+	if name == "ely-agent" {
+		return HostUser{}, shared.InvalidRequest("ely-agent 是宿主终端保留账号")
+	}
 	// 用户名判据与表单共用同一函数：界面挡一次，这里再挡一次，绕过界面也建不出账号。
 	if !IsValidHostUserName(name) {
 		return HostUser{}, shared.InvalidRequest("用户名只能用小写字母、数字、下划线与连字符，且由字母或下划线开头")
