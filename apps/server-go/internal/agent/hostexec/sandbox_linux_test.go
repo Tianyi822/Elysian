@@ -14,6 +14,7 @@ import (
 func TestSandboxChild(t *testing.T) {
 	if os.Getenv("ELY_TEST_SANDBOX") != "1" {
 		for _, test := range []struct{ path, interpreter, script string }{
+			{"/usr/bin/ls", "", ""},
 			{"/bin/sh", "", "echo isolated"},
 			{"/bin/bash", "bash", "echo $1"},
 			{"/usr/bin/python3", "python", "import sys; print(sys.argv[1])"},
@@ -35,6 +36,20 @@ func TestSandboxChild(t *testing.T) {
 					cmd.Dir = "/"
 				}
 				cmd.Env = []string{"ELY_TEST_SANDBOX=1", "ELY_TEST_PROGRAM=" + test.path, "ELY_TEST_INTERPRETER=" + test.interpreter}
+				if test.path == "/usr/bin/ls" {
+					dir, err := os.MkdirTemp("", "ely-list-")
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer os.RemoveAll(dir)
+					if err := os.Chmod(dir, 0755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(dir+"/isolated", []byte("private"), 0644); err != nil {
+						t.Fatal(err)
+					}
+					cmd.Env = append(cmd.Env, "ELY_TEST_LIST="+dir)
+				}
 				cmd.ExtraFiles = []*os.File{parent}
 				cmd.Stdin = strings.NewReader(test.script + "\n")
 				out, err := cmd.CombinedOutput()
@@ -69,8 +84,19 @@ func TestSandboxChild(t *testing.T) {
 		println("Landlock ABI < 3")
 		os.Exit(77)
 	}
-	if err := restrictFiles(program, ""); err != nil {
+	if program == "/usr/bin/ls" {
+		argv = append(argv, os.Getenv("ELY_TEST_LIST"))
+	}
+	if err := restrictFiles(argv, ""); err != nil {
 		t.Fatal(err)
+	}
+	if program == "/usr/bin/ls" {
+		if _, err := os.ReadFile("isolated"); !os.IsPermission(err) {
+			t.Fatalf("listing must not grant file reads: %v", err)
+		}
+		if _, err := os.ReadDir(".."); !os.IsPermission(err) {
+			t.Fatalf("listing must not grant parent reads: %v", err)
+		}
 	}
 	if err := restrictCalls(); err != nil {
 		t.Fatal(err)

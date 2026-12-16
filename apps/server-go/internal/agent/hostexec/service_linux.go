@@ -24,18 +24,67 @@ type process struct {
 	done      chan struct{}
 	mu        sync.Mutex
 	buf       bytes.Buffer
+	stderr    bytes.Buffer
+	exitCodes []int
 	status    string
 	truncated bool
 }
 
-func (p *process) Write(b []byte) (int, error) {
+func (p *process) Write(b []byte) (int, error) { return p.capture(&p.buf, b) }
+
+type errorOutput struct{ p *process }
+
+func (w errorOutput) Write(b []byte) (int, error) { return w.p.capture(&w.p.stderr, b) }
+
+func (p *process) capture(dst *bytes.Buffer, b []byte) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	limit := min(len(b), 65536-p.buf.Len())
-	p.buf.Write(b[:limit])
+	limit := min(len(b), 65536-p.buf.Len()-p.stderr.Len())
+	dst.Write(b[:limit])
 	p.truncated = p.truncated || limit < len(b)
 	return len(b), nil
 }
+
+func (p *process) result(id string) map[string]any {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	data := map[string]any{"output": p.buf.String(), "status": p.status, "truncated": p.truncated}
+	if id != "" {
+		data["processId"] = id
+	}
+	if p.stderr.Len() != 0 {
+		data["stderr"] = p.stderr.String()
+	}
+	if len(p.exitCodes) > 0 {
+		data["exitCode"] = p.exitCodes[len(p.exitCodes)-1]
+		if len(p.exitCodes) > 1 {
+			data["exitCodes"] = p.exitCodes
+		}
+	}
+	return data
+}
+
+func (p *process) finish(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case errors.Is(err, context.Canceled):
+		p.status = "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		p.status = "timed-out"
+	case err != nil:
+		p.status = "failed"
+		if p.stderr.Len() == 0 {
+			message := err.Error()
+			n := min(len(message), 65536-p.buf.Len())
+			p.stderr.WriteString(message[:n])
+			p.truncated = p.truncated || n < len(message)
+		}
+	default:
+		p.status = "completed"
+	}
+}
+
 func Open(ctx context.Context) (*Service, error) {
 	cred, err := ensureAccount(ctx)
 	if err != nil {
@@ -45,8 +94,8 @@ func Open(ctx context.Context) (*Service, error) {
 	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out := &process{}
-	if err := s.isolated(probe, Plan{Argv: []string{"/usr/bin/true"}}, out); err != nil {
-		return nil, fmt.Errorf("隔离自检失败: %w %s", err, out.buf.String())
+	if err := s.run(probe, Plan{Argv: []string{"/usr/bin/true"}}, out); err != nil {
+		return nil, fmt.Errorf("隔离自检失败: %w %s", err, out.stderr.String())
 	}
 	return s, nil
 }
@@ -88,9 +137,7 @@ func (s *Service) Output(ctx context.Context, run, id string, cancel bool) (any,
 			return nil, errors.Join(ErrUnconfirmed, ctx.Err())
 		}
 	}
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return map[string]any{"processId": id, "output": j.buf.String(), "status": j.status, "truncated": j.truncated}, nil
+	return j.result(id), nil
 }
 
 // Dispatch binds the registry ticket to one operation and its immutable plan.
@@ -159,9 +206,9 @@ func (s *Service) Execute(ctx context.Context, raw []byte, d Dispatch) (any, err
 		return d.Revalidate()
 	}
 	j := &process{run: run, status: "running"}
-	if actual.Action != "script" && actual.Action != "query" {
+	if !actual.ReadOnly && actual.Action != "script" {
 		if err := s.perform(ctx, actual, j, revalidate); err != nil {
-			if !actual.ReadOnly && !errors.Is(err, errScope) {
+			if !errors.Is(err, errScope) {
 				return nil, errors.Join(ErrUnconfirmed, err)
 			}
 			return nil, err
@@ -169,7 +216,9 @@ func (s *Service) Execute(ctx context.Context, raw []byte, d Dispatch) (any, err
 		return map[string]any{"output": j.buf.String(), "truncated": j.truncated, "status": "completed"}, nil
 	}
 	if !actual.Background {
-		if err := s.isolated(ctx, actual, j); err != nil {
+		err := s.run(ctx, actual, j)
+		j.finish(err)
+		if err != nil && !actual.ReadOnly {
 			return nil, err
 		}
 		if actual.OutputFile != "" {
@@ -180,7 +229,7 @@ func (s *Service) Execute(ctx context.Context, raw []byte, d Dispatch) (any, err
 				return nil, err
 			}
 		}
-		return map[string]any{"output": j.buf.String(), "truncated": j.truncated, "status": "completed"}, nil
+		return j.result(""), nil
 	}
 	s.mu.Lock()
 	// Cancel cancels the run before StopRun takes this lock.
@@ -212,19 +261,7 @@ func (s *Service) Execute(ctx context.Context, raw []byte, d Dispatch) (any, err
 		defer s.wg.Done()
 		defer close(j.done)
 		defer cancel()
-		err := s.isolated(child, actual, j)
-		j.mu.Lock()
-		defer j.mu.Unlock()
-		switch {
-		case child.Err() == context.Canceled:
-			j.status = "cancelled"
-		case child.Err() == context.DeadlineExceeded:
-			j.status = "timed-out"
-		case err != nil:
-			j.status = "failed"
-		default:
-			j.status = "completed"
-		}
+		j.finish(s.run(child, actual, j))
 	}()
 	return s.Output(ctx, run, id, false)
 }

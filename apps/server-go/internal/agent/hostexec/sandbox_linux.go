@@ -10,9 +10,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"unsafe"
+
+	"elysian/server/internal/shared"
 
 	"golang.org/x/sys/unix"
 )
@@ -38,7 +41,7 @@ func Enter(argv []string) error {
 	}
 	readDir := argv[0]
 	argv = argv[1:]
-	if err := restrictFiles(argv[0], readDir); err != nil {
+	if err := restrictFiles(argv, readDir); err != nil {
 		return err
 	}
 	if err := restrictCalls(); err != nil {
@@ -60,7 +63,8 @@ func watchParent(fd int) error {
 	return nil
 }
 
-func restrictFiles(program, readDir string) error {
+func restrictFiles(argv []string, readDir string) error {
+	program := argv[0]
 	// ABI 3 covers truncate. Deny filesystem mutation including metadata via
 	// the syscall filter. Only the selected executable gets EXECUTE.
 	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
@@ -119,7 +123,13 @@ func restrictFiles(program, readDir string) error {
 			return err
 		}
 	}
-	for _, file := range append([]string{"/etc/ld.so.cache", "/etc/localtime", "/dev/null", "/dev/urandom", "/proc/self/mountinfo", "/proc/self/mounts", "/proc/stat"}, publicFiles...) {
+	// Keep the interpreter baseline independent from the public query catalog.
+	files := []string{"/etc/ld.so.cache", "/etc/localtime", "/dev/null", "/dev/urandom", "/proc/self/mountinfo", "/proc/self/mounts", "/proc/stat", "/etc/os-release", "/proc/version", "/proc/meminfo", "/proc/loadavg", "/proc/uptime", "/proc/cpuinfo"}
+	switch program {
+	case "/usr/bin/whoami", "/usr/bin/groups", "/usr/bin/id":
+		files = append(files, "/etc/passwd", "/etc/group", "/etc/nsswitch.conf")
+	}
+	for _, file := range files {
 		if err := add(file, read); err != nil && !errors.Is(err, unix.ENOENT) {
 			return err
 		}
@@ -132,14 +142,91 @@ func restrictFiles(program, readDir string) error {
 			return err
 		}
 	}
-	if program == "/usr/bin/whoami" {
-		if err := add("/etc/passwd", read); err != nil {
-			return err
-		}
+	if err := pinQueryTarget(argv, add); err != nil {
+		return err
 	}
 	_, _, errno = unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, fd, 0, 0)
 	if errno != 0 {
 		return errno
+	}
+	return nil
+}
+
+// Resolve as ely-agent. The executable uses the pinned object even if its
+// pathname is swapped after authorization. Filters have no file operand.
+func pinQueryTarget(argv []string, add func(string, uint64) error) error {
+	name := filepath.Base(argv[0])
+	target := &argv[len(argv)-1]
+	path := *target
+	how := unix.OpenHow{Flags: unix.O_PATH, Resolve: unix.RESOLVE_NO_SYMLINKS}
+	switch name {
+	case "ls", "du":
+		how.Flags |= unix.O_DIRECTORY | unix.O_CLOEXEC
+	case "readlink", "stat":
+		// Both utilities inspect the last component without following it.
+		how.Flags |= unix.O_DIRECTORY | unix.O_CLOEXEC
+		path = filepath.Dir(path)
+	case "realpath":
+		how.Resolve = unix.RESOLVE_NO_MAGICLINKS
+		how.Flags |= unix.O_CLOEXEC
+	case "cat", "sha256sum", "head", "tail", "grep", "wc":
+		if len(argv) == 1 || !filepath.IsAbs(path) || (name == "grep" && len(argv) == 4) {
+			return nil
+		}
+		if path == "/etc/os-release" {
+			if dest, err := os.Readlink(path); err == nil {
+				if dest != "../usr/lib/os-release" && dest != "/usr/lib/os-release" {
+					return errScope
+				}
+				path = "/usr/lib/os-release"
+			}
+		}
+	case "df", "findmnt":
+		if !filepath.IsAbs(path) {
+			return nil
+		}
+	default:
+		return nil
+	}
+	fd, err := unix.Openat2(unix.AT_FDCWD, path, &how)
+	if err != nil {
+		return fmt.Errorf("无法访问 %s: %w", path, err)
+	}
+	ref := "/proc/self/fd/" + strconv.Itoa(fd)
+	switch name {
+	case "ls", "du":
+		defer unix.Close(fd)
+		if err := unix.Fchdir(fd); err != nil {
+			return err
+		}
+		*target = "."
+		return add(".", unix.LANDLOCK_ACCESS_FS_READ_DIR)
+	case "realpath":
+		defer unix.Close(fd)
+		resolved, err := os.Readlink(ref)
+		if err != nil || !metadataPath(resolved) {
+			return errScope
+		}
+		// No second traversal of the returned path.
+		*target = resolved
+	case "stat", "readlink":
+		defer unix.Close(fd)
+		if err := unix.Fchdir(fd); err != nil {
+			return err
+		}
+		*target = "./" + filepath.Base(*target)
+	case "df", "findmnt":
+		*target = ref
+	default:
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil {
+			return err
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFREG || strings.HasPrefix(path, inputRoot+"/") && st.Nlink != 1 {
+			return errScope
+		}
+		*target = ref
+		return add(ref, unix.LANDLOCK_ACCESS_FS_READ_FILE)
 	}
 	return nil
 }
@@ -185,9 +272,17 @@ func restrictCalls() error {
 	return unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, uintptr(unsafe.Pointer(&prog)), 0, 0)
 }
 
-func (s *Service) isolated(ctx context.Context, p Plan, out *process) (err error) {
+func (s *Service) launch(ctx context.Context, p Plan, out *process) (err error) {
 	if s.cred == nil || s.cred.Uid == 0 || s.cred.Gid == 0 {
 		return errScope
+	}
+	var first *exec.Cmd
+	if p.Action == "host-query" || p.Action == "service-status" {
+		first = shared.SystemCommandContext(ctx, p.Argv[0], p.Argv[1:]...)
+		first.Dir, first.Env, first.SysProcAttr.Credential = "/", environment, s.cred
+		if len(p.Filter) == 0 {
+			return runStages(first, nil, p, out)
+		}
 	}
 	dir, err := os.MkdirTemp(s.cgroup, "ely-")
 	if err != nil {
@@ -210,26 +305,28 @@ func (s *Service) isolated(ctx context.Context, p Plan, out *process) (err error
 	}
 	parent := os.NewFile(uintptr(fd), "panel")
 	defer parent.Close()
-	cmd := exec.CommandContext(ctx, "/proc/self/exe", append([]string{Child, p.ReadDir}, p.Argv...)...)
-	cmd.ExtraFiles = []*os.File{parent}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: s.cred, Cloneflags: unix.CLONE_NEWPID | unix.CLONE_NEWNS | unix.CLONE_NEWNET | unix.CLONE_NEWIPC | unix.CLONE_NEWUTS, UseCgroupFD: true, CgroupFD: int(cg.Fd())}
-	cmd.Env = environment
-	cmd.Dir = "/"
-	cmd.Stdout, cmd.Stderr = out, out
+	isolated := func(argv []string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, "/proc/self/exe", append([]string{Child, p.ReadDir}, argv...)...)
+		cmd.ExtraFiles = []*os.File{parent}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: s.cred, Cloneflags: unix.CLONE_NEWPID | unix.CLONE_NEWNS | unix.CLONE_NEWNET | unix.CLONE_NEWIPC | unix.CLONE_NEWUTS, UseCgroupFD: true, CgroupFD: int(cg.Fd())}
+		cmd.Env, cmd.Dir = environment, "/"
+		cmd.Cancel = func() error {
+			if err := os.WriteFile(filepath.Join(dir, "cgroup.kill"), []byte("1"), 0600); err != nil {
+				return cmd.Process.Kill()
+			}
+			return nil
+		}
+		return cmd
+	}
+	if first == nil {
+		first = isolated(p.Argv)
+	}
 	if p.Script != "" {
-		cmd.Stdin = strings.NewReader(p.Script)
-		if p.OutputFile != "" {
-			cmd.Stderr = &process{}
-		}
+		first.Stdin = strings.NewReader(p.Script)
 	}
-	cmd.Cancel = func() error {
-		if err := os.WriteFile(filepath.Join(dir, "cgroup.kill"), []byte("1"), 0600); err != nil {
-			return cmd.Process.Kill()
-		}
-		return nil
+	var filter *exec.Cmd
+	if len(p.Filter) != 0 {
+		filter = isolated(p.Filter)
 	}
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("隔离进程退出: %w", err)
-	}
-	return nil
+	return runStages(first, filter, p, out)
 }
