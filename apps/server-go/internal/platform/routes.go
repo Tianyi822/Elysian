@@ -186,6 +186,15 @@ func memoryHandler(readUsage func() memoryUsage) http.HandlerFunc {
 			shared.SendError(w, http.StatusMethodNotAllowed, "只允许 GET")
 			return
 		}
+		if call := seam.PanelCall(r.Context()); call != nil {
+			value, err := call(r.Context(), "platform_sample", map[string]any{"scope": "process"})
+			if err != nil {
+				shared.SendError(w, 500, err.Error())
+				return
+			}
+			shared.SendJSON(w, http.StatusOK, value)
+			return
+		}
 		shared.SendJSON(w, http.StatusOK, sampleFromUsage(readUsage()))
 	}
 }
@@ -211,7 +220,12 @@ func (h *dependenciesHandler) getDependencies(w http.ResponseWriter, r *http.Req
 	}
 	// 检测结果每次都要新事实，不吃任何缓存。
 	w.Header().Set("Cache-Control", "no-store")
-	shared.SendJSON(w, http.StatusOK, h.prober.Probe())
+	report, err := seam.PanelRead(r.Context(), "platform_dependencies", func() (dependencyProbeReport, error) { return h.prober.Probe(), nil })
+	if err != nil {
+		shared.SendError(w, 500, err.Error())
+		return
+	}
+	shared.SendJSON(w, http.StatusOK, report)
 }
 
 // rateLimiter 固定窗口限流（进程内单实例内存态）：窗口起点初始化于路由器构造时刻，

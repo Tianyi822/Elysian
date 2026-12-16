@@ -95,6 +95,9 @@ func (f *AgentFacade) Dependencies(ctx context.Context) (any, error) {
 		return nil, err
 	}
 	report := f.prober.Probe()
+	if seam.PanelScope(ctx) != "" {
+		return report, ctx.Err()
+	}
 	// Probe details are engine-controlled text. The Agent receives states only.
 	return map[string]any{"docker": report.Docker.State, "caddy": report.Caddy.State}, ctx.Err()
 }
