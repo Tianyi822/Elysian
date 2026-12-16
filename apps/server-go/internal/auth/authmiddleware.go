@@ -189,8 +189,15 @@ func RequireSession(deps Deps) func(http.Handler) http.Handler {
 }
 
 type cliSessionKey struct{}
+type panelSessionKey struct{}
+
+func VerifiedSession(ctx context.Context) (PanelSession, bool) {
+	s, ok := ctx.Value(panelSessionKey{}).(PanelSession)
+	return s, ok
+}
 
 func withSessionClient(r *http.Request, session *PanelSession) *http.Request {
+	r = r.WithContext(context.WithValue(r.Context(), panelSessionKey{}, *session))
 	if session.Client == SessionClientCLI {
 		return r.WithContext(context.WithValue(r.Context(), cliSessionKey{}, true))
 	}
