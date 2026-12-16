@@ -37,6 +37,10 @@ func (f *AgentFacade) Read(ctx context.Context, category string, limit int) (any
 		return nil, errors.New("日志条数须为 1–100")
 	}
 	values := url.Values{"limit": []string{strconv.Itoa(limit)}}
+	panel := seam.PanelScope(ctx) != ""
+	if panel {
+		values = ctx.Value(panelFilters{}).(url.Values)
+	}
 	entries := []map[string]any{}
 	var total int64
 	var truncated bool
@@ -47,6 +51,9 @@ func (f *AgentFacade) Read(ctx context.Context, category string, limit int) (any
 			return nil, err
 		}
 		r, err := f.service.RuntimeLog(q)
+		if panel {
+			return r, err
+		}
 		if err != nil {
 			return nil, errors.New("读取运行日志失败")
 		}
@@ -61,6 +68,9 @@ func (f *AgentFacade) Read(ctx context.Context, category string, limit int) (any
 			return nil, err
 		}
 		r, err := f.service.OperationLog(q)
+		if panel {
+			return r, err
+		}
 		if err != nil {
 			return nil, errors.New("读取操作日志失败")
 		}
@@ -74,6 +84,9 @@ func (f *AgentFacade) Read(ctx context.Context, category string, limit int) (any
 			return nil, err
 		}
 		r, err := f.service.LoginLog(q)
+		if panel {
+			return r, err
+		}
 		if err != nil {
 			return nil, errors.New("读取登录日志失败")
 		}

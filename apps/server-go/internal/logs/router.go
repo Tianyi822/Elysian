@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -30,6 +31,24 @@ type Deps struct {
 }
 
 // NewRouter 日志子路由器（挂载 shared.LogsMount）；守卫链与 404 兜底自带。
+type panelFilters struct{}
+
+func readPanelLogs(w http.ResponseWriter, req *http.Request, category string) bool {
+	call := seam.PanelCall(req.Context())
+	if call == nil {
+		return false
+	}
+	ctx := context.WithValue(req.Context(), panelFilters{}, req.URL.Query())
+	value, err := call(ctx, "logs_read", map[string]any{"category": category, "limit": 100})
+	if err != nil {
+		middleware.WriteError(w, err)
+		return true
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	shared.SendJSON(w, http.StatusOK, value)
+	return true
+}
+
 func NewRouter(deps Deps) chi.Router {
 	full, ok := deps.Service.(ServiceAPI)
 	r := chi.NewRouter()
@@ -40,6 +59,9 @@ func NewRouter(deps Deps) chi.Router {
 	r.Get("/runtime", func(w http.ResponseWriter, req *http.Request) {
 		if !ok {
 			shared.SendError(w, http.StatusInternalServerError, unavailableMessage)
+			return
+		}
+		if readPanelLogs(w, req, "runtime") {
 			return
 		}
 		query, err := ParseRuntimeListQuery(req.URL.Query())
@@ -61,6 +83,9 @@ func NewRouter(deps Deps) chi.Router {
 			shared.SendError(w, http.StatusInternalServerError, unavailableMessage)
 			return
 		}
+		if readPanelLogs(w, req, "operation") {
+			return
+		}
 		query, err := ParseOperationListQuery(req.URL.Query())
 		if err != nil {
 			middleware.WriteError(w, err)
@@ -78,6 +103,9 @@ func NewRouter(deps Deps) chi.Router {
 	r.Get("/login", func(w http.ResponseWriter, req *http.Request) {
 		if !ok {
 			shared.SendError(w, http.StatusInternalServerError, unavailableMessage)
+			return
+		}
+		if readPanelLogs(w, req, "login") {
 			return
 		}
 		query, err := ParseLoginListQuery(req.URL.Query())
