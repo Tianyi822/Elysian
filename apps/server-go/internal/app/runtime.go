@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"elysian/server/internal/agent/hostexec"
 	"errors"
 	"log"
 	"net/http"
@@ -72,6 +73,9 @@ func newProductionHarness(cfg *config.Config, views seam.DockerViews) (http.Hand
 }
 
 type harnessAssemblyOptions struct {
+	Terminal         *hostexec.Service
+	Approver         func(context.Context) *hostexec.Approval
+	ApprovalActive   func(hostexec.Approval) bool
 	DescribeRecreate func(context.Context, string, string) []string
 	DescribeTarget   func(context.Context, string) (harness.ApprovalTarget, error)
 	Paths            paths.ElysianPaths
@@ -142,6 +146,10 @@ func assembleProductionHarness(cfg *config.Config, views seam.DockerViews, optio
 	register(store.Close)
 	deps := harness.Deps{Store: store, Tools: bridge, ToolAuthority: authority, EnforceFrozenCatalog: true, Profiles: profiles, WorkflowRecoveryFence: panel.WorkflowRecoveryFencePath(options.Home)}
 	deps.DescribeTarget = options.DescribeTarget
+	deps.Approver, deps.ApprovalActive = options.Approver, options.ApprovalActive
+	if options.Terminal != nil {
+		deps.StopHostProcesses = options.Terminal.StopRun
+	}
 	deps.DescribeRecreate = options.DescribeRecreate
 	deps.CancelTask = options.CancelTask
 	deps.InspectTask = options.InspectTask

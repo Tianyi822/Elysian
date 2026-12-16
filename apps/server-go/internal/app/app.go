@@ -16,6 +16,9 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"elysian/server/internal/agent/hostexec"
+	toolhost "elysian/server/internal/agent/tools/hostexec"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,7 +81,10 @@ import (
 // 若装配层自开一份，同库双连接、启动日志与运行日志分家。nil 时装配层按缺省路径
 // 自行打开并关闭；非 nil 的注入实例仍由调用方管理。
 func New(cfg *config.Config, appLogs seam.Logs) (*Runtime, error) {
-	return newAssembly(cfg, appLogs, auth.Deps{
+	return NewWithTerminal(cfg, appLogs, nil)
+}
+func NewWithTerminal(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service) (*Runtime, error) {
+	return assemble(cfg, appLogs, terminal, auth.Deps{
 		// 生产恒开启鉴权；dev 固定账号与 Cookie Secure 由 env 快照注入。
 		Enabled:      true,
 		DevAccount:   cfg.AuthDev,
@@ -96,6 +102,9 @@ var terminalAvailableOverride func(cfg *config.Config) bool
 // 会话撤销表穿 auth 片（触发端）与 terminals 片（登记端），会话 store 穿
 // RequireSession 与 auth 片——漏穿只有静默缺断连/滑动丢失，没有测试会红。
 func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, factories ...harnessFactory) (_ *Runtime, resultErr error) {
+	return assemble(cfg, appLogs, nil, authDeps, factories...)
+}
+func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service, authDeps auth.Deps, factories ...harnessFactory) (_ *Runtime, resultErr error) {
 	if cfg.Mode() != config.ModeLocalDemo {
 		if err := cfg.LoadAgentRuntime(paths.Default.AgentRuntime); err != nil {
 			return nil, err
@@ -273,6 +282,12 @@ func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, fact
 	if websiteDeps.AgentFacade != nil {
 		plugins = append(plugins, toolwebsites.Plugin(toolwebsites.Deps{Facade: websiteDeps.AgentFacade}, toolwebsites.Config{}))
 	}
+	if terminal != nil {
+		plugins = append(plugins, toolhost.Plugin(terminal, func(ctx context.Context) (*hostexec.Plan, *hostexec.Approval) {
+			op, _ := tools.Payload(ctx).(harness.Operation)
+			return op.HostPlan, op.Human
+		}))
+	}
 	bridge, err := toolbridge.NewWithPlugins(stack.Views, plugins...)
 	if err != nil {
 		return nil, err
@@ -327,6 +342,30 @@ func newAssembly(cfg *config.Config, appLogs seam.Logs, authDeps auth.Deps, fact
 			}
 		}
 		return assembleProductionHarness(config, views, harnessAssemblyOptions{
+			Terminal: terminal,
+			Approver: func(ctx context.Context) *hostexec.Approval {
+				session, ok := auth.VerifiedSession(ctx)
+				if !ok || session.Client == auth.SessionClientCLI || session.ID == "" || session.PwdEpoch == "none" {
+					return nil
+				}
+				return &hostexec.Approval{User: session.Username, Session: fmt.Sprintf("%x", sha256.Sum256([]byte(session.ID))), Epoch: session.PwdEpoch}
+			},
+			ApprovalActive: func(a hostexec.Approval) bool {
+				epoch, err := auth.CurrentPwdEpoch(authDeps)()
+				if err != nil || a.Epoch != epoch {
+					return false
+				}
+				sessions, err := authDeps.Sessions.List()
+				if err != nil {
+					return false
+				}
+				for _, session := range sessions {
+					if session.PwdEpoch == a.Epoch && session.Username == a.User && fmt.Sprintf("%x", sha256.Sum256([]byte(session.ID))) == a.Session {
+						return true
+					}
+				}
+				return false
+			},
 			DescribeTarget:   describeTarget,
 			DescribeRecreate: describeRecreate,
 			Paths:            paths.Default, Home: paths.ElysianHome, Bridge: bridge, Authority: authority,
