@@ -111,8 +111,6 @@ func capabilityMetadata(c Capability) tools.Metadata {
 		switch c.Source {
 		case "workspace":
 			metadata.Backend = "workspace"
-		case "script", BashSource, BashExec, BashScript:
-			metadata.Backend = "container"
 		case "mcp-tool", "mcp-resource", "mcp-prompt":
 			metadata.Backend = "mcp"
 		case "skill-load", toolDiscoverySource:

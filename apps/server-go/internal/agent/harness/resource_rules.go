@@ -20,10 +20,10 @@ func resourceText(s string, max int) bool {
 
 func validateResourceRule(in ResourceRuleInput) error {
 	s := in.Selector
-	if !resourceText(in.Name, 160) || (s.Source != "mcp-tool" && s.Source != "mcp-resource" && s.Source != "mcp-prompt" && s.Source != "script") || !requestPattern.MatchString(s.Ref.ID) || s.Ref.Revision < 1 || len(in.Mappings) > 32 || len(in.Mappings) == 0 {
+	if !resourceText(in.Name, 160) || (s.Source != "mcp-tool" && s.Source != "mcp-resource" && s.Source != "mcp-prompt") || !requestPattern.MatchString(s.Ref.ID) || s.Ref.Revision < 1 || len(in.Mappings) > 32 || len(in.Mappings) == 0 {
 		return bad("invalid-resource-rule", "资源规则必须固定能力来源、修订及 1 至 32 条资源映射")
 	}
-	if s.Source != "script" && (!resourceText(s.OriginalName, 4096) || len(s.CatalogDigest) != 64) {
+	if !resourceText(s.OriginalName, 4096) || len(s.CatalogDigest) != 64 {
 		return bad("invalid-resource-rule", "MCP 资源规则必须固定原始能力名及目录摘要")
 	}
 	for _, mapping := range in.Mappings {
@@ -256,25 +256,16 @@ func operationResourceClaims(snapshot CapabilitySnapshot, o Operation) ([]Resour
 		complete = true
 	case "skill-load", toolDiscoverySource:
 		complete = true
-	case "script", BashSource, BashExec, BashScript:
-		// Script and Bash execution always exports and replaces the complete
-		// task workspace, so the claim must share the same rooted namespace as
-		// per-file workspace operations and cover the whole subtree.
-		claims = append(claims, ResourceClaim{Kind: "workspace", Authority: "local", Key: "/" + o.TaskID, Access: "write", Subtree: true})
-		if o.Execution != nil && (o.Execution.Grant == nil || len(o.Execution.Grant.Network) == 0) {
-			complete = true
-		}
+
 	}
 	if o.Execution != nil {
 		// stdio 的启动和后台代码拥有整个 grant，不能用工具参数缩小这个范围。
-		if o.Capability.Source != "script" {
-			complete = o.Execution.Grant == nil || len(o.Execution.Grant.Network) == 0
-			// Persisted operations always have an ID. Synthetic callers used by
-			// catalog tests may omit it; do not turn an otherwise precise
-			// workspace claim into a global lock solely because of that omission.
-			if o.ID != "" {
-				claims = append(claims, ResourceClaim{Kind: "runtime", Authority: "local", Key: o.ID, Access: "write"})
-			}
+		complete = o.Execution.Grant == nil || len(o.Execution.Grant.Network) == 0
+		// Persisted operations always have an ID. Synthetic callers used by
+		// catalog tests may omit it; do not turn an otherwise precise
+		// workspace claim into a global lock solely because of that omission.
+		if o.ID != "" {
+			claims = append(claims, ResourceClaim{Kind: "runtime", Authority: "local", Key: o.ID, Access: "write"})
 		}
 		if grant := o.Execution.Grant; grant != nil {
 			for _, directory := range grant.Directories {

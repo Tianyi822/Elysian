@@ -1,13 +1,11 @@
 package harness
 
 import (
-	"archive/tar"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -150,22 +148,6 @@ func (e *Extensions) SnapshotForAgent(ctx context.Context, env Environment, mode
 		}
 		s.Grants = append(s.Grants, g)
 	}
-	for _, name := range env.Tools {
-		if name != BashExec && name != BashScript {
-			continue
-		}
-		if e.Executor == nil || e.Workspaces == nil {
-			return s, bad("execution-unavailable", "Bash 能力需要受管执行器与任务工作区服务")
-		}
-		capability, ok := bashCapability(name, s.Profiles, s.Grants, e.Executor != nil)
-		if runtimeAccessEnabled(ctx) {
-			capability, ok = demandBashCapability(name), true
-		}
-		if !ok {
-			return s, bad("execution-unavailable", "Bash 能力必须绑定已启用的 Bash 执行配置与执行器")
-		}
-		s.Tools = append(s.Tools, capability)
-	}
 	for index, ref := range env.Skills {
 		if e.Skills == nil {
 			return s, bad("skill-unavailable", "技能存储未就绪")
@@ -181,39 +163,15 @@ func (e *Extensions) SnapshotForAgent(ctx context.Context, env Environment, mode
 		s.Environment.Skills[index] = ref
 		s.SkillSummaries = append(s.SkillSummaries, SkillSummary{Ref: ref, Name: p.Manifest.Name, Description: p.Manifest.Description})
 		paths := []string{}
-		scripts := []string{}
 		for _, f := range p.Files {
 			paths = append(paths, f.Path)
-			if strings.HasPrefix(f.Path, "scripts/") {
-				scripts = append(scripts, f.Path)
-			}
 		}
 		parameters, _ := json.Marshal(map[string]any{"type": "object", "additionalProperties": false, "required": []string{"path"}, "properties": map[string]any{"path": map[string]any{"type": "string", "enum": paths}}})
 		if modern {
 			parameters = skillReadParameters()
 		}
 		s.Tools = append(s.Tools, Capability{SearchNames: []string{p.Manifest.Name}, Name: capabilityAlias("skill", ref.ID, "load"), Description: "加载技能 " + p.Manifest.Name + " 的 SKILL.md 或参考文件。" + p.Manifest.Description, Parameters: parameters, Source: "skill-load", Ref: ref, ReadOnly: true})
-		if len(scripts) > 0 && (len(s.Profiles) > 0 || runtimeAccessEnabled(ctx)) && e.Executor != nil {
-			profileIDs := []string{}
-			grantIDs := []string{""}
-			for _, p := range s.Profiles {
-				profileIDs = append(profileIDs, p.ID)
-			}
-			for _, g := range s.Grants {
-				grantIDs = append(grantIDs, g.ID)
-			}
-			params, _ := json.Marshal(map[string]any{"type": "object", "additionalProperties": false, "required": []string{"path", "profileId", "grantId", "argv"}, "properties": map[string]any{"path": map[string]any{"type": "string", "enum": scripts}, "profileId": map[string]any{"type": "string", "enum": profileIDs}, "grantId": map[string]any{"type": "string", "enum": grantIDs}, "argv": map[string]any{"type": "array", "maxItems": 64, "items": map[string]any{"type": "string", "maxLength": 4096}}}})
-			if modern {
-				var schema map[string]any
-				_ = json.Unmarshal(params, &schema)
-				schema["properties"].(map[string]any)["path"] = map[string]any{"type": "string", "minLength": 1, "maxLength": 4096}
-				params, _ = json.Marshal(schema)
-			}
-			if runtimeAccessEnabled(ctx) {
-				params = demandScriptParameters()
-			}
-			s.Tools = append(s.Tools, Capability{SearchNames: []string{p.Manifest.Name}, Name: capabilityAlias("script", ref.ID, "run"), Description: "审批后在受限容器执行已加载技能 " + p.Manifest.Name + " 的脚本；文件保留在当前任务工作区。", Parameters: params, Source: "script", Ref: ref})
-		}
+
 	}
 	for index, ref := range env.Servers {
 		if e.Servers == nil || e.MCP == nil {
@@ -328,92 +286,36 @@ func (e *Extensions) Validate(c Capability, args json.RawMessage) error {
 		}
 		return validateTaskWorkspaceArgs(c, args)
 	}
-	if isBashSource(c.Source) {
-		return e.validateBashArguments(c, args)
-	}
 	return mcp.Validate(c.Parameters, args)
-}
-
-type scriptArguments struct {
-	Path      string   `json:"path"`
-	ProfileID string   `json:"profileId"`
-	GrantID   string   `json:"grantId"`
-	Args      []string `json:"argv"`
 }
 
 func (e *Extensions) Prepare(ctx context.Context, s CapabilitySnapshot, o Operation) (Operation, error) {
 	if s.AuthorizationMode == AuthorizationOnDemand {
 		return e.prepareDemandOperation(ctx, s, o)
 	}
-	if isBashSource(o.Capability.Source) {
-		return e.prepareBash(ctx, s, o)
-	}
-	if o.Capability.Source != "script" {
-		if o.Capability.Source == "mcp-tool" || o.Capability.Source == "mcp-resource" || o.Capability.Source == "mcp-prompt" {
-			if e.Servers == nil || e.MCP == nil {
-				return o, bad("mcp-unavailable", "MCP 尚未就绪")
-			}
-			server, err := e.Servers.Resolve(o.Capability.Ref.ID, o.Capability.Ref.Revision, true)
-			if err != nil {
-				return o, err
-			}
-			if server.Stdio != nil {
-				plan := &ExecutionPlan{Profile: execconfig.Profile{Name: "MCP stdio", Enabled: true, Image: server.Stdio.Image, Runtime: "bash", Command: append([]string(nil), server.Stdio.Command...), TimeoutSeconds: 300, CPUMillis: 1000, MemoryBytes: 512 << 20, PIDs: 128}}
-				if server.Stdio.GrantID != "" {
-					for _, g := range s.Grants {
-						if g.ID == server.Stdio.GrantID && g.Revision == server.Stdio.GrantRevision {
-							plan.Grant = copyExecutionGrant(g)
-						}
-					}
-					if plan.Grant == nil {
-						return o, bad("mcp-grant-denied", "MCP stdio 授权不在固定环境中")
+	if o.Capability.Source == "mcp-tool" || o.Capability.Source == "mcp-resource" || o.Capability.Source == "mcp-prompt" {
+		if e.Servers == nil || e.MCP == nil {
+			return o, bad("mcp-unavailable", "MCP 尚未就绪")
+		}
+		server, err := e.Servers.Resolve(o.Capability.Ref.ID, o.Capability.Ref.Revision, true)
+		if err != nil {
+			return o, err
+		}
+		if server.Stdio != nil {
+			plan := &ExecutionPlan{Profile: execconfig.Profile{Name: "MCP stdio", Enabled: true, Image: server.Stdio.Image, Runtime: "bash", Command: append([]string(nil), server.Stdio.Command...), TimeoutSeconds: 300, CPUMillis: 1000, MemoryBytes: 512 << 20, PIDs: 128}}
+			if server.Stdio.GrantID != "" {
+				for _, g := range s.Grants {
+					if g.ID == server.Stdio.GrantID && g.Revision == server.Stdio.GrantRevision {
+						plan.Grant = copyExecutionGrant(g)
 					}
 				}
-				o.Execution = plan
+				if plan.Grant == nil {
+					return o, bad("mcp-grant-denied", "MCP stdio 授权不在固定环境中")
+				}
 			}
-		}
-		return o, nil
-	}
-	if e.Skills == nil {
-		return o, bad("skill-unavailable", "技能存储未就绪")
-	}
-	var args scriptArguments
-	if err := json.Unmarshal([]byte(o.ArgumentsJSON), &args); err != nil {
-		return o, bad("invalid-script", "脚本参数无效")
-	}
-	plan := &ExecutionPlan{}
-	for _, p := range s.Profiles {
-		if p.ID == args.ProfileID {
-			plan.Profile = p
-			plan.Profile.Command = append([]string(nil), p.Command...)
+			o.Execution = plan
 		}
 	}
-	if plan.Profile.ID == "" {
-		return o, bad("profile-denied", "执行配置未获准")
-	}
-	if args.GrantID != "" {
-		for _, g := range s.Grants {
-			if g.ID == args.GrantID {
-				plan.Grant = copyExecutionGrant(g)
-			}
-		}
-		if plan.Grant == nil {
-			return o, bad("grant-denied", "挂载或出网授权未获准")
-		}
-	}
-	p, err := e.Skills.Get(o.Capability.Ref.ID, o.Capability.Ref.Revision, true)
-	if err != nil {
-		return o, err
-	}
-	for _, f := range p.Files {
-		if f.Path == args.Path && strings.HasPrefix(f.Path, "scripts/") {
-			plan.ScriptDigest = f.Digest
-		}
-	}
-	if plan.ScriptDigest == "" {
-		return o, bad("script-denied", "脚本不在固定技能包中")
-	}
-	o.Execution = plan
 	return o, nil
 }
 
@@ -435,19 +337,7 @@ func (e *Extensions) Check(ctx context.Context, s CapabilitySnapshot, o Operatio
 			return bad("workspace-unavailable", "任务工作区服务不可用")
 		}
 		return e.Validate(c, json.RawMessage(o.ArgumentsJSON))
-	case BashSource, BashExec, BashScript:
-		if e.Executor == nil || e.Workspaces == nil {
-			return bad("execution-unavailable", "Bash 执行器或工作区不可用")
-		}
-		prepared, err := e.Prepare(ctx, s, o)
-		if err != nil {
-			return err
-		}
-		if state.DigestJSON(prepared.Execution) != state.DigestJSON(o.Execution) {
-			return bad("execution-changed", "Bash 执行配置与审批快照不符")
-		}
-		return nil
-	case "skill-load", "script":
+	case "skill-load":
 		if e.Skills == nil {
 			return bad("skill-unavailable", "技能存储未就绪")
 		}
@@ -457,18 +347,6 @@ func (e *Extensions) Check(ctx context.Context, s CapabilitySnapshot, o Operatio
 		}
 		if p.Digest != c.Ref.Digest {
 			return bad("skill-changed", "技能包摘要发生变化")
-		}
-		if c.Source == "script" {
-			prepared, err := e.Prepare(ctx, s, o)
-			if err != nil {
-				return err
-			}
-			if state.DigestJSON(prepared.Execution) != state.DigestJSON(o.Execution) {
-				return bad("execution-changed", "执行配置与审批快照不符")
-			}
-			if e.Executor == nil {
-				return bad("execution-unavailable", "容器执行器不可用")
-			}
 		}
 	case "mcp-tool", "mcp-resource", "mcp-prompt":
 		if e.Servers == nil || e.MCP == nil {
@@ -537,8 +415,6 @@ func (e *Extensions) ExecuteBackend(ctx context.Context, s CapabilitySnapshot, o
 			return result, err
 		}
 		return e.executeTaskWorkspace(ctx, o)
-	case BashSource, BashExec, BashScript:
-		return e.executeBash(ctx, o)
 	case "skill-load":
 		if e.Skills == nil {
 			return result, bad("skill-unavailable", "技能存储未就绪")
@@ -561,8 +437,6 @@ func (e *Extensions) ExecuteBackend(ctx context.Context, s CapabilitySnapshot, o
 		}
 		result.Context = &ContextItem{Source: c.Source, Ref: c.Ref, Path: args.Path, Digest: contentDigest(body)}
 		return result, nil
-	case "script":
-		return e.executeScript(ctx, o)
 	case "mcp-tool", "mcp-resource", "mcp-prompt":
 		if e.Servers == nil || e.MCP == nil {
 			return result, bad("mcp-unavailable", "MCP 尚未就绪")
@@ -668,40 +542,4 @@ func redactResult(raw json.RawMessage, secrets []string) (json.RawMessage, error
 		}
 	}
 	return json.Marshal(walk(value))
-}
-func (e *Extensions) executeScript(ctx context.Context, o Operation) (CapabilityResult, error) {
-	var result CapabilityResult
-	if o.Execution == nil || e.Workspaces == nil || e.Executor == nil {
-		return result, bad("execution-unavailable", "执行快照或工作区不可用")
-	}
-	var args scriptArguments
-	_ = json.Unmarshal([]byte(o.ArgumentsJSON), &args)
-	skill, err := e.Skills.Get(o.Capability.Ref.ID, o.Capability.Ref.Revision, true)
-	if err != nil {
-		return result, err
-	}
-	skillRead, skillWrite := io.Pipe()
-	defer skillRead.Close()
-	go func() {
-		tw := tar.NewWriter(skillWrite)
-		var failure error
-		for _, f := range skill.Files {
-			body, readErr := e.Skills.ReadFile(ctx, skill.ID, skill.Revision, f.Path, 64<<20)
-			if readErr != nil {
-				failure = readErr
-				break
-			}
-			if failure = tw.WriteHeader(&tar.Header{Name: f.Path, Mode: 0444, Size: int64(len(body))}); failure != nil {
-				break
-			}
-			if _, failure = tw.Write(body); failure != nil {
-				break
-			}
-		}
-		failure = errors.Join(failure, tw.Close())
-		_ = skillWrite.CloseWithError(failure)
-	}()
-	return e.withWorkspaceArchive(ctx, o, func(in io.Reader, out io.Writer) (execution.ScriptResult, error) {
-		return e.Executor.RunScript(ctx, execution.ScriptRequest{ID: o.DispatchID, Profile: o.Execution.Profile, Grant: o.Execution.Grant, ScriptPath: args.Path, Args: args.Args, SkillArchive: skillRead, WorkspaceArchive: in, WorkspaceOutput: out})
-	}, Failure{Code: "script-exit", Message: "脚本以非零退出码结束，已确认的文件变化仍保存"})
 }

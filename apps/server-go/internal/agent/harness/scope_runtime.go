@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 
 	"elysian/server/internal/agent/harness/sessionstore"
@@ -626,4 +627,12 @@ func (m *Manager) joinWorkflowWorkspaces(ctx context.Context, tx sessionstore.Tx
 type workflowChildVersion struct {
 	scope   WorkflowScope
 	version workspace.Version
+}
+
+func workspaceArchiveFile(pattern string) (*os.File, func(), error) {
+	f, err := os.CreateTemp("", pattern)
+	if err != nil {
+		return nil, nil, err
+	}
+	return f, func() { _ = f.Close(); _ = os.Remove(f.Name()) }, nil
 }

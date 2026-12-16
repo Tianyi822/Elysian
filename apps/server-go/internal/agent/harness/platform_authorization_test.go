@@ -172,9 +172,9 @@ func TestPlatformContentClaimsConflictWithHostFilesAndExecutionGrants(t *testing
 					t.Fatalf("%s read=%v hostRead=%v conflict=%v want=%v claims=%+v host=%+v", domain, readOnly, hostReadOnly, got, want, claims, hostClaims)
 				}
 			}
-			bash := Operation{TaskID: "other-task", Capability: Capability{Name: BashExec, Source: BashSource}, ArgumentsJSON: `{}`, Execution: &ExecutionPlan{Grant: &execconfig.Grant{Directories: []execconfig.Directory{{Path: "/another/project", Access: "rw"}}}}}
-			bashClaims, _ := operationResourceClaims(CapabilitySnapshot{}, bash)
-			if !hstate.ResourceSetsConflict(claims, bashClaims) {
+			mount := Operation{TaskID: "other-task", Capability: Capability{Name: "mcp_example", Source: "mcp-tool"}, ArgumentsJSON: `{}`, Execution: &ExecutionPlan{Grant: &execconfig.Grant{Directories: []execconfig.Directory{{Path: "/another/project", Access: "rw"}}}}}
+			mountClaims, _ := operationResourceClaims(CapabilitySnapshot{}, mount)
+			if !hstate.ResourceSetsConflict(claims, mountClaims) {
 				t.Fatalf("%s content access did not conflict with writable host execution grant", domain)
 			}
 		}

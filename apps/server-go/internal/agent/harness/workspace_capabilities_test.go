@@ -90,15 +90,3 @@ func TestTaskWorkspaceCopyMoveDeletePreserveOldRevisions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-
-func TestBashClaimsCoverTheWholeTaskWorkspace(t *testing.T) {
-	claims, _ := operationResourceClaims(CapabilitySnapshot{}, Operation{
-		TaskID:        "task",
-		Capability:    Capability{Name: TaskBashCommand, Source: BashSource},
-		Execution:     &ExecutionPlan{},
-		ArgumentsJSON: `{"profileId":"bash","argv":[]}`,
-	})
-	if len(claims) != 1 || claims[0].Kind != "workspace" || claims[0].Key != "/task" || !claims[0].Subtree || claims[0].Access != "write" {
-		t.Fatalf("Bash workspace claim does not cover task subtree: %#v", claims)
-	}
-}

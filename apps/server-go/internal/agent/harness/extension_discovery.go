@@ -23,13 +23,6 @@ func (m *Manager) snapshotForAgent(ctx context.Context, env Environment, mode st
 	if len(authorizationModes) > 0 && authorizationModes[0] == AuthorizationOnDemand {
 		ctx = context.WithValue(ctx, runtimeAccessContextKey{}, true)
 		env.ExecutionProfiles, env.Grants = nil, nil
-		if e != nil {
-			for _, name := range []string{BashExec, BashScript} {
-				if e.Executor != nil && e.Workspaces != nil && !contains(env.Tools, name) {
-					env.Tools = append(append([]string{}, env.Tools...), name)
-				}
-			}
-		}
 	}
 	selected := env
 	if e != nil && mode == "enabled" {
@@ -46,7 +39,7 @@ func (m *Manager) snapshotForAgent(ctx context.Context, env Environment, mode st
 		}
 		selected.Skills, selected.Tools, selected.TrustedReadOnly = nil, nil, nil
 		automaticName := func(name string) bool {
-			return strings.HasPrefix(name, "mcp_") || strings.HasPrefix(name, "skill_") || strings.HasPrefix(name, "script_")
+			return strings.HasPrefix(name, "mcp_") || strings.HasPrefix(name, "skill_")
 		}
 		for _, name := range env.Tools {
 			if !automaticName(name) {
@@ -81,7 +74,7 @@ func (m *Manager) snapshotForAgent(ctx context.Context, env Environment, mode st
 	}
 	kept := make([]Capability, 0, len(s.Tools))
 	for _, c := range s.Tools {
-		if c.Source != "skill-load" && c.Source != "script" && c.Source != "mcp-tool" {
+		if c.Source != "skill-load" && c.Source != "mcp-tool" {
 			kept = append(kept, c)
 		}
 	}

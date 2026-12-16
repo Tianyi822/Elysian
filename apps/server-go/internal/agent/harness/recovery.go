@@ -26,9 +26,7 @@ func businessFailure(b *tools.BusinessError) *Failure {
 	return &Failure{Code: b.Code, Message: b.Message, Evidence: e}
 }
 
-// External error flags do not attest absence of mutations. Isolated scripts
-// can continue only when the host has captured all effects in a workspace
-// version; writable host/network grants require separate verification.
+// MCP errors alone do not establish whether an external write took effect.
 func classifyRecoveryResult(s CapabilitySnapshot, o Operation, result CapabilityResult) CapabilityResult {
 	if !hstate.SupportedRecoveryPolicy(s.RecoveryPolicy) || result.BusinessError == nil {
 		return result
@@ -43,30 +41,7 @@ func classifyRecoveryResult(s CapabilitySnapshot, o Operation, result Capability
 		} else {
 			result.Unknown = true
 		}
-	case "script", BashSource, BashExec, BashScript:
-		if o.Execution == nil || result.Workspace == nil {
-			result.Unknown = true
-			break
-		}
-		isolated := true
-		if grant := o.Execution.Grant; grant != nil {
-			isolated = len(grant.Network) == 0 && len(grant.PrivateCIDRs) == 0
-			for _, dir := range grant.Directories {
-				if dir.Access != "read" {
-					isolated = false
-				}
-			}
-			for _, resource := range grant.Resources {
-				if resource.Access != "read" {
-					isolated = false
-				}
-			}
-		}
-		failure.Evidence = &tools.ExecutionEvidence{Execution: "finished", Changes: "confirmed", Recovery: "correct", Stage: "workspace-verified", Suggestion: "执行已结束且工作区快照已核对；请读取实际文件变化后调整方案"}
-		if !isolated {
-			result.Unknown = true
-			failure.Evidence.Changes, failure.Evidence.Recovery, failure.Evidence.Suggestion = "unknown", "verify", "执行已结束，工作区快照已保留；宿主或网络变更仍须只读核实，不能重复提交"
-		}
+
 	}
 	return result
 }

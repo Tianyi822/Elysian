@@ -138,7 +138,7 @@ func TestRuntimeAccessScopeSeparatesActionsResourcesAndScripts(t *testing.T) {
 	if mustAccessScopeKey(t, changed) == key {
 		t.Fatal("不同资源共享授权")
 	}
-	script := Operation{Capability: Capability{Name: BashExec, Source: BashSource}, ArgumentsJSON: `{"command":"echo first"}`, Access: &AccessRequest{Kind: "script", Runtime: &AccessRuntime{Name: "bash", Image: "repo@sha256:one", Platform: "linux/amd64"}, Directories: []execconfig.Directory{{Path: "/srv/app", Access: "ro"}}, SessionAllowed: true}}
+	script := Operation{Capability: Capability{Name: "mcp_example", Source: "mcp-tool"}, ArgumentsJSON: `{"command":"echo first"}`, Access: &AccessRequest{Kind: "mcp", Runtime: &AccessRuntime{Name: "bash", Image: "repo@sha256:one", Platform: "linux/amd64"}, Directories: []execconfig.Directory{{Path: "/srv/app", Access: "ro"}}, SessionAllowed: true}}
 	script.Execution = &ExecutionPlan{Profile: execconfig.Profile{Runtime: "bash", Command: []string{"bash"}, CPUMillis: 500, MemoryBytes: 256 << 20, PIDs: 64, TimeoutSeconds: 300}}
 	scriptKey := mustAccessScopeKey(t, script)
 	script.Execution.Profile.CPUMillis = 1000
@@ -150,15 +150,11 @@ func TestRuntimeAccessScopeSeparatesActionsResourcesAndScripts(t *testing.T) {
 	if mustAccessScopeKey(t, script) != scriptKey {
 		t.Fatal("剩余时限改变了权限范围而非授权上限")
 	}
-	script.Capability.Ref = RevisionRef{ID: "skill", Revision: 2, Digest: "skill-body"}
-	if mustAccessScopeKey(t, script) != scriptKey {
-		t.Fatal("同环境内不同脚本不能复用")
-	}
-
 	script.ArgumentsJSON = `{"command":"echo second"}`
-	if mustAccessScopeKey(t, script) != scriptKey {
-		t.Fatal("范围内不同命令无法复用")
+	if mustAccessScopeKey(t, script) == scriptKey {
+		t.Fatal("MCP 参数变更仍复用")
 	}
+	script.ArgumentsJSON = `{"command":"echo first"}`
 	script.Access.Directories[0].Access = "rw"
 	if mustAccessScopeKey(t, script) == scriptKey {
 		t.Fatal("提高权限仍复用")

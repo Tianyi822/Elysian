@@ -41,7 +41,7 @@ func (a *agentExecution) validateProposal(name string, args json.RawMessage) err
 		return bad("invalid-arguments", "工具参数必须是无重复键的 JSON 对象")
 	}
 	if a.run.DriverVersion != "v2" {
-		if _, workspaceTool := taskWorkspaceCapability(name); workspaceTool || name == BashExec || name == BashScript {
+		if _, workspaceTool := taskWorkspaceCapability(name); workspaceTool {
 			return bad("tool-denied", "该能力只允许 Agent v2 运行调用")
 		}
 		if !allowed(name) || len(obj) != 0 {
@@ -142,7 +142,7 @@ func trusted(s CapabilitySnapshot, c Capability) bool {
 	if c.Source == "workspace" {
 		return c.Name == TaskWorkspaceList || c.Name == TaskWorkspaceRead
 	}
-	if !c.ReadOnly || c.Source == "script" {
+	if !c.ReadOnly {
 		return false
 	}
 	if s.ToolLoading == onDemandToolsV2 && (c.Source == "mcp-tool" || c.Source == "mcp-resource" || c.Source == "mcp-prompt") {
@@ -413,34 +413,6 @@ func (a *agentExecution) resolveInvocationLocked(ctx, dbCtx context.Context, exe
 	if err = a.checkOperationGuardLocked(ctx, execution, *o); err != nil {
 		return err
 	}
-	if c.Source == "script" {
-		items, readErr := readView(ctx, m.store).OperationContext(ctx, run.TaskID)
-		if readErr != nil {
-			return storageFailure(readErr)
-		}
-		loaded := false
-		for _, item := range items {
-			if item.Source == "skill-load" && item.Path == "SKILL.md" && item.Ref == c.Ref {
-				loaded = true
-			}
-		}
-		if a.run.Snapshot.ToolLoading == onDemandToolsV2 {
-			valid, readErr := m.effectiveSkills(ctx, run)
-			if readErr != nil {
-				return readErr
-			}
-			loaded = false
-			for _, item := range valid {
-				if item.Item.Ref == c.Ref {
-					loaded = true
-				}
-			}
-		}
-		if !loaded {
-			return bad("skill-not-loaded", "执行脚本前必须加载该修订的 SKILL.md")
-		}
-	}
-
 	return authorizeOperationScope(accessSnapshot(*a.run.Snapshot, *o), *o)
 }
 

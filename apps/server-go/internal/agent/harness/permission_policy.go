@@ -69,7 +69,7 @@ func operationDecision(s CapabilitySnapshot, o Operation) (bool, string) {
 		return true, "trusted-read-only"
 	}
 	// External capabilities keep their independent explicit trust/approval rules.
-	managed := s.PolicyVersion == PermissionPolicyVersion && strings.HasPrefix(c.Source, "mcp-") || c.Source == "workspace" || isBashSource(c.Source) || c.Source == "script" || c.Source == "builtin"
+	managed := s.PolicyVersion == PermissionPolicyVersion && strings.HasPrefix(c.Source, "mcp-") || c.Source == "workspace" || c.Source == "builtin"
 	if !managed {
 		return false, "human-approval"
 	}
@@ -80,21 +80,6 @@ func operationDecision(s CapabilitySnapshot, o Operation) (bool, string) {
 	if mode == PermissionAssist {
 		if c.Source == "workspace" && !c.ReadOnly {
 			return true, "assist-workspace"
-		}
-		if (isBashSource(c.Source) || c.Source == "script") && o.Execution != nil {
-			g := o.Execution.Grant
-			isolated := g == nil
-			if g != nil && len(g.Network) == 0 {
-				isolated = true
-				for _, directory := range g.Directories {
-					if directory.Access != "ro" {
-						isolated = false
-					}
-				}
-			}
-			if isolated {
-				return true, "assist-isolated"
-			}
 		}
 	}
 	return false, "human-approval"

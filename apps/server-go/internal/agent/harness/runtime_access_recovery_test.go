@@ -28,8 +28,8 @@ func pullingRuntimeFixture(t *testing.T, s *store, suffix string) (Run, Operatio
 	input.ActiveMilliseconds = 1245
 	run := acceptSessionTestRun(t, s, task, input, true)
 	image := "docker.io/library/bash@sha256:" + strings.Repeat("a", 64)
-	o := Operation{ID: "operation-" + suffix, RunID: run.ID, TaskID: task.ID, ModelRequestID: "response-" + suffix, CallIndex: 2, ModelCallID: "bash-call", CallID: "call-" + suffix, ArgumentsJSON: `{"command":"echo approved"}`, SnapshotDigest: input.Snapshot.Digest, Status: StateWaitingApproval, ApprovalID: "approval-" + suffix, CreatedAt: stamp(s.now()), Capability: Capability{Name: BashExec, Source: BashSource}, Policy: "approval-required", DecisionSource: "human-approval"}
-	o.Access = &AccessRequest{Revision: 1, Kind: "script", SessionAllowed: true, Runtime: &AccessRuntime{Name: "bash", Image: image, Platform: "linux/amd64", RequiresDownload: true}}
+	o := Operation{ID: "operation-" + suffix, RunID: run.ID, TaskID: task.ID, ModelRequestID: "response-" + suffix, CallIndex: 2, ModelCallID: "bash-call", CallID: "call-" + suffix, ArgumentsJSON: `{"command":"echo approved"}`, SnapshotDigest: input.Snapshot.Digest, Status: StateWaitingApproval, ApprovalID: "approval-" + suffix, CreatedAt: stamp(s.now()), Capability: Capability{Name: "mcp_example", Source: "mcp-tool"}, Policy: "approval-required", DecisionSource: "human-approval"}
+	o.Access = &AccessRequest{Revision: 1, Kind: "mcp", SessionAllowed: true, Runtime: &AccessRuntime{Name: "bash", Image: image, Platform: "linux/amd64", RequiresDownload: true}}
 	o.Execution = &ExecutionPlan{Profile: execconfig.Profile{ID: "runtime-bash", Revision: 1, Name: "bash", Image: image, Runtime: "bash", Command: []string{"bash"}, TimeoutSeconds: 30, CPUMillis: 500, MemoryBytes: 256 << 20, PIDs: 64, Enabled: true}}
 	o.Access.ScopeKey = mustAccessScopeKey(t, o)
 	o.Access.Digest = hstate.AccessDigest(o)

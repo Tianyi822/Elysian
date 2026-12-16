@@ -7,7 +7,6 @@ import (
 	"sort"
 	"time"
 
-	execconfig "elysian/server/internal/agent/execution/config"
 	"elysian/server/internal/agent/harness/sessionstore"
 	hstate "elysian/server/internal/agent/harness/state"
 	"elysian/server/internal/agent/toolmeta"
@@ -289,7 +288,6 @@ func (m *Manager) ToolCatalog(ctx context.Context, sessionID, domain string, ava
 		return result, closedError()
 	}
 	selected := map[string]Capability{}
-	var currentSnapshot CapabilitySnapshot
 	var environment Environment
 	if sessionID != "" {
 		if _, err := readSession(ctx, m.store, sessionID); err != nil {
@@ -311,7 +309,6 @@ func (m *Manager) ToolCatalog(ctx context.Context, sessionID, domain string, ava
 			snapshot.Digest = ""
 		}
 		result.SnapshotDigest = snapshot.Digest
-		currentSnapshot = snapshot
 		environment = env
 		for _, c := range snapshot.Tools {
 			if hstate.ResidentCapability(c) {
@@ -367,29 +364,7 @@ func (m *Manager) ToolCatalog(ctx context.Context, sessionID, domain string, ava
 				entries[c.Name] = ToolCatalogEntry{PublicSchema: tools.PublicSchema{Name: c.Name, Description: c.Description, Parameters: params, Metadata: capabilityMetadata(c)}, Source: c.Source, ReadOnly: c.ReadOnly, Selected: chosen, Available: true, Ref: c.Ref}
 			}
 		}
-		for _, name := range []string{BashExec, BashScript} {
-			if _, found := entries[name]; found {
-				continue
-			}
-			c, ready := bashCapability(name, currentSnapshot.Profiles, currentSnapshot.Grants, extensions.Executor != nil && extensions.Workspaces != nil)
-			if !ready {
-				c, _ = bashCapability(name, []execconfig.Profile{{ID: "profile-required", Runtime: "bash", Enabled: true}}, nil, true)
-			}
-			var params map[string]any
-			_ = json.Unmarshal(c.Parameters, &params)
-			if !ready {
-				if props, ok := params["properties"].(map[string]any); ok {
-					if profile, ok := props["profileId"].(map[string]any); ok {
-						delete(profile, "enum")
-					}
-				}
-			}
-			entry := ToolCatalogEntry{PublicSchema: tools.PublicSchema{Name: c.Name, Description: c.Description, Parameters: params, Metadata: capabilityMetadata(c)}, Source: c.Source, Available: ready, Ref: RevisionRef{ID: "execution", Revision: 1}}
-			if !ready {
-				entry.Reason = "先在会话环境中固定已启用的 Bash 执行配置，并准备受控执行器"
-			}
-			entries[name] = entry
-		}
+
 	}
 	if m.deps.Workspaces != nil {
 		for _, name := range []string{TaskWorkspaceList, TaskWorkspaceRead, TaskWorkspaceWrite, TaskWorkspaceCopy, TaskWorkspaceMove, TaskWorkspaceDelete} {
@@ -474,6 +449,20 @@ func (m *Manager) Decide(ctx context.Context, id, decision string) (Approval, er
 			return &Error{Status: 409, Code: "run-state-conflict", Message: "运行已不在审批等待状态"}
 		}
 		if decision == "approved" {
+			if a.Operation.Capability.Metadata.Domain == "host" {
+				if m.deps.Approver == nil {
+					return bad("host-approval", "缺少面板登录身份")
+				}
+				a.Human = m.deps.Approver(ctx)
+				if a.Human == nil {
+					return bad("host-approval", "请在面板中确认本次终端操作")
+				}
+				a.Human.Digest = hstate.DigestJSON(a.Operation.ArgumentsJSON)
+				if p := a.Operation.HostPlan; p != nil {
+					a.Human.Digest = p.Digest
+				}
+				a.Human.ExpiresAt = a.ExpiresAt
+			}
 			var count int
 			if err = tx.QueuedRunCount(ctx, &count); err != nil {
 				return err
@@ -505,6 +494,9 @@ func (m *Manager) Decide(ctx context.Context, id, decision string) (Approval, er
 		return nil
 	})
 	if err == nil {
+		if decision == "denied" && m.deps.StopHostProcesses != nil {
+			m.deps.StopHostProcesses(a.RunID)
+		}
 		m.signal()
 	}
 	return a, storageFailure(err)
@@ -550,6 +542,9 @@ func (m *Manager) expireApprovals(ctx context.Context) error {
 		})
 		if err != nil {
 			return err
+		}
+		if m.deps.StopHostProcesses != nil {
+			m.deps.StopHostProcesses(a.RunID)
 		}
 	}
 	return nil

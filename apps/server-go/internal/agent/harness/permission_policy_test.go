@@ -2,7 +2,6 @@ package harness
 
 import (
 	"context"
-	execconfig "elysian/server/internal/agent/execution/config"
 	"elysian/server/internal/agent/harness/model"
 	"elysian/server/internal/agent/tools"
 	"testing"
@@ -32,11 +31,6 @@ func TestPermissionMatrix(t *testing.T) {
 		{"platform-write", Operation{Capability: Capability{Name: "database_remove", Source: "builtin", Metadata: tools.Metadata{Exposure: "agent"}}}, false, false, true},
 		{"human-only", Operation{Capability: Capability{Name: "panel_update", Source: "builtin", Metadata: tools.Metadata{Exposure: "human"}}}, false, false, false},
 		{"human-only-read", Operation{Capability: Capability{Name: "database_admin_session", Source: "builtin", ReadOnly: true, Metadata: tools.Metadata{Exposure: "human", ReadOnly: true}}}, false, false, false},
-		{"bash-isolated", Operation{Capability: Capability{Name: BashExec, Source: BashSource}, Execution: &ExecutionPlan{}}, false, true, true},
-		{"bash-read-mount", Operation{Capability: Capability{Name: BashExec, Source: BashSource}, Execution: &ExecutionPlan{Grant: &execconfig.Grant{Directories: []execconfig.Directory{{Path: "/business", Access: "ro"}}}}}, false, true, true},
-		{"bash-write-mount", Operation{Capability: Capability{Name: BashExec, Source: BashSource}, Execution: &ExecutionPlan{Grant: &execconfig.Grant{Directories: []execconfig.Directory{{Path: "/business", Access: "rw"}}}}}, false, false, true},
-		{"bash-network", Operation{Capability: Capability{Name: BashExec, Source: BashSource}, Execution: &ExecutionPlan{Grant: &execconfig.Grant{Network: []execconfig.NetworkEndpoint{{Scheme: "https", Host: "example.com", Port: 443}}}}}, false, false, true},
-		{"skill-script", Operation{Capability: Capability{Name: "script_run", Source: "script"}, Execution: &ExecutionPlan{}}, false, true, true},
 		{"mcp-write", Operation{Capability: Capability{Name: "mcp_anything", Source: "mcp-tool"}}, false, false, true},
 		{"mcp-untrusted-read", Operation{Capability: Capability{Name: "mcp_read", Source: "mcp-tool", ReadOnly: true}}, false, false, true},
 	}

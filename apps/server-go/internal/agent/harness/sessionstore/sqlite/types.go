@@ -191,14 +191,3 @@ const (
 	StateCancelled      = "cancelled"
 	StateInterrupted    = "interrupted"
 )
-
-const (
-	// Both task Bash operations share one persisted source. Their names are
-	// intentionally distinct so the model schema can tell command and script
-	// execution apart without treating source strings as policy.
-	BashSource      = "bash"
-	TaskBashCommand = "task_bash_command"
-	TaskBashScript  = "task_bash_script"
-	BashExec        = TaskBashCommand
-	BashScript      = TaskBashScript
-)

@@ -40,7 +40,7 @@ func carryWorkspaceContext(ctx context.Context, tx sessionstore.Tx, v workspace.
 
 func requireOperationWorkspace(ctx context.Context, q sessionstore.ReadView, o Operation) error {
 	source := o.Capability.Source
-	if o.WorkspaceRevision == 0 || (source != "script" && source != "workspace" && !isBashSource(source)) {
+	if o.WorkspaceRevision == 0 || source != "workspace" {
 		return nil
 	}
 	return requireContext(ctx, q, "workspace", revisionContextKey(o.TaskID, o.WorkspaceRevision))

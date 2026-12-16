@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	execconfig "elysian/server/internal/agent/execution/config"
 	"elysian/server/internal/agent/harness/model"
 	"elysian/server/internal/agent/harness/skills"
 )
@@ -123,21 +122,10 @@ func TestSkillV2PaginationSegmentsAndImmutableIdentity(t *testing.T) {
 	if err != nil || denied.BusinessError == nil || denied.Context != nil {
 		t.Fatal("超预算未返回可纠正失败")
 	}
-	// 脚本身份由固定文件清单验证，去掉枚举也不能执行参考文件。
-	profile := execconfig.Profile{ID: "profile", Revision: 1}
-	script := Capability{Source: "script", Ref: capability.Ref}
-	snapshot := *run.Snapshot
-	snapshot.Profiles = []execconfig.Profile{profile}
-	for _, path := range []string{"ref-000.md", "../scripts/check.py", "scripts/missing.py"} {
-		args, _ := json.Marshal(scriptArguments{Path: path, ProfileID: profile.ID})
-		if _, err = f.extensions.Prepare(ctx, snapshot, Operation{Capability: script, ArgumentsJSON: string(args)}); err == nil {
-			t.Fatalf("脚本身份校验放行 %s", path)
+	for _, tool := range run.Snapshot.Tools {
+		if tool.Source == "script" || strings.HasPrefix(tool.Name, "script_") {
+			t.Fatal("技能不得注册独立执行入口")
 		}
-	}
-	args, _ := json.Marshal(scriptArguments{Path: "scripts/check.py", ProfileID: profile.ID})
-	prepared, err := f.extensions.Prepare(ctx, snapshot, Operation{Capability: script, ArgumentsJSON: string(args)})
-	if err != nil || prepared.Execution.ScriptDigest == "" {
-		t.Fatal("有效脚本缺少固定摘要", err)
 	}
 	// 篡改参考文件尾部，即使只读取开头也必须拒绝。
 	if err = os.WriteFile(filepath.Join(f.packageRoot, "packages", pkg.Digest, "long.md"), []byte(strings.Repeat("界", 29999)+"改"), 0600); err != nil {

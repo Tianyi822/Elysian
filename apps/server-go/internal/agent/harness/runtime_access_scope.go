@@ -2,7 +2,6 @@ package harness
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -12,41 +11,10 @@ import (
 	"elysian/server/internal/agent/execution"
 	execconfig "elysian/server/internal/agent/execution/config"
 	hstate "elysian/server/internal/agent/harness/state"
-	"elysian/server/internal/agent/harness/workspace"
 	"elysian/server/internal/agent/jsonvalue"
 	"elysian/server/internal/agent/tools"
 )
 
-func requestedAccessSchema() map[string]any {
-	return map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
-		"directories":  map[string]any{"type": "array", "maxItems": 16, "items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"path", "access"}, "properties": map[string]any{"path": map[string]any{"type": "string"}, "access": map[string]any{"type": "string", "enum": []string{"ro", "rw"}}}}},
-		"network":      map[string]any{"type": "array", "maxItems": 64, "items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"scheme", "host", "port"}, "properties": map[string]any{"scheme": map[string]any{"type": "string", "enum": []string{"http", "https"}}, "host": map[string]any{"type": "string"}, "port": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535}}}},
-		"privateCidrs": map[string]any{"type": "array", "maxItems": 32, "items": map[string]any{"type": "string"}},
-	}}
-}
-func demandBashCapability(name string) Capability {
-	c, _ := bashCapability(name, []execconfig.Profile{{ID: "runtime-bash", Runtime: "bash", Enabled: true}}, nil, true)
-	var schema map[string]any
-	_ = json.Unmarshal(c.Parameters, &schema)
-	props := schema["properties"].(map[string]any)
-	delete(props, "profileId")
-	delete(props, "grantId")
-	props["access"] = requestedAccessSchema()
-	if name == BashScript {
-		schema["required"] = []string{"path", "argv"}
-	} else {
-		schema["required"] = []string{"command"}
-	}
-	c.Parameters, _ = json.Marshal(schema)
-	c.Description = "在受限 Bash 容器执行；运行环境及目录、网络权限由本轮权限模式裁决。access 只声明需求，不授予权限。宿主路径会映射为 /grants/0 等；默认只使用任务工作区。"
-	return c
-}
-func demandScriptParameters() json.RawMessage {
-	raw, _ := json.Marshal(map[string]any{"type": "object", "additionalProperties": false, "required": []string{"path", "argv", "runtime"}, "properties": map[string]any{
-		"path": map[string]any{"type": "string", "minLength": 1, "maxLength": 4096}, "argv": map[string]any{"type": "array", "maxItems": 64, "items": map[string]any{"type": "string", "maxLength": 4096}}, "runtime": map[string]any{"type": "string", "enum": []string{"bash", "python", "node"}}, "access": requestedAccessSchema(),
-	}})
-	return raw
-}
 func (e *Extensions) prepareDemandOperation(ctx context.Context, s CapabilitySnapshot, o Operation) (Operation, error) {
 	// Once prepared, preserve the exact proposed image and root identity through approval and restart.
 	if o.Access != nil {
@@ -56,10 +24,9 @@ func (e *Extensions) prepareDemandOperation(ctx context.Context, s CapabilitySna
 		return o, nil
 	}
 	c := o.Capability
-	isScript := isBashSource(c.Source) || c.Source == "script"
 	isMCP := strings.HasPrefix(c.Source, "mcp-")
 	isFile := c.Source == "builtin" && c.Metadata.ResourceType == "filesystem"
-	if !isScript && !isMCP && !isFile && (c.Source != "builtin" || c.ReadOnly) {
+	if !isMCP && !isFile && (c.Source != "builtin" || c.ReadOnly) {
 		return o, nil
 	}
 	if c.Metadata.Exposure != "" && c.Metadata.Exposure != "agent" {
@@ -71,65 +38,7 @@ func (e *Extensions) prepareDemandOperation(ctx context.Context, s CapabilitySna
 		return o, err
 	}
 	grant := execconfig.Grant{ID: "authorization-" + o.ID, Revision: 1, Name: "运行时授权", Enabled: true}
-	if isScript {
-		a.Kind = "script"
-		if e.Executor == nil || e.Workspaces == nil {
-			return o, bad("execution-unavailable", "受管执行器或任务工作区不可用")
-		}
-		runtime := "bash"
-		if c.Source == "script" {
-			runtime, _ = args["runtime"].(string)
-		}
-		env, resolveErr := e.Executor.ResolveRuntime(ctx, runtime)
-		if resolveErr != nil {
-			return o, resolveErr
-		}
-		plan := &ExecutionPlan{Profile: env.Profile}
-		a.Runtime = &AccessRuntime{Name: env.Profile.Name, Image: env.Profile.Image, Platform: env.Platform, RequiresDownload: env.RequiresDownload}
-		if raw, ok := args["access"]; ok {
-			b, _ := json.Marshal(raw)
-			if err = json.Unmarshal(b, &grant); err != nil {
-				return o, bad("invalid-access", "执行范围格式无效")
-			}
-		}
-		if isBashScript(c) || c.Source == "script" {
-			path, _ := args["path"].(string)
-			if err = workspace.ValidatePath(path); err != nil {
-				return o, err
-			}
-			if c.Source == "script" {
-				if e.Skills == nil {
-					return o, bad("skill-unavailable", "技能存储不可用")
-				}
-				pack, readErr := e.Skills.Get(c.Ref.ID, c.Ref.Revision, true)
-				if readErr != nil {
-					return o, readErr
-				}
-				if pack.Digest != c.Ref.Digest {
-					return o, bad("skill-changed", "技能包摘要发生变化")
-				}
-				for _, f := range pack.Files {
-					if f.Path == path && strings.HasPrefix(path, "scripts/") {
-						plan.ScriptDigest = f.Digest
-					}
-				}
-			} else {
-				view, readErr := e.Workspaces.List(ctx, o.TaskID, o.WorkspaceRevision)
-				if readErr != nil {
-					return o, readErr
-				}
-				for _, f := range view.Files {
-					if f.Path == path {
-						plan.ScriptDigest = f.Digest
-					}
-				}
-			}
-			if plan.ScriptDigest == "" {
-				return o, bad("script-not-found", "脚本不在固定工作区或已加载技能包中")
-			}
-		}
-		o.Execution = plan
-	} else if isMCP {
+	if isMCP {
 		a.Kind = "mcp"
 		if e.Servers == nil {
 			return o, bad("mcp-unavailable", "MCP 配置不可用")
@@ -240,11 +149,6 @@ func accessScopeKey(o Operation) (string, error) {
 	}
 	tool := o.Capability.Name
 	ref, catalog := o.Capability.Ref, o.Capability.CatalogDigest
-	// Commands and script bodies may differ only inside the explicitly approved environment and range.
-	if a.Kind == "script" {
-		tool = "isolated-script"
-		ref, catalog = RevisionRef{}, ""
-	}
 	var profile *execconfig.Profile
 	if o.Execution != nil {
 		value := o.Execution.Profile
@@ -293,39 +197,9 @@ func RuntimeExecutionAuthorization(ctx context.Context, dispatchID string) (*exe
 		auth.ServerRevision = o.Capability.Ref.Revision
 		auth.CatalogDigest = o.Capability.CatalogDigest
 	}
-	args, err := jsonvalue.Object([]byte(o.ArgumentsJSON))
-	if err != nil {
-		return nil, err
+	if !strings.HasPrefix(o.Capability.Source, "mcp-") {
+		return nil, errors.New("仅 MCP 可使用容器执行")
 	}
-	switch {
-	case strings.HasPrefix(o.Capability.Source, "mcp-"):
-		auth.Command = append([]string{}, o.Execution.Profile.Command...)
-	case o.Capability.Name == BashExec:
-		command, _ := args["command"].(string)
-		auth.Command = []string{"bash", "--noprofile", "--norc", "-c", command, "elysian-command"}
-	default:
-		path, _ := args["path"].(string)
-		if isBashScript(o.Capability) {
-			auth.Command = []string{"bash", "--noprofile", "--norc", "--", "/workspace/" + path}
-		} else {
-			auth.Command = append([]string{}, o.Execution.Profile.Command...)
-			if len(auth.Command) == 0 {
-				command := o.Execution.Profile.Runtime
-				if command == "python" {
-					command = "python3"
-				}
-				auth.Command = []string{command}
-			}
-			auth.Command = append(auth.Command, "/bundle/skill/"+path)
-		}
-		argv, _ := args["argv"].([]any)
-		for _, value := range argv {
-			arg, ok := value.(string)
-			if !ok {
-				return nil, errors.New("运行参数无效")
-			}
-			auth.Command = append(auth.Command, arg)
-		}
-	}
+	auth.Command = append([]string{}, o.Execution.Profile.Command...)
 	return auth, nil
 }

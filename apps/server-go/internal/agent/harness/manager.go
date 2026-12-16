@@ -255,9 +255,6 @@ func (m *Manager) validateSteps(steps []Step) error {
 		if _, workspaceTool := taskWorkspaceCapability(step.Tool); workspaceTool {
 			return bad("tool-denied", "任务工作区工具只能由 Agent v2 运行调用")
 		}
-		if step.Tool == BashExec || step.Tool == BashScript {
-			return bad("tool-denied", "Bash 工具只能由 Agent v2 在审批后运行")
-		}
 		if len(step.Args) != 0 {
 			return bad("invalid-arguments", "首版只读工具不接受参数")
 		}

@@ -9,12 +9,10 @@ import (
 	"testing"
 	"time"
 
-	execconfig "elysian/server/internal/agent/execution/config"
 	"elysian/server/internal/agent/harness/model"
 	"elysian/server/internal/agent/harness/sessionstore"
 	hstate "elysian/server/internal/agent/harness/state"
 	"elysian/server/internal/agent/harness/toolbridge"
-	"elysian/server/internal/agent/harness/workspace"
 	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/tools"
 )
@@ -41,25 +39,6 @@ func TestExternalFailureNeedsEvidenceBeforeAnotherMutation(t *testing.T) {
 	}
 	if done := runtimeFinished(t, m, r.ID); done.Status != StateCancelled {
 		t.Fatal("cancel did not persist")
-	}
-}
-
-func TestScriptFailureDistinguishesVerifiedWorkspaceFromExternalChanges(t *testing.T) {
-	s := CapabilitySnapshot{RecoveryPolicy: evidenceRecoveryPolicy}
-	o := Operation{Capability: Capability{Source: BashSource}, Execution: &ExecutionPlan{}}
-	result := CapabilityResult{Workspace: &workspace.Version{Revision: 2}, BusinessError: &Failure{Code: "bash-exit", Message: "Bash 非零退出"}}
-	local := classifyRecoveryResult(s, o, result)
-	if local.Unknown || local.BusinessError.Evidence == nil || local.BusinessError.Evidence.Stage != "workspace-verified" {
-		t.Fatal("verified isolated effects cannot return to model")
-	}
-	o.Execution.Grant = &execconfig.Grant{Network: []execconfig.NetworkEndpoint{{Host: "example.invalid", Port: 443}}}
-	external := classifyRecoveryResult(s, o, result)
-	if !external.Unknown || external.BusinessError.Evidence.Changes != "unknown" || external.Workspace == nil {
-		t.Fatal("possible external changes lost protection or captured workspace")
-	}
-	legacy := classifyRecoveryResult(CapabilitySnapshot{}, o, result)
-	if legacy.Unknown || legacy.BusinessError.Evidence != nil {
-		t.Fatal("old snapshot semantics changed")
 	}
 }
 
