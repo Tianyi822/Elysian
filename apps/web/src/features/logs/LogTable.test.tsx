@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Provider as TooltipProvider } from '@radix-ui/react-tooltip'
 import { describe, expect, it, vi } from 'vitest'
 import { LogTable } from './LogTable'
 
@@ -8,7 +9,7 @@ const columns = [{ key: 'text', header: '日志信息', accessor: (row: typeof r
 describe('共享日志表格', () => {
   it('呈现原日志并提供排序与多选', async () => {
     const user = userEvent.setup()
-    render(<LogTable label="测试日志表" rows={rows} columns={columns} rowKey={row => row.id} emptyMessage="没有记录" />)
+    render(<LogTable label="测试日志表" rows={rows} columns={columns} rowKey={row => row.id} emptyMessage="没有记录" />, { wrapper: TooltipProvider })
     expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(3)
     await user.click(screen.getByRole('checkbox', { name: '全选已加载的匹配行' }))
     expect(await screen.findByText('已选 2 项')).toBeInTheDocument()
