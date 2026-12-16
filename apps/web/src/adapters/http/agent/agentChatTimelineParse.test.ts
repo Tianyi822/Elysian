@@ -7,7 +7,9 @@ it('保留运行时终态结果，并拒绝生成中、成功或畸形的结果'
   const value = { runId: 'failed-run', status: 'failed', done: true, entries: [], terminalResult }
   expect(parseChatTimeline(value, 'failed-run').terminalResult).toEqual(terminalResult)
   expect(parseChatTimeline({ ...value, status: 'cancelled' }, 'failed-run').terminalResult).toEqual(terminalResult)
-  for (const invalid of [{ ...value, done: false }, { ...value, status: 'succeeded' }, { ...value, terminalResult: null }, { ...value, terminalResult: { ...terminalResult, origin: 'model' } }, { ...value, terminalResult: { ...terminalResult, content: '  ' } }]) {
+  const reply = { origin: 'model', content: '我没有拿到目录列表。' }
+  expect(parseChatTimeline({ ...value, terminalResult: reply }, 'failed-run').terminalResult).toEqual(reply)
+  for (const invalid of [{ ...value, done: false }, { ...value, status: 'succeeded' }, { ...value, terminalResult: null }, { ...value, terminalResult: { ...terminalResult, origin: 'user' } }, { ...value, terminalResult: { ...terminalResult, content: '  ' } }]) {
     expect(() => parseChatTimeline(invalid, 'failed-run')).toThrow('格式无效')
   }
 })

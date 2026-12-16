@@ -371,8 +371,8 @@ export type AgentChatTimelineSnapshot = {
   budgetPolicy?: 'resource-budget/v1' | 'resource-budget/v2'
   budgetStop?: AgentBudgetStop
   continuation?: AgentContinuation
-  /** 失败或系统中断的运行时结果，也承接缺少公开答复的历史轮次。 */
-  terminalResult?: { origin: 'runtime'; content: string; report?: AgentRunReport }
+  /** 异常结束时的模型答复或系统状态，报告只用于核实执行事实。 */
+  terminalResult?: { origin: 'runtime' | 'model'; content: string; report?: AgentRunReport }
   plan?: AgentRunPlan
   runId: string
   status: RuntimeRunStatus

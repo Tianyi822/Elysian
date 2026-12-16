@@ -128,8 +128,8 @@ export function parseChatTimeline(value: unknown, runId: string): AgentChatTimel
   const finalResponseId = optional(row.finalResponseId)
   const terminalResult = row.terminalResult === undefined ? undefined : (() => {
     const result = object(row.terminalResult)
-    if (result.origin !== 'runtime' || !string(result.content).trim() || !row.done || !['failed', 'interrupted', 'cancelled'].includes(String(row.status))) throw invalid()
-    return { origin: 'runtime' as const, content: string(result.content), ...(result.report === undefined ? {} : { report: parseRunReport(result.report) }) }
+    if ((result.origin !== 'runtime' && result.origin !== 'model') || !string(result.content).trim() || !row.done || !['failed', 'interrupted', 'cancelled'].includes(String(row.status))) throw invalid()
+    return { origin: result.origin, content: string(result.content), ...(result.report === undefined ? {} : { report: parseRunReport(result.report) }) } as const
   })()
   if (finalResponseId && !entries.some(entry => entry.kind === 'content' && entry.modelRequestId === finalResponseId)) throw invalid()
   return { ...(row.recovery === undefined ? {} : { recovery: parseRecovery(row.recovery) }), runId, status: status(row.status), done: boolean(row.done), finalResponseId, entries,
