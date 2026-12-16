@@ -99,7 +99,7 @@ func (r *Registry) register(owner *kardia.Context, descriptor Descriptor) (kardi
 		if err := Lifetime(access).Err(); err != nil {
 			return nil, fmt.Errorf("工具 %q 的调用已取消：%w", descriptor.Name, err)
 		}
-		if err := descriptor.validateArguments(args); err != nil {
+		if err := descriptor.validateCall(Lifetime(access), args); err != nil {
 			return nil, err
 		}
 		r.mu.Lock()
@@ -259,7 +259,7 @@ func (r *Registry) Execute(c *kardia.Context, name string, args Arguments) (any,
 		args = Arguments{}
 	}
 	args = kardia.CloneConfig(args).(Arguments)
-	if err := descriptor.validateArguments(args); err != nil {
+	if err := descriptor.validateCall(Lifetime(c), args); err != nil {
 		message := "工具参数不符合已加载定义的字段约束"
 		// 原生 Schema 的错误只含已声明字段、约束和类型；自定义验证器
 		// 可能携带上游正文，不能直接作为公开诊断。

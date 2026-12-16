@@ -38,6 +38,19 @@ func (b AuthorizationBinding) valid() bool {
 	return b.OperationID != "" && b.DispatchID != "" && b.Tool != "" && b.ArgumentsDigest != ""
 }
 
+// PanelCaller is set by the authenticated HTTP adapter. The HTTP decoder and
+// the domain validate these inputs. The model schema describes Agent calls only.
+type PanelCaller struct{ Username string }
+
+func (d Descriptor) validateCall(ctx context.Context, args Arguments) error {
+	if t := ticket(ctx); t != nil {
+		if _, panel := t.payload.(PanelCaller); panel {
+			return nil
+		}
+	}
+	return d.validateArguments(args)
+}
+
 type Authority struct{ identity byte }
 type authorizationKey struct{}
 type invocationContextKey struct{}
