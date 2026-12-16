@@ -164,10 +164,10 @@ func (a *AgentFacade) updateContainerOperation(id string, update func(*Container
 }
 
 func (a *AgentFacade) submitContainerOperation(requestID, target string, input any, run func(context.Context, string) (any, error)) (ContainerOperationTask, error) {
-	return a.submitContainerOperationWithRecreate(requestID, target, input, nil, run)
+	return a.startContainerOperation(requestID, target, input, nil, nil, run)
 }
 
-func (a *AgentFacade) submitContainerOperationWithRecreate(requestID, target string, input any, meta *RecreateRecord, run func(context.Context, string) (any, error)) (ContainerOperationTask, error) {
+func (a *AgentFacade) startContainerOperation(requestID, target string, input any, meta *RecreateRecord, done chan<- error, run func(context.Context, string) (any, error)) (ContainerOperationTask, error) {
 	if !agentOperationIDPattern.MatchString(requestID) {
 		return ContainerOperationTask{}, &AgentError{Code: "docker-operation-invalid", Message: "容器操作需要稳定的64位小写十六进制requestId", NotDispatched: true}
 	}
@@ -189,6 +189,9 @@ func (a *AgentFacade) submitContainerOperationWithRecreate(requestID, target str
 	if task, ok := a.operations[id]; ok {
 		if task.Digest != digest || task.Target != target {
 			return ContainerOperationTask{}, shared.InvalidRequest("requestId已用于其他容器操作")
+		}
+		if done != nil {
+			return ContainerOperationTask{}, shared.Conflict("容器创建请求已受理，请刷新容器列表核对结果")
 		}
 		return task, nil
 	}
@@ -221,7 +224,7 @@ func (a *AgentFacade) submitContainerOperationWithRecreate(requestID, target str
 				result, runErr = run(ctx, id)
 			}
 		}()
-		_ = a.updateContainerOperation(id, func(t *ContainerOperationTask) {
+		saveErr := a.updateContainerOperation(id, func(t *ContainerOperationTask) {
 			if runErr != nil {
 				t.State = "unknown"
 				t.ErrorCode = "docker-container-operation-unknown"
@@ -249,6 +252,9 @@ func (a *AgentFacade) submitContainerOperationWithRecreate(requestID, target str
 			t.Stage = "completed"
 			t.Result = value
 		})
+		if done != nil {
+			done <- errors.Join(runErr, saveErr)
+		}
 	}()
 	return task, nil
 }

@@ -93,12 +93,21 @@ func (s *Service) imageDescriptors() []tools.Descriptor {
 			case "search":
 				term, _ := tools.StringArg(args, "term")
 				value, err := s.deps.Agent.Search(ctx, term, registry)
+				if seam.PanelScope(ctx) != "" {
+					return value, err
+				}
 				return value, agentBusinessError(err)
 			case "tags":
 				name, _ := tools.StringArg(args, "name")
 				value, err := s.deps.Agent.Tags(ctx, name, registry)
+				if seam.PanelScope(ctx) != "" {
+					return value, err
+				}
 				return value, agentBusinessError(err)
 			case "pull":
+				if seam.PanelScope(ctx) != "" {
+					return s.deps.Agent.PullAndWait(ctx, args["body"], tools.DispatchID(ctx))
+				}
 				requestID, _ := tools.StringArg(args, "requestId")
 				task, err := s.deps.Agent.PullFromRegistry(ctx, id, requestID, registry)
 				if err != nil {
@@ -159,6 +168,9 @@ func (s *Service) registryDescriptors() []tools.Descriptor {
 			}
 			registry, _ := tools.StringArg(args, "registry")
 			result, err := s.deps.Agent.Probe(ctx, registry)
+			if seam.PanelScope(ctx) != "" {
+				return result, err
+			}
 			return result, agentBusinessError(err)
 		}})
 	}

@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"crypto/sha256"
+	"elysian/server/internal/seam"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -84,6 +85,34 @@ func (a *AgentFacade) Pull(ctx context.Context, imageRef, requestID string) (Age
 }
 
 func (a *AgentFacade) PullFromRegistry(ctx context.Context, imageRef, requestID, registry string) (AgentPullTask, error) {
+	return a.submitPull(ctx, imageRef, requestID, registry, nil)
+}
+
+type pullCompletion struct {
+	image contract.ContainerImage
+	err   error
+}
+
+// HTTP waits for the same persisted pull while forwarding its progress frames.
+func (a *AgentFacade) PullAndWait(ctx context.Context, body any, dispatch string) (contract.ContainerImage, error) {
+	input, err := parsePullBody(convertJSONValue(body))
+	if err != nil {
+		return contract.ContainerImage{}, err
+	}
+	sum := sha256.Sum256([]byte(dispatch))
+	done := make(chan pullCompletion, 1)
+	_, err = a.submitPull(ctx, input.name+":"+input.tag, hex.EncodeToString(sum[:]), input.registry, done)
+	if err != nil {
+		var rejected *AgentError
+		if errors.As(err, &rejected) {
+			err = shared.InvalidRequest(rejected.Message)
+		}
+		return contract.ContainerImage{}, err
+	}
+	result := <-done
+	return result.image, result.err
+}
+func (a *AgentFacade) submitPull(ctx context.Context, imageRef, requestID, registry string, done chan<- pullCompletion) (AgentPullTask, error) {
 	if err := a.check(ctx); err != nil {
 		return AgentPullTask{}, err
 	}
@@ -126,10 +155,16 @@ func (a *AgentFacade) PullFromRegistry(ctx context.Context, imageRef, requestID,
 		if existing.ImageRef != imageRef || existing.RequestID != requestID || existing.Registry != registry {
 			return AgentPullTask{}, shared.InvalidRequest("请求标识已用于其他镜像")
 		}
+		if done != nil {
+			return AgentPullTask{}, shared.Conflict(pullBusyMessage)
+		}
 		return cloneAgentPullTask(*existing), nil
 	}
 	for _, task := range a.pullTasks {
 		if task.State != "succeeded" && task.State != "failed" {
+			if done != nil {
+				return AgentPullTask{}, shared.Conflict(pullBusyMessage)
+			}
 			return AgentPullTask{}, shared.InvalidRequest("已有进行中或结果未确认的镜像拉取任务")
 		}
 	}
@@ -139,7 +174,13 @@ func (a *AgentFacade) PullFromRegistry(ctx context.Context, imageRef, requestID,
 	if err := taskstore.SaveAndPublish(taskstore.Dir(a.taskRoot), a.pullTasks, id, &task, config.AtomicJSON); err != nil {
 		return AgentPullTask{}, err
 	}
-	background, cancel := context.WithTimeout(context.Background(), a.service.deps.agentPullTimeout)
+	parent, timeout := context.Background(), a.service.deps.agentPullTimeout
+	var emit func(imagePullProgress)
+	if done != nil {
+		parent, timeout = ctx, pullTimeout
+		emit, _ = ctx.Value(pullProgressKey{}).(func(imagePullProgress))
+	}
+	background, cancel := context.WithTimeout(parent, timeout)
 	if a.pullCancel == nil {
 		a.pullCancel = map[string]context.CancelFunc{}
 	}
@@ -151,6 +192,9 @@ func (a *AgentFacade) PullFromRegistry(ctx context.Context, imageRef, requestID,
 		var lastSaved time.Time
 		image, err := a.service.pull(background, body, func(progress imagePullProgress) {
 			a.recordPullProgress(id, progress, &lastSaved)
+			if emit != nil {
+				emit(progress)
+			}
 		}, true)
 		a.taskMu.Lock()
 		defer a.taskMu.Unlock()
@@ -173,7 +217,16 @@ func (a *AgentFacade) PullFromRegistry(ctx context.Context, imageRef, requestID,
 			updated.State = "succeeded"
 			updated.Image = &image
 		}
-		_ = taskstore.SaveAndPublish(taskstore.Dir(a.taskRoot), a.pullTasks, id, &updated, config.AtomicJSON)
+		saveErr := taskstore.SaveAndPublish(taskstore.Dir(a.taskRoot), a.pullTasks, id, &updated, config.AtomicJSON)
+		if done != nil {
+			if failure, ok := err.(*pullConfirmedFailure); ok {
+				err = failure.error
+			}
+			if err == nil {
+				err = saveErr
+			}
+			done <- pullCompletion{image, err}
+		}
 	}()
 	return task, nil
 }
@@ -321,7 +374,7 @@ func (a *AgentFacade) RemoveImage(ctx context.Context, id string) error {
 	if err := a.check(ctx); err != nil {
 		return err
 	}
-	if !strings.HasPrefix(id, "sha256:") || !containerIDPattern.MatchString(strings.TrimPrefix(id, "sha256:")) {
+	if seam.PanelScope(ctx) == "" && (!strings.HasPrefix(id, "sha256:") || !containerIDPattern.MatchString(strings.TrimPrefix(id, "sha256:"))) {
 		return shared.InvalidRequest("Agent 删除镜像必须使用完整 sha256 ID")
 	}
 	return a.service.RemoveImage(ctx, id)

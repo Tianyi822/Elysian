@@ -383,13 +383,13 @@ func (a *AgentFacade) createServiceAuthorized(ctx context.Context, input AgentSe
 		spec["NetworkingConfig"] = map[string]any{"EndpointsConfig": map[string]any{agentNetworkName: map[string]any{}}}
 	}
 	body, _ := json.Marshal(spec)
-	createStatus, value, err := s.engineJSON(ctx, http.MethodPost, "/containers/create", url.Values{"name": {input.Name}}, body, actionTimeout)
+	containerID, createStatus, err := s.createFromSpec(ctx, input.Name, body)
 	if err != nil || createStatus != http.StatusCreated {
-		return nil, a.rolledBack(ctx, input.Name, digest, attemptedVolumes, err != nil && createStatus == 0, "服务容器创建失败")
-	}
-	containerID, err := requireCreateID(value)
-	if err != nil {
-		return nil, a.rolledBack(ctx, input.Name, digest, attemptedVolumes, false, "容器创建回执无效")
+		message := "服务容器创建失败"
+		if createStatus == http.StatusCreated {
+			message = "容器创建回执无效"
+		}
+		return nil, a.rolledBack(ctx, input.Name, digest, attemptedVolumes, createStatus == 0, message)
 	}
 	if _, err := s.Action(ctx, containerID, "start"); err != nil {
 		return nil, a.rolledBack(ctx, containerID, digest, attemptedVolumes, false, "服务容器启动失败，常见原因是宿主端口被占用或镜像入口异常")

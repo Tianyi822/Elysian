@@ -42,6 +42,38 @@ type AgentFacade struct {
 	operationWG        sync.WaitGroup
 }
 
+func (a *AgentFacade) CreateContainer(ctx context.Context, body any, dispatch string) (contract.ContainerCreateResult, error) {
+	if err := a.check(ctx); err != nil {
+		return contract.ContainerCreateResult{}, err
+	}
+	s := a.service
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	spec, err := s.prepareCreate(ctx, convertJSONValue(body))
+	if err != nil {
+		return contract.ContainerCreateResult{}, err
+	}
+	release, err := s.beginDatabaseMutation(ctx, "", spec.name)
+	if err != nil {
+		return contract.ContainerCreateResult{}, err
+	}
+	defer release()
+	// Web 等待账本提交后返回完整响应，任务回执不保存环境变量和挂载详情。
+	sum := sha256.Sum256([]byte(dispatch))
+	done := make(chan error, 1)
+	var response contract.ContainerCreateResult
+	_, err = a.startContainerOperation(hex.EncodeToString(sum[:]), "name:"+spec.name, body, nil, done, func(runCtx context.Context, _ string) (any, error) {
+		var runErr error
+		response, runErr = s.executeCreate(runCtx, spec)
+		return containerSummary(response.Container), runErr
+	})
+	if err != nil {
+		return contract.ContainerCreateResult{}, err
+	}
+	err = <-done
+	return response, err
+}
+
 // SetDatabaseMutationLease wires the database-owned mutation reservation at startup.
 func (a *AgentFacade) SetDatabaseMutationLease(lease seam.ContainerMutationLease) {
 	a.service.databaseMutation = lease
@@ -97,6 +129,9 @@ func (a *AgentFacade) action(ctx context.Context, id, action string, scope agent
 	}
 	if action != "start" && action != "stop" && action != "restart" {
 		return contract.Container{}, shared.InvalidRequest("容器动作无效")
+	}
+	if seam.PanelScope(ctx) != "" {
+		return a.service.actionWithGuard(ctx, id, action, a.CheckContainerMutation)
 	}
 	if err := a.CheckContainerMutation(ctx, id, "", ""); err != nil {
 		return contract.Container{}, agentRejected(err)
@@ -180,6 +215,9 @@ func (a *AgentFacade) LegacyRemove(ctx context.Context, id string) error {
 func (a *AgentFacade) remove(ctx context.Context, id string, scope agentScope) error {
 	if err := a.check(ctx); err != nil {
 		return agentRejected(err)
+	}
+	if seam.PanelScope(ctx) != "" {
+		return a.service.removeWithGuard(ctx, id, a.CheckContainerMutation)
 	}
 	if err := a.CheckContainerMutation(ctx, id, "", ""); err != nil {
 		return agentRejected(err)
@@ -406,14 +444,10 @@ func (a *AgentFacade) createRestricted(ctx context.Context, input AgentCreateInp
 		return contract.Container{}, shared.InvalidRequest("安全模板不允许镜像声明匿名卷")
 	}
 	body, _ := json.Marshal(map[string]any{"Image": imageID, "User": "65532:65532", "Healthcheck": map[string]any{"Test": []string{"NONE"}}, "Labels": map[string]string{labelManaged: labelTrueValue, "elysian.agent.template": "restricted-v1", "elysian.agent.create-digest": want}, "HostConfig": map[string]any{"NetworkMode": "none", "ReadonlyRootfs": true, "CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges:true"}, "PidsLimit": 128, "Memory": agentRestrictedMemory, "NanoCpus": 1000000000, "Tmpfs": map[string]string{"/tmp": "rw,nosuid,nodev,noexec,size=64m,mode=1777"}, "RestartPolicy": map[string]string{"Name": "no"}}})
-	status, value, err := s.engineJSON(ctx, http.MethodPost, "/containers/create", url.Values{"name": {input.Name}}, body, actionTimeout)
-	if err != nil {
-		return contract.Container{}, err
-	}
-	if status != http.StatusCreated {
+	id, status, err := s.createFromSpec(ctx, input.Name, body)
+	if status != 0 && status != http.StatusCreated {
 		return contract.Container{}, errors.New("安全模板创建失败")
 	}
-	id, err := requireCreateID(value)
 	if err != nil {
 		return contract.Container{}, err
 	}

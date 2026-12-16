@@ -72,27 +72,34 @@ func (s *dockerService) actionWithGuard(ctx context.Context, id, action string, 
 		s.deps.onRestarting(targetID)
 	}
 
-	var query url.Values
-	actionPath := "/containers/" + encodeEngineID(targetID) + "/" + action
-	if action == "stop" {
-		query = url.Values{"t": {"10"}}
-	}
-	status, _, err := s.engineJSON(ctx, http.MethodPost, actionPath, query, nil, actionTimeout)
+	status, _, err := s.postAction(ctx, targetID, action)
 	if err != nil {
 		return contract.Container{}, err
 	}
 	if status == http.StatusNotFound {
 		return contract.Container{}, shared.NotFound(containerNotFoundMessage)
 	}
-	if status != http.StatusOK && status != http.StatusNoContent && status != http.StatusNotModified {
+	if !actionAccepted(status) {
 		return contract.Container{}, fmt.Errorf("容器%s失败（HTTP %d）", action, status)
 	}
-
 	postInspect, err := s.inspectContainerByID(ctx, targetID, actionTimeout)
 	if err != nil {
 		return contract.Container{}, err
 	}
 	return mapContainer(postInspect)
+}
+
+func actionAccepted(status int) bool {
+	return status == http.StatusOK || status == http.StatusNoContent || status == http.StatusNotModified
+}
+
+func (s *dockerService) postAction(ctx context.Context, targetID, action string) (int, any, error) {
+	var query url.Values
+	actionPath := "/containers/" + encodeEngineID(targetID) + "/" + action
+	if action == "stop" {
+		query = url.Values{"t": {"10"}}
+	}
+	return s.engineJSON(ctx, http.MethodPost, actionPath, query, nil, actionTimeout)
 }
 
 func (s *dockerService) beginDatabaseMutation(ctx context.Context, id, name string) (func(), error) {
@@ -251,7 +258,7 @@ func (s *dockerService) removeDatabaseData(ctx context.Context, id, volumeName s
 		return err
 	}
 	defer release()
-	if err := s.webDatabases.RemoveStoppedInstance(ctx, id, volumeName); err != nil {
+	if _, err := seam.PanelAction(ctx, "database_instance_delete", map[string]any{"id": id, "volumeName": volumeName}, func() (bool, error) { return true, s.webDatabases.RemoveStoppedInstance(ctx, id, volumeName) }); err != nil {
 		return err
 	}
 	s.reconcileFirewallAfterRemoval(ctx)
@@ -264,23 +271,37 @@ func (s *dockerService) Create(ctx context.Context, body any) (contract.Containe
 	s.createMu.Lock()
 	defer s.createMu.Unlock()
 
+	spec, err := s.prepareCreate(ctx, body)
+	if err != nil {
+		return contract.ContainerCreateResult{}, err
+	}
+	release, err := s.beginDatabaseMutation(ctx, "", spec.name)
+	if err != nil {
+		return contract.ContainerCreateResult{}, err
+	}
+	defer release()
+
+	return s.executeCreate(ctx, spec)
+}
+
+func (s *dockerService) prepareCreate(ctx context.Context, body any) (buildCreateSpecResult, error) {
 	containersValues, err := s.listWithInspect(ctx, "/containers/json", url.Values{"all": {"1"}},
 		func(id string) string { return "/containers/" + encodeEngineID(id) + "/json" },
 		"容器",
 		func(_, inspect any) (any, error) { return mapContainer(inspect) })
 	if err != nil {
-		return contract.ContainerCreateResult{}, err
+		return buildCreateSpecResult{}, err
 	}
 	images, err := s.imagesFromList(ctx)
 	if err != nil {
-		return contract.ContainerCreateResult{}, err
+		return buildCreateSpecResult{}, err
 	}
 
 	containers := make([]containerBrief, 0, len(containersValues))
 	for _, value := range containersValues {
 		container, ok := value.(contract.Container)
 		if !ok {
-			return contract.ContainerCreateResult{}, errors.New("容器详情格式无效：根对象必须是对象")
+			return buildCreateSpecResult{}, errors.New("容器详情格式无效：根对象必须是对象")
 		}
 		brief := containerBrief{name: container.Name}
 		for _, port := range container.Ports {
@@ -293,7 +314,7 @@ func (s *dockerService) Create(ctx context.Context, body any) (contract.Containe
 		imageBriefs = append(imageBriefs, imageBrief{id: image.ID, name: image.Name})
 	}
 
-	spec, err := buildCreateSpec(buildCreateSpecInput{
+	return buildCreateSpec(buildCreateSpecInput{
 		body:          body,
 		images:        imageBriefs,
 		containers:    containers,
@@ -301,40 +322,38 @@ func (s *dockerService) Create(ctx context.Context, body any) (contract.Containe
 		reservedPorts: s.deps.reservedPorts,
 		realpath:      s.deps.realpath,
 	})
-	if err != nil {
-		return contract.ContainerCreateResult{}, err
-	}
+}
 
-	release, err := s.beginDatabaseMutation(ctx, "", spec.name)
+// The returned status distinguishes a rejected create from a lost response.
+func (s *dockerService) createFromSpec(ctx context.Context, name string, body []byte) (string, int, error) {
+	status, value, err := s.engineJSON(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, body, actionTimeout)
 	if err != nil {
-		return contract.ContainerCreateResult{}, err
+		return "", status, err
 	}
-	defer release()
+	if status < 200 || status >= 300 {
+		return "", status, fmt.Errorf("创建容器失败（HTTP %d）：%s", status, engineErrorMessage(value, "未知错误"))
+	}
+	id, err := requireCreateID(value)
+	return id, status, err
+}
 
+func (s *dockerService) executeCreate(ctx context.Context, spec buildCreateSpecResult) (contract.ContainerCreateResult, error) {
 	for _, dir := range spec.mkdirPaths {
 		if err := s.deps.mkdir(dir, 0o755); err != nil {
 			return contract.ContainerCreateResult{}, err
 		}
 	}
 
-	createStatus, createValue, err := s.engineJSON(ctx, http.MethodPost, "/containers/create", url.Values{"name": {spec.name}}, spec.createBody, actionTimeout)
-	if err != nil {
-		return contract.ContainerCreateResult{}, err
-	}
-	if createStatus < 200 || createStatus >= 300 {
-		return contract.ContainerCreateResult{}, fmt.Errorf("创建容器失败（HTTP %d）：%s", createStatus, engineErrorMessage(createValue, "未知错误"))
-	}
-
-	containerID, err := requireCreateID(createValue)
+	containerID, _, err := s.createFromSpec(ctx, spec.name, spec.createBody)
 	if err != nil {
 		return contract.ContainerCreateResult{}, err
 	}
 
-	startStatus, startValue, err := s.engineJSON(ctx, http.MethodPost, "/containers/"+encodeEngineID(containerID)+"/start", nil, nil, actionTimeout)
+	startStatus, startValue, err := s.postAction(ctx, containerID, "start")
 	if err != nil {
 		return contract.ContainerCreateResult{}, err
 	}
-	if startStatus != http.StatusOK && startStatus != http.StatusNoContent && startStatus != http.StatusNotModified {
+	if !actionAccepted(startStatus) {
 		reason := engineErrorMessage(startValue, fmt.Sprintf("HTTP %d", startStatus))
 		deleteStatus, _, deleteErr := s.engineJSON(ctx, http.MethodDelete, "/containers/"+encodeEngineID(containerID), nil, nil, actionTimeout)
 		deleted := deleteErr == nil && (deleteStatus == http.StatusOK || deleteStatus == http.StatusNoContent || deleteStatus == http.StatusNotFound)

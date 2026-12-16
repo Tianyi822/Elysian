@@ -53,6 +53,9 @@ func agentSubmitRejected(err error) error {
 }
 
 func agentQueryError(ctx context.Context, err error) error {
+	if seam.PanelScope(ctx) != "" {
+		return err
+	}
 	if err == nil {
 		return nil
 	}

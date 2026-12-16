@@ -123,6 +123,9 @@ func (s *Service) ListContainers(access *kardia.Context) ([]contract.Container, 
 	if err != nil {
 		return nil, err
 	}
+	if seam.PanelScope(tools.Lifetime(access)) != "" {
+		return containers, nil
+	}
 	return limitList(containers, s.listToolLimit()), nil
 }
 
@@ -136,6 +139,9 @@ func (s *Service) ListImages(access *kardia.Context) ([]contract.ContainerImage,
 	images, err := s.deps.Views.ListImages(tools.Lifetime(access))
 	if err != nil {
 		return nil, err
+	}
+	if seam.PanelScope(tools.Lifetime(access)) != "" {
+		return images, nil
 	}
 	return limitList(images, s.listToolLimit()), nil
 }
@@ -244,6 +250,9 @@ func (s *Service) descriptors() []tools.Descriptor {
 			lifetime := tools.Lifetime(c)
 			frozen := tools.FrozenMetadata(lifetime)
 			if action == "remove" {
+				if seam.PanelScope(lifetime) != "" {
+					return map[string]bool{"removed": true}, s.deps.Agent.Remove(lifetime, id)
+				}
 				remove := s.deps.Agent.LegacyRemove
 				switch frozen.Version {
 				case "2", "3":
@@ -295,6 +304,9 @@ func (s *Service) descriptors() []tools.Descriptor {
 		Metadata:    tools.Metadata{Domain: "docker", Action: "create_service", Effect: "write", Exposure: "agent", ResourceType: "docker-container", ResourceKeyArgument: "name", Version: "5", Async: true, TaskDomain: domaindocker.ContainerOperationDomain, TaskRequestArgument: "requestId"},
 		SearchNames: []string{"部署服务", "新建服务容器", "创建容器", "service container"},
 		Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
+			if ctx := tools.Lifetime(c); seam.PanelScope(ctx) != "" {
+				return s.deps.Agent.CreateContainer(ctx, args["body"], tools.DispatchID(ctx))
+			}
 			input := domaindocker.AgentServiceCreateInput{}
 			input.Name, _ = tools.StringArg(args, "name")
 			input.Image, _ = tools.StringArg(args, "image")
@@ -382,6 +394,9 @@ func (s *Service) powerDescriptor() tools.Descriptor {
 			id, _ := tools.StringArg(args, "id")
 			action, _ := tools.StringArg(args, "action")
 			ctx := tools.Lifetime(c)
+			if seam.PanelScope(ctx) != "" {
+				return s.deps.Agent.Action(ctx, id, action)
+			}
 			if tools.FrozenMetadata(ctx).Version != "2" {
 				container, err := s.deps.Agent.ManagedAction(ctx, id, action)
 				if err != nil {
@@ -403,6 +418,9 @@ func (s *Service) powerDescriptor() tools.Descriptor {
 
 func (s *Service) handleListContainers(access *kardia.Context, _ tools.Arguments) (any, error) {
 	containers, err := s.ListContainers(access)
+	if seam.PanelScope(tools.Lifetime(access)) != "" {
+		return containers, err
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -415,6 +433,9 @@ func (s *Service) handleListContainers(access *kardia.Context, _ tools.Arguments
 
 func (s *Service) handleListImages(access *kardia.Context, _ tools.Arguments) (any, error) {
 	images, err := s.ListImages(access)
+	if seam.PanelScope(tools.Lifetime(access)) != "" {
+		return images, err
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -455,6 +476,9 @@ func (s *Service) handleContextView(access *kardia.Context, _ tools.Arguments) (
 		}
 	}
 	policy := s.Policy(access)
+	if seam.PanelScope(tools.Lifetime(access)) != "" {
+		return policy, nil
+	}
 	id := s.SelfContainerID(access)
 	runtime := "unknown"
 	if id != "" {

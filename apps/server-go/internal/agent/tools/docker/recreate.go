@@ -6,6 +6,7 @@ import (
 	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/tools"
 	domaindocker "elysian/server/internal/docker"
+	"elysian/server/internal/seam"
 )
 
 func (s *Service) recreateDescriptors() []tools.Descriptor {
@@ -39,10 +40,13 @@ func (s *Service) recreateDescriptors() []tools.Descriptor {
 				if err := json.Unmarshal(raw, &patch); err != nil {
 					return nil, recreateArgumentError()
 				}
-				if tools.AuthorizedRunID(ctx) == "" {
+				if tools.AuthorizedRunID(ctx) == "" && seam.PanelScope(ctx) == "" {
 					return nil, recreateArgumentError()
 				}
 				v, err := s.deps.Agent.PreviewAgentRecreate(ctx, id, patch, tools.AuthorizedRunID(ctx))
+				if seam.PanelScope(ctx) != "" {
+					return v, err
+				}
 				return v, agentBusinessError(err)
 			},
 		},
@@ -56,10 +60,13 @@ func (s *Service) recreateDescriptors() []tools.Descriptor {
 				ctx := tools.Lifetime(c)
 				raw, _ := json.Marshal(args)
 				var input domaindocker.RecreateInput
-				if json.Unmarshal(raw, &input) != nil || tools.AuthorizedRunID(ctx) == "" {
+				if json.Unmarshal(raw, &input) != nil || tools.AuthorizedRunID(ctx) == "" && seam.PanelScope(ctx) == "" {
 					return nil, recreateArgumentError()
 				}
 				task, err := s.deps.Agent.SubmitAgentRecreate(ctx, input, tools.AuthorizedRunID(ctx))
+				if seam.PanelScope(ctx) != "" {
+					return domaindocker.RecreateTaskStatus(domaindocker.AgentOperationReceipt(task)), err
+				}
 				if err != nil {
 					return nil, agentBusinessError(err)
 				}

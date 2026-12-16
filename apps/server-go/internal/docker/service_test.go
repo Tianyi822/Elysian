@@ -24,6 +24,25 @@ func containerInspectForStatus(status string) string {
 		"Config":{"Image":"nginx:1.27"},"HostConfig":{},"Mounts":[],"Image":"sha256:` + imageIDConst + `"}`
 }
 
+func TestPanelCreateRecordsSharedOperation(t *testing.T) {
+	engine := newFakeEngine(createScript(201, 204))
+	a := &AgentFacade{service: newService(engine, nil), operationRoot: t.TempDir() + "/operations", authorize: func(context.Context) error { return nil }}
+	body := map[string]any{"imageId": "sha256:" + imageIDConst}
+	result, err := a.CreateContainer(t.Context(), body, "web-dispatch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.operationWG.Wait()
+	if result.Name != "web-1" || len(a.operations) != 1 {
+		t.Fatalf("回读结果或账本缺失 %+v", result)
+	}
+	for _, task := range a.operations {
+		if task.State != "succeeded" || task.Target != "name:nginx" || !strings.Contains(string(task.Result), result.ID) {
+			t.Fatalf("账本 %+v", task)
+		}
+	}
+}
+
 func summaryOf(id string) string {
 	return `{"Id":"` + id + `","Names":["/web-1"],"State":"running"}`
 }

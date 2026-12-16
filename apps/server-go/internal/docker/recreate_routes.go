@@ -31,6 +31,14 @@ func registerRecreateRoutes(r chi.Router, a *AgentFacade) {
 			middleware.WriteError(w, err)
 			return
 		}
+		if call := seam.PanelCall(req.Context()); call != nil {
+			raw, _ := json.Marshal(patch)
+			var fields map[string]any
+			_ = json.Unmarshal(raw, &fields)
+			data, err := call(req.Context(), "docker_container_recreate_preview", map[string]any{"id": chi.URLParam(req, "id"), "patch": fields})
+			writeRecreateResponse(w, http.StatusOK, data, err)
+			return
+		}
 		data, err := a.previewRecreate(req.Context(), chi.URLParam(req, "id"), patch, scope(req), true)
 		writeRecreateResponse(w, http.StatusOK, data, err)
 	})
@@ -46,6 +54,11 @@ func registerRecreateRoutes(r chi.Router, a *AgentFacade) {
 			return
 		}
 		input.ID = id
+		if call := seam.PanelCall(req.Context()); call != nil {
+			data, err := call(req.Context(), "docker_container_recreate", map[string]any{"id": id, "planId": input.PlanID, "requestId": input.RequestID, "revision": input.Revision})
+			writeRecreateResponse(w, http.StatusAccepted, data, err)
+			return
+		}
 		data, err := a.submitRecreate(req.Context(), input, scope(req), true)
 		writeRecreateResponse(w, http.StatusAccepted, RecreateTaskStatus(AgentOperationReceipt(data)), err)
 	})

@@ -33,6 +33,9 @@ func (a *AgentFacade) PreviewAgentRecreate(ctx context.Context, id string, patch
 	if err := a.check(ctx); err != nil {
 		return RecreatePreview{}, agentSubmitRejected(err)
 	}
+	if session := seam.PanelScope(ctx); session != "" {
+		return a.previewRecreate(ctx, id, patch, "web:"+session, true)
+	}
 	preview, err := a.previewRecreate(ctx, id, patch, "agent:"+scope, false)
 	return preview, agentRejected(err)
 }
@@ -40,6 +43,9 @@ func (a *AgentFacade) PreviewAgentRecreate(ctx context.Context, id string, patch
 func (a *AgentFacade) SubmitAgentRecreate(ctx context.Context, input RecreateInput, scope string) (ContainerOperationTask, error) {
 	if err := a.check(ctx); err != nil {
 		return ContainerOperationTask{}, agentSubmitRejected(err)
+	}
+	if session := seam.PanelScope(ctx); session != "" {
+		return a.submitRecreate(ctx, input, "web:"+session, true)
 	}
 	task, err := a.submitRecreate(ctx, input, "agent:"+scope, false)
 	return task, agentSubmitRejected(err)
@@ -77,7 +83,7 @@ func (a *AgentFacade) submitRecreate(ctx context.Context, input RecreateInput, s
 		return ContainerOperationTask{}, err
 	}
 	defer release()
-	task, err := a.submitContainerOperationWithRecreate(input.RequestID, input.ID, identity, meta, func(ctx context.Context, taskID string) (any, error) {
+	task, err := a.startContainerOperation(input.RequestID, input.ID, identity, meta, nil, func(ctx context.Context, taskID string) (any, error) {
 		return a.executeRecreate(ctx, taskID, input.RequestID, plan, *meta, allowSensitive)
 	})
 	if err == nil {

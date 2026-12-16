@@ -79,7 +79,7 @@ func newRouter(deps routerDeps) chi.Router {
 		shared.SendJSON(w, http.StatusOK, statusBody{OK: true})
 	})
 	r.Get("/containers", func(w http.ResponseWriter, req *http.Request) {
-		containers, err := service.ListContainers(req.Context())
+		containers, err := seam.PanelRead(req.Context(), "docker_containers_list", func() ([]contract.Container, error) { return service.ListContainers(req.Context()) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -87,7 +87,7 @@ func newRouter(deps routerDeps) chi.Router {
 		shared.SendJSON(w, http.StatusOK, containersBody{Containers: containers})
 	})
 	r.Get("/images", func(w http.ResponseWriter, req *http.Request) {
-		images, err := service.ListImages(req.Context())
+		images, err := seam.PanelRead(req.Context(), "docker_images_list", func() ([]contract.ContainerImage, error) { return service.ListImages(req.Context()) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -95,7 +95,8 @@ func newRouter(deps routerDeps) chi.Router {
 		shared.SendJSON(w, http.StatusOK, imagesBody{Images: images})
 	})
 	r.Get("/images/search", func(w http.ResponseWriter, req *http.Request) {
-		result, err := service.SearchImages(req.Context(), req.URL.Query().Get("term"), req.URL.Query().Get("registry"))
+		term, registry := req.URL.Query().Get("term"), req.URL.Query().Get("registry")
+		result, err := seam.PanelAction(req.Context(), "docker_image_search", map[string]any{"term": term, "registry": registry}, func() (namesResult, error) { return service.SearchImages(req.Context(), term, registry) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -103,26 +104,37 @@ func newRouter(deps routerDeps) chi.Router {
 		shared.SendJSON(w, http.StatusOK, result)
 	})
 	r.Get("/images/tags", func(w http.ResponseWriter, req *http.Request) {
-		result, err := service.ImageTags(req.Context(), req.URL.Query().Get("name"), req.URL.Query().Get("registry"))
+		name, registry := req.URL.Query().Get("name"), req.URL.Query().Get("registry")
+		result, err := seam.PanelAction(req.Context(), "docker_image_tags", map[string]any{"name": name, "registry": registry}, func() (tagsResult, error) { return service.ImageTags(req.Context(), name, registry) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
 		}
 		shared.SendJSON(w, http.StatusOK, result)
 	})
-	r.Get("/registry-presets", func(w http.ResponseWriter, _ *http.Request) {
-		shared.SendJSON(w, http.StatusOK, RegistryPresets())
+	r.Get("/registry-presets", func(w http.ResponseWriter, req *http.Request) {
+		presets, err := seam.PanelRead(req.Context(), "docker_registry_list", func() ([]RegistryPreset, error) { return RegistryPresets(), nil })
+		if err != nil {
+			middleware.WriteError(w, err)
+			return
+		}
+		shared.SendJSON(w, http.StatusOK, presets)
 	})
 	r.Get("/registry-probe", func(w http.ResponseWriter, req *http.Request) {
-		result, err := service.ProbeRegistry(req.Context(), req.URL.Query().Get("registry"))
+		registry := req.URL.Query().Get("registry")
+		result, err := seam.PanelAction(req.Context(), "docker_registry_probe", map[string]any{"registry": registry}, func() (probeResult, error) { return service.ProbeRegistry(req.Context(), registry) })
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
 		}
 		shared.SendJSON(w, http.StatusOK, result)
 	})
-	r.Get("/policy", func(w http.ResponseWriter, _ *http.Request) {
-		policy := service.Policy()
+	r.Get("/policy", func(w http.ResponseWriter, req *http.Request) {
+		policy, err := seam.PanelRead(req.Context(), "docker_context_view", func() (seam.DockerPolicy, error) { return service.Policy(), nil })
+		if err != nil {
+			middleware.WriteError(w, err)
+			return
+		}
 		shared.SendJSON(w, http.StatusOK, policyBody{MountRoot: policy.MountRoot, ReservedPorts: policy.ReservedPorts})
 	})
 
@@ -136,7 +148,9 @@ func newRouter(deps routerDeps) chi.Router {
 			middleware.WriteError(w, shared.InvalidRequest("容器 ID 格式无效"))
 			return
 		}
-		container, err := service.actionWithGuard(req.Context(), id, action, deps.operationGuard)
+		container, err := seam.PanelAction(req.Context(), "docker_container_power", map[string]any{"id": id, "action": action}, func() (contract.Container, error) {
+			return service.actionWithGuard(req.Context(), id, action, deps.operationGuard)
+		})
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -150,7 +164,9 @@ func newRouter(deps routerDeps) chi.Router {
 			middleware.WriteError(w, err)
 			return
 		}
-		container, err := service.Create(req.Context(), convertJSONValue(body))
+		container, err := seam.PanelAction(req.Context(), "docker_container_create_service", map[string]any{"body": body}, func() (contract.ContainerCreateResult, error) {
+			return service.Create(req.Context(), convertJSONValue(body))
+		})
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -165,7 +181,7 @@ func newRouter(deps routerDeps) chi.Router {
 		if err != nil {
 			return err
 		}
-		result, err := service.webDatabases.CreateInstance(req.Context(), body)
+		result, err := seam.PanelAction(req.Context(), "database_instance_create", map[string]any{"body": body}, func() (any, error) { return service.webDatabases.CreateInstance(req.Context(), body) })
 		if err != nil {
 			return err
 		}
@@ -203,7 +219,10 @@ func newRouter(deps routerDeps) chi.Router {
 			middleware.WriteError(w, shared.InvalidRequest("容器 ID 格式无效"))
 			return
 		}
-		if err := service.removeWithGuard(req.Context(), id, deps.operationGuard); err != nil {
+		_, err := seam.PanelAction(req.Context(), "docker_container_remove", map[string]any{"id": id}, func() (map[string]bool, error) {
+			return nil, service.removeWithGuard(req.Context(), id, deps.operationGuard)
+		})
+		if err != nil {
 			middleware.WriteError(w, err)
 			return
 		}
@@ -215,7 +234,7 @@ func newRouter(deps routerDeps) chi.Router {
 			middleware.WriteError(w, err)
 			return
 		}
-		image, err := service.Pull(req.Context(), convertJSONValue(body), nil)
+		image, err := panelPull(req.Context(), service, body, nil)
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
@@ -229,7 +248,8 @@ func newRouter(deps routerDeps) chi.Router {
 			middleware.WriteError(w, shared.InvalidRequest("镜像 ID 格式无效"))
 			return
 		}
-		if err := service.RemoveImage(req.Context(), id); err != nil {
+		_, err := seam.PanelAction(req.Context(), "docker_image_remove", map[string]any{"id": id}, func() (map[string]bool, error) { return nil, service.RemoveImage(req.Context(), id) })
+		if err != nil {
 			middleware.WriteError(w, err)
 			return
 		}
@@ -444,6 +464,14 @@ type pullErrorFrame struct {
 
 // pullStreamHandler POST /images/pull/stream：progress/result/error 三种帧；
 // 校验失败也走 error 帧（200 开流后），客户端已断开则静默。
+type pullProgressKey struct{}
+
+func panelPull(ctx context.Context, service *dockerService, body any, progress func(imagePullProgress)) (contract.ContainerImage, error) {
+	if progress != nil {
+		ctx = context.WithValue(ctx, pullProgressKey{}, progress)
+	}
+	return seam.PanelAction(ctx, "docker_image_pull", map[string]any{"body": body}, func() (contract.ContainerImage, error) { return service.Pull(ctx, convertJSONValue(body), progress) })
+}
 func pullStreamHandler(service *dockerService) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		body, err := middleware.ReadJSONBody(w, req, 0)
@@ -479,7 +507,7 @@ func pullStreamHandler(service *dockerService) http.HandlerFunc {
 			}
 		}
 
-		image, err := service.Pull(ctx, convertJSONValue(body), func(progress imagePullProgress) {
+		image, err := panelPull(ctx, service, body, func(progress imagePullProgress) {
 			data, marshalErr := shared.MarshalJSON(pullProgressFrame{Type: "progress", Progress: progress})
 			if marshalErr != nil {
 				return
