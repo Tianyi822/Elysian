@@ -195,9 +195,15 @@ func (s *store) terminalResult(ctx context.Context, q reportReader, r Run) (*Ter
 		if err != nil {
 			return nil, err
 		}
-		content := report.Text()
+		if report.Analysis != "" && r.Status != StateCancelled && r.BudgetStop == nil {
+			return &TerminalResult{Origin: "model", Content: report.Analysis, Report: report}, nil
+		}
+		content := report.Reason
 		if r.BudgetStop != nil {
-			content = state.BudgetTerminalText(r) + "\n\n" + content
+			content = state.BudgetTerminalText(r)
+		}
+		if report.Unconfirmed > 0 {
+			content += "\n\n" + report.Next
 		}
 		return &TerminalResult{Origin: "runtime", Content: content, Report: report}, nil
 	}
@@ -229,7 +235,10 @@ func (s *store) saveTerminalResult(ctx context.Context, tx *sql.Tx, r *Run) erro
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE run_id=? AND role='assistant')`, r.ID).Scan(&exists); err != nil || exists {
 		return err
 	}
-	message := Message{ID: state.RandomID(), SessionID: r.SessionID, TaskID: r.TaskID, RunID: r.ID, Role: "assistant", Origin: result.Origin, Content: result.Content, RunStatus: r.Status, CreatedAt: r.EndedAt}
+	message := Message{ID: state.RandomID(), SessionID: r.SessionID, TaskID: r.TaskID, RunID: r.ID, Role: "assistant", Content: result.Content, RunStatus: r.Status, CreatedAt: r.EndedAt}
+	if result.Origin == "runtime" {
+		message.Origin = "runtime"
+	}
 	return s.appendMessage(ctx, tx, &message)
 }
 

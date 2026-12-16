@@ -434,7 +434,7 @@ func TestStructuredFailureReportPersistsFactsWithoutParametersOrResults(t *testi
 		t.Fatal(err)
 	}
 	text := page.Items[1].Content
-	if strings.Contains(text, "SECRET_") || !strings.Contains(text, "需要更新登记版本") || !strings.Contains(text, "下一步") {
+	if text != "缺少可信结束回执\n\n"+stored.Report.Next || !strings.Contains(text, "先核实") || strings.Contains(text, "SECRET_") || stored.Report.Steps[1].Error.Message != "需要更新登记版本" {
 		t.Fatalf("unsafe or incomplete report: %s", text)
 	}
 }
@@ -500,5 +500,13 @@ func TestFailureAnalysisIsToolFreeAndOnlyRequestedOnce(t *testing.T) {
 	}
 	if finished.Usage.Calls != 0 || finished.Usage.ModelRequests != 2 {
 		t.Fatalf("unexpected dispatch %+v", finished.Usage)
+	}
+	page, err := m.Messages(t.Context(), session.ID, "", 10)
+	if err != nil || len(page.Items) != 2 || page.Items[1].Origin != "" || page.Items[1].Content != finished.Report.Analysis {
+		t.Fatalf("模型原文未作为普通回复保存：%+v %v", page, err)
+	}
+	out, err := m.ChatSnapshot(t.Context(), r.ID)
+	if err != nil || out.Timeline.TerminalResult == nil || out.Timeline.TerminalResult.Origin != "model" || out.Timeline.TerminalResult.Content != finished.Report.Analysis {
+		t.Fatalf("时间线与回复不一致：%+v %v", out, err)
 	}
 }
