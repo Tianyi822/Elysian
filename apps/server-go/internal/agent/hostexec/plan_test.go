@@ -38,7 +38,7 @@ func TestCommandBoundary(t *testing.T) {
 }
 
 func TestListDirectoryPlan(t *testing.T) {
-	for _, command := range []string{"ls /boot/grub", "ls -lah -- /boot/grub/", "ls -1 -A '/boot/grub'"} {
+	for _, command := range []string{"ls /boot/grub", "ls -la /boot/grub", "ls -lah -- /boot/grub/", "ls -1 -A '/boot/grub'"} {
 		p, err := classify(Request{Command: command})
 		if err != nil || !p.ReadOnly || p.User != Account || p.Action != "query" || p.Target != "/boot/grub" || p.Argv[0] != "/usr/bin/ls" || p.Argv[len(p.Argv)-1] != p.Target {
 			t.Errorf("%q: %+v %v", command, p, err)

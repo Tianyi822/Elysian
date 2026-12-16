@@ -16,6 +16,7 @@ func TestReadOnlyCatalog(t *testing.T) {
 	for _, command := range []string{
 		"uname -s", "hostname", "uptime -p", "uptime -s", "whoami", "nproc", "pwd", "id", "id -G", "groups", "arch", "date -u",
 		"ls -lah /", "ls -1 /etc", "ls /var", "ls /usr", "ls -A /usr/include/linux", "ls /usr/src", "ls /etc/systemd/system/multi-user.target.wants",
+		"ls -la /boot/grub", "ls /boot", "ls -1 /usr/bin",
 		"stat /usr/bin/env", "stat /etc/hostname", "du -sh /boot", "du -h --max-depth=1 /usr/share",
 		"cat /proc/stat", "head /etc/os-release", "tail -n 1000 /proc/filesystems", "wc -c /proc/swaps", "grep -Fi 'model name' /proc/cpuinfo",
 		"sha256sum /etc/debian_version", "readlink /etc/os-release", "realpath /usr/bin/env", "basename /tmp/a", "dirname /usr/bin",
