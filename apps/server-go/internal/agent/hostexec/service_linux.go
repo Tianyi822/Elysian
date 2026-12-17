@@ -218,13 +218,9 @@ func (s *Service) Execute(ctx context.Context, raw []byte, d Dispatch) (any, err
 	if !actual.Background {
 		err := s.run(ctx, actual, j)
 		j.finish(err)
-		if err != nil && !actual.ReadOnly {
-			// 脚本在只读沙箱中运行；失败时连同退出状态与错误输出交回调用方，
-			// 不能被压成一条无法区分的内部错误。
-			if actual.Action == "script" {
-				return j.result(""), err
-			}
-			return nil, err
+		if err != nil {
+			// 只读查询和受限脚本的失败也保留输出与退出状态。
+			return j.result(""), err
 		}
 		if actual.OutputFile != "" {
 			if j.truncated {

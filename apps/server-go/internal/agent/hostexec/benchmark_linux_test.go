@@ -3,6 +3,7 @@ package hostexec
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -101,6 +102,22 @@ func TestNativeHostLifecycle(t *testing.T) {
 			t.Fatalf("%s: %q", command, text)
 		}
 	}
+	// 命令退出码不承担隔离状态协议，脚本退出 125 仍是可核验失败。
+	raw, _ := json.Marshal(Request{Interpreter: "bash", Script: "if test -e /proc/self/fd/4; then exit 2; fi; exit 125"})
+	plan, err := Prepare(ctx, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := service.Execute(ctx, raw, Dispatch{Run: "native-test", ID: "exit-code", Plan: &plan,
+		Human:   &Approval{User: "test", Session: "test", Epoch: "test", Digest: plan.Digest, ExpiresAt: time.Now().Add(time.Minute).Format(time.RFC3339Nano)},
+		Consume: func() error { return nil },
+	})
+	if err == nil || errors.Is(err, ErrIsolation) || value == nil {
+		t.Fatalf("脚本退出被误判为隔离失败：%+v %v", value, err)
+	}
+	if result := value.(map[string]any); result["status"] != "failed" || result["exitCode"] != 125 {
+		t.Fatalf("脚本退出状态不完整：%+v", result)
+	}
 	out := run(Request{Interpreter: "bash", Script: "echo $EUID; (while true; do :; done) & wait", Background: true})
 	id := out["processId"].(string)
 	for {
@@ -140,7 +157,7 @@ func TestNativeReadOnlyQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer service.Close(ctx)
-	run := func(t *testing.T, command string, background bool) map[string]any {
+	run := func(t *testing.T, command string, background bool) (map[string]any, error) {
 		t.Helper()
 		raw, _ := json.Marshal(Request{Command: command, Background: background})
 		p, err := Prepare(ctx, raw)
@@ -148,10 +165,18 @@ func TestNativeReadOnlyQueries(t *testing.T) {
 			t.Fatal(command, err)
 		}
 		value, err := service.Execute(ctx, raw, Dispatch{Run: "queries", ID: "query", Plan: &p, Consume: func() error { return nil }})
+		if value == nil {
+			t.Fatal(command, err)
+		}
+		return value.(map[string]any), err
+	}
+	query := func(t *testing.T, command string, background bool) map[string]any {
+		t.Helper()
+		result, err := run(t, command, background)
 		if err != nil {
 			t.Fatal(command, err)
 		}
-		return value.(map[string]any)
+		return result
 	}
 	for _, command := range []string{
 		"uname -r", "hostname", "uptime -s", "whoami", "nproc", "pwd", "id -u", "groups", "arch", "date -u",
@@ -162,7 +187,7 @@ func TestNativeReadOnlyQueries(t *testing.T) {
 		"dpkg-query -W bash",
 	} {
 		t.Run(command, func(t *testing.T) {
-			result := run(t, command, false)
+			result := query(t, command, false)
 			output := strings.TrimSpace(result["output"].(string))
 			if result["status"] != "completed" || command == "whoami" && output != Account || command == "id -u" && output == "0" || command == "pgrep -x nonexist123" && result["exitCode"] != 1 {
 				t.Errorf("%s: %v", command, result)
@@ -170,7 +195,7 @@ func TestNativeReadOnlyQueries(t *testing.T) {
 		})
 	}
 	if _, err := os.Readlink("/etc/os-release"); err == nil {
-		if result := run(t, "readlink /etc/os-release", false); result["status"] != "completed" {
+		if result := query(t, "readlink /etc/os-release", false); result["status"] != "completed" {
 			t.Error(result)
 		}
 	}
@@ -179,24 +204,24 @@ func TestNativeReadOnlyQueries(t *testing.T) {
 			if _, err := exec.LookPath(strings.Fields(command)[0]); err != nil {
 				t.Skip(err)
 			}
-			if result := run(t, command, false); result["status"] != "completed" {
+			if result := query(t, command, false); result["status"] != "completed" {
 				t.Error(result)
 			}
 		})
 	}
 	if _, err := os.Stat("/run/systemd/system"); err == nil {
 		for _, command := range []string{"systemctl status systemd-journald.service", "systemctl is-active systemd-journald.service", "systemctl is-enabled systemd-journald.service", "systemctl list-units | grep -F running", "systemctl list-unit-files", "systemctl list-timers", "systemctl is-failed systemd-journald.service"} {
-			if result := run(t, command, false); result["status"] != "completed" {
+			if result := query(t, command, false); result["status"] != "completed" {
 				t.Error(command, result)
 			}
 		}
 	}
 	for _, command := range []string{"cat " + inputRoot + "/missing-query-fixture | wc -c", "ls /usr/bin/missing-query-fixture | head"} {
-		if result := run(t, command, false); result["status"] != "failed" || result["stderr"] == nil {
-			t.Error(command, result)
+		if result, err := run(t, command, false); err == nil || errors.Is(err, ErrIsolation) || result["status"] != "failed" || result["stderr"] == nil {
+			t.Error(command, result, err)
 		}
 	}
-	result := run(t, "vmstat 1 10 | wc -l", true)
+	result := query(t, "vmstat 1 10 | wc -l", true)
 	if result["status"] != "running" {
 		t.Fatal(result)
 	}

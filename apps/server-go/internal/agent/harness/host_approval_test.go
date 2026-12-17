@@ -340,3 +340,92 @@ func testHostApproval(t *testing.T, scenario string) {
 		t.Fatalf("unexpected dispatch %+v %v", ops, err)
 	}
 }
+
+type queryFailHostExecutor struct{ hostexec.Service }
+
+func (*queryFailHostExecutor) Execute(ctx context.Context, raw []byte, d hostexec.Dispatch) (any, error) {
+	p, err := d.Resolve(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.Consume(); err != nil {
+		return nil, err
+	}
+	if !p.ReadOnly || d.Human != nil {
+		return nil, errors.New("unexpected query approval")
+	}
+	if strings.Contains(p.Command, "missing-query-fixture") {
+		return map[string]any{"status": "failed", "exitCode": 2, "stderr": "ls: No such file or directory", "output": "", "truncated": false}, errors.New("ls: exit status 2")
+	}
+	return map[string]any{"status": "completed", "exitCode": 0, "output": "uname\n", "truncated": false}, nil
+}
+
+func TestHostQueryFailureLetsModelCorrectCommand(t *testing.T) {
+	for _, mode := range []PermissionMode{PermissionAsk, PermissionAssist, PermissionFull} {
+		t.Run(string(mode), func(t *testing.T) {
+			bridge, err := toolbridge.NewWithPlugins(nil, toolhost.Plugin(&queryFailHostExecutor{}, func(ctx context.Context) (*hostexec.Plan, *hostexec.Approval) {
+				op := tools.Payload(ctx).(Operation)
+				return op.HostPlan, op.Human
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer bridge.Close(t.Context())
+			var proposals atomic.Int32
+			m, session, _ := agentManager(t, func(_ context.Context, _ model.Profile, request model.Request) (model.Response, error) {
+				if missingOperationTools(request, "host_exec") {
+					return searchReply("host_exec"), nil
+				}
+				command, callID := "ls /usr/bin/missing-query-fixture", "missing"
+				switch proposals.Add(1) {
+				case 1:
+				case 2:
+					receipt := allRequestText(request)
+					for _, fact := range []string{"host-query-failed", `"status":"failed"`, `"exitCode":2`, "No such file or directory"} {
+						if !strings.Contains(receipt, fact) {
+							t.Errorf("查询失败缺少事实 %s：%s", fact, receipt)
+						}
+					}
+					command, callID = "ls /usr/bin", "corrected"
+				default:
+					if !strings.Contains(allRequestText(request), "uname") {
+						t.Error("修正查询未返回模型")
+					}
+					return finalReply("首次查询的目标不存在，重新查询后找到了 uname。"), nil
+				}
+				args, _ := json.Marshal(map[string]string{"command": command})
+				return model.Response{FinishReason: "tool_calls", ToolCalls: []model.ToolCall{{ID: callID, Name: "host_exec", Arguments: args}}}, nil
+			}, func(d *Deps) { continuousDeps(d); d.Tools, d.Catalog = bridge, &Extensions{} })
+			run := agentHTTPJSON[Run](t, m.Router(), "POST", "/sessions/"+session.ID+"/tasks", AgentInput{RequestID: "query-failure", Content: "查询系统程序目录", AuthorizationMode: "on-demand", ExtensionMode: "enabled", PermissionMode: mode}, http.StatusAccepted)
+			done := runtimeFinished(t, m, run.ID)
+			if done.Status != StateSucceeded || proposals.Load() != 3 {
+				t.Fatalf("只读失败中断了模型纠正：%+v proposals=%d", done, proposals.Load())
+			}
+			calls, err := m.Calls(t.Context(), run.ID, "", 50)
+			if err != nil {
+				t.Fatal(err)
+			}
+			failed, corrected := 0, 0
+			for _, call := range calls.Items {
+				if call.Tool != "host_exec" {
+					continue
+				}
+				if call.Status == StateFailed {
+					failed++
+					if call.Error == nil || call.Error.Code != "host-query-failed" || call.Error.Evidence == nil || call.Error.Evidence.Changes != "none" || !strings.Contains(string(call.Result), `"exitCode":2`) {
+						t.Fatalf("查询失败记录不完整：%+v", call)
+					}
+				} else if call.Status == StateSucceeded {
+					corrected++
+				}
+			}
+			if failed != 1 || corrected != 1 {
+				t.Fatalf("查询状态不正确：%+v", calls)
+			}
+			page, err := m.Messages(t.Context(), session.ID, "", 10)
+			if err != nil || len(page.Items) != 2 || page.Items[1].Origin == "runtime" || !strings.Contains(page.Items[1].Content, "重新查询") {
+				t.Fatalf("回复不是模型生成：%+v %v", page, err)
+			}
+		})
+	}
+}

@@ -51,6 +51,13 @@ func hostExecFailure(plan *domain.Plan, err error, consumed, consumeFailed bool)
 		}
 		return noEffectFailure("host-script-failed", message, "host-script", false)
 	}
+	if plan != nil && plan.ReadOnly {
+		message := "宿主只读查询失败"
+		if text := strings.TrimSpace(err.Error()); text != "" {
+			message += "：" + text
+		}
+		return noEffectFailure("host-query-failed", message, "host-query", false)
+	}
 	return err
 }
 

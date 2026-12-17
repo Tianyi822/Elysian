@@ -47,6 +47,10 @@ func TestHostExecFailureClassification(t *testing.T) {
 			}
 		}
 	}
+	failed = hostExecFailure(&domain.Plan{ReadOnly: true}, errors.New("ls: exit status 2"), true, false)
+	if !errors.As(failed, &business) || business.Code != "host-query-failed" || !business.NoBusinessEffect || business.Evidence.Execution != "finished" {
+		t.Fatalf("只读失败未交回模型：%+v", failed)
+	}
 	preflight := hostExecFailure(&domain.Plan{Action: "replace"}, errors.New("人工确认已过期"), false, false)
 	if !errors.As(preflight, &business) || business.Code != "host-exec-rejected" || !business.NoBusinessEffect ||
 		business.Evidence == nil || business.Evidence.Execution != "not-started" || business.Evidence.Changes != "none" {
