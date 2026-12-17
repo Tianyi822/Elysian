@@ -117,6 +117,7 @@ describe('模型设置保存与冲突回读', () => {
     expect(create).toHaveBeenCalledTimes(2)
     expect(current).toMatchObject({ saving: true, errorMessage: undefined })
     expect(notifications).toEqual([])
+    expect(useMessageStore.getState().messages).toEqual([])
     expect(useModelSettingsStore.getState()).toMatchObject({ saving: false, errorMessage: '当前模型保存失败' })
   })
 

@@ -79,7 +79,7 @@ export function ModelProfilesPanel({ active = true, refreshing = false, onRefres
     <DataTable className="@container/model-table" active={active} rows={rows} columns={columns} getRowId={row => row.model.id} getRowLabel={row => row.model.model}
       ariaLabel="模型配置列表" query={search} onQueryChange={setSearch} filterMode="external" searchPlaceholder="搜索模型 ID、服务或地址"
       selected={selected} onSelectionChange={setSelected} selectionKey="settings-models" busy={saving}
-      bulkActions={() => <TableBatchActions selectedRows={allRows.filter(row => selected.includes(row.model.id))} getRowId={row => row.model.id} getRowLabel={row => row.model.model} disabled={saving}
+      bulkActions={() => <TableBatchActions notifyResult={false} selectedRows={allRows.filter(row => selected.includes(row.model.id))} getRowId={row => row.model.id} getRowLabel={row => row.model.model} disabled={saving}
         onSucceeded={ids => setSelected(current => current.filter(id => !ids.includes(id)))} actions={[true, false].map(enabled => ({ key: enabled ? 'enable' : 'disable', label: enabled ? '批量启用' : '批量停用', groupBy: (row: ModelTableRow) => row.service.id,
           eligible: ({ service, model }: ModelTableRow) => enabled && !service.active ? '所属服务已停用，请先编辑并启用服务' : model.enabled === enabled ? `模型已${enabled ? '启用' : '停用'}` : undefined,
           execute: (items: readonly ModelTableRow[]) => useModelSettingsStore.getState().setModelsEnabled(gateway, items[0]!.service, items.map(row => row.model.id), enabled),

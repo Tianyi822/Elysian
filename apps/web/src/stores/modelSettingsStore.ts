@@ -3,10 +3,7 @@ import { validAgentModelDefaultReasoningLevel, validAgentModelReasoningLevels } 
 import type { AgentModelProfile, AgentModelProfileInput, AgentModelService, AgentModelServiceInput } from '@elysian/contracts'
 import { create } from 'zustand'
 import { messageOf as errorMessageOf } from '../utils/errorMessage'
-import { isDockerRuntime } from '../utils/isDockerRuntime'
-import { demoNoticeSuffix } from '../utils/demoNotice'
 import type { ElysianGateway } from '../contracts/adapters'
-import { useMessageStore } from './messageStore'
 import { createRequestGuard } from './requestGuard'
 import { tableBatchFailure as batchFailure, type TableBatchOutcome as BatchMutationResult } from '../utils/tableBatch'
 
@@ -53,7 +50,6 @@ type ModelSettingsState = {
 }
 
 const messageOf = (error: unknown) => errorMessageOf(error, '读取模型配置失败')
-const notify = (message: string, tone: 'success' | 'danger' = 'success') => useMessageStore.getState().notify({ message, tone })
 const initial = { status: 'idle' as const, models: [], services: [], refreshing: false, saving: false, search: '', errorMessage: undefined }
 
 export const useModelSettingsStore = create<ModelSettingsState>((set, get) => {
@@ -136,7 +132,6 @@ export const useModelSettingsStore = create<ModelSettingsState>((set, get) => {
           : await gateway.modelSettings.createModelService(input)
         if (!isCurrent()) return false
         set(state => { const services = [...state.services.filter(item => item.id !== service.id), service]; return { services, models: services.flatMap(item => item.models) } })
-        notify(`模型服务「${service.name}」已${editing ? '更新' : '创建'}${demoNoticeSuffix(isDockerRuntime())}`)
         await load(gateway, { silent: true })
         return isCurrent()
       } catch (error) {
@@ -145,7 +140,6 @@ export const useModelSettingsStore = create<ModelSettingsState>((set, get) => {
         if (isRevisionConflict(error)) await load(gateway, { silent: true })
         if (!isCurrent()) return false
         set({ errorMessage: message })
-        notify(message, 'danger')
         return false
       } finally { if (isCurrent()) set({ saving: false }) }
     },
@@ -163,7 +157,6 @@ export const useModelSettingsStore = create<ModelSettingsState>((set, get) => {
           : await gateway.modelSettings.createModelProfile(input)
         if (!isCurrent()) return false
         set((state) => ({ models: [...state.models.filter((item) => item.id !== profile.id), profile] }))
-        notify(`模型配置「${profile.model}」已${editing ? '更新' : '创建'}（修订 ${profile.revision}）${demoNoticeSuffix(isDockerRuntime())}`)
         await load(gateway, { silent: true })
         return isCurrent()
       } catch (error) {
@@ -172,7 +165,6 @@ export const useModelSettingsStore = create<ModelSettingsState>((set, get) => {
         if (isRevisionConflict(error)) await load(gateway, { silent: true })
         if (!isCurrent()) return false
         set({ errorMessage: message })
-        notify(message, 'danger')
         return false
       } finally { if (isCurrent()) set({ saving: false }) }
     },
