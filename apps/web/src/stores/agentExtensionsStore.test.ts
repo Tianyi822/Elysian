@@ -42,7 +42,7 @@ describe('技能目录', () => {
     expect(useAgentExtensionsStore.getState().skillDetail).toBeNull()
   })
 
-  it('启停按修订 CAS 回读新修订；失败给通知且不吞数据', async () => {
+  it('启停按修订 CAS 回读新修订；失败留在设置页且不吞数据', async () => {
     const store = useAgentExtensionsStore.getState()
     await store.loadSkills(gateway)
     const skill = useAgentExtensionsStore.getState().skills[0]
@@ -51,11 +51,12 @@ describe('技能目录', () => {
     const updated = useAgentExtensionsStore.getState().skills.find((item) => item.id === skill!.id)
     expect(updated?.enabled).toBe(!skill!.enabled)
     expect(updated?.revision).toBe(skill!.revision + 1)
-    // 旧修订再写：单飞锁解除后执行，失败走通知，列表保持服务端事实。
+    // 旧修订再写：单飞锁解除后执行，失败留在设置页，列表保持服务端事实。
     await useAgentExtensionsStore.getState().setSkillEnabled(gateway, skill!.id, skill!.revision, true)
     const stillSame = useAgentExtensionsStore.getState().skills.find((item) => item.id === skill!.id)
     expect(stillSame?.revision).toBe(skill!.revision + 1)
-    expect(useMessageStore.getState().messages.at(-1)?.message).toBe('技能修订已变化，请重新读取')
+    expect(useAgentExtensionsStore.getState().skillsMutationError).toBe('技能修订已变化，请重新读取')
+    expect(useMessageStore.getState().messages).toEqual([])
   })
 
   it('删除确认走 deleteTarget，成功后从列表消失', async () => {
@@ -138,7 +139,7 @@ describe('导入任务', () => {
     expect(useAgentExtensionsStore.getState().imports).toBe(previous)
   })
 
-  it('提交导入受理后进入列表；轮询到终态时静默重读技能目录并通知', async () => {
+  it('提交导入受理后进入列表；轮询到终态时静默重读技能目录', async () => {
     const store = useAgentExtensionsStore.getState()
     await store.loadSkills(gateway)
     await store.loadImports(gateway)
@@ -158,7 +159,7 @@ describe('导入任务', () => {
     expect(useAgentExtensionsStore.getState().imports.find((item) => item.requestId === 'store-import-1')?.state).toBe('succeeded')
     expect(useAgentExtensionsStore.getState().skills.length).toBe(before + 1)
     expect(selectImportsActive(useAgentExtensionsStore.getState())).toBe(false)
-    expect(useMessageStore.getState().messages.at(-1)?.tone).toBe('success')
+    expect(useMessageStore.getState().messages).toEqual([])
   })
 
   it('同 requestId 不同输入的 409 错误留在 importSubmitError，不抛出到调用方', async () => {
@@ -421,6 +422,19 @@ describe('扩展配置的异步边界', () => {
     expect(skills).toHaveBeenCalledTimes(1)
   })
 
+  it('取消导入失败保留在导入记录，静默轮询不清除操作错误', async () => {
+    const task = await gateway.agentExtensions.createSkillImport({ requestId: 'cancel-failed', enabled: true, source: { kind: 'directory', path: '/opt/skills/example' } })
+    const store = useAgentExtensionsStore.getState()
+    store.acceptSkillImport(gateway, task)
+    vi.spyOn(gateway.agentExtensions, 'cancelSkillImport').mockRejectedValueOnce(new Error('取消导入失败'))
+    await store.cancelSkillImport(gateway, task.id)
+    await store.pollImports(gateway)
+    expect(useAgentExtensionsStore.getState().importActionError).toBe('取消导入失败')
+    expect(useMessageStore.getState().messages).toEqual([])
+    await store.loadImports(gateway)
+    expect(useAgentExtensionsStore.getState().importActionError).toBeUndefined()
+  })
+
   it('取消抵达时任务已成功，仍回读 Skill 且不显示等待停止', async () => {
     const active = await gateway.agentExtensions.createSkillImport({ requestId: 'cancel-race', enabled: true, source: { kind: 'directory', path: '/opt/skills/race' } })
     useAgentExtensionsStore.getState().acceptSkillImport(gateway, active)
@@ -429,6 +443,7 @@ describe('扩展配置的异步边界', () => {
     await useAgentExtensionsStore.getState().cancelSkillImport(gateway, active.id)
     expect(skills).toHaveBeenCalledTimes(1)
     expect(selectImportsActive(useAgentExtensionsStore.getState())).toBe(false)
-    expect(useMessageStore.getState().messages.at(-1)?.message).toContain('已结束')
+    expect(useAgentExtensionsStore.getState().imports[0]?.state).toBe('succeeded')
+    expect(useMessageStore.getState().messages).toEqual([])
   })
 })

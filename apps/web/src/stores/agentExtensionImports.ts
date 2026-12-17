@@ -1,7 +1,7 @@
 import type { AgentSkillImportInput, AgentSkillImportTask } from '@elysian/contracts'
 import type { ElysianGateway } from '../contracts/adapters'
 import type { AgentExtensionSkillsState } from './agentExtensionSkills'
-import { messageOf, MOCK_SUFFIX, notify } from './agentExtensionsFeedback'
+import { messageOf } from './agentExtensionsFeedback'
 import { createRequestGuard } from './requestGuard'
 
 const TERMINAL_IMPORT_STATES = new Set(['succeeded', 'failed', 'cancelled', 'interrupted'])
@@ -22,6 +22,7 @@ type ImportDisplay = {
   importsStatus: 'idle' | 'loading' | 'ready' | 'error'
   imports: readonly AgentSkillImportTask[]
   importsErrorMessage?: string
+  importActionError?: string
   importsRefreshing: boolean
   importsLoadingMore: boolean
   importsNextCursor: string
@@ -44,6 +45,7 @@ export type AgentExtensionImportsState = ImportDisplay & {
 const blankImports = (): ImportDisplay => ({
   importsStatus: 'idle',
   importsErrorMessage: undefined,
+  importActionError: undefined,
   imports: [],
   importsRefreshing: false,
   importsLoadingMore: false,
@@ -57,22 +59,16 @@ export function createAgentExtensionImports(set: (state: Partial<ImportDisplay>)
   const requests = createRequestGuard()
   let pendingList: { gateway: ElysianGateway; isCurrent: () => boolean; snapshot: readonly AgentSkillImportTask[]; promise: Promise<void> } | undefined
 
-  /** 导入任务由非终态转终态时静默重读技能目录；成功/失败各给一次操作反馈。 */
+  /** 导入任务由非终态转终态时静默重读技能目录，任务结果保留在导入记录中。 */
   const noteImportTransitions = (previous: readonly AgentSkillImportTask[], next: readonly AgentSkillImportTask[]): boolean => {
-    let changed = false
     const before = new Map(previous.map((item) => [item.id, item.state]))
     for (const item of next) {
       const oldState = before.get(item.id)
       if (oldState === undefined || oldState === item.state) continue
       if (!TERMINAL_IMPORT_STATES.has(item.state)) continue
-      changed = true
-      if (item.state === 'succeeded') {
-        notify('success', `技能导入完成：${item.skillId ?? '新技能'}（修订 ${item.revision ?? 1}）${MOCK_SUFFIX}`)
-      } else if (item.state === 'failed') {
-        notify('danger', `技能导入失败：${item.error?.message ?? '服务端未返回原因'}`)
-      }
+      return true
     }
-    return changed
+    return false
   }
 
   const applyImportPage = (gateway: ElysianGateway, page: { items: readonly AgentSkillImportTask[]; nextCursor: string; hasMore: boolean }, preserveCursor = false): void => {
@@ -104,7 +100,8 @@ export function createAgentExtensionImports(set: (state: Partial<ImportDisplay>)
       const operation = { gateway, isCurrent: requests.capture(), snapshot: get().imports, promise: Promise.resolve() }
       pendingList = operation
       const current = () => operation.isCurrent() && pendingList === operation
-      set({ importsStatus: inPlace ? 'ready' : 'loading', importsRefreshing: inPlace && !options?.silent, importsErrorMessage: undefined })
+      set({ importsStatus: inPlace ? 'ready' : 'loading', importsRefreshing: inPlace && !options?.silent, importsErrorMessage: undefined,
+        ...(!options?.silent ? { importActionError: undefined } : {}) })
       operation.promise = (async () => {
         try {
           const page = await gateway.agentExtensions.listSkillImports()
@@ -160,9 +157,9 @@ export function createAgentExtensionImports(set: (state: Partial<ImportDisplay>)
         importsStatus: 'ready',
         imports: mergeImportPage(get().imports, [task]),
         importSubmitError: null,
+        importsErrorMessage: undefined,
       })
       if (TERMINAL_IMPORT_STATES.has(task.state)) void get().loadSkills(gateway, { silent: true })
-      notify('info', `Skill 导入已受理，可在导入记录查看进度${MOCK_SUFFIX}`)
     },
     async submitSkillImport(gateway, input, archive) {
       const isCurrent = requests.capture()
@@ -182,7 +179,7 @@ export function createAgentExtensionImports(set: (state: Partial<ImportDisplay>)
     async cancelSkillImport(gateway, importId) {
       const isCurrent = requests.capture()
       if (get().importActingIds.includes(importId)) return
-      set({ importActingIds: [...get().importActingIds, importId] })
+      set({ importActingIds: [...get().importActingIds, importId], importActionError: undefined })
       try {
         const task = await gateway.agentExtensions.cancelSkillImport(importId)
         if (!isCurrent()) return
@@ -192,23 +189,15 @@ export function createAgentExtensionImports(set: (state: Partial<ImportDisplay>)
           importActingIds: get().importActingIds.filter((id) => id !== importId),
         })
         if (skillsChanged) void get().loadSkills(gateway, { silent: true })
-        if (task.state === 'cancelled') {
-          notify('info', `导入任务 ${task.id} 已取消${MOCK_SUFFIX}`)
-        } else if (TERMINAL_IMPORT_STATES.has(task.state)) {
-          notify('info', `导入任务 ${task.id} 已结束，请查看最终状态${MOCK_SUFFIX}`)
-        } else {
-          notify('info', `导入任务 ${task.id} 的取消请求已提交，等待任务停止${MOCK_SUFFIX}`)
-        }
       } catch (error) {
         if (!isCurrent()) return
-        set({ importActingIds: get().importActingIds.filter((id) => id !== importId) })
-        notify('danger', messageOf(error))
+        set({ importActingIds: get().importActingIds.filter((id) => id !== importId), importActionError: messageOf(error) })
       }
     },
     async deleteSkillImportRecord(gateway, importId) {
       const isCurrent = requests.capture()
       if (get().importActingIds.includes(importId)) return
-      set({ importActingIds: [...get().importActingIds, importId] })
+      set({ importActingIds: [...get().importActingIds, importId], importActionError: undefined })
       try {
         await gateway.agentExtensions.deleteSkillImportRecord(importId)
         if (!isCurrent()) return
@@ -216,11 +205,9 @@ export function createAgentExtensionImports(set: (state: Partial<ImportDisplay>)
           imports: get().imports.filter((item) => item.id !== importId),
           importActingIds: get().importActingIds.filter((id) => id !== importId),
         })
-        notify('success', `导入记录 ${importId} 已删除${MOCK_SUFFIX}`)
       } catch (error) {
         if (!isCurrent()) return
-        set({ importActingIds: get().importActingIds.filter((id) => id !== importId) })
-        notify('danger', messageOf(error))
+        set({ importActingIds: get().importActingIds.filter((id) => id !== importId), importActionError: messageOf(error) })
       }
     },
     clearImportSubmitError() {

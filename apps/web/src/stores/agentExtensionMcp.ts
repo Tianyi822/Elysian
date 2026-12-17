@@ -6,7 +6,7 @@ import type {
 } from '@elysian/contracts'
 import type { ElysianGateway } from '../contracts/adapters'
 import { AgentHttpError } from '../contracts/agentHttpError'
-import { messageOf, MOCK_SUFFIX, notify } from './agentExtensionsFeedback'
+import { messageOf } from './agentExtensionsFeedback'
 import { createRequestGuard } from './requestGuard'
 import { tableBatchFailure as batchFailure, type TableBatchOutcome as BatchMutationResult } from '../utils/tableBatch'
 
@@ -106,12 +106,10 @@ export function createAgentExtensionMcp(set: (state: Partial<McpDisplay>) => voi
         const item = await gateway.agentExtensions.createMcpServer(input)
         if (!isCurrent()) return false
         set({ mcpSaving: false, mcpServers: [...get().mcpServers, item] })
-        notify('success', `MCP 服务「${item.name}」已创建（修订 ${item.revision}）${MOCK_SUFFIX}`)
         return true
       } catch (error) {
         if (!isCurrent()) return false
         set({ mcpSaving: false, mcpSaveError: messageOf(error) })
-        notify('danger', messageOf(error))
         if (error instanceof AgentHttpError && error.status === 409) void get().loadMcpServers(gateway, { silent: true })
         return false
       }
@@ -127,12 +125,10 @@ export function createAgentExtensionMcp(set: (state: Partial<McpDisplay>) => voi
           mcpSaving: false,
           mcpServers: get().mcpServers.map((entry) => (entry.id === item.id ? item : entry)),
         })
-        notify('success', `MCP 服务「${item.name}」已保存（修订 ${item.revision}）${MOCK_SUFFIX}`)
         return true
       } catch (error) {
         if (!isCurrent()) return false
         set({ mcpSaving: false, mcpSaveError: messageOf(error) })
-        notify('danger', messageOf(error))
         if (error instanceof AgentHttpError && error.status === 409) void get().loadMcpServers(gateway, { silent: true })
         return false
       }

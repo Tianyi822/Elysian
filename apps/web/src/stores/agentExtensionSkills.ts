@@ -2,7 +2,7 @@ import type { AgentSkill, AgentSkillFilePreview } from '@elysian/contracts'
 import type { ElysianGateway } from '../contracts/adapters'
 import { AgentHttpError } from '../contracts/agentHttpError'
 import { tableBatchFailure as batchFailure, type TableBatchOutcome as BatchMutationResult } from '../utils/tableBatch'
-import { messageOf, MOCK_SUFFIX, notify } from './agentExtensionsFeedback'
+import { messageOf } from './agentExtensionsFeedback'
 import { createRequestGuard } from './requestGuard'
 
 export type SkillDetailState = {
@@ -20,6 +20,7 @@ type SkillDisplay = {
   skillsStatus: 'idle' | 'loading' | 'ready' | 'error'
   skills: readonly AgentSkill[]
   skillsErrorMessage?: string
+  skillsMutationError: string | null
   skillsRefreshing: boolean
   togglingSkillIds: readonly string[]
   skillDetail: SkillDetailState | null
@@ -45,6 +46,7 @@ const blankSkills = (): SkillDisplay => ({
   skillsErrorMessage: undefined,
   skills: [],
   skillsRefreshing: false,
+  skillsMutationError: null,
   togglingSkillIds: [],
   skillDetail: null,
   deleteTarget: null,
@@ -127,20 +129,19 @@ export function createAgentExtensionSkills(set: (state: Partial<SkillDisplay>) =
     async setSkillEnabled(gateway, skillId, expectedRevision, enabled) {
       const isCurrent = requests.capture()
       if (get().deletingSkill || get().togglingSkillIds.includes(skillId)) return
-      set({ togglingSkillIds: [...get().togglingSkillIds, skillId] })
+      set({ togglingSkillIds: [...get().togglingSkillIds, skillId], skillsMutationError: null })
       try {
         const item = await gateway.agentExtensions.setSkillEnabled(skillId, expectedRevision, enabled)
         if (!isCurrent()) return
         set({
           skills: get().skills.map((entry) => (entry.id === item.id ? item : entry)),
           togglingSkillIds: get().togglingSkillIds.filter((id) => id !== skillId),
+          skillsMutationError: null,
         })
-        notify(enabled ? 'success' : 'info', `技能「${item.manifest.name}」已${enabled ? '启用' : '停用'}（修订 ${item.revision}）${MOCK_SUFFIX}`)
       } catch (error) {
         if (!isCurrent()) return
-        set({ togglingSkillIds: get().togglingSkillIds.filter((id) => id !== skillId) })
+        set({ togglingSkillIds: get().togglingSkillIds.filter((id) => id !== skillId), skillsMutationError: messageOf(error) })
         if (error instanceof AgentHttpError && error.status === 409) void get().loadSkills(gateway, { silent: true })
-        notify('danger', messageOf(error))
       }
     },
     async setSkillEnabledResult(gateway, skill, enabled) {
@@ -176,30 +177,29 @@ export function createAgentExtensionSkills(set: (state: Partial<SkillDisplay>) =
       } finally { if (isCurrent()) set({ deletingSkill: false }) }
     },
     requestDeleteSkill(target) {
-      set({ deleteTarget: target })
+      set({ deleteTarget: target, skillsMutationError: null })
     },
     cancelDeleteSkill() {
-      set({ deleteTarget: null })
+      set({ deleteTarget: null, skillsMutationError: null })
     },
     async confirmDeleteSkill(gateway) {
       const isCurrent = requests.capture()
       const target = get().deleteTarget
       if (target === null || get().deletingSkill || get().togglingSkillIds.includes(target.skillId)) return
-      set({ deletingSkill: true })
+      set({ deletingSkill: true, skillsMutationError: null })
       try {
         await gateway.agentExtensions.deleteSkill(target.skillId, target.revision)
         if (!isCurrent()) return
         set({
           deletingSkill: false,
           deleteTarget: null,
+          skillsMutationError: null,
           skills: get().skills.filter((item) => item.id !== target.skillId),
         })
-        notify('success', `技能「${target.name}」已删除，全部修订登记已移除${MOCK_SUFFIX}`)
       } catch (error) {
         if (!isCurrent()) return
-        set({ deletingSkill: false, deleteTarget: null })
+        set({ deletingSkill: false, skillsMutationError: messageOf(error) })
         if (error instanceof AgentHttpError && error.status === 409) void get().loadSkills(gateway, { silent: true })
-        notify('danger', messageOf(error))
       }
     },
   }
