@@ -223,7 +223,7 @@ var listLevels = []string{"/", "/usr", "/var", "/etc"}
 var listRoots = []string{"/boot", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/share", "/usr/include", "/usr/src", "/etc/systemd/system", inputRoot}
 
 func directoryScope() string {
-	return "路径使用单个绝对路径。ls 与 du 支持 " + strings.Join(listLevels, "、") + " 本身，以及 " + strings.Join(listRoots, "、") + " 及其下级目录；stat 等元数据查询还可查看 " + strings.Join(listLevels, "、") + " 的直接子项"
+	return "路径使用单个绝对路径。ls 支持 " + strings.Join(listLevels, "、") + " 本身，以及 " + strings.Join(listRoots, "、") + " 及其下级目录；du 仅支持 " + strings.Join(listRoots, "、") + " 及其下级目录；stat 等元数据查询还可查看 " + strings.Join(listLevels, "、") + " 的直接子项"
 }
 
 func withinTree(path string) bool {

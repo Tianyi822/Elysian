@@ -147,3 +147,31 @@ func TestPinnedQueryFile(t *testing.T) {
 		t.Error("resolved into private directory")
 	}
 }
+
+func TestDirectoryScopeMatchesQueries(t *testing.T) {
+	for _, path := range listLevels {
+		if _, err := classify(Request{Command: "ls " + path}); err != nil {
+			t.Fatal(path, err)
+		}
+		if _, err := classify(Request{Command: "du -sh " + path}); err == nil {
+			t.Fatal("顶层目录不允许容量遍历", path)
+		}
+		child := filepath.Join(path, "metadata-fixture")
+		if _, err := classify(Request{Command: "stat " + child}); err != nil {
+			t.Fatal(child, err)
+		}
+	}
+	for _, root := range listRoots {
+		for _, path := range []string{root, root + "/generic-subdirectory"} {
+			for _, command := range []string{"ls ", "du -sh "} {
+				if _, err := classify(Request{Command: command + path}); err != nil {
+					t.Fatal(command, path, err)
+				}
+			}
+		}
+	}
+	scope := directoryScope()
+	if !strings.Contains(scope, "du 仅支持 "+strings.Join(listRoots, "、")) || !strings.Contains(scope, "的直接子项") {
+		t.Fatal("目录说明与规则不一致", scope)
+	}
+}
