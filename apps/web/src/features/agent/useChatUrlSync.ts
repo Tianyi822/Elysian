@@ -5,7 +5,7 @@ import { useAgentChatStore } from '../../stores/agentChatStore'
 import { messageOf } from '../../utils/errorMessage'
 
 type NavigationState = Pick<ReturnType<typeof useAgentChatStore.getState>,
-  'session' | 'restoringAttachments' | 'sending' | 'localSessions' | 'initialize' | 'newSession' | 'selectSession' | 'reportOperation'>
+  'session' | 'restoringAttachments' | 'sending' | 'localSessions' | 'initialize' | 'newSession' | 'selectSession' | 'reportInput'>
 
 export function useChatUrlSync(api: AgentConversationAdapter, chat: NavigationState) {
   const location = useLocation()
@@ -49,7 +49,7 @@ export function useChatUrlSync(api: AgentConversationAdapter, chat: NavigationSt
       const next = new URLSearchParams(params); next.delete('session')
       setParams(next, { state: { ...routeState, agentDraftId: useAgentChatStore.getState().session?.id } })
       onCreated()
-    }).catch(cause => chat.reportOperation(`新建会话失败：${messageOf(cause, '请重试。')}`))
+    }).catch(cause => chat.reportInput(`新建会话失败：${messageOf(cause, '请重试。')}`))
   }
   const selectConversation = (key: string, onSelected: () => void) => {
     if (chat.sending) return

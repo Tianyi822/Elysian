@@ -5,7 +5,6 @@ import { useShellLayout } from '../../app/layout/ShellLayoutContext'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { Button } from '../../components/Button'
 import { Plus } from '../../components/icons'
-import { useFeedbackMessage } from '../../components/useFeedbackMessage'
 import { useImeEnterGuard } from '../../components/useImeEnterGuard'
 import { hasActiveChatRun, isChatReplyActive, isChatRunActive, useAgentChatStore } from '../../stores/agentChatStore'
 import { createChatApprovalsStore, isCheckingApproval } from '../../stores/chatApprovalsStore'
@@ -58,7 +57,6 @@ export function AgentChatPage() {
     addAttachments: state.addAttachments,
     removeAttachment: state.removeAttachment,
     reportInput: state.reportInput,
-    reportOperation: state.reportOperation,
   })))
   const shell = useShellLayout()
   const { agentConversation: api } = useGateway()
@@ -87,7 +85,6 @@ export function AgentChatPage() {
     ? `会话：${chat.syncErrorMessage}\n模型：${error}`
     : chat.syncErrorMessage || error)
   const retryReadLabel = navigationFailure ? '重新初始化会话' : chat.syncErrorMessage && error ? '重新读取会话和模型' : chat.syncErrorMessage ? '重新读取会话' : '重新读取模型'
-  useFeedbackMessage(readError, !error && chat.syncErrorMessage?.startsWith('实时连接暂时中断') ? 'warning' : 'danger', { replace: true })
   const retryReads = () => {
     if (navigationFailure) navigation.retryNavigation()
     if (chat.syncErrorMessage) void chat.refresh(api)

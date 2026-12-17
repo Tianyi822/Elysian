@@ -236,7 +236,7 @@ describe('基本聊天界面', () => {
     } finally { vi.unstubAllGlobals() }
   })
 
-  it('会话初始化异常通过通知提示，可原位重试恢复输入', async () => {
+  it('会话初始化异常在会话内提示，可原位重试恢复输入', async () => {
     useAgentChatStore.getState().clearDisplay()
     const originalInitialize = useAgentChatStore.getState().initialize
     const initialize = vi.spyOn(useAgentChatStore.getState(), 'initialize').mockRejectedValueOnce(new Error('本地会话读取失败'))
@@ -279,7 +279,7 @@ describe('基本聊天界面', () => {
     await waitFor(() => expect(backend.api.createTask).toHaveBeenCalledWith('server-session', expect.objectContaining({ content: '前说明后', attachments: [{ id: 'server-attachment-1' }] })))
   })
 
-  it('拖放混合文件统一处理，不支持格式和文件夹显示通知且保留草稿', async () => {
+  it('拖放混合文件统一处理，不支持格式和文件夹原位提示且保留草稿', async () => {
     const backend = chatTestApi()
     renderChat(backend, '/agent', undefined, [chatVisionTestModel])
     await screen.findByRole('button', { name: `选择模型：${chatVisionTestModel.model}` })
@@ -304,7 +304,7 @@ describe('基本聊天界面', () => {
     await screen.findByRole('button', { name: `选择模型：${chatVisionTestModel.model}` })
     await waitFor(() => expect(screen.getByRole('button', { name: '添加文件' })).toBeEnabled())
     fireEvent.paste(screen.getByRole('textbox', { name: '发送给 Ely 的消息' }), { clipboardData: { files: [new File(['png'], 'only.png', { type: 'image/png' })], getData: () => '' } })
-    await screen.findByText('已添加 1 张图片，请输入问题或说明后发送。')
+    await screen.findByText('请输入问题或说明后发送。')
     expect(screen.getByRole('button', { name: '发送消息' })).toBeDisabled()
     fireEvent.change(screen.getByRole('textbox', { name: '发送给 Ely 的消息' }), { target: { value: '看图' } })
     fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
@@ -510,7 +510,7 @@ describe('基本聊天界面', () => {
     expect(alert).toHaveTextContent(sessionError)
     expect(within(alert).queryByRole('button', { name: '关闭通知' })).not.toBeInTheDocument()
     expect(document.querySelector('.chat-compose-area')).toHaveTextContent(sessionError)
-    expect(useMessageStore.getState().messages.filter(item => item.tone === 'danger')).toHaveLength(1)
+    expect(useMessageStore.getState().messages).toEqual([])
     if (modelError !== sessionError) {
       expect(alert).toHaveTextContent(`会话：${sessionError}`)
       expect(alert).toHaveTextContent(`模型：${modelError}`)
@@ -1159,7 +1159,7 @@ describe('基本聊天界面', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '发送消息' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('模型服务不可用')
-    expect(useMessageStore.getState().messages.filter(item => item.tone === 'danger')).toHaveLength(1)
+    expect(useMessageStore.getState().messages).toEqual([])
     expect(document.querySelector('.chat-compose-area [role="alert"]')).toHaveTextContent('模型服务不可用')
     expect(textbox).toHaveValue('你好')
     expect(screen.queryByRole('article', { name: '助手回复' })).not.toBeInTheDocument()

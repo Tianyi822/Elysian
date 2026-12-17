@@ -80,6 +80,7 @@ export function ChatComposer({ api, chat, approvals, input, model, models, statu
   const inputHints = [
     modelUnavailable ? '请选择支持文本与工具调用的可用模型，或前往设置添加模型。' : null,
     !api.available ? '当前为本地演示，请在已连接后端的面板中使用聊天。' : null,
+    session?.attachments.length && !session.draft.trim() && model?.supportsImage ? '请输入问题或说明后发送。' : null,
     session?.attachments.length && model && !model.supportsImage ? '当前模型不支持图片输入，请移除附件或切换支持图片的模型。' : null,
     session?.attachments.some(attachment => !attachment.serverId) ? '存在旧版本添加、尚未上传的附件，请移除后重新添加。' : null,
   ].filter(Boolean)
