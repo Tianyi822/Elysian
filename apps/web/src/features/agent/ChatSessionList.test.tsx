@@ -60,7 +60,7 @@ it('运行状态与标题同属会话按钮，运行结束时移除状态', asyn
   expect(within(row).getByText('运行中').parentElement).toBe(row)
 
   backend.api.listSessions.mockResolvedValueOnce({ items: [session], nextCursor: '', hasMore: false })
-  await act(async () => { await useAgentChatStore.getState().loadSessions(backend.api, { userInitiated: true }) })
+  await act(async () => { await useAgentChatStore.getState().loadSessions(backend.api) })
   expect(screen.getByRole('button', { name: '创建 MariaDB 实例' })).toBe(row)
   expect(within(row).queryByText('运行中')).not.toBeInTheDocument()
 })
@@ -71,7 +71,7 @@ it('刷新失败保留已有会话，重试成功更新列表并清除错误', a
   await useAgentChatStore.getState().loadSessions(backend.api)
   renderList(backend)
   backend.api.listSessions.mockRejectedValueOnce(new Error('读取失败'))
-  await act(async () => { await useAgentChatStore.getState().loadSessions(backend.api, { userInitiated: true }) })
+  await act(async () => { await useAgentChatStore.getState().loadSessions(backend.api) })
   expect(screen.getByRole('button', { name: '原会话' })).toBeInTheDocument()
   expect(screen.getByRole('alert')).toHaveTextContent('会话暂时无法读取')
   expect(screen.queryByText('暂无会话')).not.toBeInTheDocument()

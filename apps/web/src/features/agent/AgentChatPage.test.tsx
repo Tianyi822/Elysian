@@ -1430,7 +1430,7 @@ describe('会话列表编辑入口', () => {
     expect(screen.queryByRole('button', { name: longTitle })).not.toBeInTheDocument()
   })
 
-  it('重命名被服务端拒绝时仅通知一次，弹窗保留可重试，列表不动', async () => {
+  it('重命名被服务端拒绝时仅在弹窗提示，弹窗保留可重试，列表不动', async () => {
     const user = userEvent.setup()
     const { backend } = setupSessions()
     await waitFor(() => expect(useAgentChatStore.getState().remoteSession?.id).toBe('server-session'))
@@ -1444,18 +1444,18 @@ describe('会话列表编辑入口', () => {
     await user.click(within(dialog).getByRole('button', { name: '确认重命名' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('会话标题不能为空')
     expect(within(dialog).getByRole('alert')).toBeInTheDocument()
-    expect(useMessageStore.getState().messages.filter(item => item.message === '会话标题不能为空')).toHaveLength(1)
+    expect(useMessageStore.getState().messages).toEqual([])
     expect(input).toHaveFocus()
     expect(document.querySelector('.chat-title')).toHaveTextContent(longTitle)
     await user.clear(input)
     await user.type(input, '最终名字')
     await user.click(within(dialog).getByRole('button', { name: '确认重命名' }))
     await waitFor(() => expect(document.querySelector('.chat-title')).toHaveTextContent('最终名字'))
-    expect(useMessageStore.getState().messages.filter(item => item.message === '会话标题不能为空')).toHaveLength(1)
+    expect(useMessageStore.getState().messages).toEqual([])
     expect(document.querySelector('.chat-compose-area [role="alert"]')).toBeNull()
   })
 
-  it('删除会话：先删当前回落到剩余会话，再删最后一个回落到空白草稿，均经通知反馈', async () => {
+  it('删除会话：先删当前回落到剩余会话，再删最后一个回落到空白草稿，均不发通知', async () => {
     const user = userEvent.setup()
     const { backend, router } = setupSessions()
     await waitFor(() => expect(useAgentChatStore.getState().remoteSession?.id).toBe('server-session'))
@@ -1467,8 +1467,7 @@ describe('会话列表编辑入口', () => {
     await user.click(within(confirm).getByRole('button', { name: '确认删除' }))
     await waitFor(() => expect(backend.api.deleteSession).toHaveBeenCalledExactlyOnceWith('server-session'))
     await waitFor(() => expect(useAgentChatStore.getState().remoteSession?.id).toBe('history-b'))
-    expect(useMessageStore.getState().messages.at(-1)?.message).toBe('会话已删除，已切换到其他会话。')
-    expect(useMessageStore.getState().messages.filter(item => item.message === '会话已删除，已切换到其他会话。')).toHaveLength(1)
+    expect(useMessageStore.getState().messages).toEqual([])
     await waitFor(() => expect(router.state.location.search).toBe('?session=history-b'))
     expect(screen.queryByRole('button', { name: longTitle })).not.toBeInTheDocument()
     // 删除最后一个会话：回落到空白草稿，URL 清空。
@@ -1478,13 +1477,12 @@ describe('会话列表编辑入口', () => {
     await waitFor(() => expect(backend.api.deleteSession).toHaveBeenCalledTimes(2))
     expect(backend.api.deleteSession).toHaveBeenNthCalledWith(2, 'history-b')
     await waitFor(() => expect(useAgentChatStore.getState().session?.remote).toBeUndefined())
-    expect(useMessageStore.getState().messages.at(-1)?.message).toBe('会话已删除，已新建空白会话。')
-    expect(useMessageStore.getState().messages.filter(item => item.message === '会话已删除，已新建空白会话。')).toHaveLength(1)
+    expect(useMessageStore.getState().messages).toEqual([])
     await waitFor(() => expect(router.state.location.search).toBe(''))
     expect(screen.queryByRole('button', { name: '历史 B' })).not.toBeInTheDocument()
   })
 
-  it('删除被服务端拒绝时不做本地清理，错误仅经通知反馈且弹窗可重试', async () => {
+  it('删除被服务端拒绝时不做本地清理，错误仅在弹窗显示且弹窗可重试', async () => {
     const user = userEvent.setup()
     const message = '会话存在结果未确认的执行（如面板重启时的在途操作），暂不能删除；需经执行对账接口确认停止后解除'
     const { backend } = setupSessions()
@@ -1502,7 +1500,7 @@ describe('会话列表编辑入口', () => {
     rejectDelete(new AgentHttpError(message, 'session-unresolved', 409))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(message)
     expect(within(dialog).getByRole('button', { name: '取消' })).toBeEnabled()
-    expect(useMessageStore.getState().messages.filter(item => item.message === message)).toHaveLength(1)
+    expect(useMessageStore.getState().messages).toEqual([])
     // 弹窗打开时页面被 aria-hidden，行仍在用 DOM 断言；会话指针未动。
     expect([...document.querySelectorAll('.chat-session-row')].some(row => row.textContent?.includes(longTitle))).toBe(true)
     expect(useAgentChatStore.getState().remoteSession?.id).toBe('server-session')

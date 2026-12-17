@@ -83,8 +83,8 @@ export function ChatSessionPane({ api, loadSessions, onNew, onSelect, children }
     shell.closeConversationDrawer()
   }
   const list = <ChatSessionList onSelect={onSelect} onNew={onNew}
-    onRetry={() => { void loadSessions(api, { userInitiated: true }) }}
-    onMore={() => { void loadSessions(api, { more: true, userInitiated: true }) }}
+    onRetry={() => { void loadSessions(api) }}
+    onMore={() => { void loadSessions(api, { more: true }) }}
     onClose={closeList} />
   const expanded = showSidebar || shell.conversationDrawerOpen
   const toggle = <SessionToggle expanded={expanded} buttonRef={listTrigger}

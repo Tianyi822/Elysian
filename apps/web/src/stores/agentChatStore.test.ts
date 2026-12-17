@@ -16,8 +16,6 @@ beforeEach(async () => {
   vi.mocked(prepareAgentImage).mockReset().mockImplementation(async file => file)
 })
 
-const notificationMessage = () => useMessageStore.getState().messages.at(-1)?.message
-
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void
   let reject!: (reason: Error) => void
@@ -1716,32 +1714,31 @@ describe('多会话恢复与提交隔离', () => {
     expect(store.getState().listHasMore).toBe(true)
   })
 
-  it('后台会话列表读取失败通知一次，手动刷新失败再次提示', async () => {
+  it('后台与手动刷新失败只在会话列表显示', async () => {
     const store = localMemory().makeStore()
     const backend = chatTestApi()
     backend.api.listSessions.mockResolvedValueOnce({ items: [backend.session], nextCursor: '', hasMore: false })
     await store.getState().loadSessions(backend.api)
     backend.api.listSessions.mockRejectedValue(new Error('会话列表连接失败'))
     await store.getState().loadSessions(backend.api, { silent: true })
-    expect(notificationMessage()).toBe('会话列表连接失败')
+    expect(store.getState().listErrorMessage).toBe('会话列表连接失败')
     await store.getState().loadSessions(backend.api, { silent: true })
-    expect(useMessageStore.getState().messages).toHaveLength(1)
+    expect(useMessageStore.getState().messages).toEqual([])
     expect(store.getState().listErrorMessage).toBe('会话列表连接失败')
     expect(store.getState().sessions).toEqual([backend.session])
-    await store.getState().loadSessions(backend.api, { userInitiated: true })
-    expect(notificationMessage()).toBe('会话列表连接失败')
-    expect(useMessageStore.getState().messages).toHaveLength(2)
+    await store.getState().loadSessions(backend.api)
+    expect(useMessageStore.getState().messages).toEqual([])
     expect(store.getState().listErrorMessage).toBe('会话列表连接失败')
     expect(store.getState().sessions).toEqual([backend.session])
     expect(store.getState().listStatus).toBe('error')
   })
 
-  it('手动首次读取失败同时提供消息与页面重试状态', async () => {
+  it('手动首次读取失败仅提供页面重试状态', async () => {
     const store = localMemory().makeStore()
     const backend = chatTestApi()
     backend.api.listSessions.mockRejectedValueOnce(new Error('首次连接失败'))
-    await store.getState().loadSessions(backend.api, { userInitiated: true })
-    expect(notificationMessage()).toBe('首次连接失败')
+    await store.getState().loadSessions(backend.api)
+    expect(useMessageStore.getState().messages).toEqual([])
     expect(store.getState().listErrorMessage).toBe('首次连接失败')
     expect(store.getState().listStatus).toBe('error')
   })
@@ -1751,7 +1748,7 @@ describe('多会话恢复与提交隔离', () => {
     const backend = chatTestApi()
     const page = deferred<Awaited<ReturnType<typeof backend.api.listSessions>>>()
     backend.api.listSessions.mockReturnValueOnce(page.promise)
-    const loading = store.getState().loadSessions(backend.api, { userInitiated: true })
+    const loading = store.getState().loadSessions(backend.api)
     store.getState().clearDisplay()
     page.reject(new Error('旧列表请求失败'))
     await loading
@@ -1899,7 +1896,7 @@ describe('多会话恢复与提交隔离', () => {
     expect(local.adapter.read(backend.session.id)?.pending).toBeUndefined()
   })
 
-  it('网络故障保留原指针，只有会话本身404才提示回落', async () => {
+  it('网络故障保留原指针，只有会话本身404才回落', async () => {
     const store = localMemory().makeStore()
     const backend = chatTestApi()
     backend.api.getSession.mockRejectedValueOnce(new Error('连接失败'))
@@ -1909,7 +1906,7 @@ describe('多会话恢复与提交隔离', () => {
     backend.api.getSession.mockRejectedValueOnce(new AgentHttpError('会话不存在', 'session-not-found', 404))
     await store.getState().refresh(backend.api)
     expect(store.getState().session?.remote).toBeUndefined()
-    expect(notificationMessage()).toContain('原会话已不存在')
+    expect(useMessageStore.getState().messages).toEqual([])
   })
 
   it('工作流活动运行不会成为聊天续轮指针，消息读取404也不会丢会话', async () => {
@@ -1966,12 +1963,12 @@ describe('会话重命名与删除', () => {
     expect(store.getState().sessions.find(row => row.id === a.id)?.title).toBe('新标题')
   })
 
-  it('重命名404按会话消失处理，过滤行并给出提示', async () => {
+  it('重命名404按会话消失处理，静默过滤行', async () => {
     const { store, backend } = await preparedStore()
     backend.api.renameSession.mockRejectedValueOnce(new AgentHttpError('Agent 会话不存在', 'session-not-found', 404))
     await store.getState().renameSession(backend.api, 'session-b', '新名')
     expect(store.getState().sessions.map(row => row.id)).toEqual(['session-a'])
-    expect(notificationMessage()).toContain('原会话已不存在')
+    expect(useMessageStore.getState().messages).toEqual([])
   })
 
   it('重命名其他错误原样上抛，列表不动', async () => {
@@ -1988,7 +1985,7 @@ describe('会话重命名与删除', () => {
     await store.getState().deleteSession(backend.api, 'session-b')
     expect(store.getState().sessions.map(row => row.id)).toEqual(['session-a'])
     expect(store.getState().remoteSession?.id).toBe('session-a')
-    expect(notificationMessage()).toBe('会话已删除。')
+    expect(useMessageStore.getState().messages).toEqual([])
     expect(store.getState().listCursor).toBe('cursor-1')
     expect(store.getState().listHasMore).toBe(true)
     expect(local.adapter.read('session-b')).toBeNull()
@@ -2010,19 +2007,19 @@ describe('会话重命名与删除', () => {
 
     expect(store.getState()).toMatchObject({ sessions: [a], listStatus: 'ready', listCursor: 'cursor-1', listHasMore: true })
     expect(store.getState().listErrorMessage).toBeUndefined()
-    expect(useMessageStore.getState().messages.map(message => message.message)).toEqual(['会话已删除。'])
+    expect(useMessageStore.getState().messages).toEqual([])
   })
 
-  it('删除当前选中会话回落到剩余第一个会话并以消息说明去向', async () => {
+  it('删除当前选中会话回落到剩余第一个会话且不发通知', async () => {
     const { store, backend } = await preparedStore()
     expect(store.getState().remoteSession?.id).toBe('session-a')
     await store.getState().deleteSession(backend.api, 'session-a')
     expect(store.getState().sessions.map(row => row.id)).toEqual(['session-b'])
     expect(store.getState().remoteSession?.id).toBe('session-b')
-    expect(notificationMessage()).toBe('会话已删除，已切换到其他会话。')
+    expect(useMessageStore.getState().messages).toEqual([])
   })
 
-  it('删除最后一个会话回落到空白草稿并以消息说明去向', async () => {
+  it('删除最后一个会话回落到空白草稿且不发通知', async () => {
     const local = localMemory()
     const store = local.makeStore()
     const backend = chatTestApi()
@@ -2033,7 +2030,7 @@ describe('会话重命名与删除', () => {
     await store.getState().deleteSession(backend.api, 'only')
     expect(store.getState().sessions).toEqual([])
     expect(store.getState().session?.remote).toBeUndefined()
-    expect(notificationMessage()).toBe('会话已删除，已新建空白会话。')
+    expect(useMessageStore.getState().messages).toEqual([])
   })
 
   it('删除404幂等视为已删，仍完成本地清理', async () => {
