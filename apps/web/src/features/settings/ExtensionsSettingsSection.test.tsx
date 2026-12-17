@@ -12,12 +12,14 @@ import { renderApp } from '../../test/renderApp'
 import { resetAgentExtensionsData } from '../../adapters/mock/agent/agentExtensionsMockAdapter'
 import { useAgentExtensionsStore } from '../../stores/agentExtensionsStore'
 import { useAgentRuntimeStore } from '../../stores/agentRuntimeStore'
+import { useMessageStore } from '../../stores/messageStore'
 import { useSessionStore } from '../../stores/sessionStore'
 import { McpSection } from './McpSection'
 import { SkillsSection } from './SkillsSection'
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.restoreAllMocks()
+  await useMessageStore.getState().clear()
   resetAgentExtensionsData()
   useAgentExtensionsStore.getState().reset()
   useAgentRuntimeStore.getState().reset()
@@ -82,10 +84,9 @@ describe('设置中的 MCP 配置', () => {
     const row = (await screen.findByText('演示检索（HTTP）')).closest<HTMLElement>('[role="row"]') as HTMLElement
     await userEvent.setup().click(within(row).getByRole('button', { name: '探测' }))
     expect(await screen.findByRole('dialog', { name: 'MCP 探测结果' })).toBeInTheDocument()
-    expect(await screen.findByText('本次探测成功')).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: 'MCP 目录分类' })).toHaveTextContent('工具')
+    expect(await screen.findByRole('group', { name: 'MCP 目录分类' })).toHaveTextContent('工具')
     expect(screen.getByText('演示检索', { exact: true })).toBeInTheDocument()
-    expect(screen.getByText(/本次探测成功/)).toBeInTheDocument()
+    expect(screen.queryByText('本次探测成功')).not.toBeInTheDocument()
   })
 
   it('服务名称输入框：确认回车派发于组合结束之后时不保存，随后的人工提交才保存', async () => {
@@ -122,6 +123,7 @@ describe('设置中的 Skill 配置', () => {
 
     expect(await screen.findByText('Skill 配置读取失败')).toBeInTheDocument()
     expect(screen.getByText(reason)).toBeInTheDocument()
+    expect(useMessageStore.getState().messages).toEqual([])
     expect(fetch).toHaveBeenCalledWith('/api/agent/skills', expect.anything())
     expect(useAgentRuntimeStore.getState().unavailableReason).toBeUndefined()
 
@@ -145,6 +147,7 @@ describe('设置中的 Skill 配置', () => {
     await user.click(within(dialog).getByRole('button', { name: '确认批量删除' }))
     const result = await screen.findByRole('dialog', { name: '批量删除结果' })
     expect(result).toHaveTextContent('incident-triage：成功')
+    expect(useMessageStore.getState().messages).toEqual([])
     expect(remove).toHaveBeenCalledExactlyOnceWith(skill.id, skill.revision)
     expect(useAgentExtensionsStore.getState().skills.some(item => item.id === skill.id)).toBe(false)
   })
@@ -388,6 +391,7 @@ describe('配置边界与请求恢复', () => {
     vi.spyOn(gateway.session, 'canView').mockImplementation(async area => area !== 'agent')
     renderApp('/settings?tab=mcp', { gateway })
     expect(await screen.findByText('无权限查看「MCP 配置」')).toBeInTheDocument()
+    expect(useMessageStore.getState().messages).toEqual([])
     expect(list).not.toHaveBeenCalled()
   })
 
@@ -432,7 +436,7 @@ describe('MCP 容器运行时权限', () => {
     expect(oldProbe).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: '确认并继续' }))
     expect(decide).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ decision: 'allow-once', expectedVersion: 1, requestId: expect.any(String) }))
-    expect(await screen.findByText('本次探测成功')).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'MCP 目录分类' })).toBeInTheDocument()
   })
 
   it('页面重新挂载后回读原探测申请，并按原选择重试结果未知的确认', async () => {
@@ -463,7 +467,7 @@ describe('MCP 容器运行时权限', () => {
     expect(decide).toHaveBeenCalledTimes(1)
     await user.click(retry)
     expect(decide).toHaveBeenNthCalledWith(2, id, originalDecision)
-    expect(await screen.findByText('本次探测成功')).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'MCP 目录分类' })).toBeInTheDocument()
   })
 
   it('已受理的探测在后台仍每秒回读，失败停等手动重试，终态停止', async () => {
@@ -505,7 +509,7 @@ describe('MCP 容器运行时权限', () => {
       fireEvent.click(screen.getByRole('button', { name: '重新读取探测状态' }))
       await advance(0)
       expect(read).toHaveBeenNthCalledWith(3, id, expect.any(AbortSignal))
-      expect(screen.getByText('本次探测成功')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '重新申请探测' })).toBeInTheDocument()
       await advance(3000)
       expect(read).toHaveBeenCalledTimes(3)
       expect(create).toHaveBeenCalledTimes(1)

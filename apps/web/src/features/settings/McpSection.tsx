@@ -15,7 +15,6 @@ import { ErrorState, LoadingState } from '../../components/states/StateViews'
 import { SelectDropdown } from '../../components/SelectDropdown'
 import { ChipGroup } from '../../components/ChipGroup'
 import { formatDateTime } from '../../components/format'
-import { useFeedbackMessage } from '../../components/useFeedbackMessage'
 import { JsonView } from './JsonView'
 import { RevisionConflictNotice } from './RevisionConflictNotice'
 import { useInFlightSubmit } from './useInFlightSubmit'
@@ -49,7 +48,6 @@ export function McpSection({ active }: { active: boolean }) {
   const [detail, setDetail] = useState<AgentMCPServer>()
   const [probing, setProbing] = useState<AgentMCPServer>()
   useEffect(() => { void state.loadMcpServers(gateway, { silent: true }) }, [gateway, state.loadMcpServers])
-  useFeedbackMessage(active && state.mcpStatus === 'ready' ? state.mcpErrorMessage : null)
   const rows = state.mcpServers.filter(server => [server.name, server.url, server.stdio?.image].some(value => value?.toLowerCase().includes(search.trim().toLowerCase())))
   const columns: DataTableColumn<AgentMCPServer>[] = [
     { key: 'name', header: '服务名称', primary: true, width: 'minmax(0,2.2fr)', accessor: server => server.name, cell: server => <span className="block truncate text-xs font-medium" title={server.name}>{server.name}</span> },
@@ -62,11 +60,11 @@ export function McpSection({ active }: { active: boolean }) {
     <div className="flex flex-wrap items-center gap-2"><Button variant="primary" type="button" className={CTL_PRIMARY} disabled={state.mcpSaving} onClick={() => setEditing('new')}><Plus aria-hidden size={14} />新建 MCP 服务</Button><RefreshButton label="刷新 MCP 服务" busy={state.mcpRefreshing} onPress={() => void state.loadMcpServers(gateway)} /></div>
     <div className="relative rounded-xl" aria-busy={state.mcpRefreshing}>
       {state.mcpStatus === 'ready' && state.mcpErrorMessage ? <p role="alert" className="mb-2 text-xs text-danger">刷新失败：{state.mcpErrorMessage}；当前保留的是上次读取结果。</p> : null}
-      {state.mcpStatus === 'idle' || state.mcpStatus === 'loading' ? <LoadingState label="正在读取 MCP 服务…" /> : state.mcpStatus === 'error' ? <ErrorState title="MCP 配置读取失败" description={state.mcpErrorMessage} onRetry={() => void state.loadMcpServers(gateway)} /> :
+      {state.mcpStatus === 'idle' || state.mcpStatus === 'loading' ? <LoadingState label="正在读取 MCP 服务…" /> : state.mcpStatus === 'error' ? <ErrorState notify={false} title="MCP 配置读取失败" description={state.mcpErrorMessage} onRetry={() => void state.loadMcpServers(gateway)} /> :
         <DataTable active={active} rows={rows} columns={columns} ariaLabel="MCP 服务列表" getRowLabel={server => server.name}
           query={search} onQueryChange={setSearch} filterMode="external" searchPlaceholder="搜索服务名称、地址或镜像"
           selected={selected} onSelectionChange={setSelected} selectionKey="settings-mcp" busy={state.mcpSaving}
-          bulkActions={() => <TableBatchActions selectedRows={state.mcpServers.filter(server => selected.includes(server.id))} getRowId={server => server.id} getRowLabel={server => server.name} disabled={state.mcpSaving}
+          bulkActions={() => <TableBatchActions selectedRows={state.mcpServers.filter(server => selected.includes(server.id))} getRowId={server => server.id} getRowLabel={server => server.name} disabled={state.mcpSaving} notifyResult={false}
             onSucceeded={ids => setSelected(current => current.filter(id => !ids.includes(id)))} actions={[true, false].map(enabled => ({ key: enabled ? 'enable' : 'disable', label: enabled ? '批量启用' : '批量停用',
               eligible: (server: AgentMCPServer) => server.revoked ? '已永久撤销，不能启停' : server.active === enabled ? `服务已${enabled ? '启用' : '停用'}` : undefined,
               execute: (items: readonly AgentMCPServer[]) => state.setMcpActive(gateway, items[0]!, enabled),
@@ -78,7 +76,7 @@ export function McpSection({ active }: { active: boolean }) {
     <ExtensionDialog title="MCP 探测结果" open={active && state.probe !== null} onClose={state.closeProbe} wide>
       {state.probe?.status === 'loading' && <LoadingState label="正在连接服务并读取目录…" />}
       {state.probe?.status === 'error' && <div role="alert" className="text-xs text-danger">{state.probe.errorMessage}{state.probe.resourceBusy && <p className="mt-2">存在尚未确认的执行，请由管理员通过 API 核实后再探测。</p>}</div>}
-      {state.probe?.status === 'ready' && state.probe.projection && <><p role="status" className="text-xs text-success">本次探测成功</p><McpCatalog catalog={state.probe.projection} /></>}
+      {state.probe?.status === 'ready' && state.probe.projection && <McpCatalog catalog={state.probe.projection} />}
     </ExtensionDialog>
   </div>
 }
