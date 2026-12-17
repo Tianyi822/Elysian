@@ -34,7 +34,7 @@ func hostExecFailure(plan *domain.Plan, err error, consumed, consumeFailed bool)
 	if err == nil {
 		return nil
 	}
-	if consumeFailed || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, domain.ErrUnconfirmed) {
+	if consumeFailed || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, domain.ErrUnconfirmed) || errors.Is(err, domain.ErrIsolation) {
 		return err
 	}
 	if !consumed {

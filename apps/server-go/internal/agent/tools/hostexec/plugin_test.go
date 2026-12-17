@@ -39,10 +39,12 @@ func TestHostExecFailureClassification(t *testing.T) {
 		!strings.Contains(business.Message, "exit status 1") {
 		t.Fatalf("脚本失败未归类为无变更业务错误：%+v", failed)
 	}
-	for _, original := range []error{context.Canceled, context.DeadlineExceeded, domain.ErrUnconfirmed, errors.New("consume failed")} {
+	for _, original := range []error{context.Canceled, context.DeadlineExceeded, domain.ErrUnconfirmed, domain.ErrIsolation, errors.New("consume failed")} {
 		consumeFailed := original.Error() == "consume failed"
-		if got := hostExecFailure(script, original, true, consumeFailed); !errors.Is(got, original) {
-			t.Fatalf("保护错误被改写：%v => %v", original, got)
+		for _, plan := range []*domain.Plan{script, {ReadOnly: true}} {
+			if got := hostExecFailure(plan, original, true, consumeFailed); !errors.Is(got, original) {
+				t.Fatalf("保护错误被改写：%v => %v", original, got)
+			}
 		}
 	}
 	preflight := hostExecFailure(&domain.Plan{Action: "replace"}, errors.New("人工确认已过期"), false, false)

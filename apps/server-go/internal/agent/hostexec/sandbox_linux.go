@@ -22,11 +22,25 @@ import (
 
 const Child = "__host-exec"
 
+var ErrIsolation = errors.New("宿主终端隔离失败")
+var errQueryTarget = errors.New("查询目标不可访问")
+
 var environment = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/nonexistent", "LANG=C", "LC_ALL=C", "SYSTEMD_PAGER=cat", "DEBIAN_FRONTEND=noninteractive"}
 
 // Enter runs only in a fresh PID namespace, after the kernel installed the
 // unprivileged credentials. Restrictions follow this thread through execve.
-func Enter(argv []string) error {
+func Enter(argv []string) (err error) {
+	unix.CloseOnExec(4)
+	defer func() {
+		if err != nil {
+			marker := byte('Q')
+			if !errors.Is(err, errQueryTarget) {
+				err = errors.Join(ErrIsolation, err)
+				marker = 'I'
+			}
+			_, _ = unix.Write(4, []byte{marker})
+		}
+	}()
 	runtime.LockOSThread()
 	if os.Getpid() != 1 || os.Getuid() == 0 || os.Getgid() == 0 || len(argv) < 2 {
 		return errScope
@@ -45,6 +59,9 @@ func Enter(argv []string) error {
 		return err
 	}
 	if err := restrictCalls(); err != nil {
+		return err
+	}
+	if _, err := unix.Write(4, []byte{'R'}); err != nil {
 		return err
 	}
 	return unix.Exec(argv[0], argv, environment)
@@ -190,14 +207,14 @@ func pinQueryTarget(argv []string, add func(string, uint64) error) error {
 	}
 	fd, err := unix.Openat2(unix.AT_FDCWD, path, &how)
 	if err != nil {
-		return fmt.Errorf("无法访问 %s: %w", path, err)
+		return fmt.Errorf("%w %s: %w", errQueryTarget, path, err)
 	}
 	ref := "/proc/self/fd/" + strconv.Itoa(fd)
 	switch name {
 	case "ls", "du":
 		defer unix.Close(fd)
 		if err := unix.Fchdir(fd); err != nil {
-			return err
+			return fmt.Errorf("%w %s: %w", errQueryTarget, path, err)
 		}
 		*target = "."
 		return add(".", unix.LANDLOCK_ACCESS_FS_READ_DIR)
@@ -212,7 +229,7 @@ func pinQueryTarget(argv []string, add func(string, uint64) error) error {
 	case "stat", "readlink":
 		defer unix.Close(fd)
 		if err := unix.Fchdir(fd); err != nil {
-			return err
+			return fmt.Errorf("%w %s: %w", errQueryTarget, path, err)
 		}
 		*target = "./" + filepath.Base(*target)
 	case "df", "findmnt":
@@ -273,6 +290,12 @@ func restrictCalls() error {
 }
 
 func (s *Service) launch(ctx context.Context, p Plan, out *process) (err error) {
+	defer func() {
+		var exit *exec.ExitError
+		if err != nil && !errors.As(err, &exit) {
+			err = errors.Join(ErrIsolation, err)
+		}
+	}()
 	if s.cred == nil || s.cred.Uid == 0 || s.cred.Gid == 0 {
 		return errScope
 	}
@@ -288,7 +311,11 @@ func (s *Service) launch(ctx context.Context, p Plan, out *process) (err error) 
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, os.Remove(dir)) }()
+	defer func() {
+		if removeErr := os.Remove(dir); removeErr != nil {
+			err = errors.Join(err, ErrIsolation, removeErr)
+		}
+	}()
 	for name, value := range map[string]string{"pids.max": "64", "memory.max": "268435456"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil {
 			return err
@@ -305,9 +332,18 @@ func (s *Service) launch(ctx context.Context, p Plan, out *process) (err error) 
 	}
 	parent := os.NewFile(uintptr(fd), "panel")
 	defer parent.Close()
+	status := make([]int, 2)
+	if err := unix.Pipe2(status, unix.O_CLOEXEC|unix.O_NONBLOCK); err != nil {
+		return err
+	}
+	defer unix.Close(status[0])
+	ready := os.NewFile(uintptr(status[1]), "host-isolation")
+	defer ready.Close()
+	isolatedStages := 0
 	isolated := func(argv []string) *exec.Cmd {
+		isolatedStages++
 		cmd := exec.CommandContext(ctx, "/proc/self/exe", append([]string{Child, p.ReadDir}, argv...)...)
-		cmd.ExtraFiles = []*os.File{parent}
+		cmd.ExtraFiles = []*os.File{parent, ready}
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: s.cred, Cloneflags: unix.CLONE_NEWPID | unix.CLONE_NEWNS | unix.CLONE_NEWNET | unix.CLONE_NEWIPC | unix.CLONE_NEWUTS, UseCgroupFD: true, CgroupFD: int(cg.Fd())}
 		cmd.Env, cmd.Dir = environment, "/"
 		cmd.Cancel = func() error {
@@ -328,5 +364,20 @@ func (s *Service) launch(ctx context.Context, p Plan, out *process) (err error) 
 	if len(p.Filter) != 0 {
 		filter = isolated(p.Filter)
 	}
-	return runStages(first, filter, p, out)
+	err = runStages(first, filter, p, out)
+	// 描述符在 exec 时关闭，命令和脚本无法伪造隔离准备结果。
+	var markers [8]byte
+	n, _ := unix.Read(status[0], markers[:])
+	prepared := 0
+	for _, marker := range markers[:max(n, 0)] {
+		if marker == 'R' || marker == 'Q' {
+			prepared++
+		} else {
+			err = errors.Join(ErrIsolation, err)
+		}
+	}
+	if prepared != isolatedStages {
+		err = errors.Join(ErrIsolation, err)
+	}
+	return err
 }

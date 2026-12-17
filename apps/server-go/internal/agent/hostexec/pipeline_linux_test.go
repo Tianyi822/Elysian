@@ -28,6 +28,9 @@ func TestQueryChild(t *testing.T) {
 	}
 	if err := restrictFiles(argv, ""); err != nil {
 		println(err.Error())
+		if errors.Is(err, errQueryTarget) {
+			os.Exit(1)
+		}
 		os.Exit(125)
 	}
 	if err := restrictCalls(); err != nil {
@@ -90,6 +93,20 @@ func TestQuerySandbox(t *testing.T) {
 			out.finish(err)
 			if err != nil || !strings.Contains(out.buf.String(), tc.contains) || !slices.Equal(out.exitCodes, tc.codes) || tc.command == "id -u" && strings.TrimSpace(out.buf.String()) == "0" {
 				t.Fatalf("%v: %+v", err, out.result(""))
+			}
+		})
+	}
+	for _, command := range []string{"ls /usr/bin/missing-query-fixture | head", "cat " + inputRoot + "/missing-query-fixture | wc -c"} {
+		t.Run(command, func(t *testing.T) {
+			p, err := classify(Request{Command: command})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := &process{}
+			err = runStages(build(p.Argv), build(p.Filter), p, out)
+			out.finish(err)
+			if err == nil || out.status != "failed" || out.stderr.Len() == 0 || len(out.exitCodes) != 2 || out.exitCodes[0] != 1 {
+				t.Fatalf("查询失败未保留真实状态：%v %+v", err, out.result(""))
 			}
 		})
 	}
@@ -157,5 +174,20 @@ func TestQueryExitStatus(t *testing.T) {
 	result := out.result("job")
 	if result["status"] != "timed-out" || result["stderr"] != "oo" || result["truncated"] != true {
 		t.Fatal("wrong receipt")
+	}
+}
+
+func TestIsolationFailureStaysDistinctFromQueryFailure(t *testing.T) {
+	cmd := exec.Command("/proc/self/exe", Child, "", "/usr/bin/uname")
+	output, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), ErrIsolation.Error()) {
+		t.Fatalf("隔离启动失败缺少独立状态：%v %s", err, output)
+	}
+	service := &Service{}
+	if err := service.launch(t.Context(), Plan{Argv: []string{"/usr/bin/uname"}}, &process{}); !errors.Is(err, ErrIsolation) {
+		t.Fatalf("隔离错误未保留：%v", err)
+	}
+	if err := pinQueryTarget([]string{"/usr/bin/cat", "/nonexistent-ely-query-target"}, func(string, uint64) error { return nil }); !errors.Is(err, errQueryTarget) || errors.Is(err, ErrIsolation) {
+		t.Fatalf("查询目标失败错误分类不正确：%v", err)
 	}
 }
