@@ -5,7 +5,6 @@ import { Check, Terminal, X } from '../../components/icons'
 import { Button } from '../../components/Button'
 import { LoadingOrb } from '../../components/LoadingOrb'
 import { RefreshButton } from '../../components/RefreshState'
-import { useAgentChatStore } from '../../stores/agentChatStore'
 import { isCheckingApproval, matchesApprovalTool, type ChatApprovalHandoff } from '../../stores/chatApprovalsStore'
 import { ChatMarkdown } from '../../components/ChatMarkdown'
 import { ChatMessageCopy } from './ChatMessageCopy'
@@ -56,7 +55,6 @@ function ChatTool({ entry, runId, api, onProgress, visible, handoff, approvalAct
   const checking = handoff && approvalActions && waitingForResult && !entry.callId &&
     (status === 'planned' || status === 'waiting-approval') && isCheckingApproval(handoff)
   const preparation = waitingForResult && handoff?.stage === 'accepted' && !entry.callId && handoff.operation.preparation
-  const report = useAgentChatStore(state => state.reportOperation)
   useEffect(() => {
     if (!visible || !expanded || !entry.callId || waitingForResult) return
     const controller = new AbortController()
@@ -73,11 +71,10 @@ function ChatTool({ entry, runId, api, onProgress, visible, handoff, approvalAct
       if (!controller.signal.aborted) {
         const message = messageOf(error, '工具详情读取失败，请重试。')
         setError(message)
-        if (!handedOff) report(message)
       }
     }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [api, runId, expanded, visible, waitingForResult, handedOff, entry.callId, entry.tool, entry.modelRequestId, entry.modelCallId, entry.status, entry.endedAt, retry, report])
+  }, [api, runId, expanded, visible, waitingForResult, entry.callId, entry.tool, entry.modelRequestId, entry.modelCallId, entry.status, entry.endedAt, retry])
   useLayoutEffect(() => {
     const button = trigger.current
     if (visible && handoff?.stage === 'submitting' && button && button.ownerDocument.activeElement === button.ownerDocument.body) {
@@ -116,7 +113,7 @@ function ChatTool({ entry, runId, api, onProgress, visible, handoff, approvalAct
       <ChatToolParameters tool={entry.tool} raw={entry.argumentsJson} call={result} />
       {!handoff && loading && <LoadingOrb size={14} label="读取工具结果" paused={!visible} />}
       {!waitingForResult && error && <div className="flex flex-wrap items-center gap-2">
-        {handedOff && <p role="status" className="text-xs text-danger">{error}</p>}
+        <p role="alert" className="text-xs text-danger">{error}</p>
         <RefreshButton label="重试读取工具详情" onPress={() => setRetry(value => value + 1)} busy={loading} />
       </div>}
       {!waitingForResult && result?.result !== undefined && <ChatToolResult tool={entry.tool} value={result.result} />}

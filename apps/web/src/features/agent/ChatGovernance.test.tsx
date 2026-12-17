@@ -83,6 +83,7 @@ describe('聊天审批和执行范围', () => {
     await user.click(screen.getByRole('button', { name: '复制参数原文' }))
     expect(await navigator.clipboard.readText()).toBe(raw)
     expect(screen.getByRole('button', { name: '已复制' })).toBeInTheDocument()
+    expect(useMessageStore.getState().messages).toEqual([])
   })
 
   it('结构化参数保留原始数字、空值和 argv 顺序，并可展开嵌套字段', async () => {
@@ -159,7 +160,7 @@ describe('聊天审批和执行范围', () => {
     await user.click(screen.getByRole('button', { name: '批准' }))
     expect(api.decide).toHaveBeenCalledWith('approval', 'approved')
     expect(changed).toHaveBeenCalledOnce()
-    expect(useMessageStore.getState().messages).toEqual([expect.objectContaining({ tone: 'success', message: '操作已批准，等待执行。' })])
+    expect(useMessageStore.getState().messages).toEqual([])
     expect(api.approvals).toHaveBeenCalledWith('run', expect.any(AbortSignal))
   })
 

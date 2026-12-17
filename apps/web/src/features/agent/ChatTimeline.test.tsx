@@ -32,6 +32,11 @@ describe('分段回复过程', () => {
     expect(screen.queryByText(/运行结果|运行未完成|重复尝试/)).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '复制回复内容' }))
     await expect(navigator.clipboard.readText()).resolves.toBe(content)
+    expect(useMessageStore.getState().messages).toEqual([])
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'))
+    await user.click(screen.getByRole('button', { name: '复制回复内容' }))
+    expect(within(screen.getByLabelText('回复过程')).getByRole('alert')).toHaveTextContent('手动复制')
+    expect(useMessageStore.getState().messages).toEqual([])
   })
 
   it('运行状态在过程末尾显示，不生成助手卡片或替换模型片段', () => {
@@ -121,7 +126,7 @@ describe('分段回复过程', () => {
     expect(api.calls).not.toHaveBeenCalled()
   })
 
-  it('工具展开后才读取结果，读取失败进入通知并可重试，保留精确参数及截断状态', async () => {
+  it('工具展开后才读取结果，读取失败留在会话内并可重试，保留精确参数及截断状态', async () => {
     const { api } = chatTestApi()
     api.calls.mockRejectedValueOnce(new Error('详情读取失败')).mockResolvedValue([call])
     render(<Tooltip.Provider><ChatTimeline timeline={snapshot([tool])} api={api} active={false} stopped={false} onProgress={vi.fn()} /></Tooltip.Provider>)
@@ -130,9 +135,11 @@ describe('分段回复过程', () => {
     const parameters = within(screen.getByRole('region', { name: '参数' }))
     expect(parameters.getByText('n')).toBeInTheDocument()
     expect(parameters.getByText('9007199254740993')).toBeInTheDocument()
+    expect(await screen.findByText('详情读取失败')).toBeInTheDocument()
+    expect(useMessageStore.getState().messages).toEqual([])
     fireEvent.click(await screen.findByRole('button', { name: '重试读取工具详情' }))
     expect(await screen.findByText(/结果内容/)).toBeInTheDocument()
-    expect(useMessageStore.getState().messages).toEqual([expect.objectContaining({ message: '详情读取失败', tone: 'danger' })])
+    expect(useMessageStore.getState().messages).toEqual([])
     expect(screen.getByText('结果已截断')).toBeInTheDocument()
     expect(api.calls).toHaveBeenCalledTimes(2)
     expect(screen.queryByRole('button', { name: /复制/ })).not.toBeInTheDocument()

@@ -47,7 +47,7 @@ export function ApprovalDetails({ operation, runtimeDetails }: { operation?: Age
     {raw !== undefined && <section aria-label="操作参数" className="min-w-0 space-y-1.5">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-sm font-medium">操作参数</h4>
-        {!!raw && <CopyButton value={raw} label="复制参数原文" tooltip="复制工具提交的完整参数原文" />}
+        {!!raw && <CopyButton notify={false} value={raw} label="复制参数原文" tooltip="复制工具提交的完整参数原文" />}
       </header>
       <div className="min-w-0 rounded-lg border border-line bg-surface text-sm">
         <ToolParameterFields raw={raw} tool={operation?.capability.source === 'builtin' ? operation.capability.name : undefined} />

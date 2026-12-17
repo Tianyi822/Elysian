@@ -5,7 +5,6 @@ import { subscribeWhileVisible } from '../adapters/subscribeWhileVisible'
 import { messageOf } from '../utils/errorMessage'
 import { randomId } from '../utils/randomId'
 import { readAuthorizationPending, saveAuthorizationPending } from './authorizationPending'
-import { useMessageStore } from './messageStore'
 import { createRequestGuard } from './requestGuard'
 
 type ToolEntry = Extract<AgentChatTimelineEntry, { kind: 'tool' }>
@@ -188,11 +187,6 @@ export function createChatApprovalsStore(api: AgentChatGovernance | undefined, r
             ...state.handoffs, [approval.id]: settledHandoff({ ...handoff, operation: receipt.operation }, receipt.status),
           } : state.handoffs,
         })
-        if (!input) {
-          const message = receipt.status === 'denied' ? '操作已拒绝。'
-            : receipt.status === 'approved' || receipt.status === 'consumed' ? '操作已批准，等待执行。' : undefined
-          if (message) useMessageStore.getState().notify({ tone: 'success', message })
-        }
         onChanged()
       } catch (cause) {
         if (current()) {

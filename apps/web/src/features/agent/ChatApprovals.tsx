@@ -1,6 +1,5 @@
 import type { AgentApproval } from '@elysian/contracts'
 import { Check, ShieldAlert, Square, X } from '../../components/icons'
-import { useFeedbackMessage } from '../../components/useFeedbackMessage'
 import { RuntimeAccessCard } from '../../components/RuntimeAccessCard'
 import { ApprovalCard, ApprovalDetails } from '../../components/ApprovalCard'
 import { Button } from '../../components/Button'
@@ -16,10 +15,10 @@ export function ChatApprovals({ state, onChanged, onCancel }: { state: ChatAppro
   const { errorMessage, acting, status, handoffs, pending, load, decide, decideAccess } = state
   const approvals = state.approvals.filter(approval => showChatApproval(approval, handoffs[approval.id]))
   const loading = status === 'loading'
-  useFeedbackMessage(errorMessage)
   return <section aria-label="待审批操作" className="hover-scrollbar mb-3 max-h-[min(65dvh,36rem)] min-w-0 space-y-2 overflow-y-auto py-1 text-xs">
     <h2 className="flex items-center gap-2 px-1 text-sm font-medium text-fg-muted"><ShieldAlert size={16} aria-hidden />待审批操作</h2>
     {loading && <p role="status" className="text-fg-muted">正在读取审批…</p>}
+    {errorMessage && <p role="alert" className="text-xs text-danger">{errorMessage}</p>}
     {errorMessage && <Button variant="link" type="button" className="underline" disabled={acting} onClick={load}>重新读取审批</Button>}
     {!loading && !errorMessage && !approvals.length && <p className="text-fg-muted">暂无待审批操作。</p>}
     {approvals.map(approval => {
