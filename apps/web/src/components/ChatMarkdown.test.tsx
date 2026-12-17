@@ -62,7 +62,7 @@ describe('回复 Markdown', () => {
     await user.keyboard('{Enter}')
     await expect(navigator.clipboard.readText()).resolves.toBe('  print("你好")\n\n')
     expect(screen.getByRole('button', { name: '已复制代码' })).toBeInTheDocument()
-    expect(useMessageStore.getState().messages[0]?.message).toBe('已复制代码')
+    expect(useMessageStore.getState().messages).toEqual([])
     await user.click(screen.getByRole('button', { name: '复制代码' }))
     await expect(navigator.clipboard.readText()).resolves.toBe('echo second\n')
   })
@@ -72,7 +72,8 @@ describe('回复 Markdown', () => {
     vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'))
     render(markdown('```sh\necho safe\n```'))
     await user.click(screen.getByRole('button', { name: '复制代码' }))
-    expect(useMessageStore.getState().messages[0]?.message).toContain('复制失败')
+    expect(screen.getByRole('alert')).toHaveTextContent('手动复制')
+    expect(useMessageStore.getState().messages).toEqual([])
   })
 
   it('流式未闭合围栏增量更新不重新挂载，后续文字不重复着色已完成代码', () => {

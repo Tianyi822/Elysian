@@ -19,14 +19,15 @@ function notifyCopyFailed(error: unknown): void {
 /**
  * 复制到剪贴板并给出反馈的共用逻辑：
  * - `copied` 是行内反馈窗口（按钮短暂显示「已复制」）；
- * - 同时记录一条成功消息，供之后查看复制结果；
- * - 连点时清掉上一个定时器重新计时；失败记录消息，不静默；卸载时清定时器。
+ * - 默认记录全局通知，选择行内反馈时由调用方显示 error；
+ * - 连点时清掉上一个定时器重新计时；卸载时清定时器。
  */
-export function useClipboardCopy(): {
+export function useClipboardCopy(options: { notify?: boolean } = {}): {
   copied: boolean
   error: string
   copy(value: string, label: string): Promise<void>
 } {
+  const shouldNotify = options.notify ?? true
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
   const timerRef = useRef<number | undefined>(undefined)
@@ -40,10 +41,11 @@ export function useClipboardCopy(): {
       window.clearTimeout(timerRef.current)
       setCopied(true)
       timerRef.current = window.setTimeout(() => setCopied(false), FEEDBACK_MS)
-      useMessageStore.getState().notify({ tone: 'success', message: `已复制${label}` })
+      if (shouldNotify) useMessageStore.getState().notify({ tone: 'success', message: `已复制${label}` })
     } catch (error) {
+      setCopied(false)
       setError('浏览器拒绝了剪贴板访问，请选择文本手动复制。')
-      notifyCopyFailed(error)
+      if (shouldNotify) notifyCopyFailed(error)
     }
   }
 
@@ -52,22 +54,24 @@ export function useClipboardCopy(): {
 
 /**
  * 复制按钮：把值写进剪贴板，成功后按钮文案短暂变成「已复制」。
- * 值本身不上屏，tooltip 说明复制的是什么；剪贴板被拒时走通知，不静默失败。
+ * 剪贴板被拒时默认发通知，关闭通知后在按钮旁显示错误。
  */
 export function CopyButton({
   label,
   value,
   tooltip,
   icon,
+  notify = true,
 }: {
   label: string
   value: string
   tooltip: string
   icon?: ReactNode
+  notify?: boolean
 }) {
-  const { copied, copy } = useClipboardCopy()
+  const { copied, copy, error } = useClipboardCopy({ notify })
 
-  return (
+  return <>
     <Button variant="outline"
       type="button"
       onClick={() => void copy(value, label)}
@@ -77,5 +81,6 @@ export function CopyButton({
       {copied ? <Check aria-hidden size={13} /> : (icon ?? <Copy aria-hidden size={13} />)}
       {copied ? '已复制' : label}
     </Button>
-  )
+    {!notify && error && <span role="alert" className="block text-xs text-danger">{error}</span>}
+  </>
 }

@@ -24,7 +24,7 @@ export const HighlightedCode = memo(function HighlightedCode({ value, language }
 
 /** 已完成的代码块不随后续流式文字重新着色或挂载。 */
 export const ChatCodeBlock = memo(function ChatCodeBlock({ value, language }: { value: string; language: string }) {
-  const { copied, copy } = useClipboardCopy()
+  const { copied, copy, error } = useClipboardCopy({ notify: false })
 
   return <div className="chat-code-block">
     <div className="chat-code-toolbar">
@@ -33,6 +33,7 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({ value, language }: { 
         {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
       </IconButton>
     </div>
+    {error && <p role="alert" className="px-4 text-xs text-danger">{error}</p>}
     <pre className="hover-scrollbar" tabIndex={0}><code className={language ? `language-${language}` : undefined}><HighlightedCode value={value} language={language} /></code></pre>
   </div>
 })

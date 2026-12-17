@@ -55,6 +55,9 @@
   pointer-events: none;
   transition: opacity 120ms ease;
 }
+.chat-message:has(.chat-copy-error) { flex-wrap: wrap; }
+.chat-copy-error { flex-basis: 100%; margin-top: 4px; text-align: right; overflow-wrap: anywhere; }
+.chat-message-assistant .chat-copy-error { text-align: left; }
 .chat-message-assistant .chat-copy { right: auto; left: 0; }
 .chat-edit { right: 30px; }
 .chat-editor-frame-inline { width: min(100%, 660px); margin-top: 8px; }

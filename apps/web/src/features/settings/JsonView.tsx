@@ -28,7 +28,7 @@ export function JsonView({
     <div className="flex min-w-0 flex-col gap-1">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-fg-muted">{label}</span>
-        <CopyButton label={label} value={text} tooltip={`复制${label}原文`} />
+        <CopyButton notify={false} label={label} value={text} tooltip={`复制${label}原文`} />
       </div>
       <pre className="max-h-96 overflow-auto rounded-lg border border-line bg-surface p-2 font-mono text-xs whitespace-pre-wrap break-all text-fg">
         {visible}
