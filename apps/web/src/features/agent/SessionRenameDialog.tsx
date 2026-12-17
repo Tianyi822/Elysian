@@ -9,7 +9,7 @@ import { messageOf } from '../../utils/errorMessage'
 
 /**
  * 会话重命名弹窗：预填当前标题，空值与超长在前端先挡（均按 TrimSpace 后口径）；
- * 提交以服务端 200 回执为权威，失败经全局通知反馈、保留输入以便重试。
+ * 提交以服务端 200 回执为权威，失败在表单内反馈并保留输入以便重试。
  */
 export function SessionRenameDialog({ target, onClose }: {
   target: { id: string; title: string }
@@ -17,7 +17,6 @@ export function SessionRenameDialog({ target, onClose }: {
 }) {
   const { agentConversation: api } = useGateway()
   const renameSession = useAgentChatStore(state => state.renameSession)
-  const reportOperation = useAgentChatStore(state => state.reportOperation)
   const [name, setName] = useState(target.title)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -63,7 +62,6 @@ export function SessionRenameDialog({ target, onClose }: {
       if (valid() && useAgentChatStore.getState().session?.id === owner) {
         const message = messageOf(error, '重命名失败')
         setError(message)
-        reportOperation(message)
         input.current?.focus()
       }
     } finally {

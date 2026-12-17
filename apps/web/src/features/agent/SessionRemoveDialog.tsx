@@ -7,7 +7,7 @@ import { messageOf } from '../../utils/errorMessage'
 
 /**
  * 删除会话确认弹窗：标题点名会话，说明聊天记录与运行历史一并清除且不可恢复；
- * 服务端拒绝时经全局通知透传中文文案，保留确认弹窗、不做本地清理。
+ * 服务端拒绝时在弹窗内显示中文文案，保留确认弹窗、不做本地清理。
  */
 export function SessionRemoveDialog({ target, onClose }: {
   target: { id: string; title: string }
@@ -15,7 +15,6 @@ export function SessionRemoveDialog({ target, onClose }: {
 }) {
   const { agentConversation: api } = useGateway()
   const deleteSession = useAgentChatStore(state => state.deleteSession)
-  const reportOperation = useAgentChatStore(state => state.reportOperation)
   const [removing, setRemoving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const activeTarget = useRef<string | null>(target.id)
@@ -45,7 +44,6 @@ export function SessionRemoveDialog({ target, onClose }: {
       if (valid() && useAgentChatStore.getState().session?.id === owner) {
         const message = messageOf(error, '删除失败')
         setError(message)
-        reportOperation(message)
       }
     } finally {
       if (valid()) setRemoving(false)
