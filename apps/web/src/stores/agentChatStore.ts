@@ -5,7 +5,6 @@ import type { AgentAttachmentRef, AgentMessageAttachment, AgentModelProfile, Age
 import { agentChatSessionKey } from '../contracts/agentChat'
 import { AgentHttpError } from '../contracts/agentHttpError'
 import { agentChatLocalAdapter } from '../adapters/local/agentChatLocalAdapter'
-import { useMessageStore, type MessageTone } from './messageStore'
 import type { AgentChatAdapter, AgentChatPermissionMode, AgentChatSession, AgentChatRun, AgentConversationAdapter } from '../contracts/agentChat'
 import type { AgentUserInputAnswer, AgentUserInputRequest } from '@elysian/contracts'
 import { messageOf } from '../utils/errorMessage'
@@ -23,7 +22,6 @@ type AgentChatState = AgentChatDirectoryState & AgentChatAttachmentState & Agent
   initialize(api: AgentConversationAdapter, requestedId?: string): Promise<void>
   selectSession(api: AgentConversationAdapter, key: string): Promise<void>
   clearDisplay(): void
-  reportOperation(message: string, tone?: MessageTone): void
   inputError: string | null
   reportInput(message: string): void
   sending: boolean
@@ -59,24 +57,20 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
     let initialBlank = false
     let initialized = false
     let initialization: Promise<void> | undefined
-    let persistenceFailed = false
-    const notify = (message: string, tone: MessageTone = 'danger') => useMessageStore.getState().notify({ message, tone })
     const reportInput = (message: string) => set({ inputError: message })
     const captureLifetime = () => {
       const lifetime = lifecycle
       return () => lifetime === lifecycle
     }
     const directory = createAgentChatDirectory({
-      adapter, set, get, notify, captureLifetime,
-      async onSelectedSessionDeleted(api, fallback, current) {
+      adapter, set, get, captureLifetime,
+      async onSelectedSessionDeleted(api, fallback) {
         attachmentFlow.invalidate()
         generation += 1; runtime.invalidateReads(); submissionVersion += 1
         runtime.clearTimelineCache()
         set({ ...remoteBlank, restoringAttachments: false })
-        const navigation = navigationVersion + 1
         if (fallback) await get().selectSession(api, fallback.id)
         else await get().newSession()
-        if (current() && navigation === navigationVersion) notify(fallback ? '会话已删除，已切换到其他会话。' : '会话已删除，已新建空白会话。', 'info')
       },
     })
     const blankSession = (): AgentChatSession => ({
@@ -87,8 +81,8 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
       set({ session })
       const saved = adapter.write(session)
       set({ localSessions: adapter.list() })
-      if (!saved && !persistenceFailed) notify(persistenceNotice, 'info')
-      persistenceFailed = !saved
+      if (!saved) reportInput(persistenceNotice)
+      else if (get().inputError === persistenceNotice) set({ inputError: null })
       return saved
     }
     const current = (): AgentChatSession => get().session ?? adapter.read() ?? blankSession()
@@ -99,7 +93,7 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
     }
     const stillCurrent = (localId: string) => get().session?.id === localId
     const attachmentFlow = createAgentChatAttachments({
-      adapter, get, set, current, persist, update, notify, reportInput, captureLifetime,
+      adapter, get, set, current, persist, update, reportInput, captureLifetime,
       startRestore(session) {
         const currentGeneration = ++generation
         if (get().session?.id !== session.id) { attachmentFlow.invalidate(); runtime.invalidateReads(); runtime.clearTimelineCache(); set(remoteBlank) }
@@ -123,7 +117,7 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
       if (session && JSON.stringify(session) !== JSON.stringify(currentSession)) void attachmentFlow.restore(session)
     })
     const runtime = createAgentChatRuntime({
-      get, set, current, update, notify, captureLifetime,
+      get, set, current, update, reportInput, captureLifetime,
       acceptRun: run => acceptRun(run),
       onMessagesUpdated(messages) {
         const session = current()
@@ -132,13 +126,11 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
           update({ editing: undefined })
         }
       },
-      async onSessionMissing(api, missing, current, signal) {
+      async onSessionMissing(api, missing) {
         const fallback = get().sessions.find(row => row.id !== missing)
         set({ sessions: get().sessions.filter(row => row.id !== missing) })
-        const navigation = navigationVersion + 1
         if (fallback) await get().selectSession(api, fallback.id)
         else await get().newSession()
-        if (current() && navigation === navigationVersion && !signal?.aborted) notify('原会话已不存在，已切换会话。原草稿和未确认请求仍保存在本地。', 'info')
       },
     })
     const acceptRun = (run: AgentChatRun, owner = current(), display = true) => {
@@ -178,7 +170,6 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
         if (directory.deletionVersion(remoteId) !== deletionVersion) return false
         acceptRun(run, session, lifecycleAtStart === lifecycle && version === submissionVersion)
         if (!valid()) return false
-        runtime.observeRun(run, true)
         runtime.invalidateReads()
         set({ sending: false })
         // POST 回执已经确认接受；后续读取失败不把提交标成失败。
@@ -198,7 +189,6 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
         }
         const message = rejected ? failureMessage(error) : `${failureMessage(error)}。发送结果尚未确认，可重试确认同一条消息。`
         reportInput(message)
-        notify(message)
         return false
       }
     }
@@ -208,7 +198,6 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
       ...attachmentFlow.actions,
       ...runtime.actions,
       session: null,
-      reportOperation: notify,
       reportInput,
       clearDisplay() {
         attachmentFlow.invalidate()
@@ -217,9 +206,6 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
         initialBlank = false
         initialized = false; initialization = undefined; restoring = undefined
         runtime.clearTimelineCache()
-        runtime.clearRunFeedback()
-        attachmentFlow.clearFeedback()
-        persistenceFailed = false
         set({ ...remoteBlank, ...directoryDisplay, session: null, restoringAttachments: false })
       },
       async initialize(api, requestedId) {
@@ -292,7 +278,7 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
           update({ remote: { sessionId: remote.id } })
           set({ remoteSession: remote })
           void get().loadSessions(api, { silent: true })
-        } catch (cause) { if (lifetime === lifecycle && stillCurrent(session.id)) notify(failureMessage(cause)) }
+        } catch (cause) { if (lifetime === lifecycle && stillCurrent(session.id)) reportInput(failureMessage(cause)) }
         finally { if (lifetime === lifecycle && stillCurrent(session.id)) set({ sending: false }) }
       },
       setDraft: draft => { set({ inputError: null }); if (!current().pending) update({ draft }) },
@@ -308,9 +294,10 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
         if (!api.available || get().sending || get().stopping || get().run?.id !== request.runId || get().run?.status !== 'waiting-input' || !draft || draft.id !== request.id) return
         const lifetime = lifecycle
         const valid = () => lifetime === lifecycle && stillCurrent(session.id)
+        set({ inputError: null })
         const input = draft.pending ?? { requestId: id(), answers: draft.answers }
         if (!draft.pending && !update({ userInput: { ...draft, pending: input } })) {
-          update({ userInput: draft }); notify('无法保存回答标识，请恢复浏览器存储后再提交。'); return
+          update({ userInput: draft }); reportInput('无法保存回答标识，请恢复浏览器存储后再提交。'); return
         }
         set({ sending: true })
         try {
@@ -330,7 +317,7 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
           } catch { /* 保留未确认回答，供人工重试。 */ }
           if (valid()) {
             if (error instanceof AgentHttpError && ['invalid-user-input-answer', 'queue-full'].includes(error.code ?? '') && current().userInput?.id === request.id) update({ userInput: { ...draft, pending: undefined } })
-            notify(failureMessage(error))
+            reportInput(failureMessage(error))
           }
         } finally {
           if (valid()) { set({ sending: false }); await get().refresh(api) }
@@ -397,7 +384,7 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
             set({ remoteSession: remote })
             if (remote.activeRunId || remote.activeWorkflowId) {
               await get().refresh(api)
-              if (valid()) notify('会话仍在运行，请结束后再发送。')
+              if (valid()) reportInput('会话仍在运行，请结束后再发送。')
               return false
             }
             // 同一模型的修订固定在会话中；仅用户选择不同模型时切换。
@@ -416,11 +403,11 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
             ...(session.editing ? { replaceMessageId: session.editing.messageId } : {}),
             ...(session.reasoningLevel ? { reasoningLevel: session.reasoningLevel } : {}),
             ...(attachments?.length ? { attachments } : {}) }, taskId: session.editing?.taskId ?? current().remote?.taskId } })
-          if (!saved) { update({ pending: undefined }); notify('无法保存发送标识，请恢复浏览器存储后再发送。'); return false }
+          if (!saved) { update({ pending: undefined }); reportInput('无法保存发送标识，请恢复浏览器存储后再发送。'); return false }
           if (!session.editing) set({ outgoingMessage: outgoingMessageFor(preparedSession, text, attachments ?? []) })
           return await dispatchPending(api, session.id, lifetime, version)
         } catch (error) {
-          if (valid()) { reportInput(failureMessage(error)); notify(failureMessage(error)) }
+          if (valid()) reportInput(failureMessage(error))
           return false
         } finally {
           attachmentFlow.finishPreparation(controller)

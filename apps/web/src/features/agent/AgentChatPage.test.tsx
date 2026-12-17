@@ -257,7 +257,7 @@ describe('基本聊天界面', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '添加文件' })).toBeEnabled())
     await user.upload(screen.getByLabelText('选择文件'), new File(['中文\nconst a = "代码";'], 'notes.md', { type: 'text/markdown' }))
     await waitFor(() => expect(textbox).toHaveValue('文件："notes.md"\n中文\nconst a = "代码";'))
-    expect(screen.getByText('已将 1 个文本文件读入草稿，可编辑后发送。')).toBeInTheDocument()
+    expect(screen.queryByText(/已将 .*文本文件读入草稿/)).not.toBeInTheDocument()
     expect(api.uploadAttachments).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: '发送消息' }))
     await waitFor(() => expect(api.createTask.mock.lastCall?.[1].content).toBe('文件："notes.md"\n中文\nconst a = "代码";'))

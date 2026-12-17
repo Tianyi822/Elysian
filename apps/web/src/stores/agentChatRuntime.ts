@@ -2,7 +2,6 @@ import { RUNTIME_RUN_STATUS_LABELS, type AgentChatOutput, type AgentChatTimeline
 import type { AgentChatRun, AgentChatSession, AgentConversationAdapter } from '../contracts/agentChat'
 import { AgentHttpError } from '../contracts/agentHttpError'
 import { messageOf } from '../utils/errorMessage'
-import type { MessageTone } from './messageStore'
 
 type RuntimeDisplay = {
   remoteSession: AgentSession | null
@@ -29,14 +28,14 @@ export type AgentChatRuntimeState = RuntimeDisplay & RuntimeActions
 
 type RuntimeContext = {
   get: () => AgentChatRuntimeState & { session: AgentChatSession | null }
-  set: (state: Partial<RuntimeDisplay> | ((state: RuntimeDisplay) => Partial<RuntimeDisplay>)) => void
+  set: (state: Partial<RuntimeDisplay & { inputError: string | null }> | ((state: RuntimeDisplay) => Partial<RuntimeDisplay>)) => void
   current: () => AgentChatSession
   update: (patch: Partial<AgentChatSession>) => boolean
-  notify: (message: string, tone?: MessageTone) => void
+  reportInput: (message: string) => void
   captureLifetime: () => () => boolean
   acceptRun: (run: AgentChatRun) => void
   onMessagesUpdated: (messages: readonly AgentMessage[]) => void
-  onSessionMissing: (api: AgentConversationAdapter, id: string, current: () => boolean, signal?: AbortSignal) => Promise<void>
+  onSessionMissing: (api: AgentConversationAdapter, id: string) => Promise<void>
 }
 
 export const isChatRunActive = (run: AgentChatRun | null) => !!run && ['queued', 'running', 'waiting-input', 'waiting-approval', 'waiting-resource', 'waiting-task', 'waiting-recovery', 'waiting-model', 'waiting-storage', 'recovery-required'].includes(run.status)
@@ -52,37 +51,8 @@ export const chatRunFailure = (run: AgentChatRun | null) => run && !isChatRunAct
   : null
 const failureMessage = (error: unknown) => messageOf(error, '会话请求失败')
 
-export function createAgentChatRuntime({ get, set, current, update, notify, captureLifetime, acceptRun, onMessagesUpdated, onSessionMissing }: RuntimeContext) {
+export function createAgentChatRuntime({ get, set, current, update, reportInput, captureLifetime, acceptRun, onMessagesUpdated, onSessionMissing }: RuntimeContext) {
   let remoteVersion = 0
-  const observedActiveRuns = new Set<string>()
-  const notifiedRunFailures = new Set<string>()
-  const notifiedRunStatuses = new Map<string, string>()
-  const clearRunFeedback = () => {
-    observedActiveRuns.clear()
-    notifiedRunFailures.clear()
-    notifiedRunStatuses.clear()
-  }
-  const observeRun = (run: AgentChatRun, submitted = false) => {
-    if (submitted || isChatRunActive(run)) observedActiveRuns.add(run.id)
-    const failure = chatRunFailure(run)
-    // 历史失败也记录在消息列表中，轮询与重新进入同一会话不重复播报。
-    if (failure && !notifiedRunFailures.has(run.id)) {
-      notifiedRunFailures.add(run.id)
-      notify(failure)
-    }
-    if (observedActiveRuns.has(run.id) && notifiedRunStatuses.get(run.id) !== run.status) {
-      notifiedRunStatuses.set(run.id, run.status)
-      // 成功回复已在聊天正文中呈现，不再额外记录完成消息。
-      const feedback = run.budgetStop ? { message: '本轮额度已用完，进度已保存。', tone: 'info' as const }
-        : run.status === 'cancelled' ? { message: '已停止回复。', tone: 'info' as const }
-        : run.status === 'waiting-approval' ? { message: '操作等待批准，请确认待审批操作。', tone: 'warning' as const }
-        : run.status === 'waiting-input' ? { message: 'Ely 需要你回答问题后继续。', tone: 'info' as const }
-        : run.status === 'recovery-required' ? { message: '运行结果尚未确认，需要处理后才能继续。', tone: 'warning' as const }
-        : null
-      if (feedback) notify(feedback.message, feedback.tone)
-    }
-    if (!isChatRunActive(run)) observedActiveRuns.delete(run.id)
-  }
   const completedReasoning = new Set<string>()
 
   const removeReplacedMessage = (messages: readonly AgentMessage[], messageId: string) => {
@@ -107,11 +77,11 @@ export function createAgentChatRuntime({ get, set, current, update, notify, capt
       const localId = current().id
       const lifetime = captureLifetime()
       const valid = () => lifetime() && get().session?.id === localId && get().run?.id === run.id
-      set({ stopping: true })
+      set({ stopping: true, inputError: null })
       try {
         const stopped = await api.cancelRun(run.id)
-        if (valid()) { remoteVersion += 1; observeRun(stopped, true); set({ run: stopped }) }
-      } catch (error) { if (valid()) notify(failureMessage(error)) }
+        if (valid()) { remoteVersion += 1; set({ run: stopped }) }
+      } catch (error) { if (valid()) reportInput(failureMessage(error)) }
       finally {
         if (valid()) { await get().refresh(api); if (valid()) set({ stopping: false }) }
       }
@@ -200,7 +170,6 @@ export function createAgentChatRuntime({ get, set, current, update, notify, capt
         if (!current().modelId) update({ modelId: remote.modelProfileId })
         if (latestRun) acceptRun(latestRun)
         if (run) set({ run })
-        if (run) observeRun(run)
         // 只有成功读过终态的旧轮才跳过；生成中快照仍需补齐，以服务端快照替换而非累加。
         const runIds = [...new Set([...messages.map(message => message.runId), ...(run ? [run.id] : [])])]
         for (const id of runIds) {
@@ -217,7 +186,7 @@ export function createAgentChatRuntime({ get, set, current, update, notify, capt
         }
       } catch (error) {
         if (valid()) {
-          if (sessionMissing) await onSessionMissing(api, session.remote.sessionId, lifetime, signal)
+          if (sessionMissing) await onSessionMissing(api, session.remote.sessionId)
           else set({ syncErrorMessage: failureMessage(error) })
         }
       } finally { if (valid()) set({ refreshing: false }) }
@@ -225,9 +194,7 @@ export function createAgentChatRuntime({ get, set, current, update, notify, capt
   }
   return {
     actions,
-    observeRun,
     setMessages,
-    clearRunFeedback,
     invalidateReads() { remoteVersion += 1 },
     clearTimelineCache() { completedReasoning.clear() },
   }

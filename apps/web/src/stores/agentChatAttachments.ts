@@ -4,7 +4,6 @@ import { prepareAgentImage } from '../adapters/local/agentImagePreparation'
 import { agentChatAllAttachments } from '../contracts/agentChat'
 import type { AgentChatAdapter, AgentChatAttachment, AgentChatSession, AgentConversationAdapter } from '../contracts/agentChat'
 import { messageOf } from '../utils/errorMessage'
-import type { MessageTone } from './messageStore'
 
 export type AgentChatAttachmentState = {
   restoringAttachments: boolean
@@ -25,7 +24,6 @@ type AttachmentContext = {
   current: () => AgentChatSession
   persist: (session: AgentChatSession) => boolean
   update: (patch: Partial<AgentChatSession>) => boolean
-  notify: (message: string, tone?: MessageTone) => void
   reportInput: (message: string) => void
   captureLifetime: () => () => boolean
   startRestore: (session: AgentChatSession) => () => boolean
@@ -37,11 +35,9 @@ const checkAttachmentTotal = (bytes: number) => {
   if (bytes > AGENT_ATTACHMENT_LIMITS.maxMessageBytes) throw new Error(attachmentTotalNotice)
 }
 
-export function createAgentChatAttachments({ adapter, get, set, current, persist, update, notify, reportInput, captureLifetime, startRestore }: AttachmentContext) {
+export function createAgentChatAttachments({ adapter, get, set, current, persist, update, reportInput, captureLifetime, startRestore }: AttachmentContext) {
   let attachmentUploadVersion = 0
   let attachmentPreparation: AbortController | undefined
-  let attachmentPersistenceFailed = false
-  const missingAttachmentSets = new Map<string, string>()
 
   const beginPreparation = () => {
     const controller = new AbortController()
@@ -54,11 +50,12 @@ export function createAgentChatAttachments({ adapter, get, set, current, persist
   const restore = async (session: AgentChatSession) => {
     const valid = startRestore(session)
     let attachments: AgentChatAttachment[]
+    let restoreFailed = false
     try { attachments = await adapter.restore(agentChatAllAttachments(session)) }
     catch {
       if (!valid()) return
       attachments = agentChatAllAttachments(session).map(attachment => ({ ...attachment, available: false, previewUrl: undefined }))
-      notify('本地附件恢复失败，草稿已保留；无法预览的文件可移除后重新添加。', 'warning')
+      restoreFailed = true
     }
     if (!valid()) return
     const restored = new Map(attachments.map(attachment => [attachment.id, attachment]))
@@ -69,9 +66,8 @@ export function createAgentChatAttachments({ adapter, get, set, current, persist
         ...(current.editing ? { editing: { ...current.editing, preparedAttachments: current.editing.preparedAttachments?.map(item => ({ ...item, attachment: match(item.attachment) })) } } : {}) },
       restoringAttachments: false,
     })
-    const missing = attachments.filter(attachment => !attachment.available).map(attachment => attachment.id).sort().join(',')
-    if (missing && missingAttachmentSets.get(session.id) !== missing) notify('部分附件已无法从浏览器恢复，请重新选择需要发送的文件。', 'info')
-    missingAttachmentSets.set(session.id, missing)
+    if (restoreFailed) reportInput('本地附件恢复失败，草稿已保留；无法预览的文件可移除后重新添加。')
+    else if (attachments.some(attachment => !attachment.available)) reportInput('部分附件已无法从浏览器恢复，请重新选择需要发送的文件。')
   }
   const uploadAndStore = async (api: AgentConversationAdapter, files: readonly File[], valid: () => boolean, signal: AbortSignal) => {
     const uploaded = await api.uploadAttachments(files, signal)
@@ -86,8 +82,7 @@ export function createAgentChatAttachments({ adapter, get, set, current, persist
       const item = uploaded.items[index]!
       return { ...attachment, serverId: item.id, width: item.width, height: item.height, type: item.mimeType, size: item.bytes }
     })
-    if (!result.persisted && !attachmentPersistenceFailed) notify('附件仅在当前页面可用，浏览器暂时无法保存文件；刷新后请重新选择。', 'info')
-    attachmentPersistenceFailed = !result.persisted
+    if (!result.persisted) reportInput('附件仅在当前页面可用，浏览器暂时无法保存文件；刷新后请重新选择。')
     return attachments
   }
   const discardPrepared = (session: AgentChatSession) => {
@@ -145,7 +140,6 @@ export function createAgentChatAttachments({ adapter, get, set, current, persist
       const version = ++attachmentUploadVersion
       const valid = () => version === attachmentUploadVersion && lifetime() && get().session?.id === sessionId
       const controller = beginPreparation()
-      let uploading = false
       set({ uploadingAttachments: true, inputError: null })
       try {
         await ready
@@ -173,7 +167,6 @@ export function createAgentChatAttachments({ adapter, get, set, current, persist
           prepared.push(processed)
         }
         checkAttachmentTotal(current().attachments.reduce((sum, attachment) => sum + attachment.size, 0) + prepared.reduce((sum, file) => sum + file.size, 0))
-        uploading = prepared.length > 0
         const additions = prepared.length ? await uploadAndStore(api, prepared, valid, controller.signal) : []
         if (!additions) return
         const session = current()
@@ -185,10 +178,8 @@ export function createAgentChatAttachments({ adapter, get, set, current, persist
         try { draft = appendAgentTextFiles(session.draft, imported) }
         catch (error) { await adapter.discard(additions.map(attachment => attachment.id)); throw error }
         persist({ ...session, draft, attachments: [...session.attachments, ...additions] })
-        if (texts.length) reportInput(`已将 ${texts.length} 个文本文件读入草稿，可编辑后发送。`)
-        if (images.length) reportInput(`已添加 ${images.length} 张图片${draft.trim() ? '。' : '，请输入问题或说明后发送。'}`)
       } catch (error) {
-        if (valid()) { reportInput(failureMessage(error)); if (uploading) notify(failureMessage(error)) }
+        if (valid()) reportInput(failureMessage(error))
       } finally {
         finishPreparation(controller)
         if (version === attachmentUploadVersion) set({ uploadingAttachments: false })
@@ -212,10 +203,6 @@ export function createAgentChatAttachments({ adapter, get, set, current, persist
     invalidate() {
       attachmentPreparation?.abort()
       attachmentUploadVersion += 1
-    },
-    clearFeedback() {
-      missingAttachmentSets.clear()
-      attachmentPersistenceFailed = false
     },
   }
 }

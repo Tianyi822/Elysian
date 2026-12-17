@@ -121,7 +121,7 @@ describe('智能体本地会话', () => {
     await store.getState().addAttachments(backend.api, [text, image], true)
     expect(store.getState().session?.draft).toBe('保留草稿')
     expect(store.getState().session?.attachments).toEqual([])
-    expect(notificationMessage()).toBe('图片上传中断')
+    expect(store.getState().inputError).toBe('图片上传中断')
     await store.getState().addAttachments(backend.api, [text, image], true)
     expect(store.getState().session?.draft).toBe('保留草稿\n\n文件："server.log"\n诊断日志')
     expect(store.getState().session?.attachments).toHaveLength(1)
@@ -158,9 +158,11 @@ describe('智能体本地会话', () => {
     const restored = local.makeStore()
     await restored.getState().ensureSession()
     expect(restored.getState().restoringAttachments).toBe(false)
+    expect(restored.getState().inputError).toContain('本地附件恢复失败，草稿已保留')
     restored.getState().setDraft('仍能输入')
     expect(restored.getState().session?.draft).toBe('仍能输入')
-    expect(notificationMessage()).toContain('本地附件恢复失败，草稿已保留')
+    expect(restored.getState().inputError).toBeNull()
+    expect(useMessageStore.getState().messages).toEqual([])
   })
 
   it('迟到轮询不覆盖更新的时间线，登出后忽略迟到流式和历史结果', async () => {
@@ -258,12 +260,7 @@ describe('智能体本地会话', () => {
     expect(backend.api.timeline.mock.calls.map(([id]) => id)).toEqual(['run-1', 'run-2'])
     expect(store.getState().timelines['run-1']?.blockingRecovery).toEqual([])
   })
-  it.each([
-    ['succeeded', null, null],
-    ['cancelled', 'info', '已停止回复。'],
-    ['waiting-approval', 'warning', '操作等待批准，请确认待审批操作。'],
-    ['recovery-required', 'warning', '运行结果尚未确认，需要处理后才能继续。'],
-  ] as const)('已接受运行进入 %s 时按需通知，成功保持静默，轮询和关闭后不重复', async (status, tone, message) => {
+  it.each(['succeeded', 'cancelled', 'waiting-approval', 'recovery-required'] as const)('已接受运行进入 %s 时只更新会话运行状态', async status => {
     const store = localMemory().makeStore()
     const backend = chatTestApi()
     backend.hold()
@@ -274,13 +271,11 @@ describe('智能体本地会话', () => {
     if (status === 'succeeded' || status === 'cancelled') backend.session.activeRunId = undefined
     await store.getState().refresh(backend.api)
     await store.getState().refresh(backend.api)
-    expect(useMessageStore.getState().messages).toEqual(message ? [expect.objectContaining({ tone, message })] : [])
-    await useMessageStore.getState().clear()
-    await store.getState().refresh(backend.api)
+    expect(store.getState().run?.status).toBe(status)
     expect(useMessageStore.getState().messages).toEqual([])
   })
 
-  it('轮询发现运行失败只通知一次，切换会话保留通知，返回历史不重复弹出', async () => {
+  it('轮询发现运行失败保留在会话运行事实中，不新增全局通知', async () => {
     const store = localMemory().makeStore()
     const backend = chatTestApi()
     backend.hold()
@@ -293,21 +288,17 @@ describe('智能体本地会话', () => {
     backend.session.activeRunId = undefined
     await store.getState().refresh(backend.api)
     await store.getState().refresh(backend.api)
-    expect(useMessageStore.getState().messages).toEqual([
-      expect.objectContaining({ tone: 'danger', message: '已失败：模型请求的消息、工具或输出上限无效' }),
-    ])
+    expect(store.getState().run).toMatchObject({ status: 'failed', error: { message: '模型请求的消息、工具或输出上限无效' } })
+    expect(useMessageStore.getState().messages).toEqual([])
     const externalId = useMessageStore.getState().notify({ tone: 'info', message: '其他页面反馈' })
     await store.getState().newSession()
-    expect(useMessageStore.getState().messages).toEqual([
-      expect.objectContaining({ tone: 'danger', message: '已失败：模型请求的消息、工具或输出上限无效' }),
-      expect.objectContaining({ id: externalId, tone: 'info', message: '其他页面反馈' }),
-    ])
+    expect(useMessageStore.getState().messages).toEqual([expect.objectContaining({ id: externalId, tone: 'info', message: '其他页面反馈' })])
     await store.getState().selectSession(backend.api, backend.session.id)
     expect(store.getState().run?.status).toBe('failed')
-    expect(useMessageStore.getState().messages).toHaveLength(2)
+    expect(useMessageStore.getState().messages).toHaveLength(1)
   })
 
-  it('提交回执已是失败终态时也通知，退出登录保留历史反馈', async () => {
+  it('提交回执已是失败终态时保留运行状态且不写入全局通知', async () => {
     const store = localMemory().makeStore()
     const backend = chatTestApi()
     backend.hold()
@@ -322,10 +313,10 @@ describe('智能体本地会话', () => {
     await store.getState().ensureSession()
     store.getState().setDraft('立即失败')
     expect(await store.getState().send(backend.api, chatTestModel)).toBe(true)
-    expect(notificationMessage()).toBe('已失败：模型连接失败')
-    expect(useMessageStore.getState().messages).toHaveLength(1)
+    expect(store.getState().run).toMatchObject({ status: 'failed', error: { message: '模型连接失败' } })
+    expect(useMessageStore.getState().messages).toEqual([])
     store.getState().clearDisplay()
-    expect(useMessageStore.getState().messages).toHaveLength(1)
+    expect(useMessageStore.getState().messages).toEqual([])
   })
 
   it('切换会话后迟到的失败运行回读不会通知或回灌旧状态', async () => {
@@ -485,7 +476,7 @@ describe('智能体本地会话', () => {
     expect(store.getState().session?.editing).toBeUndefined()
     backend.api.cancelRun.mockRejectedValueOnce(new Error('取消请求失败'))
     await store.getState().stop(backend.api)
-    expect(notificationMessage()).toBe('取消请求失败')
+    expect(store.getState().inputError).toBe('取消请求失败')
     expect(store.getState().stopping).toBe(false)
     await store.getState().stop(backend.api)
     expect(store.getState().run?.status).toBe('cancelled')
@@ -631,7 +622,7 @@ describe('智能体本地会话', () => {
     }))
     store.getState().session!.attachments = attachments
     expect(await store.getState().send(backend.api, chatVisionTestModel)).toBe(false)
-    expect(notificationMessage()).toBe('本条消息附件合计超过 8 MiB，请分批发送。')
+    expect(store.getState().inputError).toBe('本条消息附件合计超过 8 MiB，请分批发送。')
     expect(store.getState().session?.pending).toBeUndefined()
     expect(store.getState().session?.attachments).toEqual(attachments)
     expect(store.getState().session?.draft).toBe('旧图草稿')
@@ -815,7 +806,7 @@ describe('智能体本地会话', () => {
     expect(store.getState().session?.pending).toBeUndefined()
     expect(store.getState().session?.draft).toBe('底部草稿')
     expect(store.getState().sending).toBe(false)
-    expect(notificationMessage()).toBe('原消息已变化，请重新选择需要编辑的消息。')
+    expect(store.getState().inputError).toBe('原消息已变化，请重新选择需要编辑的消息。')
     expect(local.files.size).toBe(0)
     const restored = local.makeStore()
     await restored.getState().ensureSession()
@@ -831,7 +822,7 @@ describe('智能体本地会话', () => {
     backend.api.createTask.mockRejectedValueOnce(new AgentHttpError('单张图片不能超过 1 MiB。', 'attachment-too-large', 400))
     expect(await store.getState().send(backend.api, chatTestModel)).toBe(false)
     expect(store.getState().session?.pending).toBeUndefined()
-    expect(notificationMessage()).toBe('单张图片不能超过 1 MiB。')
+    expect(store.getState().inputError).toBe('单张图片不能超过 1 MiB。')
   })
 
   it('上传和本地保存完成前阻止发送与重叠选图，完成后附图发送', async () => {
@@ -888,7 +879,7 @@ describe('智能体本地会话', () => {
     uploaded.reject(new Error('上传失败'))
     await adding
     expect(store.getState().uploadingAttachments).toBe(false)
-    expect(notificationMessage()).toBe('上传失败')
+    expect(store.getState().inputError).toBe('上传失败')
     expect(store.getState().session?.draft).toBe('分析图片')
     expect(store.getState().session?.attachments).toEqual([])
     await store.getState().addAttachments(backend.api, [file])
@@ -918,7 +909,7 @@ describe('智能体本地会话', () => {
     vi.spyOn(local.adapter, 'attach').mockRejectedValueOnce(new Error('本地保存失败'))
     await store.getState().addAttachments(backend.api, [new File(['png'], 'diagram.png', { type: 'image/png' })])
     expect(store.getState().uploadingAttachments).toBe(false)
-    expect(notificationMessage()).toBe('本地保存失败')
+    expect(store.getState().inputError).toBe('本地保存失败')
     expect(store.getState().session?.attachments).toEqual([])
   })
 
@@ -994,7 +985,7 @@ describe('智能体本地会话', () => {
     expect(store.getState().uploadingAttachments).toBe(false)
   })
 
-  it('会话存储连续失败只提示一次，成功写入后再次失败开启新的提示周期', async () => {
+  it('会话存储连续失败在输入区显示，成功写入后再次失败开启新的提示周期', async () => {
     const local = localMemory()
     const store = local.makeStore()
     await store.getState().ensureSession()
@@ -1003,19 +994,18 @@ describe('智能体本地会话', () => {
     store.getState().setDraft('第一次输入')
     store.getState().setDraft('第二次输入')
     store.getState().setModel(chatTestModel.id)
-    expect(useMessageStore.getState().messages).toEqual([
-      expect.objectContaining({ tone: 'info', message: '浏览器暂时无法保存会话，刷新后可能丢失本页内容。' }),
-    ])
+    expect(store.getState().inputError).toBe('浏览器暂时无法保存会话，刷新后可能丢失本页内容。')
     expect(store.getState().session?.draft).toBe('第二次输入')
     write.mockImplementation(originalWrite)
     store.getState().setDraft('存储恢复')
+    expect(store.getState().inputError).toBeNull()
     write.mockReturnValue(false)
     store.getState().setDraft('再次失败')
-    expect(useMessageStore.getState().messages).toHaveLength(2)
-    expect(notificationMessage()).toBe('浏览器暂时无法保存会话，刷新后可能丢失本页内容。')
+    expect(useMessageStore.getState().messages).toEqual([])
+    expect(store.getState().inputError).toBe('浏览器暂时无法保存会话，刷新后可能丢失本页内容。')
   })
 
-  it('手动重试保存发送标识失败会再次提示，通用存储警告仍按故障周期去重', async () => {
+  it('手动重试保存发送标识失败会再次提示，保留具体原因', async () => {
     const local = localMemory()
     const store = local.makeStore()
     const backend = chatTestApi()
@@ -1024,15 +1014,14 @@ describe('智能体本地会话', () => {
     vi.spyOn(local.adapter, 'write').mockReturnValue(false)
     expect(await store.getState().send(backend.api, chatTestModel)).toBe(false)
     expect(await store.getState().send(backend.api, chatTestModel)).toBe(false)
-    const notifications = useMessageStore.getState().messages
-    expect(notifications.filter(item => item.message === '浏览器暂时无法保存会话，刷新后可能丢失本页内容。')).toHaveLength(1)
-    expect(notifications.filter(item => item.message === '无法保存发送标识，请恢复浏览器存储后再发送。')).toHaveLength(2)
+    expect(store.getState().inputError).toBe('无法保存发送标识，请恢复浏览器存储后再发送。')
+    expect(useMessageStore.getState().messages).toEqual([])
     expect(backend.api.createTask).not.toHaveBeenCalled()
     expect(store.getState().session?.draft).toBe('保留待发送消息')
     expect(store.getState().session?.pending).toBeUndefined()
   })
 
-  it('附件持久化连续失败只提示一次，成功保存后再次失败重新提示', async () => {
+  it('附件持久化连续失败在输入区显示，成功保存后再次失败重新提示', async () => {
     const local = localMemory()
     const store = local.makeStore()
     const backend = chatTestApi()
@@ -1042,14 +1031,14 @@ describe('智能体本地会话', () => {
     const add = (index: number) => store.getState().addAttachments(backend.api, [new File(['x'], `${index}.png`, { type: 'image/png' })])
     await add(1)
     await add(2)
-    expect(useMessageStore.getState().messages.filter(item => item.tone === 'info')).toEqual([
-      expect.objectContaining({ tone: 'info', message: '附件仅在当前页面可用，浏览器暂时无法保存文件；刷新后请重新选择。' }),
-    ])
+    expect(store.getState().inputError).toContain('附件仅在当前页面可用')
     persisted = true
     await add(3)
+    expect(store.getState().inputError).toBeNull()
     persisted = false
     await add(4)
-    expect(useMessageStore.getState().messages.filter(item => item.tone === 'info')).toHaveLength(2)
+    expect(store.getState().inputError).toContain('附件仅在当前页面可用')
+    expect(useMessageStore.getState().messages).toEqual([])
     expect(store.getState().session?.attachments).toHaveLength(4)
   })
 
@@ -1061,30 +1050,30 @@ describe('智能体本地会话', () => {
     local.files.clear()
     store.getState().clearDisplay()
     await store.getState().ensureSession()
-    expect(useMessageStore.getState().messages).toHaveLength(1)
-    expect(notificationMessage()).toContain('无法从浏览器恢复')
+    expect(useMessageStore.getState().messages).toEqual([])
+    expect(store.getState().inputError).toContain('无法从浏览器恢复')
     local.publish()
     await Promise.resolve()
     local.publish()
     await Promise.resolve()
-    expect(useMessageStore.getState().messages).toHaveLength(1)
+    expect(store.getState().inputError).toContain('无法从浏览器恢复')
     const saved = local.adapter.read()!
     local.adapter.write({ ...saved, attachments: [...saved.attachments, {
       id: 'missing-2', serverId: 'server-2', name: 'second.png', size: 1, type: 'image/png', lastModified: 0, available: true,
     }] })
     local.publish()
     await Promise.resolve()
-    expect(useMessageStore.getState().messages).toHaveLength(2)
+    expect(store.getState().inputError).toContain('无法从浏览器恢复')
     local.publish()
     await Promise.resolve()
-    expect(useMessageStore.getState().messages).toHaveLength(2)
+    expect(useMessageStore.getState().messages).toEqual([])
   })
 
-  it('clearDisplay 保留全部消息历史，迟到压缩错误不污染重新登录的展示', async () => {
+  it('clearDisplay 保留其他页面通知，迟到压缩错误不污染重新登录的展示', async () => {
     const store = localMemory().makeStore()
     const backend = chatTestApi()
     const externalId = useMessageStore.getState().notify({ tone: 'success', message: '其他页面的操作反馈' })
-    store.getState().reportOperation('Ely 旧操作失败')
+    store.getState().reportInput('Ely 旧操作失败')
     const preparation = deferred<File>()
     vi.mocked(prepareAgentImage).mockReturnValueOnce(preparation.promise)
     const adding = store.getState().addAttachments(backend.api, [new File(['x'], 'old.png', { type: 'image/png' })])
@@ -1094,13 +1083,13 @@ describe('智能体本地会话', () => {
     expect(signal.aborted).toBe(true)
     expect(useMessageStore.getState().messages).toEqual([
       expect.objectContaining({ id: externalId, tone: 'success', message: '其他页面的操作反馈' }),
-      expect.objectContaining({ tone: 'danger', message: 'Ely 旧操作失败' }),
     ])
     await store.getState().ensureSession()
-    store.getState().reportOperation('Ely 新操作反馈', 'info')
+    store.getState().reportInput('Ely 新操作反馈')
     preparation.reject(new Error('旧图片压缩失败'))
     await adding
-    expect(useMessageStore.getState().messages.map(item => item.message)).toEqual(['其他页面的操作反馈', 'Ely 旧操作失败', 'Ely 新操作反馈'])
+    expect(store.getState().inputError).toBe('Ely 新操作反馈')
+    expect(useMessageStore.getState().messages.map(item => item.message)).toEqual(['其他页面的操作反馈'])
     expect(store.getState().session?.attachments).toEqual([])
     expect(store.getState().uploadingAttachments).toBe(false)
     expect(backend.api.uploadAttachments).not.toHaveBeenCalled()
@@ -1251,7 +1240,7 @@ describe('智能体本地会话', () => {
     await restored.getState().ensureSession()
     expect(restored.getState().session?.attachments[0]?.available).toBe(false)
     expect(restored.getState().session?.attachments[0]?.serverId).toBe('server-attachment-1')
-    expect(notificationMessage()).toContain('无法从浏览器恢复')
+    expect(restored.getState().inputError).toContain('无法从浏览器恢复')
     expect(await restored.getState().send(backend.api, chatVisionTestModel)).toBe(true)
     expect(restored.getState().session?.messages).toEqual([])
   })
@@ -1456,7 +1445,7 @@ describe('基本聊天', () => {
     await store.getState().ensureSession()
     store.getState().setDraft('你好')
     expect(await store.getState().send(api, chatTestModel)).toBe(false)
-    expect(notificationMessage()).toBe('模型不可用')
+    expect(store.getState().inputError).toBe('模型不可用')
     expect(store.getState().session?.draft).toBe('你好')
     expect(store.getState().messages).toEqual([])
     expect(store.getState().session?.pending).toBeUndefined()
@@ -1537,7 +1526,7 @@ describe('基本聊天', () => {
     expect(await store.getState().send(backend.api, chatTestModel)).toBe(false)
     expect(store.getState().session?.pending).toEqual(pending)
     expect(store.getState().outgoingMessage).toMatchObject({ content: '只执行一次' })
-    expect(notificationMessage()).toContain('发送结果尚未确认')
+    expect(store.getState().inputError).toContain('发送结果尚未确认')
     store.getState().setDraft('不能替换尚未确认的输入')
     expect(store.getState().session?.draft).toBe('只执行一次')
 
@@ -1559,7 +1548,7 @@ describe('基本聊天', () => {
     store.getState().setDraft('原输入')
     expect(await store.getState().send(backend.api, chatTestModel)).toBe(false)
     expect(store.getState().session?.pending).toBeUndefined()
-    expect(notificationMessage()).toBe('业务条件不满足')
+    expect(store.getState().inputError).toBe('业务条件不满足')
     expect(store.getState().outgoingMessage).toBeNull()
     expect(backend.runs.size).toBe(0)
     store.getState().setDraft('已修正输入')
