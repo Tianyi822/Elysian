@@ -532,7 +532,7 @@ describe('基本聊天界面', () => {
     expect(backend.api.continueTask).not.toHaveBeenCalled()
   })
 
-  it('历史运行失败在通知区显示原因，不在输入框附近重复显示', async () => {
+  it('历史运行失败在会话内显示原因，不在输入框附近重复显示', async () => {
     const backend = chatTestApi()
     backend.hold()
     await backend.api.createTask('server-session', { requestId: 'failed-run', content: '此前的问题' })
@@ -542,12 +542,13 @@ describe('基本聊天界面', () => {
     run.error = { code: 'model-failed', message: '历史模型请求失败' }
     backend.session.activeRunId = undefined
     renderChat(backend, '/agent?session=server-session')
-    await waitFor(() => expect(useMessageStore.getState().messages.at(-1)?.message).toContain('历史模型请求失败'))
+    expect(await screen.findByRole('status', { name: '运行状态' })).toHaveTextContent('历史模型请求失败')
+    expect(document.querySelector('.chat-compose-area')).not.toHaveTextContent('历史模型请求失败')
     expect(screen.queryByRole('status', { name: '运行结果' })).not.toBeInTheDocument()
-    expect(useMessageStore.getState().messages.filter(item => item.tone === 'danger')).toHaveLength(1)
+    expect(useMessageStore.getState().messages).toEqual([])
   })
 
-  it('已接受任务异步失败使用统一消息组件，通知关闭后不重复弹出且可编辑重发', async () => {
+  it('已接受任务异步失败仅在会话中显示一次且可编辑重发', async () => {
     const backend = chatTestApi()
     backend.hold()
     renderChat(backend)
@@ -562,10 +563,11 @@ describe('基本聊天界面', () => {
     run.error = { code: 'invalid-model-request', message: '模型请求的消息、工具或输出上限无效' }
     backend.session.activeRunId = undefined
     await act(async () => { await useAgentChatStore.getState().refresh(backend.api) })
-    expect(useMessageStore.getState().messages.filter(item => item.tone === 'danger')).toHaveLength(1)
-    expect(useMessageStore.getState().messages.at(-1)?.message).toBe('已失败：模型请求的消息、工具或输出上限无效')
+    expect(useMessageStore.getState().messages).toEqual([])
+    expect(screen.getByRole('status', { name: '运行状态' })).toHaveTextContent('已失败：模型请求的消息、工具或输出上限无效')
     expect(screen.queryByRole('dialog', { name: '消息' })).not.toBeInTheDocument()
-    await act(async () => { await useMessageStore.getState().clear(); await useAgentChatStore.getState().refresh(backend.api) })
+    await act(async () => { await useAgentChatStore.getState().refresh(backend.api) })
+    expect(screen.getAllByText(/模型请求的消息、工具或输出上限无效/)).toHaveLength(1)
     expect(useMessageStore.getState().messages).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: '编辑这条消息' }))
     expect(screen.getByRole('textbox', { name: '编辑消息内容' })).toHaveValue('请检查服务')
@@ -1625,6 +1627,23 @@ it('轮次之间显示模型与思考等级切换', async () => {
   backend.messages[2]!.runConfig = { modelName: 'test-vision-model', modelService: '测试服务', modelProfileId: chatVisionTestModel.id, modelRevision: 1, reasoningLevel: 'low' }
   renderChat(backend, '/agent?session=server-session', undefined, [chatTestModel, chatVisionTestModel])
   expect(await screen.findByText('模型已切换 test-model（测试服务） → test-vision-model（测试服务） · 思考等级已切换 高 → 低')).toBeInTheDocument()
+})
+
+it('没有计划或终态报告时在原轮次显示额度状态，刷新不追加消息', async () => {
+  const backend = chatTestApi()
+  backend.hold()
+  const run = await backend.api.createTask('server-session', { requestId: 'budget-fallback', content: '检查服务' })
+  Object.assign(backend.runs.get(run.id)!, {
+    status: 'interrupted', budgetStop: { resource: 'tokens', used: 196608, limit: 196608 },
+  })
+  backend.session.activeRunId = undefined
+  renderChat(backend, '/agent?session=server-session')
+  expect(await screen.findByRole('status', { name: '运行状态' })).toHaveTextContent('本轮额度已用完，进度已保存。')
+  await act(async () => { await useAgentChatStore.getState().refresh(backend.api) })
+  expect(screen.getAllByRole('status', { name: '运行状态' })).toHaveLength(1)
+  expect(screen.queryByRole('article', { name: '助手回复' })).not.toBeInTheDocument()
+  expect(useAgentChatStore.getState().messages).toHaveLength(1)
+  expect(useMessageStore.getState().messages).toEqual([])
 })
 
 it.each([true, false])('历史预算停止显示运行状态，不提供快捷续接（可用=%s）', async allowed => {

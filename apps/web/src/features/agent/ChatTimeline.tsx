@@ -251,6 +251,7 @@ export function ChatTimeline({ timeline, answer, active, stopped, stopping, api,
     {showPlan && <ChatPlan budgetStopped={!!timeline.budgetStop} plan={timeline.plan} status={timeline.status} stopping={stopping} onProgress={onProgress} />}
     {result?.origin === 'runtime' && <ChatRuntimeResult content={result.content} />}
     <ChatRecovery timeline={timeline} api={api} />
-    {timeline.status === 'recovery-required' && timeline.error?.code === 'continuous-policy-frozen' && <p role="status" className="text-sm text-fg-muted">{timeline.error.message}</p>}
+    {timeline.status === 'recovery-required' && !timeline.recovery && !timeline.blockingRecovery?.length && !timeline.entries.some(entry => entry.kind === 'tool' && entry.status === 'unknown') &&
+      <p role="status" className="text-sm text-fg-muted">{timeline.error?.message || '运行结果尚未确认，需要处理后才能继续。'}</p>}
   </div>
 }

@@ -4,7 +4,7 @@ import { IconButton } from '../../components/IconButton'
 import { Bot, Image as ImageIcon, Pencil, X } from '../../components/icons'
 import type { useImeEnterGuard } from '../../components/useImeEnterGuard'
 import type { AgentConversationAdapter } from '../../contracts/agentChat'
-import type { useAgentChatStore } from '../../stores/agentChatStore'
+import { chatRunFailure, type useAgentChatStore } from '../../stores/agentChatStore'
 import { ChatMessageAttachments } from './ChatMessageAttachments'
 import { ChatEditorFrame, ChatSendButton } from './ChatEffects'
 import { ChatMessageCopy } from './ChatMessageCopy'
@@ -65,11 +65,18 @@ export function ChatMessageList({ api, chat, approvalRunId, approvals, model, hi
       {chat.messages.filter(message => message.role === 'user').map((message, index, users) => {
         const answer = chat.messages.find(item => item.runId === message.runId && item.role === 'assistant' && item.origin !== 'runtime')
         const active = liveRunId === message.runId
-        const runStatus = chat.run?.id === message.runId ? chat.run.status : message.runStatus
+        const run = chat.run?.id === message.runId ? chat.run : null
+        const runStatus = run?.status ?? message.runStatus
         const snapshot = chat.timelines[message.runId]
         const handoffs = message.runId === approvalRunId ? Object.values(approvals.handoffs) : undefined
-        const timeline = snapshot && (snapshot.entries.length || snapshot.done || snapshot.plan) ? snapshot :
+        const hasTimeline = snapshot && (snapshot.entries.length || snapshot.done || snapshot.plan || snapshot.wait ||
+          snapshot.recovery || snapshot.blockingRecovery?.length || snapshot.status === 'recovery-required')
+        const timeline = hasTimeline ? snapshot :
           handoffs?.length ? snapshot ?? { runId: message.runId, status: runStatus ?? 'waiting-approval', done: false, entries: [] } : undefined
+        // 旧快照可能只有终态，没有终态报告或错误原因。
+        const needsFallback = timeline?.done ? !timeline.terminalResult && !timeline.error?.message : !!chat.syncErrorMessage
+        const budgetStopped = (timeline?.budgetStop || run?.budgetStop) && !timeline?.plan && !run?.plan
+        const fallback = needsFallback && (budgetStopped ? '本轮额度已用完，进度已保存。' : chatRunFailure(run))
         const stopped = runStatus === 'cancelled' && !snapshot?.terminalResult
         const editing = session?.editing?.messageId === message.id
         const live = (active || stopped) && chat.liveOutput?.runId === message.runId ? chat.liveOutput : null
