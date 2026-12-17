@@ -107,7 +107,6 @@ export function PanelMaintenanceSettings() {
     && taskSource === source
     && (!checkedUpdate?.available || (checkedUpdate.targetCommit === task.targetCommit && checkedUpdate.releaseTag === (task.releaseTag ?? '')))
     ? task : undefined
-  const hideCheckUpdate = hasAvailableUpdate || failedDownloadTask !== undefined || updateActive
   const sourceUrl = source === 'gitee' ? 'https://gitee.com/Chentyit/Elysian' : 'https://github.com/Tianyi822/Elysian'
   const sourceLinkLabel = `打开 ${PANEL_UPDATE_SOURCE_LABELS[source]} 仓库`
   useFeedbackMessage(loadError ? `面板配置读取失败：${loadError}` : null)
@@ -323,6 +322,7 @@ export function PanelMaintenanceSettings() {
           </a>
         </IconButton>
       </div>
+      {failedDownloadTask ? <p className="mt-3 wrap-anywhere text-xs leading-5 text-fg-muted">重新下载目标 <span className="font-medium text-fg">{failedDownloadTask.releaseTag}</span>（原任务版本）。检查更新可获取最新版本。</p> : null}
       <div className="mt-4 flex flex-wrap gap-2">
         {failedDownloadTask ? (
           <Button type="button" className={BUTTON} disabled={unavailable || checking || retryingDownload} onClick={() => void retryDownload()}>
@@ -333,9 +333,9 @@ export function PanelMaintenanceSettings() {
             {submitting ? '正在提交…' : '更新并重启'}
           </Button>
         ) : null}
-        {!hideCheckUpdate ? <Button variant={hasAvailableUpdate ? 'outline' : 'primary'} type="button" className={BUTTON} disabled={unavailable || checkingAny} isLoading={checking} loadingText="正在检查…" onClick={() => void check()}>
+        <Button variant={hasAvailableUpdate || failedDownloadTask ? 'outline' : 'primary'} type="button" className={BUTTON} disabled={unavailable || checkingAny} isLoading={checking} loadingText="正在检查…" onClick={() => void check()}>
           检查更新
-        </Button> : null}
+        </Button>
         <PanelChangelogDialog source={source} channel={channel} currentCommit={info?.commit ?? ''}>
           <Button variant="outline" type="button" className={BUTTON} disabled={!info?.available} title={info && !info.available ? info.reason : undefined}>
             更新日志
