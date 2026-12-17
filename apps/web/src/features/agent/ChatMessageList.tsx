@@ -131,13 +131,14 @@ export function ChatMessageList({ api, chat, approvalRunId, approvals, model, hi
             active={active && !finalizing && !waitingInput} stopped={stopped} stopping={active && stopping} api={api} onProgress={followContent} />
             : <ChatResponse key={message.runId} content={(chat.timelines[message.runId] || chat.syncErrorMessage ? answer?.content : undefined) ?? live?.content ?? ''} reasoning={chat.reasoning[message.runId] ?? ''}
               active={active && !finalizing} stopped={stopped} stopping={active && stopping} copyable={!!answer} quarantined={answer?.quarantined} onProgress={followContent} />}
+          {fallback && <p role="status" aria-label="运行状态" className="chat-runtime-status">{fallback}</p>}
         </Fragment>
       })}
       {chat.outgoingMessage && <article className="chat-message" aria-label="你的消息">
         <div className="chat-message-body">
           <p className="chat-message-text">{chat.outgoingMessage.content}</p>
           {!!chat.outgoingMessage.attachments.length && <ChatMessageAttachments attachments={chat.outgoingMessage.attachments} fetchBlob={api.attachmentBlob} />}
-          <p role="status" className="mt-1 text-right text-xs text-fg-muted">{chat.outgoingMessage.runId ? '已发送' : chat.sending ? '正在发送…' : '发送结果待确认'}</p>
+          {!chat.outgoingMessage.runId && <p role="status" className="mt-1 text-right text-xs text-fg-muted">{chat.sending ? '正在发送…' : '发送结果待确认'}</p>}
         </div>
       </article>}
       {waitingForMessage && <ChatResponse content="" reasoning="" active onProgress={followContent} />}
