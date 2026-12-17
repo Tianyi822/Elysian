@@ -106,9 +106,12 @@ func TestHostListCorrectsRejectedPlanWithoutApproval(t *testing.T) {
 	}
 }
 
-type scriptFailHostExecutor struct{ hostexec.Service }
+type scriptFailHostExecutor struct {
+	hostexec.Service
+	truncated bool
+}
 
-func (*scriptFailHostExecutor) Execute(ctx context.Context, raw []byte, d hostexec.Dispatch) (any, error) {
+func (s *scriptFailHostExecutor) Execute(ctx context.Context, raw []byte, d hostexec.Dispatch) (any, error) {
 	p, err := d.Resolve(ctx, raw)
 	if err != nil {
 		return nil, err
@@ -119,72 +122,92 @@ func (*scriptFailHostExecutor) Execute(ctx context.Context, raw []byte, d hostex
 	if p.Action != "script" {
 		return nil, errors.New("unexpected test plan")
 	}
-	return map[string]any{"status": "failed", "exitCode": 1, "stderr": "PermissionError: [Errno 13] Permission denied: '/boot/grub'", "truncated": false}, errors.New("exit status 1")
+	return map[string]any{"status": "failed", "exitCode": 1, "stderr": "PermissionError: [Errno 13] Permission denied: '/boot/grub'", "truncated": s.truncated}, errors.New("exit status 1")
 }
 
 func TestHostScriptFailureIsReturnedToModelWithoutStoppingRun(t *testing.T) {
-	if _, err := os.Stat("/usr/bin/python3"); err != nil {
-		t.Skip(err)
-	}
-	bridge, err := toolbridge.NewWithPlugins(nil, toolhost.Plugin(&scriptFailHostExecutor{}, func(ctx context.Context) (*hostexec.Plan, *hostexec.Approval) {
-		op := tools.Payload(ctx).(Operation)
-		return op.HostPlan, op.Human
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer bridge.Close(t.Context())
-	var proposals atomic.Int32
-	m, session, _ := agentManager(t, func(_ context.Context, _ model.Profile, request model.Request) (model.Response, error) {
-		if missingOperationTools(request, "host_exec") {
-			return searchReply("host_exec"), nil
-		}
-		if proposals.Add(1) == 1 {
-			args, _ := json.Marshal(map[string]any{"script": "import os\nprint(os.listdir('/boot/grub'))", "interpreter": "python"})
-			return model.Response{FinishReason: "tool_calls", ToolCalls: []model.ToolCall{{ID: "script", Name: "host_exec", Arguments: args}}}, nil
-		}
-		text := allRequestText(request)
-		if !strings.Contains(text, "host-script-failed") || !strings.Contains(text, "Permission denied") {
-			t.Errorf("模型未收到脚本失败与错误输出：%s", text)
-		}
-		return finalReply("脚本无法读取该目录，未产生业务变更。"), nil
-	}, func(d *Deps) {
-		continuousDeps(d)
-		d.Tools, d.Catalog = bridge, &Extensions{}
-		d.Approver = func(context.Context) *hostexec.Approval {
-			return &hostexec.Approval{User: "admin", Session: "session", Epoch: "epoch"}
-		}
-		d.ApprovalActive = func(a hostexec.Approval) bool { return a.Session == "session" && a.Epoch == "epoch" }
-	})
-	run := agentHTTPJSON[Run](t, m.Router(), "POST", "/sessions/"+session.ID+"/tasks", AgentInput{RequestID: "host-script-fail", Content: "看看 /boot/grub 下有什么", AuthorizationMode: "on-demand", ExtensionMode: "enabled", PermissionMode: PermissionAsk}, http.StatusAccepted)
-	approval := waitingApproval(t, m, run.ID)
-	if approval.Operation.HostPlan == nil || approval.Operation.HostPlan.Action != "script" {
-		t.Fatalf("未生成脚本审批：%+v", approval.Operation.HostPlan)
-	}
-	if _, err := m.Decide(t.Context(), approval.ID, "approved"); err != nil {
-		t.Fatal(err)
-	}
-	done := runtimeFinished(t, m, run.ID)
-	if done.Status != StateSucceeded || proposals.Load() != 2 {
-		t.Fatalf("脚本失败中断了运行：status=%s err=%+v proposals=%d", done.Status, done.Error, proposals.Load())
-	}
-	calls, err := m.Calls(t.Context(), run.ID, "", 50)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var hostCall *Call
-	for i := range calls.Items {
-		if calls.Items[i].Tool == "host_exec" {
-			hostCall = &calls.Items[i]
-		}
-	}
-	if hostCall == nil || hostCall.Status != StateFailed || hostCall.Error == nil || hostCall.Error.Code != "host-script-failed" ||
-		hostCall.Error.Evidence == nil || hostCall.Error.Evidence.Changes != "none" || !strings.Contains(string(hostCall.Result), "Permission denied") {
-		t.Fatalf("脚本失败回执不完整：%+v", hostCall)
-	}
-	page, err := m.Messages(t.Context(), session.ID, "", 10)
-	if err != nil || len(page.Items) != 2 || page.Items[1].Origin != "" || page.Items[1].Content != "脚本无法读取该目录，未产生业务变更。" {
-		t.Fatalf("公开回复不是模型答复：%+v %v", page, err)
+	for _, truncated := range []bool{false, true} {
+		t.Run(map[bool]string{false: "complete", true: "truncated"}[truncated], func(t *testing.T) {
+			if _, err := os.Stat("/usr/bin/python3"); err != nil {
+				t.Skip(err)
+			}
+			bridge, err := toolbridge.NewWithPlugins(nil, toolhost.Plugin(&scriptFailHostExecutor{truncated: truncated}, func(ctx context.Context) (*hostexec.Plan, *hostexec.Approval) {
+				op := tools.Payload(ctx).(Operation)
+				return op.HostPlan, op.Human
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer bridge.Close(t.Context())
+			var proposals atomic.Int32
+			m, session, _ := agentManager(t, func(_ context.Context, _ model.Profile, request model.Request) (model.Response, error) {
+				if missingOperationTools(request, "host_exec") {
+					return searchReply("host_exec"), nil
+				}
+				if proposals.Add(1) == 1 {
+					args, _ := json.Marshal(map[string]any{"script": "import os\nprint(os.listdir('/boot/grub'))", "interpreter": "python"})
+					return model.Response{FinishReason: "tool_calls", ToolCalls: []model.ToolCall{{ID: "script", Name: "host_exec", Arguments: args}}}, nil
+				}
+				text := allRequestText(request)
+				if !strings.Contains(text, "host-script-failed") || !strings.Contains(text, "Permission denied") || truncated && !strings.Contains(text, `"truncated":true`) {
+					t.Errorf("模型未收到脚本失败与错误输出：%s", text)
+				}
+				return finalReply("脚本无法读取该目录，未产生业务变更。"), nil
+			}, func(d *Deps) {
+				continuousDeps(d)
+				d.Tools, d.Catalog = bridge, &Extensions{}
+				d.Approver = func(context.Context) *hostexec.Approval {
+					return &hostexec.Approval{User: "admin", Session: "session", Epoch: "epoch"}
+				}
+				d.ApprovalActive = func(a hostexec.Approval) bool { return a.Session == "session" && a.Epoch == "epoch" }
+			})
+			run := agentHTTPJSON[Run](t, m.Router(), "POST", "/sessions/"+session.ID+"/tasks", AgentInput{RequestID: "host-script-fail", Content: "看看 /boot/grub 下有什么", AuthorizationMode: "on-demand", ExtensionMode: "enabled", PermissionMode: PermissionAsk}, http.StatusAccepted)
+			approval := waitingApproval(t, m, run.ID)
+			if approval.Operation.HostPlan == nil || approval.Operation.HostPlan.Action != "script" {
+				t.Fatalf("未生成脚本审批：%+v", approval.Operation.HostPlan)
+			}
+			if _, err := m.Decide(t.Context(), approval.ID, "approved"); err != nil {
+				t.Fatal(err)
+			}
+			done := runtimeFinished(t, m, run.ID)
+			if done.Status != StateSucceeded || proposals.Load() != 2 {
+				t.Fatalf("脚本失败中断了运行：status=%s err=%+v proposals=%d", done.Status, done.Error, proposals.Load())
+			}
+			calls, err := m.Calls(t.Context(), run.ID, "", 50)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var hostCall *Call
+			for i := range calls.Items {
+				if calls.Items[i].Tool == "host_exec" {
+					hostCall = &calls.Items[i]
+				}
+			}
+			if hostCall == nil || hostCall.Truncated != truncated || hostCall.Status != StateFailed || hostCall.Error == nil || hostCall.Error.Code != "host-script-failed" ||
+				hostCall.Error.Evidence == nil || hostCall.Error.Evidence.Changes != "none" || !strings.Contains(string(hostCall.Result), "Permission denied") {
+				t.Fatalf("脚本失败回执不完整：%+v", hostCall)
+			}
+			snapshot, err := m.ChatSnapshot(t.Context(), run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			matched := 0
+			for _, entry := range snapshot.Timeline.Entries {
+				if entry.Kind == "tool" && entry.CallID == hostCall.ID {
+					matched++
+					if entry.Truncated != truncated {
+						t.Fatalf("时间线截断状态不一致：%+v", entry)
+					}
+				}
+			}
+			if matched != 1 {
+				t.Fatalf("宿主调用时间线条目缺失或重复：%+v", snapshot.Timeline)
+			}
+			page, err := m.Messages(t.Context(), session.ID, "", 10)
+			if err != nil || len(page.Items) != 2 || page.Items[1].Origin != "" || page.Items[1].Content != "脚本无法读取该目录，未产生业务变更。" {
+				t.Fatalf("公开回复不是模型答复：%+v %v", page, err)
+			}
+		})
 	}
 }
 

@@ -235,6 +235,11 @@ func (m *Manager) executeRegistryOperation(ctx context.Context, s CapabilitySnap
 				if projectErr != nil {
 					return CapabilityResult{}, projectErr
 				}
+				if o.Capability.Metadata.Domain == "host" {
+					if result, ok := value.(map[string]any); ok && result["truncated"] == true {
+						truncated = true
+					}
+				}
 				result.Value, result.Truncated = raw, truncated
 			}
 			return result, nil
