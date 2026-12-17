@@ -87,11 +87,13 @@ export function ErrorState({
 export function NoPermissionState({
   title = '无访问权限',
   description = '当前账号没有查看这部分内容的权限。',
+  notify = true,
 }: {
   title?: string
   description?: string
+  notify?: boolean
 }) {
-  useFeedbackMessage(`${title}：${description}`, 'warning')
+  useFeedbackMessage(notify ? `${title}：${description}` : null, 'warning')
   return (
     <div className="flex flex-col items-center gap-1.5 panel-surface p-6 text-center">
       <Lock aria-hidden size={20} className="text-fg-subtle" />

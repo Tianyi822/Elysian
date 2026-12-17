@@ -29,13 +29,14 @@ interface Report { label: string; status: 'succeeded' | 'failed' | 'unknown' | '
 interface Draft<T> { action: TableBatchAction<T>; jobs: T[][]; skipped: Report[]; generation: number; scope: number; report?: Report[] }
 
 /** Frozen targets, one confirmation, sequential dispatch and a durable result report. */
-export function TableBatchActions<T>({ selectedRows, getRowId, getRowLabel, actions, onSucceeded, disabled = false }: {
+export function TableBatchActions<T>({ selectedRows, getRowId, getRowLabel, actions, onSucceeded, disabled = false, notifyResult = true }: {
   selectedRows: readonly T[]
   getRowId: (row: T) => Id
   getRowLabel: (row: T) => string
   actions: readonly TableBatchAction<T>[]
   onSucceeded: (ids: Id[]) => void
   disabled?: boolean
+  notifyResult?: boolean
 }) {
   const { active, scope } = useContext(DataTableActivityContext)
   const activity = useRef({ active, scope, revision: 0 })
@@ -90,7 +91,7 @@ export function TableBatchActions<T>({ selectedRows, getRowId, getRowLabel, acti
     setRunning(false)
     if (activity.current.active && activity.current.revision === draft.scope) setDraft({ ...draft, report })
     const count = (status: Report['status']) => report.filter(row => row.status === status).length
-    useMessageStore.getState().notify({ tone: count('failed') || count('unknown') ? 'danger' : 'success', message: `${draft.action.label}：成功 ${count('succeeded')}、失败 ${count('failed')}、结果未确认 ${count('unknown')}、未执行 ${count('pending')}、跳过 ${count('skipped')}` })
+    if (notifyResult) useMessageStore.getState().notify({ tone: count('failed') || count('unknown') ? 'danger' : 'success', message: `${draft.action.label}：成功 ${count('succeeded')}、失败 ${count('failed')}、结果未确认 ${count('unknown')}、未执行 ${count('pending')}、跳过 ${count('skipped')}` })
   }
   const close = () => { if (!runningRef.current) setDraft(null) }
   const statusLabel = { succeeded: '成功', failed: '失败', unknown: '结果未确认', skipped: '跳过', pending: '未执行' }

@@ -53,6 +53,7 @@ export function RequireArea({
   if (!current) return <ShellPageFallback><LoadingState label="正在校验访问权限…" /></ShellPageFallback>
 
   if (current.error !== undefined) return <ShellPageFallback><ErrorState
+    notify={area !== 'agent'}
     title="无法校验访问权限"
     description={current.error}
     onRetry={() => setAttempt(value => value + 1)}
@@ -62,6 +63,7 @@ export function RequireArea({
     return (
       <ShellPageFallback>
         <NoPermissionState
+          notify={area !== 'agent'}
           title={`无权限查看「${title}」`}
           description="当前账号没有查看这部分内容的权限。"
         />
