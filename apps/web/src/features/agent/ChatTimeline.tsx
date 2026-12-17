@@ -210,8 +210,8 @@ export function ChatTimeline({ timeline, answer, active, stopped, stopping, api,
   approvalActions?: ApprovalActions
 }) {
   const hasFinal = timeline.entries.some(entry => entry.kind === 'content' && entry.modelRequestId === timeline.finalResponseId)
-  const result = timeline.done && timeline.terminalResult && (!stopped || timeline.terminalResult.report) ? timeline.terminalResult : !stopped && answer?.origin === 'runtime' ? answer : undefined
-  const modelAnswer = answer?.origin === 'runtime' || result ? undefined : answer
+  const result = timeline.done && timeline.terminalResult && (!stopped || timeline.terminalResult.report) ? timeline.terminalResult : undefined
+  const modelAnswer = !result && answer?.origin !== 'runtime' ? answer : undefined
   const reply = result?.origin === 'model' ? result : !hasFinal && timeline.done ? modelAnswer : undefined
   const entries = [...timeline.entries]
   const handoffByEntry = new Map<string, ChatApprovalHandoff>()

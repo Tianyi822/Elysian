@@ -186,7 +186,7 @@ describe('基本聊天界面', () => {
     expect(rendered).not.toHaveBeenCalled()
   })
 
-  it.each(['failed', 'interrupted', 'cancelled'] as const)('历史 %s 由快照恢复正式结果，消息回读不重复，编辑重发移除旧结果', async status => {
+  it.each(['failed', 'interrupted', 'cancelled'] as const)('历史 %s 由快照恢复运行状态，运行时消息不显示为助手回复，编辑重发移除旧状态', async status => {
     const backend = chatTestApi()
     backend.hold()
     await backend.api.createTask('server-session', { requestId: 'runtime-failure', content: '请查看这个网站' })
@@ -197,22 +197,24 @@ describe('基本聊天界面', () => {
     const content = '本轮任务未能完成。\n\n原因：执行容器通道不可用'
     backend.timelines.set('run-1', { runId: 'run-1', status, done: true, entries: [], terminalResult: { origin: 'runtime', content } })
     const initial = renderChat(backend, '/agent?session=server-session')
-    expect(await screen.findByRole('article', { name: '运行结果' })).toHaveTextContent('原因：执行容器通道不可用')
+    expect(await screen.findByRole('status', { name: '运行状态' })).toHaveTextContent('原因：执行容器通道不可用')
     backend.messages.push({ ...backend.messages[0]!, id: 'runtime-answer', seq: '2', role: 'assistant', origin: 'runtime', content })
     backend.session.lastSeq = '2'
     await act(async () => { await useAgentChatStore.getState().refresh(backend.api) })
-    expect(screen.getAllByRole('article', { name: '运行结果' })).toHaveLength(1)
+    expect(screen.getAllByRole('status', { name: '运行状态' })).toHaveLength(1)
+    expect(screen.queryByRole('article', { name: '助手回复' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '复制运行结果' })).not.toBeInTheDocument()
     initial.unmount()
     useAgentChatStore.getState().clearDisplay()
     renderChat(backend, '/agent?session=server-session')
-    expect(await screen.findByRole('article', { name: '运行结果' })).toHaveTextContent('原因：执行容器通道不可用')
+    expect(await screen.findByRole('status', { name: '运行状态' })).toHaveTextContent('原因：执行容器通道不可用')
     const edit = screen.getByRole('button', { name: '编辑这条消息' })
     await waitFor(() => expect(edit).toBeEnabled())
     fireEvent.click(edit)
     fireEvent.change(screen.getByRole('textbox', { name: '编辑消息内容' }), { target: { value: '重新检查网站' } })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
     await screen.findByText('重新检查网站')
-    expect(screen.queryByRole('article', { name: '运行结果' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: '运行状态' })).not.toBeInTheDocument()
     expect(backend.api.createTask).toHaveBeenCalledTimes(1)
     expect(backend.api.continueTask).toHaveBeenCalledTimes(1)
   })
@@ -1627,7 +1629,7 @@ it('轮次之间显示模型与思考等级切换', async () => {
   expect(await screen.findByText('模型已切换 test-model（测试服务） → test-vision-model（测试服务） · 思考等级已切换 高 → 低')).toBeInTheDocument()
 })
 
-it.each([true, false])('历史预算停止只显示运行结果，不提供快捷续接（可用=%s）', async allowed => {
+it.each([true, false])('历史预算停止显示运行状态，不提供快捷续接（可用=%s）', async allowed => {
   const backend = chatTestApi()
   const run = await backend.api.createTask('server-session', { requestId: 'budget-page', content: '安装 MySQL' })
   Object.assign(backend.runs.get(run.id)!, {
@@ -1637,7 +1639,7 @@ it.each([true, false])('历史预算停止只显示运行结果，不提供快�
   backend.timelines.set(run.id, { runId: run.id, status: 'interrupted', done: true, entries: [],
     terminalResult: { origin: 'runtime', content: '本轮额度已用完，进度已保存。' } })
   renderChat(backend, '/agent?session=server-session')
-  expect(await screen.findByRole('article', { name: '运行结果' })).toHaveTextContent('本轮额度已用完，进度已保存。')
+  expect(await screen.findByRole('status', { name: '运行状态' })).toHaveTextContent('本轮额度已用完，进度已保存。')
   expect(screen.queryByRole('button', { name: '继续任务' })).not.toBeInTheDocument()
   expect(backend.api.continueTask).not.toHaveBeenCalled()
 })

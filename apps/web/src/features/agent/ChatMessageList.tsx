@@ -9,7 +9,6 @@ import { ChatMessageAttachments } from './ChatMessageAttachments'
 import { ChatEditorFrame, ChatSendButton } from './ChatEffects'
 import { ChatMessageCopy } from './ChatMessageCopy'
 import { ChatResponse } from './ChatResponse'
-import { ChatRuntimeResult } from './ChatRuntimeResult'
 import { ChatSwitchNotice, chatSwitchNotice } from './ChatSwitchNotice'
 import { ChatTimeline } from './ChatTimeline'
 import type { ChatApprovalState } from './ChatApprovals'
@@ -64,14 +63,14 @@ export function ChatMessageList({ api, chat, approvalRunId, approvals, model, hi
       </>}
     </div> : <div className="chat-messages" role="log" aria-label="会话消息">
       {chat.messages.filter(message => message.role === 'user').map((message, index, users) => {
-        const answer = chat.messages.find(item => item.runId === message.runId && item.role === 'assistant' && item.origin === 'runtime') ?? chat.messages.find(item => item.runId === message.runId && item.role === 'assistant')
+        const answer = chat.messages.find(item => item.runId === message.runId && item.role === 'assistant' && item.origin !== 'runtime')
         const active = liveRunId === message.runId
         const runStatus = chat.run?.id === message.runId ? chat.run.status : message.runStatus
         const snapshot = chat.timelines[message.runId]
         const handoffs = message.runId === approvalRunId ? Object.values(approvals.handoffs) : undefined
         const timeline = snapshot && (snapshot.entries.length || snapshot.done || snapshot.plan) ? snapshot :
           handoffs?.length ? snapshot ?? { runId: message.runId, status: runStatus ?? 'waiting-approval', done: false, entries: [] } : undefined
-        const stopped = runStatus === 'cancelled' && !snapshot?.terminalResult && answer?.origin !== 'runtime'
+        const stopped = runStatus === 'cancelled' && !snapshot?.terminalResult
         const editing = session?.editing?.messageId === message.id
         const live = (active || stopped) && chat.liveOutput?.runId === message.runId ? chat.liveOutput : null
         const switchText = chatSwitchNotice(users[index - 1], message)
@@ -123,7 +122,7 @@ export function ChatMessageList({ api, chat, approvalRunId, approvals, model, hi
           {timeline ? <ChatTimeline key={message.runId} timeline={timeline} answer={answer} handoffs={handoffs} showPlan={message.runId !== session?.remote?.runId}
             approvalActions={active ? { recheck: approvals.recheck, retry: id => void approvals.retry(id, () => void chat.refresh(api)) } : undefined}
             active={active && !finalizing && !waitingInput} stopped={stopped} stopping={active && stopping} api={api} onProgress={followContent} />
-            : answer?.origin === 'runtime' && !stopped ? <ChatRuntimeResult key={message.runId} content={answer.content} /> : <ChatResponse key={message.runId} content={(chat.timelines[message.runId] || chat.syncErrorMessage ? answer?.content : undefined) ?? live?.content ?? ''} reasoning={chat.reasoning[message.runId] ?? ''}
+            : <ChatResponse key={message.runId} content={(chat.timelines[message.runId] || chat.syncErrorMessage ? answer?.content : undefined) ?? live?.content ?? ''} reasoning={chat.reasoning[message.runId] ?? ''}
               active={active && !finalizing} stopped={stopped} stopping={active && stopping} copyable={!!answer} quarantined={answer?.quarantined} onProgress={followContent} />}
         </Fragment>
       })}
