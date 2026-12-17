@@ -30,6 +30,8 @@ func TestAgentSystemGolden(t *testing.T) {
 			Snapshot: &CapabilitySnapshot{ToolLoading: onDemandToolsV2, Tools: []Capability{platform, pull,
 				builtin("database_instance_create", "database"), builtin("database_instances", "database"), builtin("database_provision", "database"),
 				userInputCapability(), planCapability(), taskHistoryCapability(), toolSearchCapability()}}}, "d6878e4178e7dde8b3a049867cbf20e57155a7151af89a1fe72f8452224113f9"},
+		{"native-host", Run{DriverVersion: "v2", SessionID: "chat",
+			Snapshot: &CapabilitySnapshot{Tools: []Capability{builtin("host_exec", "host")}}}, "743f5e2d00d9e3a403c7afb347367f7020a10503d8d8cbf878f7aac4adad9c5c"},
 		{"workflow", Run{DriverVersion: "v2", WorkflowID: "workflow",
 			Snapshot: &CapabilitySnapshot{ToolLoading: onDemandToolsV2, Tools: []Capability{platform, pull, toolSearchCapability()}}}, "fa53217ae468844859f85fbd3d15c9a6d50effca15fea69eb834001b0be415dd"},
 	} {
@@ -138,5 +140,15 @@ func TestPromptFragmentRunConditions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHostPromptUsesGenericPaths(t *testing.T) {
+	a := &agentExecution{run: Run{DriverVersion: "v2", SessionID: "chat", Snapshot: &CapabilitySnapshot{
+		Tools: []Capability{{Name: "host_exec", Source: "builtin", Metadata: tools.Metadata{Domain: "host"}}},
+	}}}
+	text := a.agentSystemText(agentSystem)
+	if strings.Contains(text, "/boot/grub") || !strings.Contains(text, "host_exec") {
+		t.Fatalf("宿主提示词应使用通用规则：%s", text)
 	}
 }

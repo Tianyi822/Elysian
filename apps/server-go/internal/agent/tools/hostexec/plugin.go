@@ -73,7 +73,7 @@ func Plugin(service executor, grants Grants) *kardia.Plugin {
 			name, description, effect string
 			schema                    tools.Schema
 		}{
-			{"host_exec", "宿主信息、系统目录或命令输出直接使用 command，已有业务操作优先使用面板工具。" + domain.QueryScope() + "脚本用 script、interpreter、args，仅在只读沙箱中运行，只能读取运行库和公开系统信息（不能列 /boot/grub 等宿主目录，列目录请用 command 的 ls），禁止联网或直接写入。可选 readDir 仅限 /var/lib/ely-agent/input，outputFile 指定 /var/lib/ely-agent/ 下新文件保存标准输出（同步执行，最多 64 KiB）。脚本和变更必须由本人逐次确认。background 可后台运行，用 host_process_output 查询、host_process_cancel 停止。", "execute", exec},
+			{"host_exec", "宿主信息、系统目录或命令输出直接使用 command，已有业务操作优先使用面板工具。" + domain.QueryScope() + "脚本用 script、interpreter、args，仅在只读沙箱中运行，只能读取运行库和公开系统信息，不能通过脚本绕过宿主机目录访问范围，禁止联网或直接写入。可选 readDir 仅限 /var/lib/ely-agent/input，outputFile 指定 /var/lib/ely-agent/ 下新文件保存标准输出（同步执行，最多 64 KiB）。脚本和变更必须由本人逐次确认。background 可后台运行，用 host_process_output 查询、host_process_cancel 停止。", "execute", exec},
 			{"host_process_output", "读取本次运行的宿主进程输出及状态。", "read", process},
 			{"host_process_cancel", "确认后停止本次运行的宿主进程。", "write", process},
 		} {

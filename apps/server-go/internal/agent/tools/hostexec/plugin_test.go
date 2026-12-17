@@ -21,6 +21,9 @@ func TestManagedHostCatalog(t *testing.T) {
 		t.Fatal(rt.Schemas())
 	}
 	for _, schema := range rt.Schemas() {
+		if strings.Contains(schema.Description, "/boot/grub") {
+			t.Fatal("工具描述包含具体测试路径")
+		}
 		if schema.Name == "host_exec" && !strings.Contains(schema.Description, domain.QueryScope()) {
 			t.Fatal("model catalog differs from executable query catalog")
 		}
