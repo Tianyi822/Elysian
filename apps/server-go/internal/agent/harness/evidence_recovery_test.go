@@ -430,10 +430,14 @@ func TestStructuredFailureReportPersistsFactsWithoutParametersOrResults(t *testi
 		t.Fatalf("%+v", stored.Report)
 	}
 	page, err := s.messages(context.Background(), session.ID, "", 100)
-	if err != nil || len(page.Items) != 2 {
-		t.Fatal(err)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("运行报告不应生成助手消息：%+v %v", page, err)
 	}
-	text := page.Items[1].Content
+	result, err := s.terminalResult(context.Background(), s, stored)
+	if err != nil || result == nil || result.Origin != "runtime" {
+		t.Fatalf("运行报告缺失：%+v %v", result, err)
+	}
+	text := result.Content
 	if text != "缺少可信结束回执\n\n"+stored.Report.Next || !strings.Contains(text, "先核实") || strings.Contains(text, "SECRET_") || stored.Report.Steps[1].Error.Message != "需要更新登记版本" {
 		t.Fatalf("unsafe or incomplete report: %s", text)
 	}

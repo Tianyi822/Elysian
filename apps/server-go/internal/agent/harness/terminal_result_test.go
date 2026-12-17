@@ -32,16 +32,23 @@ func TestTerminalResultSavedWithFailureAndJSONLExactlyOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 			page, err := s.messages(context.Background(), session.ID, "", 100)
-			if err != nil || len(page.Items) != 2 {
-				t.Fatalf("messages=%+v err=%v", page, err)
+			if err != nil || len(page.Items) != 1 {
+				t.Fatalf("runtime 状态不应写入助手消息：messages=%+v err=%v", page, err)
 			}
-			result := page.Items[1]
+			stored, err := s.get(context.Background(), run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			terminal, err := s.terminalResult(context.Background(), s, stored)
+			if err != nil || terminal == nil {
+				t.Fatalf("终态状态缺失：%+v %v", terminal, err)
+			}
 			want := reason.Message
 			if want == "" {
 				want = "运行异常结束，未获得可用结果"
 			}
-			if result.Origin != "runtime" || result.Role != "assistant" || result.RunStatus != StateFailed || result.Content != "本轮任务未能完成。\n\n原因："+want {
-				t.Fatalf("运行结果错误：%+v", result)
+			if terminal.Origin != "runtime" || terminal.Content != "本轮任务未能完成。\n\n原因："+want {
+				t.Fatalf("运行状态错误：%+v", terminal)
 			}
 			lines, _ := readRecordLines(t, s, recordOwner{"session", session.ID})
 			count := 0
@@ -54,8 +61,8 @@ func TestTerminalResultSavedWithFailureAndJSONLExactlyOnce(t *testing.T) {
 					}
 				}
 			}
-			if count != 1 {
-				t.Fatalf("JSONL 结果条目=%d", count)
+			if count != 0 {
+				t.Fatalf("JSONL 不应出现运行时助手消息：%d", count)
 			}
 		})
 	}
@@ -65,10 +72,18 @@ func TestTerminalResultRollbackKeepsRunSessionAndLedgerTogether(t *testing.T) {
 	s, _ := openRuntimeTestStore(t)
 	session, task, run := sessionStoreFixture(t, s, "result-rollback", runtimeStoreTestTime)
 	run = acceptSessionTestRun(t, s, task, run, true)
-	_, before := readRecordLines(t, s, recordOwner{"session", session.ID})
-	if _, err := s.db.Exec(`CREATE TRIGGER reject_runtime_result BEFORE INSERT ON messages WHEN json_extract(NEW.document,'$.origin')='runtime' BEGIN SELECT RAISE(ABORT,'reject-runtime-result'); END`); err != nil {
+	if _, err := s.db.Exec(`CREATE TRIGGER reject_runtime_result BEFORE INSERT ON messages WHEN NEW.role='assistant' BEGIN SELECT RAISE(ABORT,'reject-runtime-result'); END`); err != nil {
 		t.Fatal(err)
 	}
+	_, err := s.change(context.Background(), run.ID, "prepare-model-result", func(tx sessionstore.Tx, r *Run) error {
+		r.DriverVersion, r.RecoveryPolicy = "v2", evidenceRecoveryPolicy
+		r.Report = &RunReport{Analysis: "模型分析", Reason: "失败"}
+		return saveRun(context.Background(), tx, r)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, before := readRecordLines(t, s, recordOwner{"session", session.ID})
 	if err := finishFailedTestRun(s, run.ID, StateFailed, &Failure{Code: "failed", Message: "失败原因"}); err == nil {
 		t.Fatal("消息写入失败应回滚整个终态事务")
 	}
@@ -107,12 +122,9 @@ func TestTerminalResultManualStopAndAutomaticInvalidation(t *testing.T) {
 				t.Fatal(err)
 			}
 			page, err := s.messages(context.Background(), session.ID, "", 100)
-			want := 2
-			if manual {
-				want = 1
-			}
+			want := 1
 			if err != nil || len(page.Items) != want {
-				t.Fatalf("manual=%t messages=%+v err=%v", manual, page, err)
+				t.Fatalf("manual=%t 不应写入运行时助手消息：messages=%+v err=%v", manual, page, err)
 			}
 			got, _ := s.get(context.Background(), run.ID)
 			result, err := s.terminalResult(context.Background(), s, got)
@@ -141,8 +153,13 @@ func TestTerminalResultRestartRecoveryAndLegacyProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, err := s.messages(context.Background(), session.ID, "", 100)
-	if err != nil || len(page.Items) != 2 || !strings.Contains(page.Items[1].Content, "面板重启中断了运行") {
+	if err != nil || len(page.Items) != 1 {
 		t.Fatalf("恢复结果=%+v err=%v", page, err)
+	}
+	gotRun, _ := s.get(context.Background(), run.ID)
+	terminal, err := s.terminalResult(context.Background(), s, gotRun)
+	if err != nil || terminal == nil || !strings.Contains(terminal.Content, "面板重启中断了运行") {
+		t.Fatalf("恢复状态缺失：%+v %v", terminal, err)
 	}
 	legacy := Run{ID: "old", SessionID: session.ID, Status: StateFailed, Error: &Failure{Code: "old", Message: "历史错误"}}
 	before := runtimeStoreCount(t, s, "messages")
@@ -167,8 +184,13 @@ func TestTerminalResultAutomaticCancellationStillHasResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, err := s.messages(context.Background(), session.ID, "", 100)
-	if err != nil || len(page.Items) != 2 || page.Items[1].Origin != "runtime" || !strings.Contains(page.Items[1].Content, "Wiki 页面已撤回") {
+	if err != nil || len(page.Items) != 1 {
 		t.Fatalf("系统取消不应冒充手动停止：%+v %v", page, err)
+	}
+	gotRun, _ := s.get(context.Background(), run.ID)
+	terminal, err := s.terminalResult(context.Background(), s, gotRun)
+	if err != nil || terminal == nil || terminal.Origin != "runtime" || !strings.Contains(terminal.Content, "Wiki 页面已撤回") {
+		t.Fatalf("系统取消状态缺失：%+v %v", terminal, err)
 	}
 }
 
@@ -184,12 +206,12 @@ func TestAgentFailurePublishesFactsWhenOptionalSummaryAlsoFails(t *testing.T) {
 		t.Fatalf("status=%+v", finished)
 	}
 	page, err := m.Messages(context.Background(), session.ID, "", 100)
-	if err != nil || len(page.Items) != 2 || page.Items[1].Origin != "runtime" || requests != 2 || finished.Report == nil || finished.Report.Analysis != "" {
+	if err != nil || len(page.Items) != 1 || requests != 2 || finished.Report == nil || finished.Report.Analysis != "" {
 		t.Fatalf("page=%+v err=%v requests=%d", page, err, requests)
 	}
 	output, err := m.ChatSnapshot(context.Background(), run.ID)
-	if err != nil || output.Timeline.TerminalResult == nil || output.Timeline.TerminalResult.Content != page.Items[1].Content {
-		t.Fatalf("快照与公开消息不一致：%+v %v", output, err)
+	if err != nil || output.Timeline.TerminalResult == nil || output.Timeline.TerminalResult.Origin != "runtime" {
+		t.Fatalf("快照缺少运行状态：%+v %v", output, err)
 	}
 }
 
@@ -223,7 +245,7 @@ func TestAgentFailureRetainsPartialOutputBesideRuntimeResult(t *testing.T) {
 		t.Fatalf("过程丢失：%+v", output.Timeline)
 	}
 	page, err := m.Messages(context.Background(), session.ID, "", 100)
-	if err != nil || len(page.Items) != 2 || page.Items[1].Origin != "runtime" || strings.Contains(page.Items[1].Content, content) {
+	if err != nil || len(page.Items) != 1 {
 		t.Fatalf("结果与过程混淆：%+v %v", page, err)
 	}
 }

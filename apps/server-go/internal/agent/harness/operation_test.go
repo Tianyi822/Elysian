@@ -345,12 +345,14 @@ func TestOperationDenyCancelExpireAndRevoke(t *testing.T) {
 				t.Fatalf("未授权派发或伪造成功：%+v calls=%d", got, calls.Load())
 			}
 			messages, err := m.Messages(ctx, s.ID, "", 20)
-			want := 2
-			if err != nil || len(messages.Items) != want {
-				t.Fatalf("没有回复片段时应保存确定性事实结果：%+v %v", messages, err)
+			if err != nil || len(messages.Items) != 1 {
+				t.Fatalf("没有模型回复时不应生成助手消息：%+v %v", messages, err)
 			}
-			if action != "cancel" && (messages.Items[1].Origin != "runtime" || got.Error == nil || !strings.Contains(messages.Items[1].Content, got.Error.Message)) {
-				t.Fatalf("失败原因未公开：%+v", messages)
+			if action != "cancel" {
+				output, err := m.ChatSnapshot(ctx, run.ID)
+				if err != nil || output.Timeline.TerminalResult == nil || got.Error == nil || !strings.Contains(output.Timeline.TerminalResult.Content, got.Error.Message) {
+					t.Fatalf("失败状态未公开：%+v %v", output, err)
+				}
 			}
 		})
 	}

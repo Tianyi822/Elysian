@@ -587,8 +587,12 @@ func TestAgentRequestBudgetReservesFinalConsolidation(t *testing.T) {
 		t.Fatalf("请求预算失效：%+v", got)
 	}
 	history, _ := m.Messages(context.Background(), s.ID, "", 50)
-	if len(history.Items) != 2 || history.Items[1].Origin != "runtime" || !strings.Contains(history.Items[1].Content, got.Error.Message) {
-		t.Fatalf("预算耗尽应发布真实失败结果：%+v", history)
+	if len(history.Items) != 1 {
+		t.Fatalf("预算耗尽不应生成助手消息：%+v", history)
+	}
+	output, err := m.ChatSnapshot(context.Background(), run.ID)
+	if err != nil || output.Timeline.TerminalResult == nil || !strings.Contains(output.Timeline.TerminalResult.Content, got.Error.Message) {
+		t.Fatalf("预算失败状态缺失：%+v %v", output, err)
 	}
 }
 

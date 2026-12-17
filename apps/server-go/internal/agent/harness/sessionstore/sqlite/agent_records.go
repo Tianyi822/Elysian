@@ -229,16 +229,16 @@ func (s *store) saveTerminalResult(ctx context.Context, tx *sql.Tx, r *Run) erro
 			return err
 		}
 	}
+	if result.Origin != "model" {
+		return nil
+	}
 	var exists bool
-	// 一个 Run 只有一条公开助手消息。取消已保存的片段保持原样，报告
-	// 单独留在 Run 和时间线中，不能覆盖片段或插入第二条助手消息。
+	// 一个 Run 只有一条公开助手消息。运行时状态和报告只留在 Run 与时间线中，
+	// 不能冒充助手回复或插入第二条助手消息。
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE run_id=? AND role='assistant')`, r.ID).Scan(&exists); err != nil || exists {
 		return err
 	}
 	message := Message{ID: state.RandomID(), SessionID: r.SessionID, TaskID: r.TaskID, RunID: r.ID, Role: "assistant", Content: result.Content, RunStatus: r.Status, CreatedAt: r.EndedAt}
-	if result.Origin == "runtime" {
-		message.Origin = "runtime"
-	}
 	return s.appendMessage(ctx, tx, &message)
 }
 

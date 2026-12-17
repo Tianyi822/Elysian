@@ -120,7 +120,7 @@ func TestResourceBudgetStopsAndRestores(t *testing.T) {
 			runtimeEventually(t, func() bool { return m.Info().Agent.Available })
 			before := calls.Load()
 			history, err := m.Messages(context.Background(), session.ID, "", 50)
-			if err != nil || len(history.Items) != 2 || history.Items[1].Origin != "runtime" || !strings.Contains(history.Items[1].Content, "本轮额度已用完，进度已保存") {
+			if err != nil || len(history.Items) != 1 {
 				t.Fatalf("预算结果缺失：%+v %v", history, err)
 			}
 			m = reopenOperationManager(t, m)
@@ -143,7 +143,7 @@ func TestResourceBudgetStopsAndRestores(t *testing.T) {
 					}
 				}
 			}
-			if results != 1 {
+			if results != 0 {
 				t.Fatalf("预算收尾重复：%d", results)
 			}
 		})
@@ -240,8 +240,8 @@ func TestBudgetContinuationAtomicAcceptanceAndRace(t *testing.T) {
 		t.Fatal("接受了过期按钮")
 	}
 	messages, _ := s.messages(ctx, session.ID, "", 50)
-	if len(messages.Items) != 4 {
-		t.Fatalf("重复消息：%+v", messages)
+	if len(messages.Items) != 3 {
+		t.Fatalf("应保留两条用户消息和一条模型回复：%+v", messages)
 	}
 }
 
@@ -467,7 +467,7 @@ func TestBudgetStopTransactionRollback(t *testing.T) {
 	run.DriverVersion, run.BudgetPolicy = "v2", resourceBudgetPolicy
 	run = acceptSessionTestRun(t, s, task, run, true)
 	_, before := readRecordLines(t, s, recordOwner{"session", session.ID})
-	if _, err := s.db.Exec(`CREATE TRIGGER reject_budget_result BEFORE INSERT ON messages WHEN json_extract(NEW.document,'$.origin')='runtime' BEGIN SELECT RAISE(ABORT,'reject-budget-result'); END`); err != nil {
+	if _, err := s.db.Exec(`CREATE TRIGGER reject_budget_result BEFORE INSERT ON run_events WHEN json_extract(NEW.document,'$.type')='run/interrupted' BEGIN SELECT RAISE(ABORT,'reject-budget-result'); END`); err != nil {
 		t.Fatal(err)
 	}
 	m := &Manager{store: s, deps: Deps{Now: func() time.Time { return runtimeStoreTestTime }}}
