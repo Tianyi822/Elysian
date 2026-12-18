@@ -54,25 +54,6 @@ function pageGateway(overrides: Partial<ElysianGateway['containers']> = {}): Ely
       pullImage: (...args: Parameters<ElysianGateway['containers']['pullImage']>) => base.containers.pullImage(...args),
       watchLive: (handlers: Parameters<typeof base.containers.watchLive>[0]) => base.containers.watchLive(handlers),
       requestAction: async (id: string) => CONTAINERS.find((c) => c.id === id)!,
-      // 工作区直通 mock 实现：页面测试不覆盖它时也该拿到可用的演示行为。
-      listApps: () => base.containers.listApps(),
-      createApp: (input: { slug: string; displayName: string }) => base.containers.createApp(input),
-      removeApp: (slug: string) => base.containers.removeApp(slug),
-      uploadAppFile: (slug: string, path: string, file: Blob) => base.containers.uploadAppFile(slug, path, file),
-      removeAppFile: (slug: string, path: string) => base.containers.removeAppFile(slug, path),
-      readAppContent: (slug: string, path: string) => base.containers.readAppContent(slug, path),
-      writeAppContent: (slug: string, path: string, content: string) =>
-        base.containers.writeAppContent(slug, path, content),
-      checkCompose: (slug: string, path: string) => base.containers.checkCompose(slug, path),
-      previewAppBuild: (slug: string, input: Parameters<typeof base.containers.previewAppBuild>[1]) =>
-        base.containers.previewAppBuild(slug, input),
-      submitAppBuild: (slug: string, input: Parameters<typeof base.containers.submitAppBuild>[1]) =>
-        base.containers.submitAppBuild(slug, input),
-      listAppBuilds: (slug: string) => base.containers.listAppBuilds(slug),
-      getAppBuild: (slug: string, taskId: string) => base.containers.getAppBuild(slug, taskId),
-      getAppBuildLogs: (slug: string, taskId: string, offset: number) =>
-        base.containers.getAppBuildLogs(slug, taskId, offset),
-      cancelAppBuild: (slug: string, taskId: string) => base.containers.cancelAppBuild(slug, taskId),
     },
     overrides,
   )
