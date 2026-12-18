@@ -186,7 +186,6 @@ export type ContainerRecreateConfig = {
   composeProject?: string
   composeService?: string
   composeManaged?: boolean
-  composeWorkspace?: string
   blockedReason?: string
   latest?: ContainerRecreateTask
 }
