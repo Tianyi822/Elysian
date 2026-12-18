@@ -43,7 +43,7 @@ export function DatabaseEngineSwitch({ onRefresh, refreshing }: { onRefresh: () 
       {/* 固有宽度探针不参与布局，页签收起后仍可测量。 */}
       <div
         aria-hidden
-        className="pointer-events-none invisible absolute top-0 left-0 overflow-hidden"
+        className="pointer-events-none invisible absolute top-0 left-0 w-0 overflow-hidden"
       >
         <div ref={tabsProbeRef} className="flex w-max">
           <HeaderTabs items={ENGINE_TABS} value={engine} onSelect={setTab} groupLabel="数据库类型" />
