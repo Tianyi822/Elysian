@@ -17,7 +17,6 @@ const SSH_MOUNT = '/api/security/ssh'
 const USERS_MOUNT = '/api/security/users'
 const FILES_MOUNT = '/api/files'
 const DOCKER_MOUNT = '/api/docker'
-const CONTAINER_APPS_MOUNT = '/api/container-apps'
 const DATABASE_MOUNT = '/api/databases'
 const LOGS_MOUNT = '/api/logs'
 const TERMINAL_MOUNT = '/api/terminals'
@@ -29,7 +28,6 @@ const HTTP_ENDPOINTS: readonly { label: string; path: string }[] = [
   { label: '主机用户', path: `${USERS_MOUNT}/list` },
   { label: '文件管理', path: `${FILES_MOUNT}/entries` },
   { label: '容器', path: `${DOCKER_MOUNT}/containers` },
-  { label: '容器工作区', path: `${CONTAINER_APPS_MOUNT}/` },
   { label: '数据库', path: `${DATABASE_MOUNT}/` },
   { label: '日志', path: `${LOGS_MOUNT}/runtime` },
   // 平台内存与依赖检测同挂 /api/platform（Go 侧 PlatformMount，无独立子常量）。
@@ -53,6 +51,10 @@ describe('vite 同源代理表', () => {
     { name: 'dev', proxy: config.server?.proxy ?? {} },
     { name: 'preview', proxy: config.preview?.proxy ?? {} },
   ] as const
+
+  it.each(tables)('$name 不再代理 Docker 工作区端点', ({ proxy }) => {
+    expect(coveredBy(Object.keys(proxy), '/api/container-apps')).toBe(false)
+  })
 
   it.each(tables)('$name 覆盖全部浏览器侧端点前缀', ({ proxy }) => {
     const keys = Object.keys(proxy)
