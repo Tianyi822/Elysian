@@ -12,12 +12,14 @@ import { useSilentPolling } from '../../components/useSilentPolling'
 import { useDatabaseStore } from '../../stores/databaseStore'
 import { useDependencyProbeStore } from '../../stores/dependencyProbeStore'
 import { DatabaseContainerCard } from './DatabaseContainerCard'
+import { DatabaseContainerEmptyState } from './DatabaseContainerEmptyState'
 import { DatabaseCreateDialog } from './DatabaseCreateDialog'
 import { DatabaseEngineSwitch } from './DatabaseEngineSwitch'
 import { DatabaseLogicalCreateDialog } from './DatabaseLogicalCreateDialog'
 import { DatabaseLogicalTasks } from './DatabaseLogicalTasks'
 import { projectDatabaseCards } from './projectDatabaseCard'
 import { SqliteFileCard } from './SqliteFileCard'
+import { RealDatabaseCreateDialog } from './RealDatabaseCreateDialog'
 
 export function DatabasePage() {
   const gateway = useGateway()
@@ -35,6 +37,8 @@ export function DatabasePage() {
   const refreshing = useDatabaseStore((state) => sqlite ? state.sqliteRefreshing : state.refreshing)
   const load = useDatabaseStore((state) => state.load)
   const openCreate = useDatabaseStore((state) => state.openCreate)
+  const createOpen = useDatabaseStore((state) => state.createOpen)
+  const createKind = useDatabaseStore((state) => state.createKind)
   const removingSqliteIds = useDatabaseStore((state) => state.removingSqliteIds)
   const removeSqliteFile = useDatabaseStore((state) => state.removeSqliteFile)
   const check = useDependencyProbeStore((state) => state.check)
@@ -63,6 +67,10 @@ export function DatabasePage() {
   const empty = status === 'ready' && (sqlite ? sqliteFiles.length === 0 : cards.length === 0)
   const refresh = () => { void load(gateway, { kind }); setTaskRevision(revision => revision + 1) }
   const addLabel = sqlite ? '添加 SQLite 文件' : '添加数据库'
+  const addDatabase = () => {
+    if (sql && filtered.some(row => row.status !== 'missing')) setLogicalEngine(engine)
+    else openCreate(sqlite ? 'file' : 'container')
+  }
 
   return (
     <>
@@ -72,10 +80,7 @@ export function DatabasePage() {
         {(sqlite || sql) && (
           <IconButton asChild label={addLabel} tooltipSide="bottom">
             <Button variant="primary" type="button" aria-label={addLabel} disabled={status !== 'ready'}
-              onClick={() => {
-                if (sql) setLogicalEngine(engine)
-                else openCreate('file')
-              }}
+              onClick={addDatabase}
               className="h-8 shrink-0 whitespace-nowrap max-md:size-8 max-md:rounded-full max-md:px-0">
               <Plus size={16} aria-hidden className="md:hidden" />
               <span className="hidden md:inline">{addLabel}</span>
@@ -93,11 +98,12 @@ export function DatabasePage() {
           <LoadingState label={sqlite ? '正在加载 SQLite 文件…' : '正在加载数据库数据…'} />
         ) : empty ? (
           <div className="my-auto">
-            <EmptyState
+            {sqlite ? <EmptyState
               variant="plain"
-              title={sqlite ? '没有 SQLite 文件' : sql ? `没有 ${engine} 业务数据库` : `没有 ${engine} 数据库容器`}
-              description={sqlite ? '新建空库或上传独立 SQLite 快照。' : sql ? '添加数据库以创建业务库。实例与容器在 Docker 页管理。' : '在 Docker 页创建数据库容器。本机已有的数据库容器会自动出现在这里。'}
-            />
+              title="没有 SQLite 文件"
+              description="新建空库或上传独立 SQLite 快照。"
+            /> : <DatabaseContainerEmptyState key={engine} engine={engine} instances={filtered}
+              onInstall={() => openCreate('container')} onCreateDatabase={addDatabase} />}
           </div>
         ) : sqlite ? (
           <ul aria-label="SQLite 文件列表" className={CTL_CARD_GRID}>
@@ -131,6 +137,7 @@ export function DatabasePage() {
         )}
       </section>
       <DatabaseCreateDialog />
+      {!sqlite && createOpen && createKind === 'container' && <RealDatabaseCreateDialog key={engine} engine={engine} />}
       {logicalEngine === engine && <DatabaseLogicalCreateDialog instances={filtered} onClose={() => setLogicalEngine(undefined)}
         onAccepted={() => { setLogicalEngine(undefined); setTaskRevision(revision => revision + 1) }} />}
     </>

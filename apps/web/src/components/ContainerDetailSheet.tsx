@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CONTAINER_STATUS_LABELS, RESTART_POLICY_LABELS, type Container, type ContainerRecreateConfig } from '@elysian/contracts'
 import { useGateway } from '../adapters/GatewayProvider'
 import { readContainerInventory, useContainersStore } from '../stores/containersStore'
+import { useDatabaseStore } from '../stores/databaseStore'
 import { useClipboardCopy } from './CopyButton'
 import { IconButton } from './IconButton'
 import { Button } from './Button'
@@ -27,6 +28,11 @@ function Rows({ rows }: { rows: readonly { key: string; value: ReactNode }[] }) 
 
 function ContainerDetail({ container, close }: { container: Container; close(): void }) {
   const gateway = useGateway()
+  const database = useDatabaseStore(s => s.databases.find(row => row.containerId === container.id))
+  const removing = useDatabaseStore(s => s.removingContainerIds.includes(container.id))
+  const busy = useContainersStore(s => s.busyActions.some(key => key.startsWith(`${container.id}:`)))
+  const starting = useContainersStore(s => s.busyActions.includes(`${container.id}:start`))
+  const runAction = useContainersStore(s => s.runAction)
   const image = useContainersStore(s => s.images.find(candidate => candidate.id === container.imageId))
   const [config, setConfig] = useState<ContainerRecreateConfig>()
   const [error, setError] = useState('')
@@ -71,6 +77,7 @@ function ContainerDetail({ container, close }: { container: Container; close(): 
     { id: 'command', title: '启动命令', content: <ContainerStartupCommand argv={config?.argv} fallback={current.command} /> },
   ]
   const canEdit = config && !config.blockedReason && !config.composeManaged && task?.state !== 'running' && task?.state !== 'unknown' && gateway.containers.submitRecreate
+  const canStart = database && database.status !== 'missing' && container.status === 'stopped' && current.status === 'stopped'
   return <>
     <SheetHeader>
       <div className="flex min-w-0 items-start gap-3">
@@ -105,8 +112,13 @@ function ContainerDetail({ container, close }: { container: Container; close(): 
         </>}
       </div>
     </ScrollArea>
-    {!editing && canEdit && <footer className="shrink-0 border-t border-line px-4 py-3 sm:px-5">
-      <Button type="button" onClick={() => setEditing(true)}>编辑配置</Button>
+    {!editing && (canStart || canEdit) && <footer className="flex shrink-0 flex-wrap gap-2 border-t border-line px-4 py-3 sm:px-5">
+      {canStart && <Button type="button" disabled={busy || removing} isLoading={starting} loadingText="正在启动…"
+        onClick={async () => {
+          await runAction(gateway, container.id, 'start')
+          if (useContainersStore.getState().detailContainerId === container.id) refresh()
+        }}>启动容器</Button>}
+      {canEdit && <Button type="button" onClick={() => setEditing(true)}>编辑配置</Button>}
     </footer>}
   </>
 }
