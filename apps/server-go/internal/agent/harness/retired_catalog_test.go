@@ -24,9 +24,6 @@ func TestRetiredToolsUseExactRegisteredReplacements(t *testing.T) {
 		{"website_deployment_logs", "website_deployment_get"},
 		{"docker_image_pull_logs", "docker_image_pull_get"},
 		{"registry_host_check", "docker_registry_probe"},
-		{"app_build_logs", "build_get"},
-		{"app_directory", "app_lookup"},
-		{"app_workspace_remove_file", "app_workspace_write"},
 		{"platform_memory", "platform_sample"},
 		{"platform_metrics", "platform_sample"},
 	} {
@@ -51,7 +48,7 @@ func TestRetiredToolReplacementRespectsRegistrationAndExistingSelections(t *test
 		m := &Manager{deps: Deps{Tools: &dockerSelectionTools{schemas: []tools.PublicSchema{
 			{Name: "platform_sample", Metadata: tools.Metadata{Exposure: exposure}},
 		}}}}
-		got := m.withCurrentAgentTools(Environment{Tools: []string{"platform_memory", "app_directory"}})
+		got := m.withCurrentAgentTools(Environment{Tools: []string{"platform_memory", "registry_host_check"}})
 		if len(got.Tools) != 0 {
 			t.Fatalf("承接了未装配的 Agent 工具：%+v", got)
 		}
@@ -60,11 +57,11 @@ func TestRetiredToolReplacementRespectsRegistrationAndExistingSelections(t *test
 		{Name: "platform_sample", Metadata: tools.Metadata{Exposure: "agent"}},
 	}}}}
 	env := Environment{
-		Tools:           []string{"platform_memory", "platform_metrics", "platform_sample", "unchanged", "unchanged", "docker_container_start_extra", "website_start_extra", "app_directory_extra", "database_list"},
+		Tools:           []string{"platform_memory", "platform_metrics", "platform_sample", "unchanged", "unchanged", "docker_container_start_extra", "website_start_extra", "platform_memory_extra", "database_list"},
 		TrustedReadOnly: []string{"platform_memory", "platform_metrics", "database_list", "unchanged"},
 	}
 	got := m.withCurrentAgentTools(env)
-	want := []string{"platform_sample", "unchanged", "unchanged", "docker_container_start_extra", "website_start_extra", "app_directory_extra"}
+	want := []string{"platform_sample", "unchanged", "unchanged", "docker_container_start_extra", "website_start_extra", "platform_memory_extra"}
 	if !reflect.DeepEqual(got.Tools, want) || !reflect.DeepEqual(got.TrustedReadOnly, []string{"unchanged"}) {
 		t.Fatalf("承接合并改变了原选择或匹配了非精确名称：%+v", got)
 	}
@@ -75,8 +72,8 @@ func TestRetiredToolReplacementRespectsRegistrationAndExistingSelections(t *test
 }
 
 func TestRetiredToolsRemainUsableThroughNewContinuedAndEditedRuns(t *testing.T) {
-	legacy := []string{"platform_memory", "platform_metrics", "app_directory", "app_build_logs", "website_source_analysis", "website_deployment_logs"}
-	current := []string{"platform_sample", "app_lookup", "build_get", "website_source_get", "website_deployment_get"}
+	legacy := []string{"platform_memory", "platform_metrics", "website_source_analysis", "website_deployment_logs"}
+	current := []string{"platform_sample", "website_source_get", "website_deployment_get"}
 	var schemas []tools.PublicSchema
 	for _, name := range append(append([]string{}, legacy...), current...) {
 		schemas = append(schemas, tools.PublicSchema{
