@@ -71,7 +71,7 @@ function containerBusy(keys: readonly string[], id: string): boolean {
   return keys.some((key) => key.startsWith(`${id}:`))
 }
 
-type ContainerView = 'grid' | 'images' | 'apps'
+type ContainerView = 'grid' | 'images'
 
 export const useContainersStore = create<TabMemoryState<ContainerView> & ContainerImagesState & ContainerTerminalState & {
   status: 'idle' | 'loading' | 'ready' | 'error'

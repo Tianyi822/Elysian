@@ -98,6 +98,15 @@ afterEach(async () => {
 })
 
 describe('容器页骨架', () => {
+  it('旧工作区链接显示容器列表，页签只提供容器和镜像', async () => {
+    renderApp('/docker?view=apps#workspace-demo', { gateway: pageGateway() })
+    await screen.findByRole('list', { name: '容器列表' })
+    const tabs = within(screen.getByRole('main')).getByRole('group', { name: '视图切换' })
+    expect(within(tabs).getAllByRole('button').map(button => button.textContent)).toEqual(['容器', '镜像'])
+    expect(screen.queryByText('工作区', { exact: true })).not.toBeInTheDocument()
+    expect(useContainersStore.getState().tab).toBe('grid')
+  })
+
   it('进入页面渲染全部 10 个容器', async () => {
     renderApp('/docker', { gateway: pageGateway() })
     const list = await screen.findByRole('list', { name: '容器列表' })
@@ -320,6 +329,7 @@ describe('镜像视图', () => {
     ).toHaveClass('hidden')
 
     await user.click(trigger)
+    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['容器', '镜像'])
     await user.click(await screen.findByRole('option', { name: '镜像' }))
 
     expect(useContainersStore.getState().tab).toBe('images')

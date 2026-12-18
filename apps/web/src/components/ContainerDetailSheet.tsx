@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CONTAINER_STATUS_LABELS, RESTART_POLICY_LABELS, type Container, type ContainerRecreateConfig } from '@elysian/contracts'
-import { Link } from 'react-router'
 import { useGateway } from '../adapters/GatewayProvider'
 import { readContainerInventory, useContainersStore } from '../stores/containersStore'
 import { useClipboardCopy } from './CopyButton'
@@ -96,7 +95,7 @@ function ContainerDetail({ container, close }: { container: Container; close(): 
         {error && <div role="status" className="text-xs text-fg-muted">{error} <Button variant="link" onClick={() => setReload(value => value + 1)}>重试</Button></div>}
         {config?.composeManaged && <p className="text-sm [overflow-wrap:anywhere]">
           Compose 项目 {config.composeProject || '未知'} · 服务 {config.composeService || '未知'}。
-          请修改项目配置后重新部署。 {config.composeWorkspace && <Link className="underline" to={`/docker#workspace-${config.composeWorkspace}`} onClick={() => { close(); useContainersStore.getState().setTab('apps') }}>容器工作区 · {config.composeWorkspace}</Link>}
+          请修改项目配置后重新部署。
         </p>}
         {!config?.composeManaged && config?.blockedReason && <p className="text-sm text-fg-muted">{config.blockedReason}</p>}
         {editing && config ? <ContainerRecreateEditor config={config} gateway={gateway}

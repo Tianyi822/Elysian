@@ -21,7 +21,6 @@ import { CONTAINER_LIVE_RECONNECT_MESSAGE } from '../../utils/containerCopy'
 import { useContainersStore } from '../../stores/containersStore'
 import { useDatabaseStore } from '../../stores/databaseStore'
 import { useDependencyProbeStore } from '../../stores/dependencyProbeStore'
-import { ContainerAppsPanel } from './ContainerAppsPanel'
 import { ContainerCard } from './ContainerCard'
 import { ContainerCreateDialog } from './ContainerCreateDialog'
 import { ContainerDetailSheet } from '../../components/ContainerDetailSheet'
@@ -56,7 +55,7 @@ export function ContainerPage() {
   const selectedContainer = query.get('containerId')
   const requestedView = query.get('view')
   const requestedTab = selectedContainer !== null || requestedView === 'containers' ? 'grid'
-    : requestedView === 'images' || requestedView === 'apps' ? requestedView : undefined
+    : requestedView === 'images' ? 'images' : undefined
   const openedContainer = useRef<string | null>(null)
   const status = useContainersStore((s) => s.status)
   const errorMessage = useContainersStore((s) => s.errorMessage)
@@ -114,16 +113,6 @@ export function ContainerPage() {
       }
     }
   }, [containers, selectedContainer, databaseById])
-
-  // 文件工作区不依赖 Docker Engine 就绪；引擎错误只影响容器、镜像与构建。
-  if (view === 'apps') {
-    return (
-      <div className="mb-6">
-        <DockerDependencyEntry className="mb-4" onReady={() => load(gateway)} />
-        <ContainerAppsPanel />
-      </div>
-    )
-  }
 
   if (status !== 'ready') {
     return (

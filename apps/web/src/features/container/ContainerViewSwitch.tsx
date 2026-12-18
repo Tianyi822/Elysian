@@ -9,18 +9,17 @@ import { GooeySelect } from '../../components/GooeySelect'
 import { useContainersStore } from '../../stores/containersStore'
 
 /** 容器区视图页签：值与 containers store 的 view 取值一致。 */
-const VIEW_TABS: readonly HeaderTabItem<'grid' | 'images' | 'apps'>[] = [
+const VIEW_TABS: readonly HeaderTabItem<'grid' | 'images'>[] = [
   { value: 'grid', label: '容器' },
   { value: 'images', label: '镜像' },
-  { value: 'apps', label: '工作区' },
 ]
 
 /**
- * 容器/镜像/工作区视图切换。经路由 handle 挂进顶栏，占据原本的标题位（该页经 handle 声明藏掉可视标题），
+ * 容器/镜像视图切换。经路由 handle 挂进顶栏，占据原本的标题位（该页经 handle 声明藏掉可视标题），
  * 与页内内容共用同一 store；从带 view 的链接进入时，切换同步到该 URL。
  *
  * 两条线决定形态：视口窄于 768px（见 app/layout/narrowViewport.ts）一律只显当前项、其余收进浮层菜单；
- * 宽屏下再看顶栏留给它的宽度——三项是一行短词，通常都摆得下，摆不下才收起（宽度由外壳量出，
+ * 宽屏下再看顶栏留给它的宽度——两项是一行短词，通常都摆得下，摆不下才收起（宽度由外壳量出，
  * 见 app/layout/headerAccessoryWidth.ts）。摊开所需宽度由隐藏探针量出，探针与可见形态共用同一段渲染。
  *
  * 两种形态都常驻 DOM、只切显示，测量与查询因此都不受当前形态影响。
@@ -54,7 +53,7 @@ export function ContainerViewSwitch() {
 
   return (
     <>
-      {/* 固有宽度探针：脱离布局，量出三项摊开需要多宽。 */}
+      {/* 固有宽度探针：脱离布局，量出两项摊开需要多宽。 */}
       <div
         aria-hidden
         className="pointer-events-none invisible absolute top-0 left-0 overflow-hidden"
