@@ -36,7 +36,6 @@ import (
 	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/recovery"
 	"elysian/server/internal/agent/tools"
-	toolapps "elysian/server/internal/agent/tools/containerapps"
 	tooldatabase "elysian/server/internal/agent/tools/database"
 	tooldocker "elysian/server/internal/agent/tools/docker"
 	toolfiles "elysian/server/internal/agent/tools/files"
@@ -51,7 +50,6 @@ import (
 	"elysian/server/internal/applog"
 	"elysian/server/internal/auth"
 	"elysian/server/internal/config"
-	"elysian/server/internal/containerapps"
 	"elysian/server/internal/contract"
 	"elysian/server/internal/database"
 	"elysian/server/internal/docker"
@@ -218,14 +216,9 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 
 	panelStore := panel.Store{Root: paths.ElysianHome, Inspector: sqlite.Inspector{}}
 	panelManager := panel.Manager{Store: panelStore, Host: panel.SystemHost{Store: panelStore, DockerSocket: cfg.DockerSocket, AgentRecovery: recovery.Maintenance{}}, Source: panel.DefaultSource(), Ports: cfg.PanelPorts(), Enabled: cfg.BareMetal}
-	containerAppsRegistry := &containerapps.Registry{MountRoot: cfg.MountRoot}
-	appBuilds := containerapps.NewProductionBuildManager(containerapps.BuildDeps{Engine: stack.Engine, Policy: docker.CheckRegistryHost, Registry: containerAppsRegistry})
-	appHandler := containerapps.Handler{Registry: containerAppsRegistry, EngineAvailable: stack.Ready, Engine: stack.Engine, Policy: docker.CheckRegistryHost, Logs: appLogs, Builds: appBuilds}
-	appAgent := containerapps.NewAgentFacade(appHandler, agentAuthorize)
 	websiteDeps := websites.Deps{EngineAvailable: stack.Ready, Engine: stack.Engine, Views: stack.Views, SelfID: stack.SelfID, PortOpener: portOpener, Logs: appLogs, Cfg: cfg, AgentAuthorize: agentAuthorize}
 	websiteDeps.AgentFacade = websites.NewAgentFacade(websiteDeps)
-	plugins := []*kardia.Plugin{toolapps.Plugin(toolapps.Deps{Workspace: containerAppsRegistry, Builds: appBuilds, Facade: appAgent}, toolapps.Config{})}
-	plugins = append(plugins, toolplatform.Plugin(toolplatform.Deps{Facade: platformDeps.AgentFacade}, toolplatform.Config{}))
+	plugins := []*kardia.Plugin{toolplatform.Plugin(toolplatform.Deps{Facade: platformDeps.AgentFacade}, toolplatform.Config{})}
 	plugins = append(plugins, toolpanel.Plugin(toolpanel.Deps{Manager: panelManager, Authorize: agentAuthorize}, toolpanel.Config{}))
 	plugins = append(plugins, toolwebfetch.Plugin(toolwebfetch.Deps{Fetcher: webfetch.New(webfetch.Options{}), Authorize: agentAuthorize}))
 	if securityDeps.AgentFacade.Available() {
@@ -298,7 +291,7 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 	}
 	factory := harnessFactory(func(config *config.Config, views seam.DockerViews) (http.Handler, func(context.Context) error, error) {
 		legacy := database.LegacyTaskLedger{StateDir: paths.StateDir}
-		inspect := agentTaskInspector(websiteDeps.AgentFacade, appAgent, stack.Agent, legacy, databaseDeps.AgentFacade)
+		inspect := agentTaskInspector(websiteDeps.AgentFacade, stack.Agent, legacy, databaseDeps.AgentFacade)
 		var describeTarget func(context.Context, string) (harness.ApprovalTarget, error)
 		var describeRecreate func(context.Context, string, string) []string
 		if stack.Agent != nil {
@@ -369,9 +362,9 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 			DescribeTarget:   describeTarget,
 			DescribeRecreate: describeRecreate,
 			Paths:            paths.Default, Home: paths.ElysianHome, Bridge: bridge, Authority: authority,
-			CancelTask:  agentTaskCanceller(websiteDeps.AgentFacade, appAgent, stack.Agent, legacy, databaseDeps.AgentFacade),
+			CancelTask:  agentTaskCanceller(websiteDeps.AgentFacade, stack.Agent, legacy, databaseDeps.AgentFacade),
 			InspectTask: inspect, VerifyTask: agentTaskVerifier(stack.Agent, databaseDeps.AgentFacade),
-			LookupTask:    agentTaskLookup(websiteDeps.AgentFacade, appAgent, stack.Agent, legacy, databaseDeps.AgentFacade),
+			LookupTask:    agentTaskLookup(websiteDeps.AgentFacade, stack.Agent, legacy, databaseDeps.AgentFacade),
 			ReconcileTask: agentTaskReconciler(inspect, stack.Agent, databaseDeps.AgentFacade),
 		})
 	})
@@ -405,7 +398,6 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 			appLogs.Runtime("warn", "server.firewall", "Docker 放行规则清理未确认："+err.Error())
 		}))
 	}
-	runtime.closeFuncs = append(runtime.closeFuncs, appBuilds.Close)
 	if websiteDeps.AgentFacade != nil {
 		runtime.closeFuncs = append(runtime.closeFuncs, websiteDeps.AgentFacade.Close)
 	}
@@ -480,9 +472,6 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 		}))
 		api.Mount(shared.LogsMount, logs.NewRouter(logs.Deps{Service: appLogs}))
 		api.Mount(shared.DockerMount, stack.Router)
-		// 容器应用工作区：配置文件的存放、内容读写、compose 路径自检与镜像构建
-		//（构建按 ADR-0021：引擎 /build classic 构建器，任务模型同 websites）。
-		api.Mount(shared.ContainerAppsMount, appHandler.Router())
 		api.Mount(shared.DatabaseMount, database.NewRouter(databaseDeps))
 		api.Mount(shared.WebsitesMount, websites.NewRouter(websiteDeps))
 		// metrics 域两个根级端点（无共同前缀，不走 Mount）：仪表盘历史查询与事件流。

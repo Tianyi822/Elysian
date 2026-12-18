@@ -22,12 +22,11 @@ func panelTools(runtime *tools.Runtime, authority *tools.Authority) func(http.Ha
 			invoke := func(ctx context.Context, name string, args map[string]any) (any, error) {
 				switch name {
 				case "website_list", "website_access_set", "website_rollback", "website_source_get", "website_deployment_submit", "website_deployments_list", "website_deployment_get", "website_deployment_cancel", "website_deployment_logs":
-				case "app_workspace_create", "app_workspace_remove", "app_workspace_write", "app_build_preview", "app_build_submit", "workspace_read_file", "workspace_list_files", "compose_check":
 				case "file_copy", "file_move", "firewall_snapshot", "firewall_rule_ensure", "security_snapshot", "database_provision", "database_instance_create", "database_instance_delete", "database_logical_delete":
 				case "docker_image_pull", "docker_container_create_service", "docker_context_view":
 				case "docker_container_remove", "docker_image_remove", "docker_registry_list", "docker_registry_probe", "docker_image_search", "docker_image_tags":
 				case "docker_containers_list", "docker_images_list", "docker_container_power":
-				case "database_instances", "app_list", "app_lookup", "build_list", "build_get", "build_cancel", "app_build_logs", "file_list", "logs_read":
+				case "database_instances", "file_list", "logs_read":
 				case "website_start", "website_stop", "website_logs", "website_remove", "website_runtimes", "firewall_ip_unblock":
 				case "docker_container_recreate_preview", "docker_container_recreate":
 				case "platform_sample", "platform_dependencies", "security_users", "security_login_records", "panel_info", "panel_update_check", "panel_update_history":

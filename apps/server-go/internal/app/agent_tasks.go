@@ -12,7 +12,6 @@ import (
 	"elysian/server/internal/agent/toolmeta"
 	"elysian/server/internal/agent/tools"
 	tooldatabase "elysian/server/internal/agent/tools/database"
-	"elysian/server/internal/containerapps"
 	"elysian/server/internal/database"
 	"elysian/server/internal/docker"
 	"elysian/server/internal/websites"
@@ -45,12 +44,6 @@ func websiteTaskStatus(status websites.AgentTaskStatus) tools.TaskStatus {
 	running := status.State == "queued" || status.State == "building" || status.State == "publishing" || status.State == "awaiting-config"
 	outcome := taskOutcome(status.Terminal, status.Failed, running)
 	return normalizedTaskStatus(outcome, status.State, status.Value, "website-task-"+string(outcome), status.Error, agentTaskProgress(status.State, status.Terminal, status.Stage, status.UpdatedAt, "正在执行网站任务"))
-}
-
-func containerBuildTaskStatus(status containerapps.AgentTaskStatus) tools.TaskStatus {
-	running := status.State == containerapps.BuildStateQueued || status.State == containerapps.BuildStateBuilding
-	outcome := taskOutcome(status.Terminal, status.Failed, running)
-	return normalizedTaskStatus(outcome, status.State, status.Value, "container-app-build-"+string(outcome), status.Error, agentTaskProgress(status.State, status.Terminal, status.Stage, status.UpdatedAt, "正在构建容器镜像"))
 }
 
 func agentTaskReconciler(inspect func(context.Context, tools.TaskReference) (tools.TaskStatus, error), containers *docker.AgentFacade, provisioning *database.AgentFacade) func(context.Context, tools.TaskReconciliation) error {
@@ -172,7 +165,7 @@ func provisioningReady(provisioning *database.AgentFacade) error {
 	return nil
 }
 
-func agentTaskInspector(sites *websites.AgentFacade, apps *containerapps.AgentFacade, containers *docker.AgentFacade, databases database.LegacyTaskLedger, provisioning *database.AgentFacade) func(context.Context, tools.TaskReference) (tools.TaskStatus, error) {
+func agentTaskInspector(sites *websites.AgentFacade, containers *docker.AgentFacade, databases database.LegacyTaskLedger, provisioning *database.AgentFacade) func(context.Context, tools.TaskReference) (tools.TaskStatus, error) {
 	return func(ctx context.Context, ref tools.TaskReference) (tools.TaskStatus, error) {
 		if ref.ID == "" || ref.RequestID == "" {
 			return tools.TaskStatus{}, errors.New("异步任务身份缺失")
@@ -260,15 +253,6 @@ func agentTaskInspector(sites *websites.AgentFacade, apps *containerapps.AgentFa
 				return tools.TaskStatus{}, errors.New("网站任务请求身份不匹配")
 			}
 			return websiteTaskStatus(status), nil
-		case "container-app-build":
-			status, err := apps.InspectTask(ctx, ref.ID)
-			if err != nil {
-				return tools.TaskStatus{}, err
-			}
-			if status.RequestID != ref.RequestID {
-				return tools.TaskStatus{}, errors.New("镜像任务请求身份不匹配")
-			}
-			return containerBuildTaskStatus(status), nil
 		default:
 			return tools.TaskStatus{}, errors.New("异步任务领域无效")
 		}
@@ -317,7 +301,7 @@ func agentPullProgress(task docker.AgentPullTask) *tools.TaskProgress {
 	return progress
 }
 
-func agentTaskLookup(sites *websites.AgentFacade, apps *containerapps.AgentFacade, containers *docker.AgentFacade, databases database.LegacyTaskLedger, provisioning *database.AgentFacade) func(context.Context, tools.TaskReference) (tools.TaskReference, error) {
+func agentTaskLookup(sites *websites.AgentFacade, containers *docker.AgentFacade, databases database.LegacyTaskLedger, provisioning *database.AgentFacade) func(context.Context, tools.TaskReference) (tools.TaskReference, error) {
 	return func(ctx context.Context, ref tools.TaskReference) (tools.TaskReference, error) {
 		if ref.Domain == "database" {
 			task, err := databases.Read(ctx, ref.ID, ref.RequestID)
@@ -360,10 +344,6 @@ func agentTaskLookup(sites *websites.AgentFacade, apps *containerapps.AgentFacad
 				var task websites.AgentTaskStatus
 				task, err = sites.InspectTask(ctx, ref.ID)
 				requestID = task.RequestID
-			case "container-app-build":
-				var task containerapps.AgentTaskStatus
-				task, err = apps.InspectTask(ctx, ref.ID)
-				requestID = task.RequestID
 			case "docker-image-pull":
 				var task docker.AgentPullTask
 				task, err = containers.InspectPull(ctx, ref.ID)
@@ -393,8 +373,6 @@ func agentTaskLookup(sites *websites.AgentFacade, apps *containerapps.AgentFacad
 			ref.ID = task.ID
 		case "website":
 			ref.ID, err = sites.LookupTask(ctx, ref.RequestID)
-		case "container-app-build":
-			ref.ID, err = apps.LookupTask(ctx, ref.RequestID)
 		case "docker-image-pull":
 			var task docker.AgentPullTask
 			task, err = containers.LookupPull(ctx, ref.RequestID)
@@ -407,7 +385,7 @@ func agentTaskLookup(sites *websites.AgentFacade, apps *containerapps.AgentFacad
 }
 
 // 仅供管理员删除会话后的宿主收尾使用，要求完整匹配持久任务身份。
-func agentTaskCanceller(sites *websites.AgentFacade, apps *containerapps.AgentFacade, containers *docker.AgentFacade, databases database.LegacyTaskLedger, provisioning *database.AgentFacade) func(context.Context, tools.TaskReference) error {
+func agentTaskCanceller(sites *websites.AgentFacade, containers *docker.AgentFacade, databases database.LegacyTaskLedger, provisioning *database.AgentFacade) func(context.Context, tools.TaskReference) error {
 	return func(ctx context.Context, ref tools.TaskReference) error {
 		if ref.ID == "" || ref.RequestID == "" {
 			return errors.New("后台任务身份缺失")
@@ -417,8 +395,6 @@ func agentTaskCanceller(sites *websites.AgentFacade, apps *containerapps.AgentFa
 			return containers.CancelContainerOperation(ctx, ref.ID, ref.RequestID)
 		case "website":
 			return sites.CancelOwnedTask(ctx, ref.ID, ref.RequestID)
-		case "container-app-build":
-			return apps.CancelOwnedTask(ctx, ref.ID, ref.RequestID)
 		case "docker-image-pull":
 			return containers.CancelOwnedTask(ctx, ref.ID, ref.RequestID)
 		case database.ProvisionTaskDomain:

@@ -1,11 +1,12 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
 	"elysian/server/internal/agent/tools"
-	"elysian/server/internal/containerapps"
+	"elysian/server/internal/database"
 	"elysian/server/internal/docker"
 	"elysian/server/internal/websites"
 )
@@ -26,32 +27,6 @@ func TestWebsiteTaskStatusPreservesActiveStagesAndEndEvidence(t *testing.T) {
 		t.Run(tc.state+"/"+string(tc.want), func(t *testing.T) {
 			got := websiteTaskStatus(websites.AgentTaskStatus{State: tc.state, Terminal: tc.terminal, Failed: tc.failed, Value: "website-receipt", Stage: "网站受控阶段"})
 			if got.EffectiveOutcome() != tc.want || got.Terminal != tc.terminal || got.Failed != tc.failed || got.Value != "website-receipt" || got.ErrorCode != "website-task-"+string(tc.want) {
-				t.Fatalf("%+v: %+v", tc, got)
-			}
-			assertTaskStatusProgress(t, got)
-		})
-	}
-}
-
-func TestContainerBuildTaskStatusKeepsBuildingActiveAndUnsettledExitUnknown(t *testing.T) {
-	for _, tc := range []struct {
-		state            string
-		terminal, failed bool
-		want             tools.TaskOutcome
-	}{
-		{containerapps.BuildStateQueued, false, false, tools.TaskRunning},
-		{containerapps.BuildStateBuilding, false, false, tools.TaskRunning},
-		{containerapps.BuildStateSucceeded, true, false, tools.TaskSucceeded},
-		{containerapps.BuildStateFailed, true, true, tools.TaskFailed},
-		{containerapps.BuildStateCancelled, true, true, tools.TaskFailed},
-		{containerapps.BuildStateInterrupted, true, true, tools.TaskFailed},
-		{containerapps.BuildStateFailed, false, false, tools.TaskUnknown},
-		{containerapps.BuildStateCancelled, false, false, tools.TaskUnknown},
-		{containerapps.BuildStateInterrupted, false, false, tools.TaskUnknown},
-	} {
-		t.Run(tc.state+"/"+string(tc.want), func(t *testing.T) {
-			got := containerBuildTaskStatus(containerapps.AgentTaskStatus{State: tc.state, Terminal: tc.terminal, Failed: tc.failed, Value: "build-receipt", Stage: "打包构建上下文"})
-			if got.EffectiveOutcome() != tc.want || got.Terminal != tc.terminal || got.Failed != tc.failed || got.Value != "build-receipt" || got.ErrorCode != "container-app-build-"+string(tc.want) {
 				t.Fatalf("%+v: %+v", tc, got)
 			}
 			assertTaskStatusProgress(t, got)
@@ -122,5 +97,25 @@ func TestAgentDomainProgressUsesSafeStagesAndStopsOnUncertainty(t *testing.T) {
 		if progress := agentTaskProgress(state, false, "", "", "执行中"); progress.State != "unknown" || progress.Message == "执行中" {
 			t.Fatal(progress)
 		}
+	}
+}
+
+func TestRemovedWorkspaceTaskDomainIsRejected(t *testing.T) {
+	ctx := context.Background()
+	ref := tools.TaskReference{Domain: "container-app-build", ID: "old-build", RequestID: "old-request"}
+	if _, err := agentTaskInspector(nil, nil, database.LegacyTaskLedger{}, nil)(ctx, ref); err == nil {
+		t.Fatal("退役工作区任务仍可查询")
+	}
+	lookup := agentTaskLookup(nil, nil, database.LegacyTaskLedger{}, nil)
+	if _, err := lookup(ctx, ref); err == nil {
+		t.Fatal("退役工作区任务仍可按任务 ID 恢复")
+	}
+	ref.ID = ""
+	if _, err := lookup(ctx, ref); err == nil {
+		t.Fatal("退役工作区任务仍可按请求 ID 恢复")
+	}
+	ref.ID = "old-build"
+	if err := agentTaskCanceller(nil, nil, database.LegacyTaskLedger{}, nil)(ctx, ref); err == nil {
+		t.Fatal("退役工作区任务仍有执行入口")
 	}
 }

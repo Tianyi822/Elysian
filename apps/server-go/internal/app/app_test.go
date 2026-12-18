@@ -131,7 +131,7 @@ func TestStripTailSlashBeforeRouting(t *testing.T) {
 	}
 }
 
-func TestContainerWorkspaceMountedLifecycle(t *testing.T) {
+func TestRemovedContainerWorkspaceRoutesReturnNotFound(t *testing.T) {
 	previousConfigDir := paths.ConfigDir
 	paths.ConfigDir = t.TempDir()
 	t.Cleanup(func() { paths.ConfigDir = previousConfigDir })
@@ -161,28 +161,14 @@ func TestContainerWorkspaceMountedLifecycle(t *testing.T) {
 		}
 		return rec
 	}
-	// 走完整装配与尾斜杠中间件，使用前端实际请求的 URL，避免子路由单测漏掉挂载 404。
-	for _, target := range []string{"/api/container-apps", "/api/container-apps/"} {
-		if body := request(http.MethodGet, target, "", http.StatusOK).Body.String(); body != `{"apps":[]}` {
-			t.Fatalf("空清单应返回数组：%s", body)
+	// 已退役路径经完整装配与尾斜杠中间件进入现有未知端点处理。
+	for _, target := range []string{"/api/container-apps", "/api/container-apps/", "/api/container-apps/route-check/files", "/api/container-apps/route-check/content?path=a.txt", "/api/container-apps/route-check/compose-check", "/api/container-apps/route-check/builds/preview", "/api/container-apps/route-check/builds", "/api/container-apps/route-check/builds/task/logs", "/api/container-apps/route-check/builds/task/cancel"} {
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete} {
+			request(method, target, "", http.StatusNotFound)
 		}
 	}
-	created := request(http.MethodPost, "/api/container-apps", `{"slug":"route-check","displayName":"路由检查"}`, http.StatusCreated)
-	if !strings.Contains(created.Body.String(), `"files":[]`) {
-		t.Fatalf("新工作区应返回空文件数组：%s", created.Body.String())
-	}
-	request(http.MethodGet, "/api/container-apps/route-check/files", "", http.StatusOK)
-	request(http.MethodGet, "/api/agent/runs", "", 503)
-	request(http.MethodGet, "/api/platform/memory", "", 200)
-	request(http.MethodPut, "/api/container-apps/route-check/content?path=a.txt", "hello", 200)
-	if body := request(http.MethodGet, "/api/container-apps/route-check/content?path=a.txt", "", 200).Body.String(); !strings.Contains(body, "hello") {
-		t.Fatal(body)
-	}
-	request(http.MethodDelete, "/api/container-apps/route-check/files?path=a.txt", "", 204)
-	// Docker 不可用只限制构建，文件管理仍能创建、读取与删除。
-	request(http.MethodGet, "/api/container-apps/route-check/builds", "", http.StatusServiceUnavailable)
-	request(http.MethodDelete, "/api/container-apps/route-check/", "", http.StatusNoContent)
-	request(http.MethodGet, "/api/container-apps/route-check/files", "", http.StatusNotFound)
+	request(http.MethodGet, "/api/agent/runs", "", http.StatusServiceUnavailable)
+	request(http.MethodGet, "/api/platform/memory", "", http.StatusOK)
 }
 
 func TestGlobalAPINotFoundPlainText(t *testing.T) {

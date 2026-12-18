@@ -66,7 +66,7 @@ func TestAgentVerifierBindsUnacceptedNumericServiceRequest(t *testing.T) {
 	if err != nil || again != ref {
 		t.Fatal("verification not idempotent")
 	}
-	status, err := agentTaskInspector(nil, nil, containers, database.LegacyTaskLedger{}, nil)(context.Background(), ref)
+	status, err := agentTaskInspector(nil, containers, database.LegacyTaskLedger{}, nil)(context.Background(), ref)
 	if err != nil || status.EffectiveOutcome() != tools.TaskFailed || status.Evidence == nil || status.Evidence.Execution != "not-started" {
 		t.Fatalf("unsafe non-acceptance proof: %+v %v", status, err)
 	}
@@ -86,7 +86,7 @@ func TestAgentExecObservationRetainsProtectionForPossiblePartialChanges(t *testi
 			t.Fatal(err)
 		}
 		containers := verificationContainerFacade(t, root)
-		status, err := agentTaskInspector(nil, nil, containers, database.LegacyTaskLedger{}, nil)(context.Background(), tools.TaskReference{Domain: docker.ContainerOperationDomain, ID: id, RequestID: requestID, Target: target, Digest: digest})
+		status, err := agentTaskInspector(nil, containers, database.LegacyTaskLedger{}, nil)(context.Background(), tools.TaskReference{Domain: docker.ContainerOperationDomain, ID: id, RequestID: requestID, Target: target, Digest: digest})
 		want := tools.TaskSucceeded
 		if exitCode != 0 {
 			want = tools.TaskUnknown
@@ -114,12 +114,12 @@ func TestLegacyDatabaseTaskRecoveryUsesPersistedReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	lookup := agentTaskLookup(nil, nil, nil, ledger, nil)
+	lookup := agentTaskLookup(nil, nil, ledger, nil)
 	ref, err := lookup(ctx, tools.TaskReference{Domain: "database", RequestID: requestID})
 	if err != nil || ref.ID != id {
 		t.Fatalf("old task lookup: %+v %v", ref, err)
 	}
-	inspect := agentTaskInspector(nil, nil, nil, ledger, nil)
+	inspect := agentTaskInspector(nil, nil, ledger, nil)
 	status, err := inspect(ctx, ref)
 	if err != nil || status.EffectiveOutcome() != tools.TaskSucceeded {
 		t.Fatalf("old task observation: %+v %v", status, err)
