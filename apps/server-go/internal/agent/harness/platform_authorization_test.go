@@ -160,7 +160,7 @@ func TestTaskCancellationOwnsControlLeaseWithoutReleasingTaskResource(t *testing
 }
 
 func TestPlatformContentClaimsConflictWithHostFilesAndExecutionGrants(t *testing.T) {
-	for _, domain := range []string{"website", "container-app"} {
+	for _, domain := range []string{"website"} {
 		for _, readOnly := range []bool{true, false} {
 			op := Operation{Capability: Capability{Name: "content", Source: "builtin", ReadOnly: readOnly, Metadata: tools.Metadata{Domain: domain, ResourceType: domain, ResourceKeyArgument: "id"}}, ArgumentsJSON: `{"id":"project"}`}
 			claims, _ := operationResourceClaims(CapabilitySnapshot{}, op)
@@ -182,7 +182,7 @@ func TestPlatformContentClaimsConflictWithHostFilesAndExecutionGrants(t *testing
 }
 
 func TestTaskObservationDoesNotWaitForSubmissionLease(t *testing.T) {
-	for _, domain := range []string{"website", "container-app-build", "docker-image-pull", "database"} {
+	for _, domain := range []string{"website", "docker-image-pull", "database"} {
 		original := []ResourceClaim{{Kind: "filesystem", Authority: "local", Key: "/", Access: "write", Subtree: true}, {Kind: domain, Authority: "local", Key: "/project", Access: "write"}}
 		cancel := []ResourceClaim{{Kind: "task-control", Authority: domain, Key: "task-1", Access: "write"}}
 		for _, action := range []string{"task_status", "task_logs", "task_list"} {

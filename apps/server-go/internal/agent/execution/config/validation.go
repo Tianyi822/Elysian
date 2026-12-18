@@ -77,7 +77,7 @@ func validateGrantShape(g Grant, mountRoot string) error {
 	seen := make(map[string]bool)
 	for _, resource := range g.Resources {
 		switch resource.Domain {
-		case "docker-container", "docker-image", "website", "container-app", "database", "system-user", "firewall", "panel", "platform":
+		case "docker-container", "docker-image", "website", "database", "system-user", "firewall", "panel", "platform":
 		default:
 			return problem(400, "execution_invalid_resource", "平台资源授权的领域无效")
 		}

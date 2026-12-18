@@ -572,22 +572,21 @@ func databaseBoundary(logicalDelete, instanceDelete bool) string {
 // DomainBoundaries 是各域能力的固定边界说明，供模型判断某项能力是否存在，避免在目录中
 // 反复搜索不提供的能力。只写领域级能力与不提供的能力，不含工具名或描述明细；未登记的域只报数量。
 var DomainBoundaries = map[string]string{
-	"workspace":     "任务工作区文件清单与文本读写",
-	"docker":        "本机镜像与容器（含用户自装）、详情、日志、逐容器统计、网络和卷清单、服务创建（提交前核对宿主容量，官方数据库镜像创建归数据库域）、启停删除、容器内执行及原地更新重启策略和资源上限，以及预览并重建独立容器的端口、环境、镜像和挂载；Compose 配置由所属项目管理",
-	"database":      databaseOverview + "；不提供任意 SQL、逻辑库删除与实例删除",
-	"files":         "面板文件页的文件与目录读写",
-	"security":      "SSH 状态、账号、登录记录与密钥指纹",
-	"firewall":      "防火墙规则、连接与统计快照、业务端口放行",
-	"logs":          "平台日志读取",
-	"platform":      "面板进程内存、本机内存/CPU 使用率/负载/磁盘挂载采样、Docker 与 Caddy 依赖状态",
-	"panel":         "面板自身信息与上游更新检查",
-	"website":       "网站项目的登记、运行时版本、来源分析、部署与启停",
-	"web":           "公网 URL 的 HTML、纯文本、Markdown 与 JSON 读取；正文有界截断，不执行 JavaScript、不登录、不访问内网、不读取 PDF、不提供搜索引擎",
-	"container-app": "容器应用工作区与镜像构建",
-	"skill-load":    "已选技能的资料加载",
-	"mcp-tool":      "已接入 MCP 工具的搜索与调用",
-	"mcp-resource":  "MCP 资源读取",
-	"host":          "Linux 宿主终端。优先使用面板业务工具，终端变更与脚本必须逐次人工批准",
+	"workspace":    "任务工作区文件清单与文本读写",
+	"docker":       "本机镜像与容器（含用户自装）、详情、日志、逐容器统计、网络和卷清单、服务创建（提交前核对宿主容量，官方数据库镜像创建归数据库域）、启停删除、容器内执行及原地更新重启策略和资源上限，以及预览并重建独立容器的端口、环境、镜像和挂载；Compose 配置由所属项目管理",
+	"database":     databaseOverview + "；不提供任意 SQL、逻辑库删除与实例删除",
+	"files":        "面板文件页的文件与目录读写",
+	"security":     "SSH 状态、账号、登录记录与密钥指纹",
+	"firewall":     "防火墙规则、连接与统计快照、业务端口放行",
+	"logs":         "平台日志读取",
+	"platform":     "面板进程内存、本机内存/CPU 使用率/负载/磁盘挂载采样、Docker 与 Caddy 依赖状态",
+	"panel":        "面板自身信息与上游更新检查",
+	"website":      "网站项目的登记、运行时版本、来源分析、部署与启停",
+	"web":          "公网 URL 的 HTML、纯文本、Markdown 与 JSON 读取；正文有界截断，不执行 JavaScript、不登录、不访问内网、不读取 PDF、不提供搜索引擎",
+	"skill-load":   "已选技能的资料加载",
+	"mcp-tool":     "已接入 MCP 工具的搜索与调用",
+	"mcp-resource": "MCP 资源读取",
+	"host":         "Linux 宿主终端。优先使用面板业务工具，终端变更与脚本必须逐次人工批准",
 }
 
 func SearchTerms(query string) []string {

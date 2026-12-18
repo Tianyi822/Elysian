@@ -227,10 +227,10 @@ func operationResourceClaims(snapshot CapabilitySnapshot, o Operation) ([]Resour
 			}
 		}
 		claims = append(claims, ResourceClaim{Kind: kind, Authority: "local", Key: key, Access: access, Subtree: key == "/"})
-		// These domains own content under host directories. Their public
-		// resource IDs cannot identify every backing path, so serialize them
+		// Website content lives under host directories. Its public
+		// resource IDs cannot identify every backing path, so serialize it
 		// against all granted host filesystem access.
-		if meta.Domain == "website" || meta.Domain == "container-app" || kind == "website" || kind == "container-app" {
+		if meta.Domain == "website" || kind == "website" {
 			claims = append(claims, ResourceClaim{Kind: "filesystem", Authority: "local", Key: "/", Access: access, Subtree: true})
 		}
 		complete = true
