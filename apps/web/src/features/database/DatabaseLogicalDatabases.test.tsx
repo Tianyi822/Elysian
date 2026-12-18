@@ -8,6 +8,7 @@ import type { ElysianGateway } from '../../contracts/adapters'
 import { useMessageStore } from '../../stores/messageStore'
 import { DatabaseContainerCard } from './DatabaseContainerCard'
 import { MemoryRouter } from 'react-router'
+import { projectDatabaseCards } from './projectDatabaseCard'
 
 /**
  * 数据库卡片的逻辑库区：Agent 在实例里建的库与专属用户在这里列出，
@@ -48,8 +49,7 @@ function renderCard(
     <GatewayProvider gateway={gateway}>
       <MemoryRouter>
         <ul>
-          <li><DatabaseContainerCard row={row} /></li>
-          {row.databases?.map(database => <li key={database.id}><DatabaseContainerCard row={row} database={database} /></li>)}
+          {projectDatabaseCards([row]).map(card => <li key={card.key}><DatabaseContainerCard row={card.row} database={card.database} /></li>)}
         </ul>
       </MemoryRouter>
     </GatewayProvider>,
@@ -61,18 +61,17 @@ beforeEach(() => {
 })
 
 describe('数据库卡片的逻辑库区', () => {
-  it('系统库与业务库平级展示并共用凭据动作，不显示用户名', () => {
+  it('只展示业务逻辑库及其凭据动作，不显示系统占位卡或用户名', () => {
     renderCard(ROW, vi.fn())
-    const system = screen.getByRole('article', { name: 'MySQL 数据库 mysql · mysql-primary' })
+    expect(screen.queryByRole('article', { name: 'MySQL 数据库 mysql · mysql-primary' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('article')).toHaveLength(2)
     const shop = screen.getByRole('article', { name: 'MySQL 数据库 shop · mysql-primary' })
-    expect(system.parentElement?.parentElement).toBe(shop.parentElement?.parentElement)
-    expect(system).not.toHaveTextContent('root')
+    expect(screen.queryByText('系统库')).not.toBeInTheDocument()
+    expect(shop).not.toHaveTextContent('root')
     expect(shop).not.toHaveTextContent('shop_user')
     for (const label of ['复制用户名', '复制密码', '重设密码']) {
-      expect(within(system).getByRole('button', { name: label })).toBeEnabled()
       expect(within(shop).getByRole('button', { name: label })).toBeEnabled()
     }
-    expect(within(system).queryByRole('button', { name: '删除数据库' })).not.toBeInTheDocument()
     expect(within(shop).getByRole('button', { name: '删除数据库' })).toBeEnabled()
     expect(within(shop).queryByText('待确认')).not.toBeInTheDocument()
     const orders = screen.getByRole('article', { name: 'MySQL 数据库 orders · mysql-primary' })
@@ -117,15 +116,16 @@ describe('数据库卡片的逻辑库区', () => {
     await expect(navigator.clipboard.readText()).resolves.toBe('new-password')
   })
 
-  it('恢复待核实的重设状态，系统库可核实原操作，其他库仍可读取自己的凭据', () => {
-    renderCard({ ...ROW, sqlMaintenance: { action: 'reset-password' } }, vi.fn())
-    const system = within(screen.getByRole('article', { name: 'MySQL 数据库 mysql · mysql-primary' }))
+  it('恢复业务库待核实的重设状态，其他库仍可读取自己的凭据', () => {
+    const active = { ...ROW, databases: ROW.databases!.map(database => ({ ...database, state: 'active' as const })) }
+    renderCard({ ...active, sqlMaintenance: { action: 'reset-password', logicalId: 'logical-shop' } }, vi.fn())
     const shop = within(screen.getByRole('article', { name: 'MySQL 数据库 shop · mysql-primary' }))
-    expect(system.getByText(/密码重设尚未核实/)).toBeInTheDocument()
-    expect(system.getByRole('button', { name: '复制密码' })).toBeDisabled()
-    expect(system.getByRole('button', { name: '重设密码' })).toBeEnabled()
-    expect(shop.getByRole('button', { name: '复制密码' })).toBeEnabled()
-    expect(shop.getByRole('button', { name: '删除数据库' })).toBeDisabled()
+    const orders = within(screen.getByRole('article', { name: 'MySQL 数据库 orders · mysql-primary' }))
+    expect(shop.getByText(/密码重设尚未核实/)).toBeInTheDocument()
+    expect(shop.getByRole('button', { name: '复制密码' })).toBeDisabled()
+    expect(shop.getByRole('button', { name: '重设密码' })).toBeEnabled()
+    expect(orders.getByRole('button', { name: '复制密码（账号 1）' })).toBeEnabled()
+    expect(orders.getByRole('button', { name: '删除数据库' })).toBeDisabled()
   })
 
   it('只删除确认的业务库登记目标', async () => {
@@ -183,7 +183,7 @@ describe('数据库卡片的逻辑库区', () => {
   it('实例里没有登记的数据库时不显示该区', () => {
     const bare = { ...ROW, databases: undefined, resourceTier: undefined }
     renderCard(bare, vi.fn())
-    expect(screen.getAllByRole('article')).toHaveLength(1)
-    expect(screen.getByRole('heading', { name: 'mysql' })).toBeInTheDocument()
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'mysql' })).not.toBeInTheDocument()
   })
 })
