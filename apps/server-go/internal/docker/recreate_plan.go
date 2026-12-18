@@ -75,15 +75,14 @@ type recreatePlan struct {
 }
 
 type RecreateConfig struct {
-	Container        contract.Container      `json:"container"`
-	Argv             []string                `json:"argv"`
-	Mounts           []RecreateMount         `json:"mounts"`
-	ComposeProject   string                  `json:"composeProject,omitempty"`
-	ComposeService   string                  `json:"composeService,omitempty"`
-	ComposeManaged   bool                    `json:"composeManaged,omitempty"`
-	ComposeWorkspace string                  `json:"composeWorkspace,omitempty"`
-	BlockedReason    string                  `json:"blockedReason,omitempty"`
-	Latest           *ContainerOperationTask `json:"latest,omitempty"`
+	Container      contract.Container      `json:"container"`
+	Argv           []string                `json:"argv"`
+	Mounts         []RecreateMount         `json:"mounts"`
+	ComposeProject string                  `json:"composeProject,omitempty"`
+	ComposeService string                  `json:"composeService,omitempty"`
+	ComposeManaged bool                    `json:"composeManaged,omitempty"`
+	BlockedReason  string                  `json:"blockedReason,omitempty"`
+	Latest         *ContainerOperationTask `json:"latest,omitempty"`
 }
 
 type recreateSource struct {
@@ -174,16 +173,6 @@ func (a *AgentFacade) RecreateConfiguration(ctx context.Context, id string) (Rec
 		ComposeProject: recreateString(labels["com.docker.compose.project"]),
 		ComposeService: recreateString(labels["com.docker.compose.service"]),
 		ComposeManaged: recreateCompose(labels),
-	}
-	if result.ComposeManaged {
-		root := path.Join(a.service.deps.mountRoot, "elysian", "apps")
-		dir := path.Clean(recreateString(labels["com.docker.compose.project.working_dir"]))
-		if slug, ok := strings.CutPrefix(dir, root+"/"); ok {
-			slug, _, _ = strings.Cut(slug, "/")
-			if containerIDPattern.MatchString(slug) {
-				result.ComposeWorkspace = slug
-			}
-		}
 	}
 	result.BlockedReason = a.recreateBlock(source, value)
 	a.operationMu.Lock()

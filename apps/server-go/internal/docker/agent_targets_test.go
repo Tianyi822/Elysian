@@ -114,7 +114,6 @@ func TestAgentRefusesPanelOwnedContainersBeforeDispatch(t *testing.T) {
 		"execution":     {id: hostScopeID, labels: map[string]string{"elysian.agent.execution": "true"}, message: "Agent 执行环境容器"},
 		"website-probe": {id: hostScopeID, labels: managed(map[string]string{"elysian.website.probe": "true"}), message: "面板内部容器"},
 		"website-build": {id: hostScopeID, labels: managed(map[string]string{"elysian.website.build": "true"}), message: "面板内部容器"},
-		"app-build":     {id: hostScopeID, labels: map[string]string{"elysian.build.task": "task-1"}, message: "面板内部容器"},
 		"unknown-panel": {id: hostScopeID, labels: map[string]string{"elysian.future.label": "x"}, message: "面板内部容器"},
 		// 数据库与网站容器不归通用入口变更，但日志可读（排查面板纳管的服务）。
 		"database": {id: hostScopeID, labels: managed(map[string]string{"elysian.database": "true"}), message: "所属领域", logsReadable: true},

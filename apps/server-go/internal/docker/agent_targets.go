@@ -81,7 +81,7 @@ func classifyAgentLabels(labels *jsonObject) agentTargetClass {
 			case strings.HasPrefix(key, "elysian.agent.execution"):
 				execution = true
 			case key == "elysian.website.probe", key == "elysian.website.build", key == "elysian.website.deployment-owner",
-				strings.HasPrefix(key, "elysian.build."), key == "elysian.panel":
+				key == "elysian.panel":
 				internal = true
 			case key == labelDatabase, key == "elysian.database.engine", key == "elysian.database.version", key == "elysian.database.volume", key == "elysian.database.tier":
 				database = true
