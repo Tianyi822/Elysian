@@ -114,7 +114,7 @@ func TestIsPublicAddressNonIP(t *testing.T) {
 	}
 }
 
-// CheckRegistryHost 导出出口（ADR-0021）：语法拒绝不依赖 DNS，可稳定断言；
+// CheckRegistryHost 镜像源校验出口的语法拒绝不依赖 DNS，可稳定断言。
 // 保留 TLD（RFC 6761 .invalid）保证域名不可解析，落「镜像源无法解析为公网地址」。
 func TestCheckRegistryHostExport(t *testing.T) {
 	ctx := context.Background()

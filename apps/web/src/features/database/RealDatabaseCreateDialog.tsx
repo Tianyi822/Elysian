@@ -21,7 +21,7 @@ import { captureAuthGeneration } from '../../utils/authGeneration'
  * 添加数据库容器：镜像版本查询与拉取复用容器域既有接缝（imageTags / pullImage），
  * 镜像源走 imageRegistryPresets 与 imagePullPreferences 的共享出口，不自带独立的
  * 「自定义镜像源地址」输入。管理员凭据由服务端生成并存入登记，表单不收集任何账号；
- * Docker 页使用这个表单新建受管实例。
+ * Docker 页与数据库页共用这个表单新建受管实例。
  */
 
 type Scope = 'localhost' | 'container-network' | 'any-host'
