@@ -29,6 +29,8 @@ export const CTL_GROUP = 'ctl-group'
  * 只声明形状，不声明布局——布局仍由调用方的 flex 类负责。
  */
 export const CTL_TOOLBAR = 'toolbar'
+/** 容器与数据库共用列宽，保留空列以免少量卡片铺满整行。 */
+export const CTL_CARD_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-4'
 /** 卡片内的信息格。 */
 export const CTL_TILE = 'tile'
 /** 分段读数芯片（端口映射一类）。 */

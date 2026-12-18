@@ -9,7 +9,7 @@ import { isDockerRuntime } from '../../utils/isDockerRuntime'
 import { EmptyState, ErrorState, LoadingState } from '../../components/states/StateViews'
 import { StaleDataBanner } from '../../components/states/StaleDataBanner'
 import { RefreshButton } from '../../components/RefreshState'
-import { CTL_TOOLBAR } from '../../components/formControl'
+import { CTL_CARD_GRID, CTL_TOOLBAR } from '../../components/formControl'
 import { Button } from '../../components/Button'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { useSilentPolling } from '../../components/useSilentPolling'
@@ -198,7 +198,7 @@ export function ContainerPage() {
           }
         />
       ) : (
-        <ul aria-label="容器列表" className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-4">
+        <ul aria-label="容器列表" className={CTL_CARD_GRID}>
           {filtered.map((container) => (
             <li key={container.id} aria-label={container.name} className="h-full">
               <ContainerCard container={container} database={databaseById.get(container.id)} />
