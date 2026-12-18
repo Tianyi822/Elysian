@@ -5,7 +5,6 @@ import { createHttpSshAdapter } from './sshHttpAdapter'
 import { createHttpUsersAdapter } from './usersHttpAdapter'
 import { createHttpSessionAdapter } from './sessionHttpAdapter'
 import { createHttpPlatformMemoryAdapter } from './platformMemoryAdapter'
-import { createHttpContainersAdapter } from './containersHttpAdapter'
 import { createHttpWebsitesAdapter } from './websitesHttpAdapter'
 import { setUnauthorizedListener } from './unauthorized'
 
@@ -47,7 +46,6 @@ describe('有界 JSON 请求接缝', () => {
     await vi.advanceTimersByTimeAsync(1); await result; expect(fetcher).toHaveBeenCalledTimes(1)
   })
   it.each([
-    { label: '容器工作区上传', timeout: 180_000, write: () => createHttpContainersAdapter().uploadAppFile('myapp', 'app.yml', new Blob(['data'])) },
     { label: '网站源码归档导入', timeout: 600_000, write: () => createHttpWebsitesAdapter().deployment!.archive(new File(['data'], 'source.zip'), 'source') },
   ])('$label 保留专用写时限且不重投', async ({ timeout, write }) => {
     vi.useFakeTimers()

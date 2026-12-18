@@ -85,7 +85,7 @@ describe('异步工具进度', () => {
 
   it.each([
     ['website_deployment_submit', '安装依赖、测试与构建'],
-    ['container_app_build_submit', '打包构建上下文'],
+    ['website_deploy', '安装依赖、测试与构建'],
     ['database_create', '正在执行数据库任务'],
     ['docker_image_pull', '正在准备镜像拉取'],
   ])('刷新后 %s 从快照恢复阶段，展开后不编造百分比', (name, message) => {
