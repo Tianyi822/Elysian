@@ -10,16 +10,8 @@ import {
 import type {
   Container,
   ContainerAction,
-  ContainerApp,
-  ContainerAppFile,
-  ContainerBuildLogs,
-  ContainerBuildPlan,
-  ContainerBuildPreviewInput,
-  ContainerBuildSubmitInput,
-  ContainerBuildTask,
   ContainerCreateInput,
   ContainerCreateResult,
-  ComposeCheckResult,
   ContainerImage,
   ImagePullProgress,
   ElysianEvent,
@@ -34,13 +26,11 @@ import type {
 import { mockImageArtifact } from './containersData'
 import { autoContainerName } from '@elysian/contracts'
 import { MockContainerTerminal } from './containerMockTerminal'
-import { MockContainerWorkspace, type MockContainerWorkspaceOptions } from './containerMockWorkspace'
 import type { MockDataset } from './dataset'
 
 export class MockContainerAdapter implements ContainerAdapter {
   readonly terminalMode = 'repl' as const
   private readonly terminal: MockContainerTerminal
-  private readonly workspace: MockContainerWorkspace
 
   constructor(
     private readonly dataset: () => MockDataset,
@@ -50,10 +40,8 @@ export class MockContainerAdapter implements ContainerAdapter {
       onCreate: (containerId: string) => void
       onRemove?: (containerId: string) => void
     },
-    options: MockContainerWorkspaceOptions = {},
   ) {
     this.terminal = new MockContainerTerminal(dataset)
-    this.workspace = new MockContainerWorkspace(options)
   }
 
   async list(): Promise<readonly Container[]> {
@@ -232,62 +220,6 @@ export class MockContainerAdapter implements ContainerAdapter {
       port: hostPort, protocol, state: 'skipped' as const, detail: '演示模式未启用宿主防火墙',
     }))
     return firewallResults.length ? { ...container, firewallResults } : { ...container }
-  }
-
-  listApps(): Promise<readonly ContainerApp[]> {
-    return this.workspace.listApps()
-  }
-
-  createApp(input: { slug: string; displayName: string }): Promise<ContainerApp> {
-    return this.workspace.createApp(input)
-  }
-
-  removeApp(slug: string): Promise<void> {
-    return this.workspace.removeApp(slug)
-  }
-
-  uploadAppFile(slug: string, path: string, file: Blob): Promise<ContainerAppFile> {
-    return this.workspace.uploadAppFile(slug, path, file)
-  }
-
-  removeAppFile(slug: string, path: string): Promise<void> {
-    return this.workspace.removeAppFile(slug, path)
-  }
-
-  readAppContent(slug: string, path: string): Promise<{ path: string; content: string; file: ContainerAppFile }> {
-    return this.workspace.readAppContent(slug, path)
-  }
-
-  writeAppContent(slug: string, path: string, content: string): Promise<ContainerAppFile> {
-    return this.workspace.writeAppContent(slug, path, content)
-  }
-
-  checkCompose(slug: string, path: string): Promise<ComposeCheckResult> {
-    return this.workspace.checkCompose(slug, path)
-  }
-
-  previewAppBuild(slug: string, input: ContainerBuildPreviewInput): Promise<ContainerBuildPlan> {
-    return this.workspace.previewAppBuild(slug, input)
-  }
-
-  submitAppBuild(slug: string, input: ContainerBuildSubmitInput): Promise<ContainerBuildTask> {
-    return this.workspace.submitAppBuild(slug, input)
-  }
-
-  listAppBuilds(slug: string): Promise<readonly ContainerBuildTask[]> {
-    return this.workspace.listAppBuilds(slug)
-  }
-
-  getAppBuild(slug: string, taskId: string): Promise<ContainerBuildTask> {
-    return this.workspace.getAppBuild(slug, taskId)
-  }
-
-  getAppBuildLogs(slug: string, taskId: string, offset: number): Promise<ContainerBuildLogs> {
-    return this.workspace.getAppBuildLogs(slug, taskId, offset)
-  }
-
-  cancelAppBuild(slug: string, taskId: string): Promise<void> {
-    return this.workspace.cancelAppBuild(slug, taskId)
   }
 
   async removeImage(imageId: string): Promise<void> {
