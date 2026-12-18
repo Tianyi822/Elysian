@@ -10,7 +10,6 @@ import { useRuntimeLogStore } from './runtimeLogStore'
 import { useSshStore } from './sshStore'
 import { useTerminalsStore, notifyLeftoverSessions } from './terminalsStore'
 import { useContainersStore } from './containersStore'
-import { useContainerAppsStore } from './containerAppsStore'
 import { useDatabaseStore } from './databaseStore'
 import { useModelSettingsStore } from './modelSettingsStore'
 import { useAgentRuntimeStore } from './agentRuntimeStore'
@@ -29,7 +28,6 @@ function clearPrivateDisplays() {
   useSshStore.getState().clearDisplay()
   useTerminalsStore.getState().resetLocal()
   useContainersStore.getState().clearDisplay()
-  useContainerAppsStore.getState().clearDisplay()
   useDatabaseStore.getState().clearDisplay()
   useModelSettingsStore.getState().reset()
   useAgentRuntimeStore.getState().reset()
