@@ -81,6 +81,18 @@ describe('数据库卡片的逻辑库区', () => {
     expect(within(orders).getAllByRole('button', { name: /复制密码/ }).every(button => button.hasAttribute('disabled'))).toBe(true)
   })
 
+  it('每张卡片提供带容器图标的查看入口，保留完整容器定位链接', () => {
+    renderCard({ ...ROW, containerId: 'container/full id' }, vi.fn())
+    for (const card of screen.getAllByRole('article')) {
+      const link = within(card).getByRole('link', { name: '查看容器' })
+      expect(link).toHaveTextContent('查看容器')
+      expect(link).toHaveAttribute('href', '/docker?containerId=container%2Ffull%20id')
+      expect(link.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+      expect(link).toHaveClass('h-8', 'border', 'border-control-line')
+      expect(link).not.toHaveClass('ml-auto', 'text-accent-fg')
+    }
+  })
+
   it('直接重设密码，失败时继续禁止复制，重试核验成功才开放复制', async () => {
     const user = userEvent.setup()
     let rejectReset!: (error: Error) => void

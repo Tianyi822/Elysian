@@ -49,7 +49,7 @@ export function DatabaseLogicalTasks({ instance, revision }: { instance: Databas
   if (visible.length === 0) return null
   const title = visible.some(task => task.action) ? '数据库任务' : '建库任务'
   const actionLabels = { 'delete-instance': '删除实例及专属卷', 'delete-logical': '删除逻辑库', 'create-instance': '创建实例' }
-  return <section aria-label={`${instance.name} 的${title}`} className="mb-3 space-y-2 rounded-xl border border-line px-3 py-2 text-sm">
+  return <section aria-label={`${instance.name} 的${title}`} className="mb-3 shrink-0 space-y-2 rounded-xl border border-line px-3 py-2 text-sm">
     <h3 className="text-xs font-medium text-fg-muted wrap-anywhere">{instance.name} · {title}</h3>
     {degraded && <p role="status" className="text-xs text-warning">暂时无法读取最新任务状态。</p>}
     {error && <p role="alert" className="text-xs text-danger wrap-anywhere">{error}</p>}

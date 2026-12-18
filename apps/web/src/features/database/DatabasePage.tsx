@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router'
 import { DATABASE_TAB_ENGINES, type DatabaseEngine } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { Button } from '../../components/Button'
+import { CTL_CARD_GRID } from '../../components/formControl'
 import { IconButton } from '../../components/IconButton'
 import { Plus } from '../../components/icons'
 import { ErrorState, EmptyState, LoadingState } from '../../components/states/StateViews'
@@ -59,6 +60,7 @@ export function DatabasePage() {
 
   const filtered = databases.filter((row) => row.engine === engine)
   const cards = projectDatabaseCards(filtered)
+  const empty = status === 'ready' && (sqlite ? sqliteFiles.length === 0 : cards.length === 0)
   const refresh = () => { void load(gateway, { kind }); setTaskRevision(revision => revision + 1) }
   const addLabel = sqlite ? '添加 SQLite 文件' : '添加数据库'
 
@@ -82,40 +84,38 @@ export function DatabasePage() {
         )}
       </section>
       <section aria-label={sqlite ? 'SQLite 文件' : sql ? '数据库' : '数据库实例'}
-        className="hover-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-6 md:px-6">
+        className={`hover-scrollbar min-h-0 flex-1 overflow-y-auto px-4 md:px-6 ${empty ? 'flex flex-col' : 'pb-6'}`}>
         {status === 'ready' && errorMessage ? <StaleDataBanner className="mb-3" error={errorMessage} onRetry={refresh} /> : null}
+        {status === 'ready' && !sqlite && filtered.filter(row => row.source).map(row => <DatabaseLogicalTasks key={row.id} instance={row} revision={taskRevision} />)}
         {status === 'error' ? (
           <ErrorState title={sqlite ? 'SQLite 文件加载失败' : '数据库数据加载失败'} description={errorMessage} onRetry={refresh} />
         ) : status !== 'ready' ? (
           <LoadingState label={sqlite ? '正在加载 SQLite 文件…' : '正在加载数据库数据…'} />
+        ) : empty ? (
+          <div className="my-auto">
+            <EmptyState
+              variant="plain"
+              title={sqlite ? '没有 SQLite 文件' : sql ? `没有 ${engine} 业务数据库` : `没有 ${engine} 数据库容器`}
+              description={sqlite ? '新建空库或上传独立 SQLite 快照。' : sql ? '添加数据库以创建业务库。实例与容器在 Docker 页管理。' : '在 Docker 页创建数据库容器。本机已有的数据库容器会自动出现在这里。'}
+            />
+          </div>
         ) : sqlite ? (
-          sqliteFiles.length === 0 ? (
-            <EmptyState title="没有 SQLite 文件" description="新建空库或上传独立 SQLite 快照。" />
-          ) : (
-            <ul aria-label="SQLite 文件列表" className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-4">
-              {sqliteFiles.map((file) => (
-                <li key={file.id} className="h-full">
-                  <SqliteFileCard
-                    file={file}
-                    removing={removingSqliteIds.includes(file.id)}
-                    onRemove={() => void removeSqliteFile(gateway, file.id)}
-                  />
-                </li>
-              ))}
-            </ul>
-          )
-        ) : filtered.length === 0 ? (
-          <EmptyState
-            title={`没有 ${engine} 数据库容器`}
-            description="在 Docker 页创建数据库容器。本机已有的数据库容器会自动出现在这里。"
-          />
+          <ul aria-label="SQLite 文件列表" className={CTL_CARD_GRID}>
+            {sqliteFiles.map((file) => (
+              <li key={file.id} className="h-full">
+                <SqliteFileCard
+                  file={file}
+                  removing={removingSqliteIds.includes(file.id)}
+                  onRemove={() => void removeSqliteFile(gateway, file.id)}
+                />
+              </li>
+            ))}
+          </ul>
         ) : (
-          /* 列数量内容区的实测宽度（容器查询）而非视口：侧边栏收展改变可用宽度，卡片随之增减，不会出现「空间变大卡片反而变小」的倒挂。 */
-          <div className="@container">
-            {filtered.filter(row => row.source).map(row => <DatabaseLogicalTasks key={row.id} instance={row} revision={taskRevision} />)}
+          <>
             <ul
               aria-label={sql ? `${engine} 数据库列表` : `${engine} 数据库容器列表`}
-              className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-4"
+              className={CTL_CARD_GRID}
             >
               {cards.map(({ row, database, key }) => (
                 <li key={key} className="h-full">
@@ -127,7 +127,7 @@ export function DatabasePage() {
                 </li>
               ))}
             </ul>
-          </div>
+          </>
         )}
       </section>
       <DatabaseCreateDialog />

@@ -34,6 +34,7 @@ const MARIADB_ROW: DatabaseContainerInstance = {
   memory: { usedGb: 1.5, totalGb: 4 },
   needsAttention: false,
   updatedAt: '2026-09-12T08:00:00.000Z',
+  databases: [{ id: 'logical-inventory', kind: 'database', name: 'inventory', users: ['inventory_user'], state: 'active', createdAt: '' }],
 }
 
 const MYSQL_ROW: DatabaseContainerInstance = {
@@ -52,6 +53,7 @@ const MYSQL_ROW: DatabaseContainerInstance = {
   credentialsVerified: true,
   needsAttention: false,
   updatedAt: '2026-09-12T08:00:00.000Z',
+  databases: [{ id: 'logical-orders', kind: 'database', name: 'orders', users: ['orders_user'], state: 'active', createdAt: '' }],
 }
 
 const REDIS_ROW: DatabaseContainerInstance = {
@@ -257,7 +259,7 @@ describe('数据库页面', () => {
     const task = { id: 'delete-1', instanceId: MARIADB_ROW.id, database: MARIADB_ROW.name, requestId: 'req', updatedAt: MARIADB_ROW.updatedAt, action: 'delete-instance' as const, state: 'unknown' as const }
     const reconcileLogical = vi.fn(async () => ({ ...task, state: 'succeeded' as const }))
     const { gateway } = pageGateway({
-      list: async () => [{ ...MARIADB_ROW, status: 'missing' }],
+      list: async () => [{ ...MARIADB_ROW, status: 'missing', databases: undefined }],
       listLogicalTasks: async () => [task],
       reconcileLogical,
     })
@@ -283,7 +285,7 @@ describe('数据库页面', () => {
     }
     try {
       await advance(0)
-      const card = screen.getByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-primary' })
+      const card = screen.getByRole('article', { name: 'MariaDB 数据库 inventory · mariadb-primary' })
       const refresh = screen.getByRole('button', { name: '刷新' })
       expect(list).toHaveBeenCalledTimes(1)
       expect(listSqlite).toHaveBeenCalledTimes(1)
@@ -331,11 +333,14 @@ describe('数据库页面', () => {
     }
   })
 
-  it('系统库标注实例与连接信息并隐藏管理员用户名', async () => {
+  it('只展示业务逻辑库及连接信息，不显示系统库或实例占位卡', async () => {
     renderApp('/databases', { gateway: pageGateway().gateway })
     const list = await screen.findByRole('list', { name: 'MariaDB 数据库列表' })
-    const card = within(list).getByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-primary' })
-    expect(card).toHaveTextContent('系统库')
+    const card = within(list).getByRole('article', { name: 'MariaDB 数据库 inventory · mariadb-primary' })
+    expect(list).not.toHaveTextContent('系统库')
+    expect(within(list).getAllByRole('article')).toHaveLength(1)
+    expect(within(list).queryByRole('heading', { name: 'mysql' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('article', { name: 'MariaDB 数据库容器 mariadb-broken' })).not.toBeInTheDocument()
     expect(card).toHaveTextContent('运行中')
     expect(card).toHaveTextContent('127.0.0.1:13306')
     expect(card).not.toHaveTextContent('root')
@@ -350,7 +355,7 @@ describe('数据库页面', () => {
 
     const card = await screen.findByRole('article', { name: 'Redis 数据库容器 redis-agent' })
     expect(screen.queryByRole('link', { name: '在 Docker 中管理 Redis 容器' })).not.toBeInTheDocument()
-    expect(within(card).getByRole('link', { name: '在 Docker 中查看' })).toHaveAttribute('href', '/docker?containerId=ctr-redis-agent')
+    expect(within(card).getByRole('link', { name: '查看容器' })).toHaveAttribute('href', '/docker?containerId=ctr-redis-agent')
     expect(within(card).getAllByText('不可用')).toHaveLength(2)
     expect(within(card).getByText('未核验')).toBeInTheDocument()
     expect(within(card).queryByRole('button', { name: '复制用户名' })).not.toBeInTheDocument()
@@ -361,32 +366,32 @@ describe('数据库页面', () => {
     expect(card).toHaveTextContent('未挂载专属卷')
   })
 
-  it('已停止的登记容器提供启动入口；内存缺省消隐同样适用于登记行', async () => {
+  it('业务库展示所属实例的停止状态，通过查看容器打开管理入口', async () => {
     const user = userEvent.setup()
     renderApp('/databases', { gateway: pageGateway().gateway })
     await user.click(await within(screen.getByRole('main')).findByRole('button', { name: 'MySQL' }))
 
-    const card = await screen.findByRole('article', { name: 'MySQL 数据库 mysql · mysql-orders' })
+    const card = await screen.findByRole('article', { name: 'MySQL 数据库 orders · mysql-orders' })
     expect(within(card).getByText('已停止')).toBeInTheDocument()
     expect(within(card).queryByRole('button', { name: '启动' })).not.toBeInTheDocument()
     // adopted（接管）行不给删除入口：服务端只删面板创建的容器及专属卷，无 managed 登记恒 403。
     expect(within(card).queryByRole('button', { name: '删除容器及数据' })).not.toBeInTheDocument()
-    expect(within(card).getByRole('link', { name: '在 Docker 中查看' })).toHaveAttribute('href', '/docker?containerId=ctr-mysql-orders')
+    expect(within(card).getByRole('link', { name: '查看容器' })).toHaveAttribute('href', '/docker?containerId=ctr-mysql-orders')
   })
 
-  it('管理员凭据只在点击复制时经 reveal 按需读取，卡片不出现明文', async () => {
+  it('业务库凭据只在点击复制时按库和用户读取，卡片不出现明文', async () => {
     const user = userEvent.setup()
-    const reveal = vi.fn(async () => ({ username: 'root', password: 'real-secret-1' }))
+    const reveal = vi.fn(async () => ({ username: 'inventory_user', password: 'real-secret-1' }))
     const { gateway } = pageGateway({ reveal })
     renderApp('/databases', { gateway })
 
-    const card = await screen.findByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-primary' })
+    const card = await screen.findByRole('article', { name: 'MariaDB 数据库 inventory · mariadb-primary' })
     expect(card).not.toHaveTextContent('real-secret-1')
     expect(within(card).getByRole('button', { name: '复制用户名' })).toBeEnabled()
 
     await user.click(within(card).getByRole('button', { name: '复制密码' }))
     await expect(navigator.clipboard.readText()).resolves.toBe('real-secret-1')
-    expect(reveal).toHaveBeenCalledWith('ctr-mariadb-primary')
+    expect(reveal).toHaveBeenCalledWith('ctr-mariadb-primary', { database: 'inventory', username: 'inventory_user' })
   })
 
   it('会话失效后迟到的凭据不写入剪贴板', async () => {
@@ -398,7 +403,7 @@ describe('数据库页面', () => {
     await navigator.clipboard.writeText('保留的文本')
     renderApp('/databases', { gateway })
 
-    const card = await screen.findByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-primary' })
+    const card = await screen.findByRole('article', { name: 'MariaDB 数据库 inventory · mariadb-primary' })
     await user.click(within(card).getByRole('button', { name: '复制密码' }))
     expect(reveal).toHaveBeenCalledOnce()
     await act(async () => {
@@ -457,21 +462,28 @@ describe('数据库页面', () => {
     expect(useDatabaseStore.getState().databases.map(row => row.id)).not.toContain(id)
   })
 
-  it('待核对容器提供重新核对，核对通过后警告块消失', async () => {
+  it('只有实例或系统库时显示空状态，仍可选择已有实例创建业务库', async () => {
     const user = userEvent.setup()
-    renderApp('/databases', { gateway: pageGateway().gateway })
-
-    const card = await screen.findByRole('article', { name: 'MariaDB 数据库容器 mariadb-broken' })
-    expect(within(card).getByText('容器尚未核对完成。请在 Docker 页检查容器后重新核对。')).toBeInTheDocument()
-    await user.click(within(card).getByRole('button', { name: '重新核对' }))
-    expect(await screen.findByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-broken' })).toBeInTheDocument()
+    const { gateway } = pageGateway({ list: async () => [{ ...MARIADB_ROW, databases: [
+      { id: 'system', name: 'mysql', kind: 'database', users: ['root'], state: 'active', createdAt: '' },
+    ] }, ATTENTION_ROW] })
+    const reveal = vi.spyOn(gateway.databases, 'reveal')
+    renderApp('/databases', { gateway })
+    const title = await screen.findByText('没有 MariaDB 业务数据库')
+    expect(title.closest('.panel-surface')).toBeNull()
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    expect(reveal).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: '添加数据库' }))
+    const dialog = screen.getByRole('dialog', { name: '添加数据库' })
+    expect(within(dialog).getByRole('button', { name: '所属实例：mariadb-primary' })).toHaveTextContent('mariadb-primary')
+    expect(within(dialog).getByLabelText('库名')).toBeEnabled()
   })
 
   it('数据库卡按完整 ID 打开 Docker 容器详情', async () => {
     const user = userEvent.setup()
     const { router } = renderApp('/databases', { gateway: pageGateway().gateway })
-    const card = await screen.findByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-primary' })
-    await user.click(within(card).getByRole('link', { name: '在 Docker 中查看' }))
+    const card = await screen.findByRole('article', { name: 'MariaDB 数据库 inventory · mariadb-primary' })
+    await user.click(within(card).getByRole('link', { name: '查看容器' }))
     expect(router.state.location.pathname).toBe('/docker')
     expect(router.state.location.search).toBe('?containerId=ctr-mariadb-primary')
     expect(await screen.findByRole('dialog', { name: 'mariadb-primary' })).toBeInTheDocument()
@@ -497,7 +509,7 @@ describe('数据库页面', () => {
     failed = false
     await user.click(within(screen.getByRole('group', { name: '数据库类型' })).getByRole('button', { name: 'MariaDB' }))
     await user.click(within(screen.getByRole('region', { name: '数据库数据加载失败' })).getByRole('button', { name: '重试' }))
-    expect(await screen.findByRole('article', { name: 'MariaDB 数据库 mysql · mariadb-primary' })).toBeInTheDocument()
+    expect(await screen.findByRole('article', { name: 'MariaDB 数据库 inventory · mariadb-primary' })).toBeInTheDocument()
   })
 
   it('丢失容器的专属卷从 Docker 页清理', async () => {
@@ -509,22 +521,28 @@ describe('数据库页面', () => {
     vi.spyOn(gateway.containers, 'list').mockImplementation(async () => (await list()).filter(item => item.id !== row.id))
     const remove = vi.spyOn(gateway.databases, 'removeContainer')
     renderApp('/databases', { gateway })
-    const card = await screen.findByRole('article', { name: `MariaDB 数据库容器 ${row.name}` })
+    const card = await screen.findByRole('article', { name: `MariaDB 数据库 inventory · ${row.name}` })
     expect(within(card).queryByRole('button', { name: '删除专属卷及登记' })).not.toBeInTheDocument()
-    await user.click(within(card).getByRole('link', { name: '在 Docker 中查看' }))
+    await user.click(within(card).getByRole('link', { name: '查看容器' }))
     await user.click(await screen.findByRole('button', { name: '删除专属卷及登记' }))
     await user.click(screen.getByRole('button', { name: '确认清理' }))
     expect(remove).toHaveBeenCalledWith(row.id, row.volumeName)
   })
 
-  it('adapter 返回空数据时显示空态', async () => {
+  it('四个页签空列表时直接显示提示，不渲染卡片外框', async () => {
     const user = userEvent.setup()
     renderApp('/databases', { gateway: pageGateway({ list: async () => [], listSqlite: async () => [] }).gateway })
-    expect(await screen.findByText('没有 MariaDB 数据库容器')).toBeInTheDocument()
+    const tabs = within(await screen.findByRole('group', { name: '数据库类型' }))
+    for (const engine of ['MariaDB', 'MySQL', 'Redis']) {
+      if (engine !== 'MariaDB') await user.click(tabs.getByRole('button', { name: engine }))
+      const title = await screen.findByText(engine === 'Redis' ? '没有 Redis 数据库容器' : `没有 ${engine} 业务数据库`)
+      expect(title.closest('.panel-surface')).toBeNull()
+    }
     expect(screen.queryByText('没有 SQLite 文件')).not.toBeInTheDocument()
-    await user.click(within(screen.getByRole('group', { name: '数据库类型' })).getByRole('button', { name: 'SQLite' }))
-    expect(await screen.findByText('没有 SQLite 文件')).toBeInTheDocument()
-    expect(screen.queryByText('没有 MariaDB 数据库容器')).not.toBeInTheDocument()
+    await user.click(tabs.getByRole('button', { name: 'SQLite' }))
+    const title = await screen.findByText('没有 SQLite 文件')
+    expect(title.closest('.panel-surface')).toBeNull()
+    expect(screen.queryByText(/没有 .* 数据库容器/)).not.toBeInTheDocument()
   })
 
   it('添加数据库向已选现有实例提交，连接失败时查询原请求', async () => {
