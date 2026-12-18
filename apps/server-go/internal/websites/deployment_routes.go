@@ -245,7 +245,7 @@ func (m *deploymentManager) logPage(id string, offset int64) (tasklog.Page, erro
 	if _, err := m.getTask(id); err != nil {
 		return tasklog.Page{}, err
 	}
-	return tasklog.ReadPage(filepath.Join(m.logRoot, id+".log"), offset, 64<<10, tasklog.RawLines)
+	return tasklog.ReadPage(filepath.Join(m.logRoot, id+".log"), offset, 64<<10)
 }
 
 func (m *deploymentManager) rollback(ctx context.Context, id string) (deploymentTask, error) {

@@ -5,14 +5,6 @@ import (
 	"bufio"
 	"io"
 	"os"
-	"strings"
-)
-
-type LineMode uint8
-
-const (
-	RawLines      LineMode = iota // 保留换行和窗口末尾的半行。
-	CompleteLines                 // 去掉换行，末尾半行回退，超窗单行分段返回。
 )
 
 type Page struct {
@@ -21,8 +13,8 @@ type Page struct {
 	Total int64    `json:"total"`
 }
 
-// ReadPage 从已校验的字节偏移读取窗口；没有文件时保留传入偏移。
-func ReadPage(path string, offset, windowBytes int64, mode LineMode) (Page, error) {
+// ReadPage 从已校验的字节偏移读取窗口，保留换行和末尾半行；没有文件时保留传入偏移。
+func ReadPage(path string, offset, windowBytes int64) (Page, error) {
 	page := Page{Lines: []string{}, Next: offset}
 	file, err := os.Open(path)
 	if os.IsNotExist(err) {
@@ -47,16 +39,7 @@ func ReadPage(path string, offset, windowBytes int64, mode LineMode) (Page, erro
 		raw, readErr := reader.ReadString('\n')
 		if raw != "" {
 			page.Next += int64(len(raw))
-			line := raw
-			if mode == CompleteLines {
-				if !strings.HasSuffix(raw, "\n") && (len(page.Lines) > 0 || page.Next-offset < windowBytes) {
-					// 完整行后的半行或未读满窗口的半行留待下次；整窗单行须前进。
-					page.Next -= int64(len(raw))
-					break
-				}
-				line = strings.TrimSuffix(strings.TrimSuffix(raw, "\n"), "\r")
-			}
-			page.Lines = append(page.Lines, line)
+			page.Lines = append(page.Lines, raw)
 		}
 		if readErr != nil {
 			break
