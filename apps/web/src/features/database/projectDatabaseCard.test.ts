@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { DatabaseContainerInstance, DatabaseLogicalDatabase } from '@elysian/contracts'
-import { projectDatabaseCards } from './projectDatabaseCard'
+import { canCreateLogicalDatabase, projectDatabaseCards } from './projectDatabaseCard'
 
 const row: DatabaseContainerInstance = {
   id: 'first', containerId: 'first', engine: 'MySQL', name: 'first', version: '8.0',
@@ -43,4 +43,16 @@ it('does not create SQL instance placeholders for empty, missing or ACL-only rec
 it('keeps pending business records visible for confirmation', () => {
   const database = { ...row.databases![0]!, state: 'pending' as const }
   expect(projectDatabaseCards([{ ...row, databases: [database] }])[0]?.database).toBe(database)
+})
+
+it('only allows running, registered and verified instances without pending attention to create logical databases', () => {
+  expect(canCreateLogicalDatabase(row)).toBe(true)
+  expect(canCreateLogicalDatabase({ ...row, source: 'adopted' })).toBe(true)
+  for (const patch of [
+    { status: 'stopped' as const },
+    { status: 'missing' as const },
+    { source: undefined },
+    { credentialsVerified: false },
+    { needsAttention: true },
+  ]) expect(canCreateLogicalDatabase({ ...row, ...patch })).toBe(false)
 })

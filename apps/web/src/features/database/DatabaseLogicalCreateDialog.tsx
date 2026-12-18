@@ -10,6 +10,7 @@ import { SelectDropdown } from '../../components/SelectDropdown'
 import { useDatabaseStore } from '../../stores/databaseStore'
 import { captureAuthGeneration } from '../../utils/authGeneration'
 import { messageOf } from '../../utils/errorMessage'
+import { canCreateLogicalDatabase } from './projectDatabaseCard'
 
 const DATABASE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/
 const USERNAME = /^[A-Za-z][A-Za-z0-9_]{0,31}$/
@@ -18,7 +19,10 @@ export function DatabaseLogicalCreateDialog({ instances, onClose, onAccepted }: 
   instances: readonly DatabaseContainerInstance[]; onClose(): void; onAccepted(): void
 }) {
   const gateway = useGateway()
-  const eligible = instances.filter(row => row.status === 'running' && row.credentialsVerified && !row.needsAttention && row.source !== undefined)
+  const eligible = instances.filter(canCreateLogicalDatabase)
+  const existing = instances.filter(row => row.status !== 'missing')
+  const stopped = existing.length > 0 && existing.every(row => row.status === 'stopped')
+  const containerTarget = existing.find(row => row.status === 'running') ?? existing[0]
   const [target, setTarget] = useState(() => eligible.length === 1 ? eligible[0]!.id : '')
   const [database, setDatabase] = useState('')
   const [username, setUsername] = useState('')
@@ -66,8 +70,8 @@ export function DatabaseLogicalCreateDialog({ instances, onClose, onAccepted }: 
     <DialogSurface aria-describedby={undefined}>
       <Dialog.Title className="text-base font-semibold">添加数据库</Dialog.Title>
       {eligible.length === 0 ? <div className="mt-4 space-y-3 text-sm">
-        <p className="text-fg-muted">需要一个正在运行且凭据已核验的实例。可接管已有实例，或在 Docker 页创建、启动实例。</p>
-        <Link to="/docker?view=containers" className="inline-block rounded-md text-accent-fg underline underline-offset-4">前往 Docker</Link>
+        <p className="text-fg-muted">{stopped ? '已有数据库容器尚未启动。请先启动实例，再创建业务数据库。' : '需要一个正在运行且凭据已核验的实例。请先核验管理员凭据、接管已有实例或处理实例异常。'}</p>
+        <Link to={containerTarget ? `/docker?containerId=${encodeURIComponent(containerTarget.containerId)}` : '/docker?view=containers'} className="inline-block rounded-md text-accent-fg underline underline-offset-4">{stopped ? '前往启动容器' : '查看实例容器'}</Link>
       </div> : <form className="mt-4 space-y-4" onSubmit={event => { event.preventDefault(); void submit() }}>
         <div>
           <label htmlFor="logical-instance" className={DIALOG_FORM_LABEL_CLASS}>所属实例</label>

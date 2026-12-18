@@ -8,6 +8,10 @@ export function isSQLSystemDatabase(name: string): boolean {
   return SQL_SYSTEM_DATABASES.has(name.toLowerCase())
 }
 
+export function canCreateLogicalDatabase(row: DatabaseContainerInstance): boolean {
+  return row.status === 'running' && row.credentialsVerified && !row.needsAttention && row.source !== undefined
+}
+
 /** SQL 只展示登记的业务逻辑库；Redis 保留实例及 ACL 用户。 */
 export function projectDatabaseCards(rows: readonly DatabaseContainerInstance[]): DatabaseCard[] {
   return rows.flatMap(row => {
