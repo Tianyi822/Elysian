@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react'
 import type { DatabaseEngine } from '@elysian/contracts'
+import { formatDateTime } from '../../components/format'
 import { Database, MariaDBLogo, MySQLLogo } from '../../components/icons'
 
 /** 引擎标：MariaDB 与 MySQL 有官方 Logo，其余引擎（Redis、SQLite 等）回退通用数据库图标加中性配色。 */
-export function DatabaseMark({ engine }: { engine: DatabaseEngine }) {
+function DatabaseMark({ engine }: { engine: DatabaseEngine }) {
   const mark =
     engine === 'MariaDB'
       ? {
@@ -30,15 +31,34 @@ export function DatabaseMark({ engine }: { engine: DatabaseEngine }) {
   )
 }
 
-/** 静态指标格：数据库事实只有当前值、没有配额，因此不画占比条。 */
+export function DatabaseCardHeader({ engine, name, version, updatedAt, status }: {
+  engine: DatabaseEngine
+  name: string
+  version: string
+  updatedAt?: string
+  status: ReactNode
+}) {
+  return (
+    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2 gap-y-0.5">
+      <div className="row-span-2"><DatabaseMark engine={engine} /></div>
+      <h3 className="pt-0.5 text-sm font-semibold wrap-anywhere">{name}</h3>
+      {status}
+      <div className="col-span-2 flex flex-wrap justify-between gap-x-2 text-xs text-fg-muted">
+        <p className="wrap-anywhere">{engine} · {version}</p>
+        {updatedAt && <time dateTime={updatedAt} className="tabular-nums text-fg-subtle">更新于 {formatDateTime(updatedAt)}</time>}
+      </div>
+    </div>
+  )
+}
+
 export function FileStat({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
   return (
-    <div className="rounded-lg bg-surface-raised px-3 py-2.5">
-      <div className="flex items-center gap-1.5 text-xs text-fg-subtle">
+    <div className="tile">
+      <div className="flex items-center gap-1.5">
         {icon}
         <span>{label}</span>
       </div>
-      <p className="mt-1 text-sm font-medium tabular-nums text-fg">{value}</p>
+      <p className="mt-1 font-medium tabular-nums text-fg wrap-anywhere">{value}</p>
     </div>
   )
 }
