@@ -27,13 +27,15 @@ export function EmptyState({
   title,
   description,
   action,
+  variant = 'panel',
 }: {
   title: string
   description?: string
   action?: ReactNode
+  variant?: 'panel' | 'plain'
 }) {
   return (
-    <div className="flex flex-col items-center gap-1.5 panel-surface p-6 text-center">
+    <div className={`flex flex-col items-center gap-1.5 text-center ${variant === 'panel' ? 'panel-surface p-6' : 'py-6'}`}>
       <Inbox aria-hidden size={20} className="text-fg-subtle" />
       <p className="text-sm font-medium">{title}</p>
       {description ? <p className="max-w-prose text-xs text-fg-muted">{description}</p> : null}
