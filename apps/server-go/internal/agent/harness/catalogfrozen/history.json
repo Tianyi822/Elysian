@@ -1,50 +1,5 @@
 [
   {
-    "digest": "1b9e70c486daeafeb75d19719803d8d5502a51dee3500a0369ac1969aefc7245",
-    "schema": {
-      "name": "app_workspace_write",
-      "description": "审批后写入普通配置文本，内容摘要不符时拒绝；不写凭据文件",
-      "parameters": {
-        "additionalProperties": false,
-        "properties": {
-          "content": {
-            "type": "string"
-          },
-          "expectedDigest": {
-            "type": "string"
-          },
-          "path": {
-            "type": "string"
-          },
-          "slug": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "slug",
-          "path",
-          "content",
-          "expectedDigest"
-        ],
-        "type": "object"
-      },
-      "metadata": {
-        "domain": "container-app",
-        "action": "app_workspace_write",
-        "effect": "write",
-        "exposure": "agent",
-        "resourceType": "container-app",
-        "resourceKeyArgument": "slug",
-        "backend": "domain",
-        "version": "1",
-        "readOnly": false
-      }
-    },
-    "acceptedCurrent": [
-      "2"
-    ]
-  },
-  {
     "digest": "f59413ad7291c894acf27a415f0d8ea527707c8cd826d9719599ce2b698406b4",
     "schema": {
       "name": "database_create",

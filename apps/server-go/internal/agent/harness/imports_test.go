@@ -55,7 +55,7 @@ func TestHarnessPackageDependencies(t *testing.T) {
 
 // These fixtures exercise real domain behavior through the Harness entry points.
 var testDomainImports = map[string][]string{
-	"catalog_frozen_test.go":                  {"containerapps", "database", "files", "platform", "security"},
+	"catalog_frozen_test.go":                  {"database", "files", "platform", "security"},
 	"agent_http_integration_test.go":          {"files", "security"},
 	"docker_catalog_test.go":                  {"docker"},
 	"docker_lifecycle_business_error_test.go": {"docker"},

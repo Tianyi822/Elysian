@@ -23,13 +23,11 @@ import (
 	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/mcp"
 	"elysian/server/internal/agent/tools"
-	apptools "elysian/server/internal/agent/tools/containerapps"
 	dbtools "elysian/server/internal/agent/tools/database"
 	dockertools "elysian/server/internal/agent/tools/docker"
 	filetools "elysian/server/internal/agent/tools/files"
 	hosttools "elysian/server/internal/agent/tools/hostexec"
 	platformtools "elysian/server/internal/agent/tools/platform"
-	domainapps "elysian/server/internal/containerapps"
 	domaindb "elysian/server/internal/database"
 	domainfiles "elysian/server/internal/files"
 	"elysian/server/internal/platform"
@@ -55,7 +53,6 @@ func catalogTestBridgeSchemas(t *testing.T) []tools.PublicSchema {
 	}
 	bridge, err := toolbridge.NewWithPlugins(nil,
 		hosttools.Plugin(&hostexec.Service{}, func(context.Context) (*hostexec.Plan, *hostexec.Approval) { return nil, nil }),
-		apptools.Plugin(apptools.Deps{Facade: &domainapps.AgentFacade{}}, apptools.Config{MountRoot: t.TempDir()}),
 		dbtools.Plugin(dbtools.Deps{Facade: &domaindb.AgentFacade{}}, dbtools.Config{}),
 		filetools.Plugin(filetools.Deps{Facade: files}, filetools.Config{}),
 		platformtools.Plugin(platformtools.Deps{Facade: platform.NewAgentFacade(platform.Deps{})}, platformtools.Config{}),
@@ -140,7 +137,6 @@ func TestCatalogFrozenHistory(t *testing.T) {
 	readFrozenFile(t, "history.json", &history)
 	readFrozenFile(t, "file_templates.json", &templates)
 	publishedDigests := map[string]string{
-		"1b9e70c486daeafeb75d19719803d8d5502a51dee3500a0369ac1969aefc7245": "app_workspace_write",
 		"f59413ad7291c894acf27a415f0d8ea527707c8cd826d9719599ce2b698406b4": "database_create",
 		"8e0b592f02af1624166f62d7401463e083b1a399382c1c5d4cba4dfed84ba1ed": "database_discover",
 		"1a2cf48d3e9d301cf2f07ef44bd80d687fe8d86d33f397e83d213fb979d5ada5": "docker_container_create_service",
@@ -258,8 +254,6 @@ func TestFrozenHandlerContract(t *testing.T) {
 	backendAuthorize := func(ctx context.Context) error {
 		return tools.ConsumeBackend(ctx, tools.DispatchID(ctx))
 	}
-	workspace := &domainapps.Registry{MountRoot: t.TempDir()}
-	appFacade := domainapps.NewAgentFacade(domainapps.Handler{Registry: workspace}, backendAuthorize)
 	fileRoot, err := os.MkdirTemp("/opt", "agent-frozen-catalog-")
 	if err != nil {
 		t.Fatal(err)
@@ -285,7 +279,6 @@ func TestFrozenHandlerContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	otherRuntime, err := tools.NewManagedRuntime(ctx,
-		apptools.Plugin(apptools.Deps{Facade: appFacade}, apptools.Config{MountRoot: t.TempDir()}),
 		dbtools.Plugin(dbtools.Deps{}, dbtools.Config{}),
 		filetools.Plugin(filetools.Deps{Facade: files}, filetools.Config{}),
 		platformtools.Plugin(platformtools.Deps{Facade: platform.NewAgentFacade(platform.Deps{AgentAuthorize: backendAuthorize})}, platformtools.Config{}),
@@ -296,16 +289,15 @@ func TestFrozenHandlerContract(t *testing.T) {
 	t.Cleanup(func() { _ = otherRuntime.Close(ctx) })
 
 	runtimes := map[string]*tools.Runtime{
-		"app_workspace_write": otherRuntime,
-		"database_create":     otherRuntime,
-		"database_discover":   otherRuntime,
-		"platform_sample":     otherRuntime,
-		"file_copy":           otherRuntime,
-		"file_delete":         otherRuntime,
-		"file_list":           otherRuntime,
-		"file_move":           otherRuntime,
-		"file_read":           otherRuntime,
-		"file_write":          otherRuntime,
+		"database_create":   otherRuntime,
+		"database_discover": otherRuntime,
+		"platform_sample":   otherRuntime,
+		"file_copy":         otherRuntime,
+		"file_delete":       otherRuntime,
+		"file_list":         otherRuntime,
+		"file_move":         otherRuntime,
+		"file_read":         otherRuntime,
+		"file_write":        otherRuntime,
 	}
 	for _, schema := range dockerBridge.Schemas() {
 		runtimes[schema.Name] = dockerRuntime
