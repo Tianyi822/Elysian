@@ -61,8 +61,7 @@ type CapabilityRule struct {
 }
 
 var Capabilities = map[string]CapabilityRule{
-	Tools + "/hostexec":      {AgentImports: []string{Agent + "hostexec"}, RequireTests: true},
-	Tools + "/containerapps": {Domain: Internal + "containerapps", RequireTests: true},
+	Tools + "/hostexec": {AgentImports: []string{Agent + "hostexec"}, RequireTests: true},
 	Tools + "/database": {
 		Domain:       Internal + "database",
 		AgentImports: []string{Agent + "toolmeta"},
