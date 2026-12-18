@@ -36,7 +36,7 @@ const (
 var packages = map[Role][]string{
 	Domain: {
 		"auth", "panel", "logs", "platform", "firewall", "firewall/dockerpolicy", "security", "files",
-		"terminals", "docker", "containerapps", "database", "websites", "metrics",
+		"terminals", "docker", "database", "websites", "metrics",
 	},
 	Public: {
 		"applog", "atomicfile", "config", "contract", "gateway", "jscompat", "middleware",
