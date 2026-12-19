@@ -24,7 +24,7 @@ func agentObjectID(raw string, image bool) (string, error) {
 	return id, nil
 }
 
-// InspectContainer reads one exact local identity after consuming dispatch authorization.
+// InspectContainer 在消费派发授权后读取一个精确的本地身份。
 func (a *AgentFacade) InspectContainer(ctx context.Context, raw string) (contract.Container, error) {
 	if err := a.check(ctx); err != nil {
 		return contract.Container{}, err
@@ -44,7 +44,7 @@ func (a *AgentFacade) InspectContainer(ctx context.Context, raw string) (contrac
 	return result, err
 }
 
-// InspectImage reads installed image metadata without exposing raw Engine configuration.
+// InspectImage 读取已安装镜像的元数据，不暴露原始 Engine 配置。
 func (a *AgentFacade) InspectImage(ctx context.Context, raw string) (contract.ContainerImage, error) {
 	if err := a.check(ctx); err != nil {
 		return contract.ContainerImage{}, err

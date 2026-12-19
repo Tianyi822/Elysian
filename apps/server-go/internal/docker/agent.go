@@ -17,7 +17,7 @@ import (
 	"elysian/server/internal/shared"
 )
 
-// AgentFacade exposes a narrow, host-owned capability surface, never Engine.
+// AgentFacade 暴露狭窄的、由宿主持有的能力面，绝不暴露 Engine。
 type AgentFacade struct {
 	service            *dockerService
 	authorize          func(context.Context) error
@@ -74,7 +74,7 @@ func (a *AgentFacade) CreateContainer(ctx context.Context, body any, dispatch st
 	return response, err
 }
 
-// SetDatabaseMutationLease wires the database-owned mutation reservation at startup.
+// SetDatabaseMutationLease 在启动时接入数据库所属的变更预留。
 func (a *AgentFacade) SetDatabaseMutationLease(lease seam.ContainerMutationLease) {
 	a.service.databaseMutation = lease
 }
@@ -112,7 +112,7 @@ func (a *AgentFacade) ManagedAction(ctx context.Context, id, action string) (con
 	return a.action(ctx, id, action, scopeManaged, nil)
 }
 
-// LegacyAction preserves the target restrictions of accepted version-1 tools.
+// LegacyAction 保留已受理版本 1 工具的目标限制。
 func (a *AgentFacade) LegacyAction(ctx context.Context, id, action string) (contract.Container, error) {
 	return a.action(ctx, id, action, scopeTemplates, nil)
 }
@@ -359,7 +359,7 @@ func (a *AgentFacade) guardServiceTarget(value any, r, host *jsonObject) (string
 	return requireID(value, "容器")
 }
 
-// CreateRestricted starts an installed digest image with one fixed safe template.
+// CreateRestricted 使用固定安全模板启动已安装的摘要镜像。
 // 输入预检拒绝转未派发业务错误交回模型纠正；执行中失败原样上抛。
 func (a *AgentFacade) CreateRestricted(ctx context.Context, input AgentCreateInput) (contract.Container, error) {
 	container, err := a.createRestricted(ctx, input)
@@ -387,7 +387,7 @@ func (a *AgentFacade) createRestricted(ctx context.Context, input AgentCreateInp
 		return contract.Container{}, err
 	}
 	defer release()
-	// A retry can only adopt the exact previously accepted creation.
+	// 重试只能沿用此前精确受理的创建结果。
 	status, existing, err := s.engineJSON(ctx, http.MethodGet, "/containers/"+url.PathEscape(input.Name)+"/json", nil, nil, actionTimeout)
 	if err != nil {
 		return contract.Container{}, err

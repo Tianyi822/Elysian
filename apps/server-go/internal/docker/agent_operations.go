@@ -65,7 +65,7 @@ type ContainerOperationResolution struct {
 	Evidence  string `json:"evidence"`
 }
 
-// AgentOperationReceipt excludes private administrative reconciliation evidence.
+// AgentOperationReceipt 排除私有的管理侧对账证据。
 func AgentOperationReceipt(task ContainerOperationTask) ContainerOperationTask {
 	task.Resolution = nil
 	task.AttemptedVolumes = nil
@@ -157,7 +157,7 @@ func (a *AgentFacade) updateContainerOperation(id string, update func(*Container
 	}
 	if task.Resolution != nil || task.Observation != nil {
 		return nil
-	} // A late receipt cannot reopen an administratively resolved task.
+	} // 迟到的回执无法重新打开已由管理员解决的任务。
 	update(&task)
 	task.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	return a.publishContainerOperationLocked(id, task)
@@ -367,8 +367,8 @@ func operationMatchesContainer(task ContainerOperationTask, id, name string) boo
 	return r != nil && (id != "" && r.CandidateID == id || name != "" && (name == r.Name || name == r.CandidateName || name == r.BackupName))
 }
 
-// CheckContainerMutation shares the persistent task barrier with page services.
-// It does not consume a dispatch authorization or mutate task state.
+// CheckContainerMutation 与页面服务共用持久任务屏障。
+// 它不消费派发授权，也不变更任务状态。
 func (a *AgentFacade) CheckContainerMutation(ctx context.Context, id, name, ownRequestID string) error {
 	if err := ctx.Err(); err != nil {
 		return err

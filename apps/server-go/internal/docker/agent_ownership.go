@@ -7,8 +7,8 @@ import (
 )
 
 func (a *AgentFacade) checkDomainExecOrUpdate(ctx context.Context, id string, exec bool) error {
-	// An authorized submission checks registration. A queued worker rechecks
-	// the exact Engine identity and immutable ownership labels before dispatch.
+	// 已授权的提交会核对登记。排队的 worker 会在派发前重新核对
+	// 精确的 Engine 身份与不可变归属标签。
 	if a.databaseContainers != nil {
 		registered, err := a.databaseContainers.Registered(ctx, id)
 		if err != nil {

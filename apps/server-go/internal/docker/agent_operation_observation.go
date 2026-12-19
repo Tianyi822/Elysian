@@ -9,8 +9,8 @@ import (
 	"elysian/server/internal/seam"
 )
 
-// Keep the original unknown receipt intact. This separate observation proves
-// only exec termination/exit status, never reconstructs missing stdout or SQL.
+// 保持原始未知回执不变。此独立观测仅证明
+// exec 已终止及退出状态，绝不重建缺失的 stdout 或 SQL。
 type ContainerOperationObservation struct {
 	TaskID          string `json:"taskId"`
 	RequestID       string `json:"requestId"`
@@ -60,8 +60,8 @@ func (a *AgentFacade) ObserveContainerOperation(ctx context.Context, id string) 
 	if response.Status != http.StatusOK || json.Unmarshal(response.Body, &state) != nil || state.Running == nil || state.ContainerID != task.Target {
 		return task, nil
 	}
-	// An unstarted exec can also report Running=false, ExitCode=0. Require
-	// a durable observation of Running=true before confirming a later exit.
+	// 未启动的 exec 也可能报告 Running=false、ExitCode=0。必须先持久观测到
+	// Running=true，才能确认之后的退出。
 	if !*state.Running && (!task.ExecObservedRunning || state.ExitCode == nil || *state.ExitCode < 0 || *state.ExitCode > 255) {
 		return task, nil
 	}

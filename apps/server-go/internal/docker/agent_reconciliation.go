@@ -13,7 +13,7 @@ func validContainerResolution(r ContainerOperationResolution, task ContainerOper
 	return r.ID != "" && r.TaskID == task.ID && r.RequestID == task.RequestID && r.Target == task.Target && r.Digest == task.Digest && r.Digest != "" && len(r.Evidence) > 0 && len(r.Evidence) <= 8192 && (r.Decision == "confirmed-completed" || r.Decision == "confirmed-stopped")
 }
 
-// ReconcileContainerOperation records evidence; it never executes the original request.
+// ReconcileContainerOperation 记录证据，绝不执行原始请求。
 func (a *AgentFacade) ReconcileContainerOperation(ctx context.Context, resolution ContainerOperationResolution) error {
 	task, err := a.InspectContainerOperation(ctx, resolution.TaskID)
 	if err != nil {
@@ -29,7 +29,7 @@ func (a *AgentFacade) ReconcileContainerOperation(ctx context.Context, resolutio
 		return shared.InvalidRequest("容器操作已有不同核实决定")
 	}
 	if task.ExecID != "" {
-		// Context cancellation and a stopped local worker do not prove that Docker exec exited.
+		// 上下文取消和本地 worker 停止并不能证明 Docker exec 已退出。
 		if a.service == nil {
 			return shared.InvalidRequest("无法核实容器命令是否已结束")
 		}
