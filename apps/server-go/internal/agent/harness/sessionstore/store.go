@@ -86,7 +86,7 @@ func IsTransientRead(err error) bool {
 
 func CommitUnconfirmed(err error) bool { return errors.Is(err, ErrCommitUnknown) }
 
-// DataEntryKind identifies the type required for an entry owned by the session store.
+// DataEntryKind 标识会话存储所拥有的条目的必需类型。
 type DataEntryKind uint8
 
 const (

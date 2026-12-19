@@ -296,7 +296,7 @@ func (s CapabilitySnapshot) VisibleModelToolsInOrder(loaded map[string]bool, ord
 	return fixed
 }
 
-// FileRootIdentity is supplied by the injected file-domain seam and rechecked at dispatch.
+// FileRootIdentity 由注入的文件领域 seam 提供，并在派发时复核。
 type FileRootIdentity struct {
 	Path     string `json:"path"`
 	Writable bool   `json:"writable"`
@@ -304,7 +304,7 @@ type FileRootIdentity struct {
 	Inode    uint64 `json:"inode"`
 }
 
-// AccessRequest is a proposal owned by the harness, never authority supplied by a model.
+// AccessRequest 是由 harness 拥有的提议，绝不是模型提供的授权。
 type AccessRequest struct {
 	Revision       int                          `json:"revision"`
 	Digest         string                       `json:"digest"`
@@ -425,7 +425,7 @@ type ResourceLease struct {
 	Decision       string              `json:"decision,omitempty"`
 }
 
-// ResourceWait is a bounded explanation, not a new resource authorization.
+// ResourceWait 是有界说明，不是新的资源授权。
 type ResourceWait struct {
 	Resource       string `json:"resource"`
 	RunID          string `json:"runId,omitempty"`
@@ -626,9 +626,9 @@ const (
 	PermissionPolicyVersion                = "permission-modes/v2"
 )
 
-// ProbeAccessRequest lives in the existing lease document and JSONL ledger.
-// Pending requests hold no resources. Accepting one atomically claims its
-// unique lease, so a retry or a restart can never launch a second probe.
+// ProbeAccessRequest 存在于既有租约文档与 JSONL 账本中。
+// 待处理请求不持有资源。接受一个请求会原子地占用其
+// 唯一租约，因此重试或重启绝不可能启动第二次探测。
 type ProbeAccessRequest struct {
 	ID                string                        `json:"id"`
 	Version           int                           `json:"version"`

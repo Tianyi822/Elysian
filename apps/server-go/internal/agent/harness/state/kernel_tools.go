@@ -7,7 +7,7 @@ import (
 	"elysian/server/internal/agent/tools"
 )
 
-// KernelKind identifies a Harness-owned handler independently of the persisted tool name.
+// KernelKind 独立于持久工具名标识 Harness 拥有的 handler。
 type KernelKind string
 
 const (
@@ -39,7 +39,7 @@ const (
 	ToolDiscoverySource = "tool-discovery"
 )
 
-// The order is also the insertion order for new snapshots.
+// 该顺序也是新快照的插入顺序。
 var kernelTools = [...]KernelTool{
 	{Kind: KernelUserInput, Dispatch: DispatchAgent,
 		Capability: Capability{Name: ToolUserInput, Source: UserInputSource, ReadOnly: true,
@@ -109,7 +109,7 @@ func IsKernelSource(source string) bool {
 	return false
 }
 
-// CountsInLegacyRecovery preserves which historical call records count as progress.
+// CountsInLegacyRecovery 保留哪些历史调用记录算作进展。
 func CountsInLegacyRecovery(name string) bool {
 	for _, tool := range kernelTools {
 		if tool.Capability.Name == name {

@@ -5,9 +5,9 @@ import (
 	"slices"
 )
 
-// These transitions apply to Run.Status, including Runs owned by a workflow.
-// Other records have their own lifecycle. A legal edge does not replace the
-// caller's cancellation, approval, ownership, or recovery evidence checks.
+// 这些转换适用于 Run.Status，包括工作流拥有的 Run。
+// 其他记录有自己的生命周期。合法边不会替代
+// 调用方的取消、审批、所有权或恢复证据检查。
 var runTransitions = map[string][]string{
 	StateQueued:          {StateRunning, StateRecoveryRequired},
 	StateRunning:         {StateQueued, StateWaitingInput, StateWaitingApproval, StateWaitingResource, StateWaitingTask, StateWaitingRecovery, StateWaitingModel, StateWaitingStorage, StateRecoveryRequired, StateSucceeded},
@@ -18,12 +18,12 @@ var runTransitions = map[string][]string{
 	StateWaitingRecovery: {StateQueued, StateRecoveryRequired},
 	StateWaitingModel:    {StateQueued, StateRecoveryRequired},
 	StateWaitingStorage:  {StateQueued, StateRecoveryRequired},
-	// Recovery can restore the frozen checkpoint, record a new verification wait,
-	// or settle a workflow operation with a confirmed domain-task receipt.
+	// 恢复可以还原冻结的 checkpoint、记录新的核实等待，
+	// 或以已确认的领域任务回执结清工作流操作。
 	StateRecoveryRequired: {StateQueued, StateWaitingInput, StateWaitingApproval, StateWaitingResource, StateWaitingRecovery, StateWaitingModel, StateWaitingStorage, StateSucceeded},
 }
 
-// Keep queued and running first. The remaining statuses are all durable waits.
+// 将 queued 与 running 放在最前。其余状态均为持久等待状态。
 var occupiedRunStates = [...]string{
 	StateQueued, StateRunning,
 	StateWaitingInput, StateWaitingApproval, StateWaitingResource, StateWaitingTask,

@@ -31,7 +31,7 @@ const (
 	toolDiscoverySource        = ToolDiscoverySource
 )
 
-// RecoveryWindow is the initial deadline for automatic outcome verification.
+// RecoveryWindow 是自动结果核实的初始截止时长。
 const RecoveryWindow = 2 * time.Minute
 
 // imageLimitLabel 把字节限额渲染成中文可读文案：整 MiB 用 MiB，否则按字节。
@@ -225,13 +225,13 @@ func RandomID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// approvedOperationMatches preserves pre-v5 approvals without claiming that
-// administrators approved resource metadata that did not exist at that time.
-// The caller independently derives and validates these three scheduling fields
-// from the immutable Run snapshot. Every original approval field still has to
-// match exactly; the persisted Approval.Operation is never rewritten.
+// approvedOperationMatches 保留 v5 之前的审批，而不声称为管理员
+// 批准了当时不存在的资源元数据。
+// 调用方独立从不可变 Run 快照派生并校验这三个调度字段。
+// 所有原始审批字段仍必须
+// 精确匹配；持久化的 Approval.Operation 绝不改写。
 func ApprovedOperationMatches(approved, current Operation) bool {
-	// Waiting is an observation before dispatch, not a change to the approved operation.
+	// 等待是派发前的观测，不是对已批准操作的变更。
 	if current.Status == StateWaitingResource && current.DispatchID == "" && current.DispatchedAt == "" && approved.Status == StateWaitingApproval {
 		current.Status = approved.Status
 		current.ResourceWait = approved.ResourceWait
@@ -242,7 +242,7 @@ func ApprovedOperationMatches(approved, current Operation) bool {
 	}
 	if approved.ClaimsDigest == "" {
 		if len(approved.ResourceClaims) != 0 || len(approved.ResourceRules) != 0 {
-			return false // A partially declared claim is not a legacy approval.
+			return false // 部分声明的 claim 不是旧审批。
 		}
 		current.ResourceClaims = nil
 		current.ResourceRules = nil
@@ -326,8 +326,8 @@ func ResourceSetsConflict(a, b []ResourceClaim) bool {
 	return false
 }
 
-// ReadOnly is a property of the concrete plan. The registered host_exec schema
-// remains immutable and also covers privileged changes.
+// ReadOnly 是具体计划的属性。已注册的 host_exec schema
+// 保持不可变，并且也覆盖特权变更。
 func (o Operation) ReadOnly() bool {
 	if o.Capability.Source == "builtin" && o.Capability.Name == "host_exec" && o.HostPlan != nil {
 		return o.HostPlan.ReadOnly
@@ -338,10 +338,10 @@ func ExternalOperation(o Operation) bool {
 	if o.Capability.Source == "builtin" {
 		return !o.ReadOnly()
 	}
-	// Workspace reads/writes are committed through the task workspace CAS in
-	// the same parent transaction, so they do not represent an external system
-	// side effect. A workspace write still gets a barrier from ReadOnly=false;
-	// reads must not become unknown external operations on cancellation.
+	// 工作区读／写通过同一父事务中的任务工作区 CAS 提交，
+	// 因此不代表外部系统
+	// 副作用。工作区写入仍由 ReadOnly=false 获得屏障；
+	// 读取在取消时不得变成 unknown 外部操作。
 	return o.Capability.Source != "builtin" && o.Capability.Source != "skill-load" && o.Capability.Source != "workspace" && o.Capability.Source != toolDiscoverySource
 }
 

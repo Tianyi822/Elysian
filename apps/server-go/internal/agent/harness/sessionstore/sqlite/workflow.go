@@ -340,8 +340,8 @@ func workflowOutput(ctx context.Context, q workflowQuery, a WorkflowAttempt) (st
 	return a.OutputJSON, nil
 }
 
-// A scope is a local graph and a private Task. Nodes retain their identity across
-// retries, while a new Run is allocated for every leaf attempt.
+// scope 是一个本地图和一个私有 Task。节点在重试间
+// 保留身份，而每个叶节点尝试都会分配新 Run。
 type workflowTreeQuery interface {
 	workflowQuery
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
@@ -619,8 +619,8 @@ func (s *store) refreshWorkflowV2(ctx context.Context, tx *sql.Tx, w *WorkflowIn
 			w.Status = StateRunning
 		}
 	}
-	// A failure is a gate: already dispatched siblings may record facts but can
-	// never reopen the instance by subsequently succeeding.
+	// 失败是一道闸门：已派发的兄弟节点可记录事实，但
+	// 绝不能通过随后成功重新打开该实例。
 	if !state.Terminal(w.Status) && !w.GateClosed {
 		nodes, err := readDocuments[WorkflowNodeExecution](ctx, tx, "SELECT document FROM workflow_nodes WHERE workflow_id=? AND state IN ('ready','queued','running','waiting-approval','waiting-resource','waiting-task') ORDER BY rowid", w.ID)
 		if err != nil {
@@ -756,8 +756,8 @@ func (s *store) failWorkflowV2Budget(ctx context.Context, tx *sql.Tx, w *Workflo
 	return s.releaseWorkflowSession(ctx, tx, *w)
 }
 
-// Completed execution facts are retained even if withdrawal races with result
-// delivery. They are marked invalid and cannot become a subsequent input.
+// 已完成执行事实即使遇到撤回与结果投递竞争也会保留。
+// 它们被标记为无效，不能成为后续输入。
 
 func latestMemory(ctx context.Context, q workflowQuery, task string) (WorkingMemory, error) {
 	var v WorkingMemory
