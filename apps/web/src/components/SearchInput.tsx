@@ -4,7 +4,7 @@ import { cn } from './easyui/utils'
 
 export interface SearchInputProps extends Omit<IOSSearchBarProps, 'inputRef' | 'label'> {
   label: string
-  /** Menus and narrow table cells keep their existing fixed search slot. */
+  /** 菜单和窄表格单元格沿用现有的固定搜索槽位。 */
   expandOnFocus?: boolean
 }
 

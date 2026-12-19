@@ -14,13 +14,13 @@ type Id = string | number
 export interface TableBatchAction<T> {
   key: string
   label: string
-  /** Compact icon presentation with the same accessible name and confirmation. */
+  /** 紧凑的图标呈现，保留相同的无障碍名称与确认步骤。 */
   icon?: ReactNode
   danger?: boolean
   description?: ReactNode
-  /** Returning a reason skips the row. No return value means eligible. */
+  /** 返回原因会跳过该行；无返回值表示符合条件。 */
   eligible?: (row: T) => string | undefined
-  /** Display a read-only result when every selected row is skipped. */
+  /** 当所有选中行都被跳过时，显示只读结果。 */
   showSkippedResult?: boolean
   groupBy?: (row: T) => string
   execute: (rows: readonly T[]) => Promise<TableBatchOutcome>
@@ -28,7 +28,7 @@ export interface TableBatchAction<T> {
 interface Report { label: string; status: 'succeeded' | 'failed' | 'unknown' | 'skipped' | 'pending'; error?: string }
 interface Draft<T> { action: TableBatchAction<T>; jobs: T[][]; skipped: Report[]; generation: number; scope: number; report?: Report[] }
 
-/** Frozen targets, one confirmation, sequential dispatch and a durable result report. */
+/** 固化目标、一次确认、顺序派发，并生成持久化结果报告。 */
 export function TableBatchActions<T>({ selectedRows, getRowId, getRowLabel, actions, onSucceeded, disabled = false, notifyResult = true }: {
   selectedRows: readonly T[]
   getRowId: (row: T) => Id

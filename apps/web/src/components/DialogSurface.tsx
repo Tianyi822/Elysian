@@ -12,7 +12,7 @@ export interface DialogSurfaceProps extends ComponentProps<typeof Dialog.Content
   preventOutsideDismiss?: boolean
 }
 
-/** Portal and surface only. The caller owns the Radix root and open state. */
+/** 仅提供 Portal 与表面层。Radix 根节点与打开状态由调用方持有。 */
 export function DialogSurface({
   layer = 'standard', preventOutsideDismiss = false,
   className = 'w-[min(24rem,calc(100vw-2rem))] p-4 shadow-xl', ...content

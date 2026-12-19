@@ -183,7 +183,7 @@ export function Sidebar({
     dragging={dragging}
     sections={sections}
     activeId={activeId}
-    // React Router owns the navigation; the official panel only closes the drawer.
+    // 导航由 React Router 负责；官方面板只负责关闭抽屉。
     onActiveChange={() => {}}
     onNavigate={onNavigate}
     header={<div className={`sidebar-brand flex items-center ${collapsed ? 'gap-0' : 'gap-2'}`}>

@@ -26,15 +26,15 @@ const tones = {
   link: 'h-auto border-0 bg-transparent p-0 text-accent-fg underline-offset-4 hover:bg-transparent hover:text-accent-fg hover:underline',
 } as const
 
-// Retained class constants are still used by links and other legacy controls.
-// Their old CSS shell must not override PressButton's shape or press transform.
+// 保留的类名常量仍被链接和其他旧控件使用。
+// 它们旧的 CSS 外壳不得覆盖 PressButton 的形状或按压变换。
 const legacyShells = new Set(['ctl', 'ctl-default', 'ctl-quiet', 'ctl-danger', 'ctl-sm', 'action-button'])
 
-/** Controls button compression and spring feedback in compound controls, including portals. */
+/** 控制复合控件（包括 Portal）中的按钮压缩与弹簧反馈。 */
 export const ButtonPressFeedback = createContext(true)
 
-/** All panel actions share EasyUI PressButton. Compound controls opt out of its
- * visual shell to retain their own switch/tab/menu geometry and direct children. */
+/** 所有面板动作共用 EasyUI PressButton。复合控件不套用其
+ * 视觉外壳，以保留自身开关／页签／菜单的几何形状与直接子元素。 */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button({
   variant = 'primary', size = 'compact', isLoading = false, loadingText,
   leftIcon, rightIcon, disabled, className, children, unstyled = false, pressFeedback, ...props
@@ -59,7 +59,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       classes,
       !unstyled && 'py-0',
       !unstyled && tones[tone],
-      // EasyUI's explicit radii take priority over old local button classes.
+      // EasyUI 显式指定的圆角优先于旧的本地按钮类名。
       !unstyled && (classes?.split(/\s+/).includes('rounded-full') ? 'rounded-full' : size === 'sm' ? 'rounded-[10px]' : 'rounded-[14px]'),
     )}
     {...props}

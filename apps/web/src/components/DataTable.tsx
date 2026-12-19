@@ -4,7 +4,7 @@ export type { DataTableColumn, SortState, Id } from './easyui/DataTable'
 
 export type DataTableProps<T> = EasyUIDataTableProps<T>
 
-/** One adapter for every business table; callers retain data and request ownership. */
+/** 所有业务表格共用一个适配器；调用方仍持有数据与请求的所有权。 */
 export function DataTable<T>(props: DataTableProps<T>) {
   return <DataTableActivityContext.Provider value={{ active: props.active ?? true, scope: `${props.selectionKey ?? ''}\0${props.query ?? ''}` }}><EasyUIDataTable {...props} /></DataTableActivityContext.Provider>
 }
