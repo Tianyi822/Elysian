@@ -1,6 +1,6 @@
 package state
 
-// Kernel tool names are persisted in snapshots and call records.
+// Kernel 工具名会持久化在快照与调用记录中。
 const (
 	ToolPlan        = "update_plan"
 	ToolUserInput   = "request_user_input"

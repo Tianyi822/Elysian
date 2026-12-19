@@ -173,7 +173,7 @@ func (m *Manager) settleDomainTask(expected Operation, status tools.TaskStatus) 
 			return err
 		}
 		if settled && sameUnknownObservation(expected, status) {
-			return nil // Repeated unknown observations must not churn the durable ledger.
+			return nil // 重复的 unknown 观测不得搅动持久账本。
 		}
 	}
 	_, err := m.store.ChangeRun(ctx, expected.RunID, "operation-task-result", func(tx sessionstore.Tx, r *Run) error {
@@ -203,8 +203,8 @@ func (m *Manager) settleDomainTask(expected Operation, status tools.TaskStatus) 
 		if err := json.Unmarshal([]byte(raw), &call); err != nil {
 			return err
 		}
-		// Restart may mark a dispatch unknown before its first receipt. The
-		// finished event distinguishes this from a settled, empty legacy receipt.
+		// 重启可能在首次回执前把派发标记为 unknown。
+		// finished 事件将此与已结清的空旧回执区分开。
 		settled, err := operationReceiptSettled(ctx, tx, o.RunID, call.ID)
 		if err != nil {
 			return err
@@ -274,8 +274,8 @@ func (m *Manager) settleDomainTask(expected Operation, status tools.TaskStatus) 
 			}
 		}
 		if wasUnknown && r.WorkflowID != "" {
-			// The unknown receipt already released its reserved result budget.
-			// Reconciliation replaces that result instead of settling it twice.
+			// unknown 回执已释放其预留结果预算。
+			// 对账会替换该结果，而不是重复结清。
 			w, err := readWorkflow(ctx, tx, r.WorkflowID)
 			if err != nil {
 				return err
@@ -402,8 +402,8 @@ func (m *Manager) clearTaskObservationFailure(expected Operation) {
 	}
 }
 
-// A submission can return after cancellation's grace period. Preserve its
-// accepted identity for observation without changing the terminal Run or guard.
+// 提交可能在取消宽限期之后返回。为其观测保留
+// 已接受身份，不改变终态 Run 或屏障。
 func (m *Manager) rememberLateOperationTask(expected Operation, ref tools.TaskReference) {
 	if ref.Domain == "" || ref.ID == "" || ref.RequestID == "" {
 		return

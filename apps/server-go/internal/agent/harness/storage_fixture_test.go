@@ -514,9 +514,9 @@ CREATE INDEX runs_session ON runs(session_id);
 CREATE INDEX sessions_activity ON sessions(last_activity_at);
 `
 
-// The outbox is part of the same SQLite transaction as each fact. It retains
-// the exact persisted document until its owner expires, so a missing JSONL
-// file can be reconstructed without asking a model or replaying an operation.
+// outbox 与每个事实处于同一 SQLite 事务中。它保留
+// 精确的已持久化文档直到其所有者过期，因此缺失的 JSONL
+// 文件无需询问模型或重放操作即可重建。
 const recordSchema = `
 CREATE TABLE agent_record_outbox (
  seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -682,9 +682,9 @@ func migrateStore(db *sql.DB) error {
 
 var fixtureStores []*store
 
-// embeddingSchema is deliberately SQLite-only. Vectors are JSON arrays so the
-// page revision and its digest remain the authoritative index key; an optional
-// native vector extension can be added without changing the Wiki contract.
+// embeddingSchema 刻意仅支持 SQLite。向量是 JSON 数组，使
+// 页面修订及其摘要保持为权威索引键；可在不改变 Wiki
+// 契约的前提下添加可选原生向量扩展。
 const embeddingSchema = `
 CREATE TABLE IF NOT EXISTS wiki_embedding_profiles(id TEXT NOT NULL,revision INTEGER NOT NULL,document TEXT NOT NULL,
  PRIMARY KEY(id,revision));

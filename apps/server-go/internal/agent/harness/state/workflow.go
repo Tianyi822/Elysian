@@ -10,8 +10,8 @@ import (
 
 // WorkflowDefinition 是已接受工作流所固定的不可变模板修订。
 type WorkflowDefinition struct {
-	// LanguageVersion fixes the execution language for every instance. Empty is
-	// retained as v1 for backwards compatibility with schema4 documents.
+	// LanguageVersion 为每个实例固定执行语言。空值
+	// 保留为 v1，以兼容 schema4 文档。
 	LanguageVersion  string                   `json:"languageVersion,omitempty"`
 	ID               string                   `json:"id"`
 	Revision         int                      `json:"revision"`
@@ -126,7 +126,7 @@ type WorkflowCondition struct {
 	Children []WorkflowCondition `json:"children,omitempty"`
 }
 
-// WorkflowBody is a local acyclic graph with its own input/output namespace.
+// WorkflowBody 是拥有自身输入／输出命名空间的本地有向无环图。
 type WorkflowBody struct {
 	Entry            string                   `json:"entry"`
 	Steps            []WorkflowStepDefinition `json:"steps"`

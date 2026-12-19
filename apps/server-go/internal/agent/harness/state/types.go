@@ -267,8 +267,8 @@ type RunDiagnosis struct {
 	Message     string          `json:"message"`
 }
 
-// BlockingRecovery is a current projection, separate from the immutable wait
-// history. It exposes only the operation identity needed for explicit recovery.
+// BlockingRecovery 是当前投影，独立于不可变等待
+// 历史。它只暴露显式恢复所需的操作身份。
 type BlockingRecovery struct {
 	RunID       string `json:"runId"`
 	OperationID string `json:"operationId"`

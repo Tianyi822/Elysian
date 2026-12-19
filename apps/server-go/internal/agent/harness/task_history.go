@@ -78,7 +78,7 @@ func readTaskHistory(ctx context.Context, q reportReader, taskID string, args js
 		if err = json.Unmarshal([]byte(raw), &event); err != nil {
 			return page, err
 		}
-		// Oversized individual records remain addressable without exhausting context.
+		// 超大单条记录保持可寻址，同时不会耗尽上下文。
 		detail, marshalErr := json.Marshal(map[string]any{"event": json.RawMessage(raw), "call": json.RawMessage(call), "model": json.RawMessage(reply)})
 		if marshalErr != nil {
 			return page, marshalErr
