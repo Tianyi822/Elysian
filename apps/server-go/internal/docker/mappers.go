@@ -347,7 +347,7 @@ func mapContainer(inspect any) (contract.Container, error) {
 			}
 			if envKeyPattern.MatchString(lineStr) {
 				continue
-			} // Docker unset directive.
+			} // Docker 的 unset 指令。
 			key, value, err := parseEnvLine(lineStr)
 			if err != nil {
 				return contract.Container{}, err

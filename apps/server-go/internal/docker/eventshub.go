@@ -617,7 +617,7 @@ func (h *eventsHub) sampleOnce() {
 	})
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	// Rebuild from the running IDs so stopped and removed containers leave the cache.
+	// 基于运行中的 ID 重建，使已停止和已移除的容器从缓存中移除。
 	next := make(map[string]containerSampleItem, len(samples))
 	valid := make([]containerSampleItem, 0, len(samples))
 	for _, sample := range samples {

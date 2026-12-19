@@ -15,8 +15,8 @@ import (
 	"elysian/server/internal/seam"
 )
 
-// inspectPortBindings keeps address families separate and preserves the wildcard
-// in stopped containers' HostConfig, where an empty HostIp means any address.
+// inspectPortBindings 保持地址族相互独立，并保留已停止容器
+// HostConfig 中的通配地址；其中空 HostIp 表示任意地址。
 func inspectPortBindings(id string, value any, configured bool) ([]contract.DockerPublishedPort, error) {
 	root, ok := asRecord(value)
 	if !ok || !agentOperationIDPattern.MatchString(id) || mustGet(root, "Id") != id {
@@ -60,7 +60,7 @@ func inspectPortBindings(id string, value any, configured bool) ([]contract.Dock
 			ip, ipOK := asString(mustGet(binding, "HostIp"))
 			rawPort, portOK := asString(mustGet(binding, "HostPort"))
 			if configured && portOK && (rawPort == "" || rawPort == "0") {
-				continue // Docker chooses this port at start.
+				continue // Docker 会在启动时选择此端口。
 			}
 			hostPort, err := strconv.Atoi(rawPort)
 			addr, ipErr := netip.ParseAddr(ip)
@@ -77,8 +77,8 @@ func inspectPortBindings(id string, value any, configured bool) ([]contract.Dock
 	return ports, nil
 }
 
-// ReadContainerFirewallInventory includes stopped containers. On the routine
-// check only IDs are needed. Inspect bindings before releasing an orphaned rule.
+// ReadContainerFirewallInventory 包含已停止容器。常规检查
+// 只需要 ID。释放孤立规则前要先检查绑定。
 func ReadContainerFirewallInventory(ctx context.Context, engine seam.DockerTransport, withBindings bool) (map[string]bool, []contract.DockerPublishedPort, error) {
 	if engine == nil {
 		return nil, nil, errors.New("Docker Engine 未装配")
@@ -123,8 +123,8 @@ func ReadContainerFirewallInventory(ctx context.Context, engine seam.DockerTrans
 	return ids, ports, nil
 }
 
-// ReadPublishedPorts uses the live list endpoint so that a daemon which
-// recovers after panel startup can supply current bindings immediately.
+// ReadPublishedPorts 使用实时列表端点，使面板启动后恢复的
+// daemon 能立即提供当前绑定。
 func ReadPublishedPorts(ctx context.Context, engine seam.DockerTransport) ([]contract.DockerPublishedPort, error) {
 	if engine == nil {
 		return nil, errors.New("Docker Engine 未装配")

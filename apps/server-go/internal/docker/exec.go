@@ -194,9 +194,9 @@ func (p *execPty) Stdout() io.Reader           { return p.stdout }
 
 var errExecExitUnconfirmed = errors.New("容器终端原 exec 的退出未确认")
 
-// Closing the stream does not stop an exec. Check the original exec before
-// signaling the recorded shell and again afterwards. Retries only check once
-// a cleanup has been dispatched.
+// 关闭流并不会停止 exec。在向记录的 shell 发送信号之前
+// 以及之后都要检查原 exec。重试只在清理已派发后
+// 执行检查。
 func (p *execPty) Kill() error {
 	p.killMu.Lock()
 	defer p.killMu.Unlock()

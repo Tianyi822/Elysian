@@ -214,7 +214,7 @@ func TestLiveRecreateStandaloneContainer(t *testing.T) {
 	stopped := originalStopped
 	newMount := []RecreateMount{{Kind: "volume", Source: name, Target: "/data", ReadOnly: true}}
 	for i, patch := range []RecreatePatch{{Mounts: &newMount}, {Ports: &ports}, {ImageID: image}} {
-		// Port bindings are configured but never published for stopped containers.
+		// 已停止容器的端口绑定会保留在配置中，但永远不会发布。
 		if i == 1 {
 			for i := range ports {
 				ports[i].HostPort--

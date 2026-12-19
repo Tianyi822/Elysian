@@ -195,8 +195,8 @@ func (a *AgentFacade) RecreateConfiguration(ctx context.Context, id string) (Rec
 }
 
 func recreateCompose(labels map[string]json.RawMessage) bool {
-	// Compose-built images also carry project/service labels. Only runtime
-	// membership labels prove that Compose created this container.
+	// Compose 构建的镜像也会带有 project/service 标签。只有运行时
+	// 成员标签才能证明此容器由 Compose 创建。
 	for _, key := range []string{"config-hash", "container-number", "project.working_dir", "project.config_files", "oneoff"} {
 		if recreateString(labels["com.docker.compose."+key]) != "" {
 			return true
@@ -548,7 +548,7 @@ func (a *AgentFacade) setRecreateMounts(ctx context.Context, s recreateSource, h
 	var configured []map[string]json.RawMessage
 	_ = json.Unmarshal(s.host["Mounts"], &configured)
 	if !edited {
-		// Retain explicit mounts verbatim. Pin image-created anonymous volumes to their existing names.
+		// 显式挂载原样保留。将镜像创建的匿名卷固定到其现有名称。
 		explicit := map[string]bool{}
 		for _, item := range configured {
 			explicit[recreateString(item["Target"])] = true
