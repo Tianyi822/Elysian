@@ -12,9 +12,9 @@ import (
 	"elysian/server/internal/shared"
 )
 
-// RequireSessionWebSocket protects the explicitly selected raw terminal routes.
-// Register before validating so revocation cannot miss a late upgrade. Opening
-// a terminal retains normal activity renewal; established sockets only Check.
+// RequireSessionWebSocket 保护显式选定的原始终端路由。
+// 在校验之前先登记，使撤销逻辑不会漏掉迟到的升级请求。打开
+// 终端时保留正常活动续期；已建立的套接字只做 Check。
 func RequireSessionWebSocket(deps Deps) func(http.Handler) http.Handler {
 	return requireSessionWebSocket(deps, func() (<-chan time.Time, func()) {
 		ticker := time.NewTicker(time.Second)
@@ -103,9 +103,9 @@ func requireSessionWebSocket(deps Deps, startTicks func() (<-chan time.Time, fun
 	}
 }
 
-// Unlike the SSE writer, this wrapper preserves Hijack. The raw connection is
-// owned from Hijack until Upgrade binds its framed connection, closing both
-// cancellation windows without setting deadlines on a reused HTTP connection.
+// 与 SSE writer 不同，此包装器保留 Hijack。原始连接从 Hijack 起
+// 由本包装器持有，直到 Upgrade 绑定其分帧连接，从而关闭两个
+// 取消窗口，同时不在复用的 HTTP 连接上设置截止时间。
 type sessionWebSocketWriter struct {
 	http.ResponseWriter
 	ctx         context.Context
@@ -139,8 +139,8 @@ func (w *sessionWebSocketWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return conn, rw, nil
 }
 
-// BindSessionWebSocket is called by the shared upgrader before a domain starts
-// its PTY. A canceled handshake never reaches the terminal's OnOpen.
+// BindSessionWebSocket 由共享升级器在域启动其 PTY 之前调用。
+// 已取消的握手永远不会到达终端的 OnOpen。
 func (w *sessionWebSocketWriter) BindSessionWebSocket(conn seam.WsConn) bool {
 	w.mu.Lock()
 	interrupted := w.interrupted || w.finished || w.ctx.Err() != nil

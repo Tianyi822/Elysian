@@ -204,7 +204,7 @@ func withSessionClient(r *http.Request, session *PanelSession) *http.Request {
 	return r
 }
 
-// IsCLISession reports the category of a session already validated by auth.
+// IsCLISession 报告已经过 auth 校验的会话类别。
 func IsCLISession(r *http.Request) bool {
 	isCLI, _ := r.Context().Value(cliSessionKey{}).(bool)
 	return isCLI

@@ -139,7 +139,7 @@ func sessionCookie(value string, maxAgeSeconds int, secure bool) string {
 	return cookie
 }
 
-// okBody {"ok":true}。
+// okBody 的响应体为 {"ok":true}。
 type okBody struct {
 	OK bool `json:"ok"`
 }

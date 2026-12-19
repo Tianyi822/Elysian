@@ -42,7 +42,7 @@ func authenticateUpgrade(ctx context.Context, stdin *os.File, stdout io.Writer, 
 	m.fields[1].EchoMode = textinput.EchoPassword
 	m.fields[1].EchoCharacter = '•'
 	program := tea.NewProgram(m, tea.WithoutSignalHandler(), tea.WithInput(stdin), tea.WithOutput(stdout))
-	// Quit lets Bubble Tea join the terminal reader before closing its descriptors.
+	// Quit 让 Bubble Tea 先等待终端读取器结束，再关闭其描述符。
 	stop := context.AfterFunc(ctx, program.Quit)
 	defer stop()
 	final, err := program.Run()

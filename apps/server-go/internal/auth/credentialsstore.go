@@ -61,7 +61,7 @@ type fileCredentialsStore struct {
 	path string
 }
 
-// lockFirstBoot serializes first-boot checks across separate panel processes.
+// lockFirstBoot 在不同面板进程之间串行化首次启动检查。
 func (s *fileCredentialsStore) lockFirstBoot() (func(), error) {
 	return s.lockFile(".init.lock")
 }

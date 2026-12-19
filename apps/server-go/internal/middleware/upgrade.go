@@ -35,8 +35,8 @@ func Upgrade(w http.ResponseWriter, r *http.Request) (seam.WsConn, error) {
 	}
 	conn.SetReadLimit(wsReadLimit)
 	upgraded := newWsConn(conn)
-	// The auth WebSocket guard owns the connection before a terminal starts.
-	// Walk transparent wrappers without coupling this shared layer to auth.
+	// auth 的 WebSocket 守卫在终端启动前接管连接。
+	// 遍历透明包装器，避免让此共享层耦合 auth。
 	for writer := w; writer != nil; {
 		if binder, ok := writer.(interface{ BindSessionWebSocket(seam.WsConn) bool }); ok {
 			if !binder.BindSessionWebSocket(upgraded) {
@@ -71,7 +71,7 @@ func (c *wsConn) SendText(text string) bool {
 	return c.send(websocket.TextMessage, []byte(text))
 }
 
-// SendBinary writes PTY bytes without UTF-8 decoding or JSON conversion.
+// SendBinary 直接写出 PTY 字节，不做 UTF-8 解码或 JSON 转换。
 func (c *wsConn) SendBinary(data []byte) bool {
 	return c.send(websocket.BinaryMessage, data)
 }
