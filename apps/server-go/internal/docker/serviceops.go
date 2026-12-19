@@ -109,8 +109,8 @@ func (s *dockerService) beginDatabaseMutation(ctx context.Context, id, name stri
 	return s.databaseMutation(ctx, id, name)
 }
 
-// lockMutationTarget uses the real ID for the operation ledger and shares the
-// update worker's lock even when the HTTP caller addressed a container by name.
+// lockMutationTarget 使用真实 ID 记录操作账本，并与更新
+// worker 共用锁，即使 HTTP 调用方通过容器名访问。
 func (s *dockerService) lockMutationTarget(ctx context.Context, requested string, value any, guard seam.ContainerOperationGuard) (string, func(), error) {
 	release := func() {}
 	if guard == nil {
@@ -241,7 +241,7 @@ func (s *dockerService) reconcileFirewallAfterRemoval(ctx context.Context) {
 	if s.deps.containerFirewall != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		// The runtime also reconciles after external deletions and transient failures.
+		// 运行时还会在外部删除和暂时性失败后进行对账。
 		_ = s.deps.containerFirewall.Reconcile(cleanupCtx)
 	}
 }
@@ -324,7 +324,7 @@ func (s *dockerService) prepareCreate(ctx context.Context, body any) (buildCreat
 	})
 }
 
-// The returned status distinguishes a rejected create from a lost response.
+// 返回的状态用于区分被拒绝的创建与丢失的响应。
 func (s *dockerService) createFromSpec(ctx context.Context, name string, body []byte) (string, int, error) {
 	status, value, err := s.engineJSON(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, body, actionTimeout)
 	if err != nil {

@@ -16,7 +16,7 @@ import (
 
 const recreateHealthWait = time.Minute
 
-// RecreateRecord contains only operation identity and recovery evidence.
+// RecreateRecord 只包含操作身份与恢复证据。
 type RecreateRecord struct {
 	Observation   *RecreateObservation `json:"observation,omitempty"`
 	Name          string               `json:"name"`

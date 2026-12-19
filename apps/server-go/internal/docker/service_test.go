@@ -185,7 +185,7 @@ func TestListTimeoutSharedBudget(t *testing.T) {
 	}
 }
 
-// ---------- policy ----------
+// ---------- 策略 ----------
 
 func TestPolicyPassthrough(t *testing.T) {
 	service := newService(newFakeEngine(func(engineCall) (int, string, bool) { return 0, "", false }), nil)
@@ -195,7 +195,7 @@ func TestPolicyPassthrough(t *testing.T) {
 	}
 }
 
-// ---------- action ----------
+// ---------- 动作 ----------
 
 func actionEngineScript(selfID string) engineScript {
 	return func(call engineCall) (int, string, bool) {
@@ -345,7 +345,7 @@ func TestActionNotFoundChinese(t *testing.T) {
 	wantInvalidRequest(t, err, 404, containerNotFoundMessage)
 }
 
-// ---------- create ----------
+// ---------- 创建 ----------
 
 func createScript(createStatus int, startStatus int) engineScript {
 	id := strings.Repeat("e", 64)
@@ -528,7 +528,7 @@ func TestCreateSerializedGlobally(t *testing.T) {
 	}
 }
 
-// ---------- pull ----------
+// ---------- 拉取 ----------
 
 func pullScript(listCount *int, pullStatus int, pullBody string) engineScript {
 	return func(call engineCall) (int, string, bool) {
@@ -780,7 +780,7 @@ func TestPullEmbeddedPrivateHostRejected(t *testing.T) {
 	}
 }
 
-// ---------- removeContainer ----------
+// ---------- 删除容器 ----------
 
 func removeScript(selfID string, deleteStatus int) engineScript {
 	return func(call engineCall) (int, string, bool) {
@@ -892,7 +892,7 @@ func TestRemoveContainerDatabaseLabel(t *testing.T) {
 	wantInvalidRequest(t, err, 409, "受管数据库请在 Docker 页使用“删除容器及数据”")
 }
 
-// ---------- removeImage ----------
+// ---------- 删除镜像 ----------
 
 func TestRemoveImageReferencedByContainerSummaryImageIsRefName(t *testing.T) {
 	// 摘要 Image 是引用名（busybox:1.37），必须逐容器 inspect 才不漏判。

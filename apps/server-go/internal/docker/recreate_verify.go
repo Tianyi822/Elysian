@@ -91,8 +91,8 @@ func recreateHealthy(s recreateSource) bool {
 		recreateString(recreateMap(recreateMap(s.raw["State"])["Health"])["Status"]) == "healthy"
 }
 
-// ObserveRecreate compares Engine facts with the durable intent. It issues no
-// Engine mutation and preserves ambiguous tasks, including partially switched names.
+// ObserveRecreate 将 Engine 事实与持久化意图进行比对。它不发出
+// Engine 变更，并保留有歧义的任务，包括名称切换只完成一部分的情况。
 func (a *AgentFacade) ObserveRecreate(ctx context.Context, task ContainerOperationTask) (ContainerOperationTask, error) {
 	record := task.Recreate
 	if task.State != "unknown" || record == nil || record.Observation != nil || task.Resolution != nil || !agentOperationIDPattern.MatchString(record.CandidateID) {
@@ -136,7 +136,7 @@ func (a *AgentFacade) ObserveRecreate(ctx context.Context, task ContainerOperati
 	if current.State != "unknown" || current.Stage != task.Stage || current.Digest != task.Digest || current.Recreate == nil || current.Recreate.Observation != nil || current.Resolution != nil || a.operationCancel[task.ID] != nil {
 		return current, nil
 	}
-	// Retain the original unknown receipt and append the verified evidence.
+	// 保留原始未知回执，并追加已核实的证据。
 	observation := &RecreateObservation{State: resolved, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	copy := *current.Recreate
 	copy.Observation = observation

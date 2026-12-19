@@ -76,7 +76,7 @@ func readCgroupText() string {
 	return string(boot) + "\n" + string(self)
 }
 
-// PanelRuntime reports how the panel itself is running, independently of Engine reachability.
+// PanelRuntime 报告面板自身的运行方式，与 Engine 是否可达无关。
 func (a *AgentFacade) PanelRuntime() string {
 	if a == nil || a.service == nil {
 		return "unknown"
