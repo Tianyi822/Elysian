@@ -334,7 +334,7 @@ func (e *Executor) start(ctx context.Context, id string, p config.Profile, grant
 	}
 	process := newProcess(e, rctx, cancel, created.ID, id, conn, reader, grant)
 	process.volume = volume
-	// Runtime identity is immutable after publishing to active under e.mu.
+	// 在 e.mu 下发布到 active 后，运行时身份不可变。
 	process.serverID = start.serverID
 	process.serverRevision = start.serverRevision
 	if runtimeAuth != nil {

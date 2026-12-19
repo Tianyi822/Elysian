@@ -57,15 +57,15 @@ type NetworkEndpoint struct {
 	Port   int    `json:"port"`
 }
 
-// AccessScope is a declaration of required access, never an authorization.
-// The harness turns a confirmed operation into its own immutable grant.
+// AccessScope 是对所需访问的声明，绝不是授权。
+// harness 把已确认的操作转换成它自己的不可变授权。
 type AccessScope struct {
 	Directories  []Directory       `json:"directories"`
 	Network      []NetworkEndpoint `json:"network"`
 	PrivateCIDRs []string          `json:"privateCidrs"`
 }
 
-// Resource identifies one platform object; wildcards never grant new targets.
+// Resource 标识一个平台对象；通配符绝不授予新目标。
 type Resource struct {
 	Domain string `json:"domain"`
 	ID     string `json:"id"`

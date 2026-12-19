@@ -9,8 +9,8 @@ import (
 	"elysian/server/internal/agent/mcp"
 )
 
-// RuntimeAuthorization is supplied only through a host-owned callback. It is
-// never accepted from a model, a server configuration, or a plain context key.
+// RuntimeAuthorization 只通过宿主拥有的回调提供。它绝不会
+// 从模型、服务器配置或普通上下文键接受。
 type RuntimeAuthorization struct {
 	ID             string         `json:"id"`
 	DispatchID     string         `json:"dispatchId"`
@@ -75,7 +75,7 @@ func validateRuntimeBinding(a *RuntimeAuthorization, ctx context.Context, id str
 	return nil
 }
 
-// ValidateRuntimeAccess is a read-only preflight; start always repeats it.
+// ValidateRuntimeAccess 是只读预检；启动时总会重复它。
 func (e *Executor) ValidateRuntimeAccess(scope config.AccessScope) error {
 	grant := RuntimeGrant("preflight", scope)
 	_, err := e.binds(&grant)

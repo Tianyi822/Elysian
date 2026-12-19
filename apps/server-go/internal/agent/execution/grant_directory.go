@@ -10,8 +10,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Docker resolves host paths after the API request. Trusted ancestors prevent
-// an unprivileged writer from replacing the approved mount root in that gap.
+// Docker 在 API 请求之后解析宿主路径。可信祖先可防止无特权写入者
+// 在这段间隙替换已批准的挂载根。
 func validateGrantDirectory(path string) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return errors.New("授权目录路径无效")

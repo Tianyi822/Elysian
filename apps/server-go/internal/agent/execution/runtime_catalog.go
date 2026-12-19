@@ -13,8 +13,8 @@ import (
 	"elysian/server/internal/agent/execution/config"
 )
 
-// RuntimeEnvironment is frozen before requesting administrator consent. Image
-// is a repository digest; Platform is fixed even when the digest is an index.
+// RuntimeEnvironment 在请求管理员同意前冻结。Image 是仓库
+// 摘要；即使摘要是索引，Platform 也保持固定。
 type RuntimeEnvironment struct {
 	Profile          config.Profile `json:"profile"`
 	Version          string         `json:"version"`
@@ -132,8 +132,7 @@ func (e *Executor) distributionDigest(ctx context.Context, image, platform strin
 	return "", problem(400, "execution-runtime-platform", "运行环境没有当前 Docker 主机架构的官方镜像")
 }
 
-// ResolveMCPRuntime only accepts the exact repository digest declared by the
-// server.
+// ResolveMCPRuntime 只接受服务器声明的精确仓库摘要。
 func (e *Executor) ResolveMCPRuntime(ctx context.Context, image string) (RuntimeEnvironment, error) {
 	var result RuntimeEnvironment
 	if !digestImage.MatchString(image) {
@@ -159,9 +158,9 @@ func (e *Executor) ResolveMCPRuntime(ctx context.Context, image string) (Runtime
 	return RuntimeEnvironment{Profile: MCPRuntimeProfile(image), Version: "configured", Platform: platform, RequiresDownload: installed == nil}, nil
 }
 
-// InspectRuntime verifies an already approved digest and platform using only
-// local image metadata. It never resolves tags, contacts a registry or pulls.
-// A false result is not evidence that an earlier interrupted pull has stopped.
+// InspectRuntime 只用本地镜像元数据核验已批准的摘要与平台。
+// 它从不解析标签、联系注册表或拉取。
+// 返回 false 不能证明先前中断的拉取已经停止。
 func (e *Executor) InspectRuntime(ctx context.Context, env RuntimeEnvironment) (bool, error) {
 	if err := validateProfile(env.Profile); err != nil {
 		return false, err
@@ -173,9 +172,9 @@ func (e *Executor) InspectRuntime(ctx context.Context, env RuntimeEnvironment) (
 	return installed != nil, err
 }
 
-// EnsureRuntime is invoked only after the harness durably approves the exact
-// environment. The harness owns the goroutine, cancellation and progress log.
-// An interrupted stream is unknown; callers must inspect before any retry.
+// EnsureRuntime 只在 harness 持久批准精确环境后调用。
+// goroutine、取消与进度日志归 harness 所有。
+// 中断的流是未知结果；调用方必须在任何重试前检查。
 func (e *Executor) EnsureRuntime(ctx context.Context, env RuntimeEnvironment, progress func(RuntimeProgress) error) error {
 	if err := validateProfile(env.Profile); err != nil {
 		return err
