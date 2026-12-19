@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gitee single formal releases; immutable attachments and explicit legacy migration."""
+"""Gitee 单一正式发行版管理；附件不可覆盖，并支持显式迁移旧发行版。"""
 import hashlib
 import importlib.util
 import json
@@ -28,7 +28,7 @@ class Publisher:
         self.token = token
 
     def request(self, path, fields=None, file=None, method=None):
-        # GET metadata is public. Tokens occur only in request bodies, never URLs or logs.
+        # GET 元数据是公开的。令牌只出现在请求体中，绝不出现在 URL 或日志里。
         body, headers = None, {'User-Agent': 'Elysian-release-publisher', 'Accept': 'application/json'}
         if fields is not None or file is not None:
             fields = dict(fields or {}, access_token=self.token)
@@ -42,7 +42,7 @@ class Publisher:
                 body = urllib.parse.urlencode(fields).encode()
                 headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=utf-8'
         req = urllib.request.Request(API + path, data=body, headers=headers, method=method)
-        # Mutation redirects must not forward credentials to another host.
+        # 变更重定向绝不能把凭据转发到其他主机。
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, *args):
                 raise ValueError('Gitee 发布 API 不允许重定向')
@@ -111,7 +111,7 @@ class Publisher:
             raise ValueError('Gitee 正式版说明更新结果未确认，保留预览发行版')
 
     def remove_preview(self, release, commit):
-        # Explicit migration only; ordinary publishing never deletes releases or tags.
+        # 仅用于显式迁移；普通发布绝不删除发行版或标签。
         current = self.request('/releases/tags/' + release['tag_name'])
         if current is None:
             return
@@ -158,7 +158,7 @@ def release_notes(tag, commit):
 
 
 def verify_release(release, commit, publisher, destination):
-    """Read back every public byte, including the original index, without credentials."""
+    """在不携带凭据的情况下回读全部公开字节，包括原始索引。"""
     tag = release['tag_name']
     base = f'https://gitee.com/{REPO}/releases/download/{urllib.parse.quote(tag, safe="")}/'
     assets = publisher.attachments(release)
@@ -187,7 +187,7 @@ def publish(output, commit, tag, publisher):
         raise ValueError('Gitee 现有 Release 身份不符，拒绝覆盖')
     existing_assets = publisher.attachments(existing) if existing else {}
     if 'release-index.json' in existing_assets:
-        # A completed immutable release is authoritative, not the new build's BuildTime.
+        # 已完成的不可变发行版是权威来源，而不是新构建的 BuildTime。
         release = existing
     else:
         for arch in ['amd64', 'arm64']:
@@ -195,8 +195,8 @@ def publish(output, commit, tag, publisher):
             if not 0 < file.stat().st_size <= MAX_FILE:
                 raise ValueError('安装包超出 Gitee 单文件 100 MB 限额')
             validate_archive(file, arch, commit)
-        # Reserve conservatively before creating any public release.
-        needed = 65536  # bounded readiness index; existing immutable bytes need no second reservation
+        # 创建任何公开发行版前保守预留配额。
+        needed = 65536  # 有界就绪索引；已有的不可变字节无需再次预留
         for arch in ['amd64', 'arm64']:
             name = f'elysian-linux-{arch}.tar.gz'
             if name not in existing_assets:
@@ -242,7 +242,7 @@ if __name__ == '__main__':
         output, commit, tag = sys.argv[1:]
         publish(Path(output), commit, tag, Publisher(os.environ.get('ELYSIAN_GITEE_TOKEN', '')))
     except Exception as error:
-        # Never echo an HTTP request, body or credential-bearing exception.
+        # 绝不回显 HTTP 请求、请求体或含凭据的异常。
         if isinstance(error, (ValueError, OSError)) and not isinstance(error, urllib.error.URLError):
             print(str(error), file=sys.stderr)
         else:

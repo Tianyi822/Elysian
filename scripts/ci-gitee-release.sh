@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs in Gitee Go's Ubuntu GCC build environment, not on an installed panel host.
+# 在 Gitee Go 的 Ubuntu GCC 构建环境中运行，而非已安装的面板主机。
 set -euo pipefail
 [ "$(uname -s)/$(uname -m)" = Linux/x86_64 ] || { echo 'Gitee 构建需要 Linux x64 执行环境' >&2; exit 1; }
 : "${ELYSIAN_GITEE_TOKEN:?请在流水线安全设置中注入 ELYSIAN_GITEE_TOKEN，不要写入 YAML}"
@@ -17,7 +17,7 @@ source_dir="$PWD"
 tools_dir="$(mktemp -d /tmp/elysian-ci-tools.XXXXXX)"
 web_pid=
 cleanup() {
-  # Keep the tools available until the background build exits, even on validation failure.
+  # 即使验证失败，也保留工具直到后台构建退出。
   if [ -n "$web_pid" ]; then
     wait "$web_pid" || true
   fi
@@ -85,7 +85,7 @@ web_pid=$!
 (cd apps/server-go && go test ./internal/agent/harness/sessionstore/... -run 'Test(SessionStore|SQLiteCancelled|StoreRead|StoreWrite)')
 python3 -B scripts/release-download.test.py
 python3 -B scripts/publish-gitee.test.py
-# Both architectures embed the same completed Web build.
+# 两个架构嵌入同一份已完成的 Web 构建产物。
 wait "$web_pid" || { echo '前端构建失败，停止打包' >&2; exit 1; }
 web_pid=
 for arch in amd64 arm64; do
@@ -95,7 +95,7 @@ for arch in amd64 arm64; do
   if [ "$arch" = amd64 ]; then
     bash scripts/test-release-package.sh "$artifacts/elysian-linux-$arch" "$arch" go "$tag"
   else
-    # Both binaries are static. QEMU needs no ARM libc or privileged binfmt.
+    # 两个二进制都是静态的。QEMU 不需要 ARM libc 或特权 binfmt。
     python3 -B scripts/release-download.py verify "$artifacts/elysian-linux-$arch" "$arch" "$commit"
     qemu-aarch64-static -E GODEBUG=madvdontneed=0 "$artifacts/elysian-linux-$arch/elysian" release-info \
       | jq -e --arg commit "$commit" --arg arch "$arch" --arg tag "$tag" \

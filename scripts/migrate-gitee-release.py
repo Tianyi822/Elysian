@@ -55,7 +55,7 @@ def migrate(tag, commit, publisher):
             raise ValueError('正式发行版存在额外附件，保留并拒绝迁移')
         publisher.quota(sum(file.stat().st_size for file in source_dir.iterdir() if file.name not in existing))
         base = f'https://gitee.com/{publish.REPO}/releases/download/{urllib.parse.quote(tag, safe="")}/'
-        # The original marker is copied last, never regenerated or re-serialized.
+        # 原始标记最后复制，绝不重新生成或重新序列化。
         for name in sorted(names - {'release-index.json'}) + ['release-index.json']:
             file = source_dir / name
             if name in existing:
@@ -77,7 +77,7 @@ def migrate(tag, commit, publisher):
 if __name__ == '__main__':
     try:
         tag, commit = sys.argv[1:]
-        # Do not break the public bootstrap before its new downloader is deployed.
+        # 在新下载器部署前，不要破坏公共引导流程。
         verify_downloader()
         migrate(tag, commit, publish.Publisher(os.environ.get('ELYSIAN_GITEE_TOKEN', '')))
         print(f'Gitee 单正式发行版已核验：{tag} / {commit}')

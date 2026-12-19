@@ -21,7 +21,7 @@ publish_formal() {
   }
   local work state published name arch archive checksum hash size index_tmp
   work="$(mktemp -d "${TMPDIR:-/tmp}/elysian-github-release.XXXXXXXX")"
-  # EXIT runs after this function returns, so capture the directory now.
+  # EXIT 在函数返回后运行，因此现在捕获目录路径。
   trap "rm -rf -- $(printf '%q' "$work")" EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM

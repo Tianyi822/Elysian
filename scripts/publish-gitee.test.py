@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline Gitee publish/retry/quota tests. No credentials or network."""
+"""离线的 Gitee 发布、重试与配额测试；不访问网络也不使用凭据。"""
 import base64
 import importlib.util
 import io

@@ -5,7 +5,7 @@ set -euo pipefail
 export GOPROXY="${ELYSIAN_GOPROXY:-${GOPROXY:-https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|direct}}"
 # Bun 依赖默认走 npmmirror；可用 ELYSIAN_BUN_REGISTRY 或已有 BUN_CONFIG_REGISTRY 覆盖。
 export BUN_CONFIG_REGISTRY="${ELYSIAN_BUN_REGISTRY:-${BUN_CONFIG_REGISTRY:-https://registry.npmmirror.com}}"
-# Serial package compilation limits concurrent compiler memory on supported 2 GiB hosts.
+# 串行包编译限制并发编译器内存，适配受支持的 2 GiB 主机。
 export GOFLAGS="${GOFLAGS:--trimpath -p=1}"
 export GOMAXPROCS="${GOMAXPROCS:-2}"
 export GOMEMLIMIT="${GOMEMLIMIT:-768MiB}"
