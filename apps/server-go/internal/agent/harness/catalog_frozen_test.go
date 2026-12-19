@@ -798,8 +798,8 @@ func prepareFrozenCatalogUpdate(existing map[string]catalogfrozen.Definition, hi
 		if previous.Schema.Metadata.Version == schema.Metadata.Version {
 			return nil, nil, fmt.Errorf("%s 当前目录摘要变化但 Metadata.Version 仍为 %s；请回退目录或先经审查升级处理器版本，再运行 -update", name, schema.Metadata.Version)
 		}
-		// New handler versions require an explicit compatibility review before
-		// older snapshots can list the new version in AcceptedCurrent.
+		// 新的 handler 版本需要先经显式兼容性审查，
+		// 旧快照才能在 AcceptedCurrent 中列出新版本。
 		history = append(history, catalogfrozen.Historical{
 			Definition: previous, AcceptedCurrent: []string{previous.Schema.Metadata.Version},
 		})

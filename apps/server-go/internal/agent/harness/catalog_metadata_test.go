@@ -123,7 +123,7 @@ func TestOversizedSavedToolSelectionRemainsEditable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Saved selections remain editable even when the combined catalog is too large.
+	// 即使合并后的目录过大，已保存的选择仍可编辑。
 	env.Revision = 1
 	raw, err := json.Marshal(env)
 	if err != nil {

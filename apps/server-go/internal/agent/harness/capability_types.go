@@ -39,7 +39,7 @@ type operationScopeCloser interface {
 	CloseOperation(context.Context, Operation) error
 }
 
-// AgentCatalog exposes the services used by Agent discovery, authorization and dispatch.
+// AgentCatalog 暴露 Agent 发现、授权与派发所使用的服务。
 type AgentCatalog interface {
 	SnapshotForAgent(context.Context, Environment, bool) (CapabilitySnapshot, error)
 	Validate(Capability, json.RawMessage) error
@@ -49,8 +49,8 @@ type AgentCatalog interface {
 	ExecuteBackend(context.Context, CapabilitySnapshot, Operation) (CapabilityResult, error)
 }
 
-// ExtensionServices is the local extension adapter's dependency view.
-// A nil view means the catalog does not provide local extension services.
+// ExtensionServices 是本地扩展适配器的依赖视图。
+// nil 视图表示目录不提供本地扩展服务。
 type ExtensionServices struct {
 	Skills          *skills.Store
 	Servers         *mcp.Store

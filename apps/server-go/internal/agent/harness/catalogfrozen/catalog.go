@@ -1,4 +1,4 @@
-// Package catalogfrozen verifies published built-in tool definitions.
+// Package catalogfrozen 验证已发布的内置工具定义。
 package catalogfrozen
 
 import (
@@ -133,8 +133,8 @@ func operationDigest(c state.Capability) string {
 	return state.DigestJSON(frozen)
 }
 
-// Compatible recognizes an already fixed operation against a reviewed current
-// handler. The production caller separately checks the live definition digest.
+// Compatible 识别已固定的操作是否兼容经过审查的当前
+// handler。生产调用方会另行检查实时定义摘要。
 func Compatible(operation state.Operation, current tools.PublicSchema, legacyAuthorization bool) bool {
 	c := operation.Capability
 	if loadErr != nil || c.Source != "builtin" || c.Name != current.Name || c.CatalogDigest == "" ||
@@ -170,7 +170,7 @@ func compatibleFileTemplate(frozen tools.PublicSchema, currentVersion string, te
 			return false
 		}
 	}
-	delete(root, "enum") // frozen.Parameters was decoded from the saved operation.
+	delete(root, "enum") // frozen.Parameters 由已保存的操作解码而来。
 	digest := state.DigestJSON(frozen)
 	return slices.ContainsFunc(templates, func(entry Historical) bool {
 		return entry.Digest == digest && slices.Contains(entry.AcceptedCurrent, currentVersion)

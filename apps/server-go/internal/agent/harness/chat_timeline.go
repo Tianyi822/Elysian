@@ -75,7 +75,7 @@ func (m *Manager) ChatSnapshot(ctx context.Context, id string) (hstate.ChatOutpu
 					message = entry.Error.Message
 				}
 				entry.Progress = &tools.TaskProgress{State: "unknown", Message: message}
-				continue // Persisted uncertainty takes precedence over stale running progress.
+				continue // 已持久化的不确定状态优先于过期的运行中进度。
 			}
 			if entry.Kind == "tool" && (entry.Status == StateWaitingTask || entry.Status == "unknown") {
 				for _, operation := range operations {
