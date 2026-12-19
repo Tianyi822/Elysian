@@ -18,7 +18,7 @@ const DISK_DIRECTIONS = [
 ] as const
 const PERCENT_DOMAIN = [0, 100] as const
 
-/** Fixed time buckets retain sample identities while the live window advances. */
+/** 固定时间桶在实时窗口推进时保留采样身份。 */
 export function sampleResourceTrend(points: readonly ResourceSamplePoint[], windowMs: number) {
   if (points.length <= 64) return points
   const first = points[0]!

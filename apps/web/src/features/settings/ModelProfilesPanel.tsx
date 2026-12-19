@@ -36,7 +36,7 @@ const modelTagColors = {
 }
 
 function ModelTableTag({ label, tone, icon: Icon }: { label: string; tone: keyof typeof modelTagColors; icon: IconComponent }) {
-  // At 70rem the two padded 1fr columns have room for the full labels.
+  // 达到 70rem 时，两个带内边距的 1fr 列足以容纳完整标签。
   return <>
     <span role="img" aria-label={label} title={label} className={`inline-flex h-6 items-center align-middle @min-[70rem]/model-table:hidden ${modelTagColors[tone]}`}>
       <Icon size={16} aria-hidden />

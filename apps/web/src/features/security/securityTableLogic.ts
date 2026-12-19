@@ -43,8 +43,8 @@ export function portTableRows(rules: readonly FirewallRule[], ports: readonly Do
     return { ...rule, kind: 'rule', rule, published: true, note }
   })
 
-  // A matching range or opposite address family can have a different verdict.
-  // Keep the concrete host port visible without inventing a firewall policy.
+  // 匹配的范围或另一地址族可能对应不同的判定结果。
+  // 保留具体宿主端口可见，不臆造防火墙策略。
   for (const [key, { port, protocol, family, names, addresses }] of bindings) {
     if (!matched.has(key)) rows.push({
       kind: 'published', id: `published:${key}`, port, protocol,

@@ -16,7 +16,7 @@ import { IconButton } from '../../components/IconButton'
 import './image-table.css'
 
 const IMAGE_DATA_WIDTHS = { name: 240, size: 110, pulledAt: 130, usage: 120 }
-// EasyUI puts the 44px selection track before the data columns.
+// EasyUI 将 44px 的选择轨道置于数据列之前。
 const IMAGE_TABLE_DATA_WIDTH = 44 + Object.values(IMAGE_DATA_WIDTHS).reduce((sum, width) => sum + width, 0)
 const IMAGE_ACTION_TRACK = 'var(--image-table-action-track)'
 

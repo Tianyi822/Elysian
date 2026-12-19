@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
 import { DataTable, type DataTableColumn } from '../../components/DataTable'
 
-/** Existing timestamp formatting remains 19 characters. */
+/** 现有时间戳格式保持 19 个字符。 */
 export const TIMESTAMP_CHARS = 19
 
-/** Log requests remain server-owned; this wrapper only supplies table behavior. */
+/** 日志请求仍由服务端负责；此封装只提供表格行为。 */
 export type LogColumn<T> = DataTableColumn<T>
 export function LogTable<T>({ label, columns, rows, rowKey, emptyMessage, busy, query, onQueryChange, selectionKey, searchAction, toolbar, className }: {
   label: string; columns: readonly LogColumn<T>[]; rows: readonly T[];

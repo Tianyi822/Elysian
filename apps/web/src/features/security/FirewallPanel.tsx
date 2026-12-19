@@ -323,7 +323,7 @@ function FirewallBatch<T extends { id: string }>({ rows, kind, getLabel, onSucce
     }]} />
 }
 
-/** Keep the official toolbar and shared-layout indicator mounted across rule views. */
+/** 在规则视图间保持官方工具栏与共享布局指示器持续挂载。 */
 function FirewallRulesTable({ panelId, rows: allRows, view, query, onQueryChange, toolbar, toolbarNavigation, dockerStale, dockerGuard }: TableQuery & {
   view: FirewallView
   rows: { rules: readonly PortTableRow[]; ipRules: readonly FirewallIpRule[]; forwards: readonly FirewallForwardRule[] }
