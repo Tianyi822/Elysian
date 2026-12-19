@@ -19,7 +19,7 @@ import (
 	"path/filepath"
 )
 
-// HarnessSQLiteFilename is shared by the production path table and its read-only inspector.
+// HarnessSQLiteFilename 由生产路径表及其只读检查器共用。
 const HarnessSQLiteFilename = "harness.sqlite"
 
 var (

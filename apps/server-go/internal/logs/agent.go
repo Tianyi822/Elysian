@@ -9,8 +9,8 @@ import (
 	"elysian/server/internal/seam"
 )
 
-// AgentFacade returns structured log facts. Free text is intentionally omitted:
-// application logs may contain credentials that cannot be reliably redacted.
+// AgentFacade 返回结构化日志事实。有意省略自由文本：
+// 应用日志可能含有无法可靠脱敏的凭据。
 type AgentFacade struct {
 	service   ServiceAPI
 	authorize func(context.Context) error
@@ -115,7 +115,7 @@ func agentLogEvent(source string) (string, string) {
 	}
 }
 
-// Only server-declared action labels are suitable as model-visible text.
+// 只有服务端声明的动作标签适合作为模型可见文本。
 func agentLogAction(action string) string {
 	for _, descriptor := range operationDescriptors {
 		if descriptor.action == action {

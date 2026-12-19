@@ -1,4 +1,4 @@
-// Package platformhelper implements the installer helper using only the standard library.
+// Package platformhelper 仅使用标准库实现安装辅助程序。
 package platformhelper
 
 import (
@@ -64,7 +64,7 @@ func readConfig(file string) (map[string]any, error) {
 func object(value any) map[string]any   { result, _ := value.(map[string]any); return result }
 func servers(config map[string]any) any { return object(object(config["apps"])["http"])["servers"] }
 
-// Preserve the script's JSON truthiness when rejecting disabled admin endpoints.
+// 拒绝已禁用的 admin 端点时，保留脚本的 JSON 真值语义。
 func truthy(value any) bool {
 	switch v := value.(type) {
 	case nil:
@@ -285,7 +285,7 @@ func waitForCaddy(args []string) error {
 	return errors.New("Caddy 管理 API 在总验证预算内未就绪或配置不一致")
 }
 
-// Run preserves the script's command-line contract; output has no implicit newline.
+// Run 保留脚本的命令行契约；输出不附加隐式换行。
 func Run(argv []string) (string, error) {
 	if len(argv) == 0 {
 		return "", errors.New("未知安装辅助操作")

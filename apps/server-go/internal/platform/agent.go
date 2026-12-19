@@ -98,6 +98,6 @@ func (f *AgentFacade) Dependencies(ctx context.Context) (any, error) {
 	if seam.PanelScope(ctx) != "" {
 		return report, ctx.Err()
 	}
-	// Probe details are engine-controlled text. The Agent receives states only.
+	// 探测详情是引擎控制的文本。Agent 只接收状态。
 	return map[string]any{"docker": report.Docker.State, "caddy": report.Caddy.State}, ctx.Err()
 }

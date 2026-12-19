@@ -52,7 +52,7 @@ func TestCloseInterruptsBlockedWebSocketWriter(t *testing.T) {
 	}
 	defer client.Close()
 	conn := <-connections
-	// The peer intentionally never reads, filling the TCP send buffer.
+	// 对端有意从不读取，以填满 TCP 发送缓冲区。
 	time.Sleep(50 * time.Millisecond)
 	closed := make(chan struct{})
 	go func() { conn.Close(1008, "revoked"); close(closed) }()
