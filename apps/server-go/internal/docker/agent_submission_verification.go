@@ -15,10 +15,10 @@ import (
 	"elysian/server/internal/taskstore"
 )
 
-// SealUnacceptedOperation is a host-only recovery gate. All accepted operations
-// are written under operationMu before their worker can perform any mutation.
-// The negative receipt uses the same identity and fences every late submit.
-// It must only be called after the harness has observed the submitter exit.
+// SealUnacceptedOperation 是仅宿主机可用的恢复闸门。所有已受理操作都会
+// 在 worker 执行任何变更之前写入 operationMu 下的账本。
+// 否定回执使用同一身份，并拦截所有迟到的提交。
+// 只能在 harness 已观测到提交方退出后调用。
 func (a *AgentFacade) SealUnacceptedOperation(ctx context.Context, requestID, target string, input any) (ContainerOperationTask, error) {
 	if ctx.Err() != nil {
 		return ContainerOperationTask{}, ctx.Err()
@@ -47,7 +47,7 @@ func (a *AgentFacade) SealUnacceptedOperation(ctx context.Context, requestID, ta
 		}
 		return task, nil
 	}
-	// Do not clear another request's protection or bypass an active task.
+	// 不清除其他请求的保护，也不绕过活动任务。
 	for _, task := range a.operations {
 		if task.Target == target && containerOperationBlocks(task) {
 			return ContainerOperationTask{}, errors.New("目标仍有待核实的容器操作")
@@ -60,9 +60,9 @@ func (a *AgentFacade) SealUnacceptedOperation(ctx context.Context, requestID, ta
 	return task, nil
 }
 
-// Recheck the authoritative files even when the live cache is populated. A
-// missing, replaced or damaged receipt is not evidence of non-acceptance.
-// Call with operationMu held, before writing a negative receipt.
+// 即使内存缓存已有数据，也要重新检查权威文件。回执缺失、
+// 被替换或损坏都不能作为未受理的证据。
+// 调用时须持有 operationMu，并在写入否定回执之前执行。
 func (a *AgentFacade) verifyContainerOperationLedger() error {
 	info, err := os.Lstat(a.operationRoot)
 	if err != nil {

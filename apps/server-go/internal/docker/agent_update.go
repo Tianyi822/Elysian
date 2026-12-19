@@ -23,8 +23,8 @@ type ContainerUpdateInput struct {
 	PIDsLimit         *int    `json:"pidsLimit,omitempty"`
 }
 
-// ScopedContainerOperationInput binds expanded tool versions to new request identities.
-// Earlier operation digests are read and sealed using their original shape.
+// ScopedContainerOperationInput 将扩展后的工具版本绑定到新的请求身份。
+// 较早的操作摘要仍按原始形状读取并封存。
 func ScopedContainerOperationInput(operation string, input any) any {
 	return struct {
 		Operation string `json:"operation"`

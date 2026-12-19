@@ -422,8 +422,8 @@ func rejectedMessage(err error, fallback string) string {
 	return fallback
 }
 
-// rolledBack cleans up the container before its volumes. A transport error on
-// creation can leave an outstanding write even when an immediate lookup is 404.
+// rolledBack 先清理容器再清理其卷。创建时的传输错误
+// 可能留下未完成的写入，即使立即查询返回 404。
 func (a *AgentFacade) rolledBack(ctx context.Context, container, digest string, volumes []string, mayStillWrite bool, message string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()

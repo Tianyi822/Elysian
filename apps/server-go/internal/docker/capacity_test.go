@@ -492,7 +492,7 @@ func TestServiceFirstVolumeTransportFailurePreservesUnknown(t *testing.T) {
 	facade := capacityFacade(t, ampleHostCapacity(), func(call engineCall) (int, string, bool) {
 		switch {
 		case call.Method == http.MethodPost && call.Path == "/volumes/create":
-			return 0, "", false // Engine could have received the request.
+			return 0, "", false // Engine 可能已经收到该请求。
 		case call.Method == http.MethodGet && call.Path == "/volumes/"+volume:
 			return http.StatusNotFound, "", true
 		}

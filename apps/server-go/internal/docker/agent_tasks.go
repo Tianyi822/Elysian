@@ -93,7 +93,7 @@ type pullCompletion struct {
 	err   error
 }
 
-// HTTP waits for the same persisted pull while forwarding its progress frames.
+// HTTP 等待同一份持久化拉取任务，同时转发其进度帧。
 func (a *AgentFacade) PullAndWait(ctx context.Context, body any, dispatch string) (contract.ContainerImage, error) {
 	input, err := parsePullBody(convertJSONValue(body))
 	if err != nil {
@@ -168,7 +168,7 @@ func (a *AgentFacade) submitPull(ctx context.Context, imageRef, requestID, regis
 			return AgentPullTask{}, shared.InvalidRequest("已有进行中或结果未确认的镜像拉取任务")
 		}
 	}
-	// Persist before dispatch. A lost response must never trigger a second pull.
+	// 先持久化再派发。响应丢失绝不能触发第二次拉取。
 	now := a.service.deps.now().UTC().Format(time.RFC3339Nano)
 	task := AgentPullTask{ID: id, RequestID: requestID, ImageRef: imageRef, Registry: registry, State: "running", CreatedAt: now, UpdatedAt: now}
 	if err := taskstore.SaveAndPublish(taskstore.Dir(a.taskRoot), a.pullTasks, id, &task, config.AtomicJSON); err != nil {
@@ -247,8 +247,8 @@ func (a *AgentFacade) InspectPull(ctx context.Context, id string) (AgentPullTask
 	if task == nil {
 		return AgentPullTask{}, errors.New("镜像任务不存在")
 	}
-	// Image presence cannot confirm this request completed or stopped. Only the
-	// original Engine pull response may persist success; uncertainty stays held.
+	// 镜像存在并不能确认该请求已完成或已停止。只有
+	// 原始 Engine 拉取响应才能持久化成功；不确定状态继续保持保护。
 	return cloneAgentPullTask(*task), nil
 }
 

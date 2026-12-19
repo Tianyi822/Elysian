@@ -113,7 +113,7 @@ func TestContainerReconciliationCanFinishAfterObservationRecovered(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Harness may have already saved an unknown observation timeout.
+			// Harness 可能已经保存了未知的观测超时。
 			resolution := ContainerOperationResolution{ID: "observation-timeout-barrier", TaskID: got.ID, RequestID: got.RequestID, Target: got.Target, Digest: got.Digest, Decision: "confirmed-stopped", Evidence: "恢复查询，核实真实结束回执"}
 			if err := a.ReconcileContainerOperation(context.Background(), resolution); err != nil {
 				t.Fatal(err)
