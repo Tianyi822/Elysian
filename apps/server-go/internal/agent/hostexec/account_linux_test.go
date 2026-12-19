@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// The test binary plays useradd only in the empty test root below.
+// 测试二进制只在下方空测试根中扮演 useradd。
 func simulateUseradd(args []string) int {
 	if !slices.Equal(args, []string{"--system", "--user-group", "--no-create-home", "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", Account}) {
 		return 2

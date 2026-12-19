@@ -29,9 +29,9 @@ func (s *Service) run(ctx context.Context, p Plan, out *process) error {
 	return err
 }
 
-// Start the consumer first and close the parent's writer immediately so EOF
-// is observable. Keep the reader open until the consumer has been reaped:
-// PID 1 in the sandbox may get EPIPE instead of SIGPIPE when head finishes.
+// 先启动消费者并立即关闭父进程的写端，以便可观察到 EOF。
+// 保持读端打开直到消费者被回收：
+// 当 head 结束时，沙箱中的 PID 1 可能收到 EPIPE 而不是 SIGPIPE。
 func runStages(first, filter *exec.Cmd, p Plan, out *process) error {
 	first.Stdout, first.Stderr = out, errorOutput{out}
 	if p.OutputFile != "" {

@@ -62,8 +62,8 @@ func packagePlan(p Plan) (Plan, error) {
 	return p, nil
 }
 
-// Only a single new package is eligible. Resolve against the system's signed
-// indexes, reject additional installs, upgrades and removals.
+// 只允许单个新软件包。对照系统已签名索引解析，
+// 拒绝额外安装、升级与移除。
 func bindPackage(ctx context.Context, p *Plan) error {
 	name, version, _ := strings.Cut(p.Target, "=")
 	policy := &process{}
@@ -129,8 +129,8 @@ func bindPackage(ctx context.Context, p *Plan) error {
 
 var trustedArchive = regexp.MustCompile("^https?://(deb[.]debian[.]org|security[.]debian[.]org|archive[.]ubuntu[.]com|security[.]ubuntu[.]com|ports[.]ubuntu[.]com)/")
 
-// Download a single authenticated archive. Do not let a second dependency
-// resolution expand the approved set between simulation and installation.
+// 下载单个已验签归档。不要让第二次依赖解析在模拟与安装之间
+// 扩大已批准集合。
 func installPackage(ctx context.Context, p Plan, out *process, revalidate func() error) error {
 	dir, err := os.MkdirTemp("", "ely-package-*")
 	if err != nil {
@@ -283,7 +283,7 @@ func (s *Service) perform(ctx context.Context, p Plan, out *process, revalidate 
 	return errScope
 }
 
-// Publish completed output only. Link is atomic and never replaces an existing name.
+// 只发布已完成的输出。Link 是原子的，且绝不替换已有名称。
 func createOutput(path string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".host-output-*")
 	if err != nil {

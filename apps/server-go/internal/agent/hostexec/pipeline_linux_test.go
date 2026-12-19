@@ -15,8 +15,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Exercise the real low-privilege launcher rules on kernels without a delegated
-// cgroup. Full namespace creation is covered by TestNativeHostLifecycle.
+// 在没有委托 cgroup 的内核上演练真实低权限启动器规则。
+// 完整命名空间创建由 TestNativeHostLifecycle 覆盖。
 func TestQueryChild(t *testing.T) {
 	if os.Getenv("ELY_TEST_QUERY") != "1" {
 		return

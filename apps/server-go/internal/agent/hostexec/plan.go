@@ -1,4 +1,4 @@
-// Package hostexec plans and runs bounded, non-interactive Linux operations.
+// Package hostexec 规划并运行有界、非交互的 Linux 操作。
 package hostexec
 
 import (

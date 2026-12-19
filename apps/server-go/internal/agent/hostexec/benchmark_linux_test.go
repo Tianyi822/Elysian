@@ -27,8 +27,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// Run only in a provisioned, isolated Linux test host. Measure from submission
-// to the reaped command, including sandbox construction and cgroup teardown.
+// 仅在已准备隔离环境的 Linux 测试主机上运行。计量从提交到
+// 已回收命令的耗时，包括沙箱构造与 cgroup 拆除。
 func BenchmarkHostExec(b *testing.B) {
 	if os.Getenv("ELYSIAN_TEST_NATIVE_HOST") != "1" {
 		b.Skip("requires an explicitly provisioned Linux test host")
@@ -141,8 +141,8 @@ func TestNativeHostLifecycle(t *testing.T) {
 	service.StopRun("native-test")
 }
 
-// Exercise the actual service, including admission, the low-privilege launcher,
-// live host queries, shared pipe cancellation and the per-run process registry.
+// 演练真实服务，包括准入、低权限启动器、实时宿主查询、
+// 共享管道取消与逐运行进程注册表。
 func TestNativeReadOnlyQueries(t *testing.T) {
 	if os.Getenv("ELYSIAN_TEST_NATIVE_HOST") != "1" {
 		t.Skip("requires a provisioned Linux test host")
