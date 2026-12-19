@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// The descriptor, planner and argument errors use the same ordered catalog.
-// A fixed command accepts only the listed argv, including the empty variant.
+// 描述符、规划器与参数错误使用同一份有序目录。
+// 固定命令只接受列出的 argv，包括空变体。
 type querySpec struct {
 	name  string
 	usage string
@@ -144,7 +144,7 @@ func queryPlan(p Plan) (Plan, error) {
 				return p, usage
 			}
 			p.Target = args[0]
-			// A user path needs the isolated launcher's pinned descriptor.
+			// 用户路径需要隔离启动器的固定描述符。
 			p.Action = "query"
 		}
 	case "lsblk":
@@ -195,7 +195,7 @@ func positive(s string, max int) int {
 	return n
 }
 
-// The same arguments serve a file query and the stdin-only second stage.
+// 相同参数同时服务于文件查询与仅标准输入的第二阶段。
 func filterArgs(a []string) ([]string, error) {
 	switch a[0] {
 	case "head", "tail":

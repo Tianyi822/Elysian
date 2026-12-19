@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// RecoveryFingerprint is an opaque, typed argument identity. Transport request
-// IDs and equivalent numeric spellings cannot reset a no-progress limit.
+// RecoveryFingerprint 是不透明的类型化参数身份。传输请求 ID 与等价数值写法
+// 都不能重置无进展限制。
 func RecoveryFingerprint(raw json.RawMessage) (string, error) {
 	args, err := Object(raw)
 	if err != nil {

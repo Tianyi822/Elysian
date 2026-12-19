@@ -140,7 +140,7 @@ func (s *Service) Output(ctx context.Context, run, id string, cancel bool) (any,
 	return j.result(id), nil
 }
 
-// Dispatch binds the registry ticket to one operation and its immutable plan.
+// Dispatch 把注册表票据绑定到一个操作及其不可变计划。
 type Dispatch struct {
 	Run, ID             string
 	Plan                *Plan
@@ -240,7 +240,7 @@ func (s *Service) Execute(ctx context.Context, raw []byte, d Dispatch) (any, err
 		return j.result(""), nil
 	}
 	s.mu.Lock()
-	// Cancel cancels the run before StopRun takes this lock.
+	// Cancel 在 StopRun 取得此锁之前取消运行。
 	if err := ctx.Err(); err != nil {
 		s.mu.Unlock()
 		return nil, err

@@ -27,8 +27,8 @@ var errQueryTarget = errors.New("查询目标不可访问")
 
 var environment = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/nonexistent", "LANG=C", "LC_ALL=C", "SYSTEMD_PAGER=cat", "DEBIAN_FRONTEND=noninteractive"}
 
-// Enter runs only in a fresh PID namespace, after the kernel installed the
-// unprivileged credentials. Restrictions follow this thread through execve.
+// Enter 只在内核安装无特权凭据后的全新 PID 命名空间中运行。
+// 限制随此线程穿过 execve。
 func Enter(argv []string) (err error) {
 	unix.CloseOnExec(4)
 	defer func() {
@@ -45,8 +45,8 @@ func Enter(argv []string) (err error) {
 	if os.Getpid() != 1 || os.Getuid() == 0 || os.Getgid() == 0 || len(argv) < 2 {
 		return errScope
 	}
-	// The parent is outside this PID namespace. Go's SysProcAttr.Pdeathsig
-	// compares getppid() with the outer PID and would kill this child.
+	// 父进程在此 PID 命名空间之外。Go 的 SysProcAttr.Pdeathsig
+	// 会比较 getppid() 与外部 PID，从而杀死这个子进程。
 	if err := watchParent(3); err != nil {
 		return err
 	}
@@ -72,7 +72,7 @@ func watchParent(fd int) error {
 	if err := unix.Prctl(unix.PR_SET_PDEATHSIG, uintptr(unix.SIGKILL), 0, 0, 0); err != nil {
 		return err
 	}
-	// Covers the interval between clone and PR_SET_PDEATHSIG.
+	// 覆盖 clone 与 PR_SET_PDEATHSIG 之间的间隔。
 	n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0)
 	if err != nil || n != 0 {
 		return errors.New("面板父进程不可用")
@@ -82,8 +82,8 @@ func watchParent(fd int) error {
 
 func restrictFiles(argv []string, readDir string) error {
 	program := argv[0]
-	// ABI 3 covers truncate. Deny filesystem mutation including metadata via
-	// the syscall filter. Only the selected executable gets EXECUTE.
+	// ABI 3 包含 truncate。通过系统调用过滤器拒绝包括元数据在内的
+	// 文件系统修改。只有选中的可执行文件获得 EXECUTE。
 	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
 	if errno != 0 || abi < 3 {
 		return errors.New("需要 Landlock ABI 3")
@@ -140,7 +140,7 @@ func restrictFiles(argv []string, readDir string) error {
 			return err
 		}
 	}
-	// Keep the interpreter baseline independent from the public query catalog.
+	// 保持解释器基线独立于公开查询目录。
 	files := []string{"/etc/ld.so.cache", "/etc/localtime", "/dev/null", "/dev/urandom", "/proc/self/mountinfo", "/proc/self/mounts", "/proc/stat", "/etc/os-release", "/proc/version", "/proc/meminfo", "/proc/loadavg", "/proc/uptime", "/proc/cpuinfo"}
 	switch program {
 	case "/usr/bin/whoami", "/usr/bin/groups", "/usr/bin/id":
@@ -169,8 +169,8 @@ func restrictFiles(argv []string, readDir string) error {
 	return nil
 }
 
-// Resolve as ely-agent. The executable uses the pinned object even if its
-// pathname is swapped after authorization. Filters have no file operand.
+// 以 ely-agent 身份解析。即使授权后路径名被替换，可执行文件
+// 仍使用固定对象。过滤器没有文件操作数。
 func pinQueryTarget(argv []string, add func(string, uint64) error) error {
 	name := filepath.Base(argv[0])
 	target := &argv[len(argv)-1]
@@ -180,7 +180,7 @@ func pinQueryTarget(argv []string, add func(string, uint64) error) error {
 	case "ls", "du":
 		how.Flags |= unix.O_DIRECTORY | unix.O_CLOEXEC
 	case "readlink", "stat":
-		// Both utilities inspect the last component without following it.
+		// 两个工具都检查最后一个组件且不跟随它。
 		how.Flags |= unix.O_DIRECTORY | unix.O_CLOEXEC
 		path = filepath.Dir(path)
 	case "realpath":
@@ -224,7 +224,7 @@ func pinQueryTarget(argv []string, add func(string, uint64) error) error {
 		if err != nil || !metadataPath(resolved) {
 			return errScope
 		}
-		// No second traversal of the returned path.
+		// 不对返回路径进行第二次遍历。
 		*target = resolved
 	case "stat", "readlink":
 		defer unix.Close(fd)
@@ -256,12 +256,12 @@ func restrictCalls() error {
 	const load = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
 	const eq = unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K
 	const ret = unix.BPF_RET | unix.BPF_K
-	const fionbio = 0x5421 // Linux amd64 and arm64
+	const fionbio = 0x5421 // Linux amd64 与 arm64
 	deny := unix.SockFilter{Code: ret, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)}
 	filters := []unix.SockFilter{
 		{Code: load, K: 4}, {Code: eq, K: arch, Jt: 1}, {Code: ret, K: unix.SECCOMP_RET_KILL_PROCESS}, {Code: load},
 		{Code: unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K, K: 0x40000000, Jf: 1}, deny,
-		// Node uses FIONBIO to make the standard pipes nonblocking.
+		// Node 使用 FIONBIO 使标准管道变为非阻塞。
 		{Code: eq, K: unix.SYS_IOCTL, Jf: 6},
 		{Code: load, K: 16}, {Code: unix.BPF_JMP | unix.BPF_JGT | unix.BPF_K, K: 2, Jt: 3},
 		{Code: load, K: 24}, {Code: eq, K: fionbio, Jf: 1},
