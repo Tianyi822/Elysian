@@ -9,9 +9,9 @@ import (
 	"elysian/server/internal/agent/harness/workspace"
 )
 
-// Task workspace capabilities are deliberately separate from the Docker
-// bridge. They operate on the immutable workspace revision attached to the
-// current Agent task and never expose a host filesystem path.
+// 任务工作区 capability 刻意与 Docker bridge 分开。
+// 它们操作附加到当前 Agent 任务的不可变工作区修订，
+// 且绝不暴露宿主机文件系统路径。
 const (
 	TaskWorkspaceList   = "task_workspace_list"
 	TaskWorkspaceRead   = "task_workspace_read"

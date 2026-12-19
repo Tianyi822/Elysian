@@ -2,8 +2,8 @@ package workspace
 
 import "context"
 
-// PrepareCopy preserves the source bytes from the exact immutable base version.
-// Destinations must be absent; overwrites require a separate write operation.
+// PrepareCopy 保留来自精确不可变基础版本的源字节。
+// 目标必须不存在；覆盖需要单独的写操作。
 func (s *Store) PrepareCopy(ctx context.Context, taskID string, baseRevision int, source, target string, move bool) (Version, error) {
 	if err := validatePath(source); err != nil {
 		return Version{}, err

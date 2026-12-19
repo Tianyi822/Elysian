@@ -41,10 +41,10 @@ func validatePath(name string) error {
 	return nil
 }
 
-// ValidatePath exposes the same path policy used by every workspace storage
-// operation. Callers can reject invalid model arguments before creating a
-// candidate revision without duplicating the traversal and control-character
-// checks in another package.
+// ValidatePath 暴露每个工作区存储
+// 操作所使用的同一路径策略。调用方可在创建
+// 候选修订前拒绝无效模型参数，无需在另一个包
+// 重复实现路径穿越与控制字符检查。
 func ValidatePath(name string) error { return validatePath(name) }
 
 // openRoot 从 / 的目录描述符逐段打开，任何父目录符号链接都会被拒绝。
