@@ -61,8 +61,8 @@ func (w Worker) prepareBuildResources(ctx context.Context, r *taskRecord) error 
 	if err = host.PrepareResourceRecovery(ctx, r.ID, r.Worker); err != nil {
 		return err
 	}
-	// Check every selected identity before taking the first service down. The
-	// confirmed snapshot is the maximum stop scope, never a license to add targets.
+	// 在停止第一个服务之前检查每个已选身份。
+	// 已确认快照是最大停止范围，绝不是增加目标的许可。
 	for _, target := range r.ResourceTargets {
 		state, e := host.InspectResource(ctx, target)
 		if e != nil {
@@ -130,7 +130,7 @@ func (w Worker) prepareBuildResources(ctx context.Context, r *taskRecord) error 
 			return fmt.Errorf("提前停止面板未确认：%w", err)
 		}
 	}
-	// Kernel accounting may settle shortly after systemd/Docker confirms exit.
+	// 内核记账可能在 systemd/Docker 确认退出后稍晚才稳定。
 	for attempt := 0; attempt < 5; attempt++ {
 		observation, err = host.ObserveResources(ctx)
 		if err != nil {
@@ -180,7 +180,7 @@ func (w Worker) restoreResources(ctx context.Context, r *taskRecord, startPanel 
 				}
 			}
 		} else {
-			// ExecStartPre owns the subsequent service start; never recursively start it.
+			// ExecStartPre 负责后续服务启动；绝不递归启动它。
 			r.PanelRestored = true
 			if err := w.saveResources(r); err != nil {
 				return err
@@ -253,9 +253,9 @@ func resourceRestoreGenerationAllowed(target resourceTarget, stopped, current st
 	return err == nil && stamp > 0
 }
 
-// Finalize is invoked by systemd ExecStopPost, after the main worker and its
-// children have exited. Its own unit is still deactivating, so probing that unit
-// here would incorrectly report the dead main worker as alive.
+// Finalize 由 systemd ExecStopPost 调用，此时主 worker 及其
+// 子进程已经退出。它自身的 unit 仍在 deactivating，因此在此探测
+// 该 unit 会错误地把已死亡的主 worker 报告为存活。
 func (w Worker) Finalize(ctx context.Context, id string) error {
 	if !idPattern.MatchString(id) {
 		return fmt.Errorf("任务编号无效")

@@ -29,7 +29,7 @@ func TestPreflightBudgetExcludesTimeBetweenChecks(t *testing.T) {
 	if !budget.consume(10 * time.Millisecond) {
 		t.Fatal("first check unexpectedly exhausted the budget")
 	}
-	// A build may take longer than the remaining allowance without consuming it.
+	// 构建耗时可能超过剩余额度，但不会消耗该额度。
 	time.Sleep(75 * time.Millisecond)
 	calls := 0
 	host := &lifecycleHost{preflight: func(ctx context.Context, _, _ config.PanelNetwork) error {

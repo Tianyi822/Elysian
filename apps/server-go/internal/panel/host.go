@@ -58,8 +58,8 @@ func (h SystemHost) command(ctx context.Context, name string, args ...string) (s
 }
 
 func (h SystemHost) Dispatch(ctx context.Context, worker, id string) error {
-	// The task copy also owns recovery, so an OOM/killed main worker cannot leave
-	// an early-stopped panel offline waiting for an HTTP supervisor to rescue it.
+	// 任务副本也负责恢复，因此被 OOM 杀死的主 worker 不会让
+	// 提前停止的面板离线等待 HTTP 监督进程救援。
 	finalizer := strconv.Quote(worker) + " maintenance-finalize " + id
 	_, err := h.command(ctx, "systemd-run", "--unit=elysian-maintenance-"+id, "--collect", "--property=Type=exec", "--property=KillMode=control-group", "--property=TimeoutStopSec=900", "--property=ExecStopPost="+finalizer, "--setenv=HOME="+filepath.Dir(h.Store.Root), "--setenv=ELYSIAN_DOCKER_SOCKET="+h.DockerSocket, worker, "maintenance-worker", id)
 	return err

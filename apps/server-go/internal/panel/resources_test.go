@@ -259,8 +259,8 @@ func TestEarlyPanelStopBuildFailureRestoresPanel(t *testing.T) {
 }
 func TestRollbackFailureRestartsPreviouslyVerifiedPanel(t *testing.T) {
 	w, r, h := resourceFixture(t)
-	// The candidate was healthy, but a later firewall verification failed. Its
-	// rollback stops it again before discovering that the old release disappeared.
+	// candidate 原本健康，但之后的防火墙验证失败。回滚会
+	// 再次停止它，随后才发现旧版本已经消失。
 	r.Activated = true
 	r.PanelStopIntent = true
 	r.PanelRestored = true

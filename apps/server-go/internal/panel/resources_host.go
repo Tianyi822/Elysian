@@ -140,8 +140,8 @@ func parseSystemProperties(raw string) (map[string]string, error) {
 	return out, nil
 }
 
-// systemctl's Exec* values also contain pid, timestamps and exit results. Those
-// change on stop; bind only the command specification and the trusted unit files.
+// systemctl 的 Exec* 值还包含 pid、时间戳和退出结果。这些值会
+// 在停止时变化；只绑定命令规范和受信任的 unit 文件。
 func staticResourceCommands(raw string) ([]string, error) {
 	if raw == "" {
 		return nil, nil
@@ -272,9 +272,9 @@ func resourceServiceGeneration(p map[string]string, boot string) (string, error)
 		return "", fmt.Errorf("服务停止代次未知")
 	}
 	if stamp == 0 {
-		// systemd can discard inactive unit history, including within one boot.
-		// Record an explicit unknown generation; zero fields never prove that no
-		// external start/stop occurred and cannot authorize an automatic start.
+		// systemd 可能丢弃非活动 unit 的历史，甚至在同一次启动内。
+		// 显式记录未知代次；零值字段绝不能证明没有发生过
+		// 外部启停，也不能授权自动启动。
 		if p["ActiveState"] != "inactive" || p["SubState"] != "dead" || p["Result"] != "success" || p["InvocationID"] != "" && p["InvocationID"] != strings.Repeat("0", 32) {
 			return "", fmt.Errorf("服务停止代次未知")
 		}
@@ -522,8 +522,8 @@ func (h SystemHost) prepareResourceRecoveryAt(ctx context.Context, id, worker, m
 	if !ok || stat.Uid != 0 || info.Mode().Perm()&0022 != 0 {
 		return fmt.Errorf("维护恢复目录归属或权限不可信")
 	}
-	// Keep the upgraded recovery helper across a version rollback: old helpers cannot
-	// interpret a resource ledger left by a killed worker or an interrupted reboot.
+	// 版本回滚时保留已升级的恢复 helper：旧 helper 无法
+	// 解释被杀死 worker 或中断重启留下的资源账本。
 	helper := filepath.Join(maintenance, "elysian")
 	if st, e := os.Lstat(helper); e != nil || !st.Mode().IsRegular() {
 		return fmt.Errorf("既有维护恢复程序不可信")

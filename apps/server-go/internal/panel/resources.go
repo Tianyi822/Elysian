@@ -74,7 +74,7 @@ type resourceObservation struct {
 	ActiveAgentRuns int
 }
 
-// Optional on test hosts; the real system host always enforces resource checks.
+// 测试宿主可选；真实系统宿主始终强制执行资源检查。
 type resourceHost interface {
 	ObserveResources(context.Context) (resourceObservation, error)
 	ResourceCandidates(context.Context) ([]resourceTarget, error)
@@ -163,7 +163,7 @@ func (m Manager) PreflightUpdate(ctx context.Context, input submitInput) (Resour
 	if err = config.AtomicJSON(m.Store.resourcePreflightPath(id), record); err != nil {
 		return out, err
 	}
-	// Only expire preview snapshots; pending tasks already carry the exact selected identities.
+	// 仅过期预览快照；待处理任务已经携带精确选定的身份。
 	entries, _ := os.ReadDir(filepath.Dir(m.Store.resourcePreflightPath(id)))
 	for _, entry := range entries {
 		if info, e := entry.Info(); e == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) > resourcePreflightTTL {
