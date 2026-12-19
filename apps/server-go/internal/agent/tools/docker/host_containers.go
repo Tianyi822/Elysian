@@ -75,7 +75,7 @@ func (s *Service) updateDescriptor() tools.Descriptor {
 	}
 }
 
-// DecodeContainerUpdate uses the same canonical integer parsing for dispatch and recovery.
+// DecodeContainerUpdate 在派发与恢复时使用相同的规范整数解析。
 func DecodeContainerUpdate(args tools.Arguments) (domaindocker.ContainerUpdateInput, error) {
 	id, _ := tools.StringArg(args, "id")
 	requestID, _ := tools.StringArg(args, "requestId")

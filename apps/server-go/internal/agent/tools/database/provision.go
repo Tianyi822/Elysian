@@ -119,8 +119,8 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 	return append(descriptors, s.deleteDescriptor(false, requestID), s.deleteDescriptor(true, requestID))
 }
 
-// DecodeInstanceCreateInput is shared with app-level recovery so the original
-// submission and reconciliation interpret the approved parameters identically.
+// DecodeInstanceCreateInput 与应用层恢复共用，使原始提交与核对
+// 对已批准参数的解释完全一致。
 func DecodeInstanceCreateInput(args map[string]any) (domain.InstanceCreateInput, error) {
 	var input domain.InstanceCreateInput
 	fields := map[string]*string{"engine": &input.Engine, "version": &input.Version, "instanceName": &input.InstanceName,

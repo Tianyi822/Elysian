@@ -83,8 +83,8 @@ func NewRuntime(ctx context.Context, plugins ...*kardia.Plugin) (*Runtime, error
 	return &Runtime{root: root, registry: registry, closing: make(chan struct{}), closeDone: make(chan struct{}), catalogs: map[string]*catalogRegistration{}}, nil
 }
 
-// NewManagedRuntime requires harness-issued authorization even for a Handler
-// obtained directly from Lookup; optional lifecycle events cannot bypass it.
+// NewManagedRuntime 即使对直接从 Lookup 取得的 Handler 也要求
+// harness 签发的授权；可选生命周期事件不能绕过它。
 func NewManagedRuntime(ctx context.Context, plugins ...*kardia.Plugin) (*Runtime, error) {
 	r, err := NewRuntime(ctx, plugins...)
 	if err == nil {
@@ -107,7 +107,7 @@ func (r *Runtime) SetAuthority(authority *Authority) error {
 	return nil
 }
 
-// HasAuthority verifies the managed registry binding without changing it.
+// HasAuthority 核验受管注册表绑定，不改变它。
 func (r *Runtime) HasAuthority(authority *Authority) bool {
 	if r == nil || r.registry == nil || authority == nil {
 		return false
@@ -117,8 +117,8 @@ func (r *Runtime) HasAuthority(authority *Authority) bool {
 	return r.registry.managed && r.registry.authority == authority
 }
 
-// RegisterCatalog installs immutable run-scoped descriptors in the same kardia
-// registry as domain plugins. Different revisions may retain the same alias.
+// RegisterCatalog 把不可变的运行级描述符安装到与领域插件相同的
+// kardia 注册表。不同修订可以保留相同别名。
 func (r *Runtime) RegisterCatalog(catalog string, descriptors []Descriptor) error {
 	return r.RegisterCatalogContext(context.Background(), catalog, descriptors)
 }

@@ -59,7 +59,7 @@ func (s *Service) deleteDescriptor(logical bool, requestID tools.Schema) tools.D
 	}
 }
 
-// DecodeDeleteInput is also used for reconstruction of the original task identity.
+// DecodeDeleteInput 也用于重建原始任务身份。
 func DecodeDeleteInput(name string, args map[string]any) (domain.DeleteInput, error) {
 	var input domain.DeleteInput
 	fields := map[string]*string{"id": &input.ID, "instanceName": &input.InstanceName, "requestId": &input.RequestID}

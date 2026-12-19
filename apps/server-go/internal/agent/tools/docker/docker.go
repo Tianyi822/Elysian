@@ -1,6 +1,6 @@
-// Package docker exposes host-injected Docker views and a restricted Agent
-// facade. Mutations require Registry dispatch authorization and exact grants;
-// the domain facade enforces container templates and image task idempotence.
+// Package docker 暴露由宿主注入的 Docker 视图与受限的 Agent
+// 外观层。变更需要 Registry 派发授权与精确授权；
+// 业务域外观层执行容器模板与镜像任务幂等约束。
 package docker
 
 import (

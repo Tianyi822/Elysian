@@ -1,6 +1,6 @@
 package tools
 
-// TaskReference identifies a durable domain task, never a process-local handle.
+// TaskReference 标识持久业务域任务，绝不是进程内句柄。
 type TaskReference struct {
 	Domain    string `json:"domain"`
 	ID        string `json:"id"`
@@ -26,7 +26,7 @@ type TaskStatus struct {
 	Progress  *TaskProgress
 }
 
-// Outcome is execution evidence, independent of a domain's presentation state.
+// TaskOutcome 是执行证据，独立于业务域的展示状态。
 type TaskOutcome string
 
 const (
@@ -40,7 +40,7 @@ func (s TaskStatus) EffectiveOutcome() TaskOutcome {
 	switch s.Outcome {
 	case TaskRunning, TaskSucceeded, TaskFailed, TaskUnknown:
 		return s.Outcome
-	case "": // Compatibility for existing internal inspectors, never infer failure from a label alone.
+	case "": // 兼容现有内部检查器；绝不能仅凭标签推断失败。
 		if s.Terminal {
 			if s.Failed {
 				return TaskFailed
@@ -56,7 +56,7 @@ func (s TaskStatus) EffectiveOutcome() TaskOutcome {
 	}
 }
 
-// TaskReconciliation binds an administrative decision to the immutable acceptance receipt.
+// TaskReconciliation 把管理决定绑定到不可变的受理回执。
 type TaskReconciliation struct {
 	ID              string        `json:"id"`
 	OperationID     string        `json:"operationId"`
