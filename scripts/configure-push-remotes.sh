@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Explicit, idempotent local Git configuration; no credentials and no push.
+# 显式、幂等的本地 Git 配置；不含凭据，也不执行推送。
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 github=https://github.com/Tianyi822/Elysian.git

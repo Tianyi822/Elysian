@@ -196,7 +196,7 @@ def gitee_asset(arch, requested):
 
 
 def gitee_release_asset(arch, commit, tag, prerelease=False):
-    # Migration may explicitly verify the old preview, but installers only select v* releases.
+    # 迁移可以显式核验旧预览版，但安装器只选择 v* 正式发行版。
     encoded_tag = urllib.parse.quote(tag, safe='')
     base = f'https://gitee.com/{GITEE_REPO}/releases/download/{encoded_tag}/'
     release = metadata(f'https://gitee.com/api/v5/repos/{GITEE_REPO}/releases/tags/{encoded_tag}')
