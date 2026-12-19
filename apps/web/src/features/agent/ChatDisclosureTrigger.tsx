@@ -18,7 +18,7 @@ type Props = {
   }
 )
 
-/** Use the summary inside native details. A controlled button gets its state and content ID from the caller. */
+/** 在原生 details 中使用 summary。受控按钮的状态与内容 ID 由调用方提供。 */
 export function ChatDisclosureTrigger({ children, className, ...trigger }: Props) {
   const classes = className ? `chat-disclosure-toggle ${className}` : 'chat-disclosure-toggle'
   const content = <><ChevronRight size={14} aria-hidden className="chat-disclosure-chevron" />{children}</>

@@ -20,7 +20,7 @@ export type CommandTerminalProps = {
   className?: string
 }
 
-/** Database values are text, never VT sequences or jQuery Terminal extended commands. */
+/** 数据库值只作为文本，绝不作为 VT 序列或 jQuery Terminal 扩展命令。 */
 export function commandTerminalText(text: string): string {
   return text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, (char) => `\\x${char.charCodeAt(0).toString(16).padStart(2, '0')}`)
 }
@@ -56,7 +56,7 @@ export function CommandTerminal(props: CommandTerminalProps) {
     }
     const onKeyCapture = (event: KeyboardEvent) => {
       if (event.key === 'Enter' && (composing || candidateConfirmed || event.isComposing || event.keyCode === 229)) {
-        // Keep the native IME default action; only prevent the REPL from submitting it.
+        // 保留原生 IME 默认动作，仅阻止 REPL 将其提交。
         event.stopImmediatePropagation()
       }
     }

@@ -102,7 +102,7 @@ export function TerminalShell({ title, banner, subject, children, onClose, inter
           onPointerDownOutside={(event) => event.preventDefault()}
           onInteractOutside={(event) => event.preventDefault()}
           onOpenAutoFocus={(event) => {
-            // Third-party terminal inputs initialize asynchronously and claim focus themselves.
+            // 第三方终端输入框会异步初始化并自行夺取焦点。
             event.preventDefault()
             if (!interactive) closeRef.current?.focus()
           }}

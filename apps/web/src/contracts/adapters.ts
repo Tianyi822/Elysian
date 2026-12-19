@@ -657,7 +657,7 @@ export interface AgentExtensionsAdapter {
   cancelMcpProbeRequest(id: string, input: { requestId: string }): Promise<import('@elysian/contracts').AgentMCPProbeRequest>
   listSkills(signal?: AbortSignal): Promise<readonly AgentSkill[]>
   getSkill(skillId: string, revision?: number, signal?: AbortSignal): Promise<AgentSkill>
-  /** Immutable revision only; binary and over-limit files return a descriptive preview state. */
+  /** 仅针对不可变修订；二进制文件和超限文件返回带说明的预览状态。 */
   getSkillFile(skillId: string, revision: number, path: string, signal?: AbortSignal): Promise<AgentSkillFilePreview>
   listCapabilityRevocations(query?: AgentCapabilityRevocationQuery, signal?: AbortSignal): Promise<AgentCapabilityRevocationPage>
   setSkillEnabled(skillId: string, expectedRevision: number, enabled: boolean): Promise<AgentSkill>

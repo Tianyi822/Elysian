@@ -3,7 +3,7 @@ import type { JQueryTerminal } from 'jquery.terminal'
 export type CommandTerminalInstance = JQueryTerminal
 let library: Promise<JQueryStatic> | undefined
 
-/** Only the REPL core is loaded; optional ANSI/Prism/RPC extensions stay outside the bundle. */
+/** 仅加载 REPL 核心；可选的 ANSI/Prism/RPC 扩展不进入打包产物。 */
 export function loadCommandTerminalLibrary(): Promise<JQueryStatic> {
   library ??= Promise.all([
     import('jquery'),
