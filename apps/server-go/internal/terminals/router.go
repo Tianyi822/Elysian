@@ -164,7 +164,7 @@ func newRouterWithRegistry(deps Deps, reg *Registry, kit seam.TerminalKit) chi.R
 				break
 			}
 			if messageType == websocket.BinaryMessage {
-				// PTY data is carried as bytes; JSON is reserved for controls.
+				// PTY 数据以字节承载；JSON 仅用于控制消息。
 				if raw, ok := events.(seam.TerminalBinaryConnEvents); ok {
 					raw.OnBinaryMessage(conn, data)
 				} else {

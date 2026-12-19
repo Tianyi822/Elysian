@@ -140,7 +140,7 @@ func (s *session) has(sub *subscriber) bool {
 	return false
 }
 
-// canControlLocked checks whether this connection may change the PTY.
+// canControlLocked 检查此连接是否可以改变 PTY。
 func (sub *subscriber) canControlLocked() bool {
 	s := sub.s
 	return !sub.closed && sub.ctx.Err() == nil && !s.ending && !s.exited && s.inputHolder == sub
@@ -699,8 +699,8 @@ func (s *session) claim(sub *subscriber) {
 	s.dropOverflow(overflow)
 }
 
-// handleInput queues bytes from the current controller. Late input after a
-// transfer is ignored so the previous controller can continue watching.
+// handleInput 将当前控制者的字节排队。移交后的迟到输入
+// 会被忽略，使先前控制者可以继续观看。
 func (sub *subscriber) handleInput(data []byte) {
 	s := sub.s
 	if len(data) == 0 {
@@ -728,8 +728,8 @@ func (sub *subscriber) handleInput(data []byte) {
 	s.mu.Unlock()
 }
 
-// requestResize checks authorization after waiting for the size lock and
-// publishes resize notifications in the same order as the PTY changes.
+// requestResize 在等待尺寸锁后检查授权，并按与 PTY 变更相同的
+// 顺序发布尺寸变更通知。
 func (sub *subscriber) requestResize(cols, rows int) error {
 	s := sub.s
 	var overflow []*subscriber
@@ -810,7 +810,7 @@ func (s *session) end(code int, reason string) error {
 	return s.finishEnd()
 }
 
-// finishEnd runs after the session has been isolated. The caller holds reapMu.
+// finishEnd 在会话已隔离后运行。调用方须持有 reapMu。
 func (s *session) finishEnd() error {
 	s.mu.Lock()
 	subs := s.closingSubs
@@ -825,8 +825,8 @@ func (s *session) finishEnd() error {
 	return s.reap()
 }
 
-// reap releases the registration only after the original process is gone.
-// The caller holds reapMu, including on a retry.
+// reap 只在原进程已退出后释放登记。
+// 调用方须持有 reapMu，重试时也一样。
 func (s *session) reap() error {
 	if s.reaped {
 		return nil

@@ -15,8 +15,8 @@ import (
 	"elysian/server/internal/seam"
 )
 
-// The browser-facing protocol is exercised against a real Linux PTY. xterm
-// rendering is tested by the web suite; this verifies unmodified transport
+// 面向浏览器的协议在真实 Linux PTY 上运行。xterm
+// 渲染由 Web 测试套件覆盖；此处验证未修改的传输
 // （v3 首帧 open → ready → 字节往返 → resize → 自然退出）。
 func TestRawWebSocketNativeShellRoundtrip(t *testing.T) {
 	home := t.TempDir()

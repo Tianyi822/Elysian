@@ -254,7 +254,7 @@ func (r *Registry) attachmentTarget(ctx context.Context, id string) (*session, i
 	return sess, 0, ""
 }
 
-// Kill isolates the session immediately. It keeps the slot until cleanup is confirmed.
+// Kill 立即隔离会话。在清理确认之前它会保留槽位。
 func (r *Registry) Kill(id string) (bool, error) {
 	r.mu.Lock()
 	sess := r.sessions[id]
