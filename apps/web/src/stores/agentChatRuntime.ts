@@ -95,7 +95,7 @@ export function createAgentChatRuntime({ get, set, current, update, reportInput,
           const state = get()
           if (!valid() || output.runId !== runId || (output.timeline && output.timeline.runId !== runId) || !isChatRunActive(state.run)) return
           const succeeded = output.done && output.timeline?.done && output.timeline.status === 'succeeded'
-          // A REST confirmation can arrive first. Still accept the final streamed content.
+          // REST 确认可能先到达；仍接受最终流式内容。
           if (state.confirmedReplyId === runId && !succeeded) return
           if (state.timelines[runId]?.done && !output.done) return
           set(state => ({ liveOutput: output, reasoning: { ...state.reasoning, [runId]: output.reasoning },
@@ -146,7 +146,7 @@ export function createAgentChatRuntime({ get, set, current, update, reportInput,
         if (!valid()) return
         if (remote.activeRunId && run && !isChatRunActive(run)) remote = await api.getSession(remote.id, signal)
         if (!valid()) return
-        // Confirm availability independently of paginated messages and tool history.
+        // 独立于分页消息与工具历史来确认可用性。
         if (run?.status === 'succeeded' && run.id === get().run?.id && !remote.activeRunId && !remote.activeWorkflowId) {
           set({ remoteSession: remote, confirmedReplyId: run.id })
         }

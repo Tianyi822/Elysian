@@ -267,11 +267,11 @@ export type AgentSkillFilePreview = {
 }
 export type AgentCapabilityKind = 'skill' | 'mcp' | 'execution-profile' | 'grant'
 export type AgentCapabilityRevocation = {
-  /** SQLite row cursor is kept as a decimal string to avoid precision loss. */
+  /** SQLite 行游标保存为十进制字符串，以避免精度损失。 */
   cursor: string
   kind: AgentCapabilityKind
   id: string
-  /** Zero revokes every revision of this capability. */
+  /** 取值为零时撤销该能力的所有修订。 */
   revision: number
   reason: string
   createdAt: string

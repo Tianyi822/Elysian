@@ -1,6 +1,6 @@
 import { captureAuthGeneration } from '../utils/authGeneration'
 
-/** A guard owns one request lifetime. Captures can coexist until it is invalidated. */
+/** 一个守卫拥有一次请求的生命周期；在失效前可同时存在多个捕获。 */
 export function createRequestGuard() {
   let generation = 0
 

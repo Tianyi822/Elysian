@@ -20,7 +20,7 @@ export function mergeResourceSampleIntoWindow(
   range: TimeRange,
   point: ResourceSamplePoint,
 ): readonly ResourceSamplePoint[] {
-  // A reconnect can replay an older sample; it must never rewind the live window.
+  // 重连可能重放较旧的采样；绝不能让实时窗口倒退。
   if (resources?.length && point.ts < resources.at(-1)!.ts) return resources
   const cutoff = point.ts - timeRangeDurationMs(range)
   const inWindow = (resources ?? []).filter((p) => p.ts >= cutoff && p.ts <= point.ts)
@@ -75,7 +75,7 @@ function reloadResources(gateway: ElysianGateway, range: TimeRange, manual = fal
       if (current()) {
         const displayed = useDashboardStore.getState()
         const historyEnd = resources.at(-1)?.ts ?? Date.now() - timeRangeDurationMs(range)
-        // Minute rollups can trail already displayed live samples even before this request.
+        // 分钟汇总可能落后于已展示的实时采样，甚至在本请求发起前就已如此。
         const tail = displayed.resourcesRange === range ? displayed.resources?.filter(point => point.ts > historyEnd) ?? [] : []
         const merged = [...tail, ...operation.live].reduce<readonly ResourceSamplePoint[]>((points, point) => mergeResourceSampleIntoWindow(points, range, point), resources)
         useDashboardStore.setState({ status: 'ready', resources: merged, resourcesRange: range, errorMessage: undefined })
@@ -116,7 +116,7 @@ function attachLiveEvents(): void {
       }
       const pending = pendingRead
       if (pending?.auth === captureAuthGeneration()) pending.live.push(point)
-      // Advance the visible window while replacement history is loading (or has failed).
+      // 在替换历史加载中（或加载失败）时仍推进可见窗口。
       if (status !== 'ready') return
       useDashboardStore.setState((state) => ({
         resources: mergeResourceSampleIntoWindow(state.resources, state.resourcesRange ?? state.range, point),

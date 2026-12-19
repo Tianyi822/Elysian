@@ -1,7 +1,7 @@
 import { AgentHttpError } from '../contracts/agentHttpError'
 import { messageOf } from './errorMessage'
 
-/** Web-only execution receipt; never changes a domain wire contract. */
+/** 仅限 Web 侧的执行回执；不会改变领域的线协议契约。 */
 export type TableBatchOutcome = { status: 'succeeded' | 'failed' | 'unknown'; error?: string }
 
 export function tableBatchFailure(error: unknown): TableBatchOutcome {
