@@ -493,7 +493,7 @@ func createFakeFilesHost(root *fakeNode) *fakeFilesHost {
 			}
 			// 目标侧语义对齐 GNU cp（coreutils 9.4 实测）：目标名是符号链接时跟随——
 			// 指向已存在的普通文件即写穿（链接保留、被指向文件的内容被改写），
-			// 指向目录则拷进该目录，断链直接拒绝（not writing through dangling symlink）。
+			// 指向目录则拷进该目录，断链直接拒绝（不透过悬空符号链接写入）。
 			if existing != nil && existing.kind == fakeLinkKind {
 				target, terr := host.resolve(existing.target, true)
 				if terr != nil {

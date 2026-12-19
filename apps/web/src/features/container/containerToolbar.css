@@ -3,7 +3,7 @@
   --easyui-search-height: var(--ctl-height);
 }
 
-/* Wrap only when the full filter group and the minimum usable search/action row cannot fit. */
+/* 仅当完整筛选组与最小可用搜索／操作行无法同时容纳时才换行。 */
 .container-grid-toolbar-actions {
   display: grid;
   grid-template-columns: minmax(min(9rem, 55cqw), 1fr) max-content;

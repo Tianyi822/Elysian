@@ -1,10 +1,10 @@
-/* xterm 6 scrolls through its separate scrollable element. */
+/* xterm 6 通过独立的可滚动元素滚动。 */
 .elysian-raw-terminal .xterm .xterm-viewport {
   background-color: transparent;
   scrollbar-width: none;
 }
 
-/* Keep xterm's drag target while drawing a narrower thumb inside it. */
+/* 保留 xterm 的拖动命中区，在其内部绘制更窄的滑块。 */
 .elysian-raw-terminal .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
   box-sizing: border-box;
   border: 4px solid transparent;

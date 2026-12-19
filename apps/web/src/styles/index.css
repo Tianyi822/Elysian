@@ -95,7 +95,7 @@
   --t-info: #95bdeb;
   --t-focus: #9bb5ff;
 
-  /* EasyUI Login's neutral palette, scoped to authentication surfaces. */
+  /* EasyUI Login 的中性色板，仅用于认证界面。 */
   --t-login-card: #0e0e0e;
   --t-login-field: #141414;
   --t-login-line: #242424;
@@ -121,7 +121,7 @@
   --t-code-attribute: #9ed8f2;
   --t-code-deletion: #ffa4a4;
 
-  /* EasyUI Sidebar's neutral-950/900/800 palette. */
+  /* EasyUI Sidebar 的 neutral-950/900/800 色板。 */
   --t-sidebar-bg: #0a0a0a;
   --t-sidebar-line: #262626;
   --t-sidebar-fg: #ffffff;
@@ -657,7 +657,7 @@ textarea {
   display: none;
 }
 
-/* IBM Plex Mono Regular Latin 1, IBM/plex@ba3013d72a8419a22c758cc51c44e04ac7ea565b. */
+/* IBM Plex Mono Regular Latin 1 字体，来源 IBM/plex@ba3013d72a8419a22c758cc51c44e04ac7ea565b。 */
 @font-face {
   font-family: "Elysian Password Mono";
   src: url("./fonts/ibm-plex-mono-regular-latin1.woff2") format("woff2");

@@ -593,7 +593,7 @@ func (s *execSession) failSetup(err error) {
 	}
 }
 
-// Err returns the setup/pump failure, if any（Read 路径之外的诊断出口）。
+// Err 返回建链或泵送失败的原因（如有），供 Read 路径之外的调用方诊断。
 func (s *execSession) Err() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
