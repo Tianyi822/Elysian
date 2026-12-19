@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 )
 
-// AuthorizationBinding identifies one committed dispatch. No field is supplied
-// by a model; the harness constructs it from its authoritative operation row.
+// AuthorizationBinding 标识一次已提交的派发。任何字段都不由模型提供；
+// harness 从权威操作记录构造它。
 type AuthorizationBinding struct {
 	RunID           string
 	OperationID     string
@@ -20,7 +20,7 @@ type AuthorizationBinding struct {
 	CatalogID       string
 }
 
-// GlobalCatalogID selects the unscoped registry, used by legacy batch dispatch.
+// GlobalCatalogID 选择未限定作用域的注册表，供旧批次派发使用。
 const GlobalCatalogID = ""
 
 func NewDispatchBinding(runID, operationID, dispatchID, tool string, args Arguments, catalogID string) (AuthorizationBinding, error) {
@@ -38,8 +38,8 @@ func (b AuthorizationBinding) valid() bool {
 	return b.OperationID != "" && b.DispatchID != "" && b.Tool != "" && b.ArgumentsDigest != ""
 }
 
-// PanelCaller is set by the authenticated HTTP adapter. The HTTP decoder and
-// the domain validate these inputs. The model schema describes Agent calls only.
+// PanelCaller 由已鉴权的 HTTP 适配器设置。HTTP 解码器与业务域会校验
+// 这些输入。模型 schema 只描述 Agent 调用。
 type PanelCaller struct{ Username string }
 
 func (d Descriptor) validateCall(ctx context.Context, args Arguments) error {
@@ -56,8 +56,8 @@ type authorizationKey struct{}
 type invocationContextKey struct{}
 type dispatchDescriptorCheckKey struct{}
 
-// WithDispatchDescriptorCheck binds a parent-side check to the descriptor
-// actually selected by the registry. It supplements the single-use ticket.
+// WithDispatchDescriptorCheck 把父侧检查绑定到注册表实际选中的描述符。
+// 它补充单次票据的作用。
 func WithDispatchDescriptorCheck(ctx context.Context, check func(PublicSchema, bool) error) context.Context {
 	return context.WithValue(ctx, dispatchDescriptorCheckKey{}, check)
 }
@@ -85,8 +85,8 @@ func ArgumentsDigest(args Arguments) string {
 	return hex.EncodeToString(s[:])
 }
 
-// Authorize creates an opaque, one-use ticket after checking durable dispatch.
-// The verifier is checked again when Registry admits the actual invocation.
+// Authorize 在核对持久派发后创建不透明的单次票据。
+// 注册表接纳实际调用时会再次检查验证器。
 func (a *Authority) Authorize(ctx context.Context, binding AuthorizationBinding, payload any, verify func(context.Context) error) (context.Context, error) {
 	if a == nil || ctx == nil || !binding.valid() || verify == nil {
 		return nil, errors.New("工具派发授权不完整")
@@ -119,7 +119,7 @@ func consumeRegistry(ctx context.Context, authority *Authority, catalog, name st
 	return nil
 }
 
-// ConsumeBackend is the second gate for Agent-only domain/executor entrypoints.
+// ConsumeBackend 是仅限 Agent 的业务域/执行器入口的第二道关卡。
 func ConsumeBackend(ctx context.Context, dispatchID string) error {
 	t := ticket(ctx)
 	if t == nil || !t.registry.Load() || dispatchID == "" || t.binding.DispatchID != dispatchID || !t.backend.CompareAndSwap(false, true) {
@@ -160,8 +160,8 @@ func Payload(ctx context.Context) any {
 	return nil
 }
 
-// FrozenMetadata is set by the harness from the already validated immutable
-// operation. Model arguments cannot opt into legacy backend behavior.
+// FrozenMetadata 由 harness 从已校验的不可变操作设置。
+// 模型参数不能借此选择进入旧后端行为。
 type frozenMetadataKey struct{}
 
 func WithFrozenMetadata(ctx context.Context, metadata Metadata) context.Context {

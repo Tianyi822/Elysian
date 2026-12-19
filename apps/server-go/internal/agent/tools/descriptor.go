@@ -95,7 +95,7 @@ func (s PublicSchema) MarshalJSON() ([]byte, error) {
 	}{s.Name, s.Description, s.Parameters, metadata})
 }
 
-// Metadata is server-owned capability policy input, never model arguments.
+// Metadata 是服务端拥有的能力策略输入，绝不是模型参数。
 type Metadata struct {
 	Domain              string `json:"domain,omitempty"`
 	Action              string `json:"action,omitempty"`
@@ -124,11 +124,11 @@ type Descriptor struct {
 	// Parameters 是参数模式；无参数的工具写 Schema{Type: SchemaObject}。
 	Parameters Schema
 	Metadata   Metadata
-	// JSONParameters supports externally discovered schemas. Its validator is
-	// mandatory so unsupported schema keywords can never silently disappear.
+	// JSONParameters 支持外部发现的 schema。其校验器是必需的，
+	// 以确保不支持的 schema 关键字永远不会悄悄消失。
 	JSONParameters    map[string]any
 	ValidateArguments func(Arguments) error
-	// Catalog isolates immutable run catalogs while retaining model tool names.
+	// Catalog 隔离不可变的运行目录，同时保留模型工具名。
 	Catalog string
 	// Handler 是执行体，不得为空。
 	Handler Handler

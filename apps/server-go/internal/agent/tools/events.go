@@ -57,7 +57,7 @@ func runCall(site *kardia.Context, descriptor Descriptor, call Call, args Argume
 	}
 
 	value, err := site.Waterfall(EventExecute, func(*kardia.EventCtx) (_ any, handlerErr error) {
-		// Waterfall converts panics to errors. Log the stack here and return a safe error to the caller.
+		// Waterfall 会把 panic 转为错误。在这里记录栈并向调用方返回安全错误。
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				applog.Default().RecoveredPanic("Agent 工具处理器", recovered)

@@ -1,7 +1,7 @@
 package tools
 
-// ExecutionEvidence is host-owned evidence, never a claim inferred from an
-// error string or an external tool's isError flag. Empty fields mean unknown.
+// ExecutionEvidence 是宿主拥有的证据，绝不能从错误字符串或外部工具的
+// isError 标志推断。空字段表示未知。
 type ExecutionEvidence struct {
 	Execution  string `json:"execution,omitempty"` // not-started | finished | unknown
 	Changes    string `json:"changes,omitempty"`   // none | confirmed | unknown
@@ -10,8 +10,8 @@ type ExecutionEvidence struct {
 	Suggestion string `json:"suggestion,omitempty"`
 }
 
-// TaskVerification binds a read-only verification to the original dispatch.
-// A verifier may durably fence an unaccepted request, but may never replay it.
+// TaskVerification 把只读核验绑定到原始派发。
+// 核验器可以持久围栏未受理的请求，但绝不能重放它。
 type TaskVerification struct {
 	OperationID   string
 	DispatchID    string

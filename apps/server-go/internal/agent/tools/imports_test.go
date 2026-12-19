@@ -58,7 +58,7 @@ func allowedToolDependency(path, dep string, rule archguard.CapabilityRule) bool
 		return domain == rule.Domain
 	}
 	if archguard.Within(dep, archguard.Harness) {
-		// The injected store contract uses state, model, and workspace types.
+		// 注入的存储契约使用 state、model 与 workspace 类型。
 		return path == archguard.Tools+"/panel" && (dep == archguard.SessionStore || dep == archguard.State ||
 			dep == archguard.Harness+"/model" || dep == archguard.Harness+"/workspace")
 	}

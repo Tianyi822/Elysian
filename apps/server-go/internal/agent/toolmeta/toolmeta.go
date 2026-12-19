@@ -1,9 +1,9 @@
-// Package toolmeta holds tool names shared by the registry and Harness policies.
+// Package toolmeta 保存注册表与 Harness 策略共用的工具名。
 package toolmeta
 
 import "slices"
 
-// The order is the fallback environment order for old tool-batch catalogs.
+// 该顺序是旧 tool-batch 目录的回退环境顺序。
 var legacyBatch = [...]string{
 	"docker_containers_list", "docker_images_list", "docker_policy_view", "docker_self_container",
 }
