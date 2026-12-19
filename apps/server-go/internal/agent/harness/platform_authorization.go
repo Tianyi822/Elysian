@@ -7,8 +7,8 @@ import (
 	"elysian/server/internal/agent/jsonvalue"
 )
 
-// Administrative resource grants are fixed in the run snapshot. Approval and
-// full mode never enlarge the target set declared by those grants.
+// 管理资源 grant 固定在 Run 快照中。审批与
+// full 模式绝不会扩大这些 grant 声明的目标集合。
 func authorizeOperationScope(s CapabilitySnapshot, o Operation) error {
 	c := o.Capability
 	if c.Source != "builtin" {

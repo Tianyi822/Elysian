@@ -26,7 +26,7 @@ func normalizePermissionMode(mode PermissionMode) (PermissionMode, error) {
 	}
 }
 
-// Omitted mode and explicit ask share the legacy idempotency representation.
+// 省略 mode 与显式 ask 共用旧幂等表示。
 func canonicalPermissionMode(mode PermissionMode) PermissionMode {
 	if mode == PermissionAsk {
 		return ""
@@ -34,8 +34,8 @@ func canonicalPermissionMode(mode PermissionMode) PermissionMode {
 	return mode
 }
 
-// This allowlist is owned by the harness; a plugin's readOnly annotation alone
-// cannot turn a new operation into an approval-free platform read.
+// 此 allowlist 归 harness 所有；仅凭插件的 readOnly 标注
+// 不能把新操作变成免审批的平台读取。
 func confirmedPlatformRead(c Capability) bool {
 	if !c.ReadOnly {
 		return false
@@ -79,7 +79,7 @@ func operationDecision(s CapabilitySnapshot, o Operation) (bool, string) {
 	if trusted(s, c) {
 		return true, "trusted-read-only"
 	}
-	// External capabilities keep their independent explicit trust/approval rules.
+	// 外部 capability 保留其独立的显式信任／审批规则。
 	managed := s.PolicyVersion == PermissionPolicyVersion && strings.HasPrefix(c.Source, "mcp-") || c.Source == "workspace" || c.Source == "builtin"
 	if !managed {
 		return false, "human-approval"

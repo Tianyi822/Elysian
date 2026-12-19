@@ -27,8 +27,8 @@ func (m *Manager) prepareOperationChanges(ctx context.Context, operation Operati
 	if operation.Capability.Source != "builtin" || operation.Capability.ReadOnly || operation.Capability.Metadata.ResourceType != "filesystem" {
 		return nil, nil
 	}
-	// Host previews reuse confirmed tool receipts, never a new host read before
-	// dispatch. A matching content digest is required to show a prior baseline.
+	// 宿主机预览复用已确认的工具回执，绝不在派发前发起新的宿主机读取。
+	// 需要匹配内容摘要才能展示先前基线。
 	reads, err := readView(ctx, m.store).OperationCalls(ctx, operation.RunID)
 	if err != nil {
 		return nil, storageFailure(err)
@@ -69,8 +69,8 @@ func previewHostFileChanges(operation Operation, reads []Call) ([]OperationFileC
 	return nil, nil
 }
 
-// Approval previews read only the operation's immutable workspace revision.
-// They never guess a baseline from a mutable host path or a later version.
+// 审批预览只读取操作不可变的工作区修订。
+// 它们绝不从可变宿主机路径或后续版本猜测基线。
 func (m *Manager) prepareWorkspaceChanges(ctx context.Context, operation Operation) ([]OperationFileChange, error) {
 	if operation.Capability.Source != "workspace" || operation.Capability.ReadOnly || m.deps.Workspaces == nil {
 		return nil, nil

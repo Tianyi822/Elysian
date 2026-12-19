@@ -8,9 +8,9 @@ import (
 	"elysian/server/internal/agent/jsonvalue"
 )
 
-// A domain request ID identifies one canonical operation, including its target
-// and parameters. A sealed operation cannot be used as a fresh attempt merely
-// to preserve a model cache prefix.
+// 领域 request ID 标识一个规范化操作，包括其目标
+// 与参数。已封存操作不能仅仅为了
+// 保留模型缓存前缀而作为新尝试复用。
 func validateOperationIdentity(ctx context.Context, q reportReader, operation Operation) error {
 	metadata := operation.Capability.Metadata
 	if !metadata.Async || metadata.TaskDomain == "" || metadata.TaskRequestArgument == "" {

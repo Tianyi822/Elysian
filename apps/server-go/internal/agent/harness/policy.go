@@ -2,7 +2,7 @@ package harness
 
 import "time"
 
-// Kept at this linker symbol for compatibility rollback builds.
+// 保留在该 linker 符号上，供兼容性回滚构建使用。
 var continuousPolicies = "enabled"
 
 const (
@@ -27,8 +27,8 @@ func modelBackoff(attempt int) time.Duration {
 	return delays[min(max(0, attempt-1), len(delays)-1)]
 }
 
-// Startup bounds apply to injected defaults. A persisted continuous Run
-// can use zero for fields whose cumulative limit was lifted.
+// 启动边界约束注入的默认值。已持久化的 continuous Run
+// 可对已取消累计限制的字段使用零值。
 const (
 	maxConcurrency            = 4
 	maxSteps                  = 16
