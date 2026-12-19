@@ -35,14 +35,14 @@ const startFallbackBudget = 2 * time.Minute
 
 const preflightBudget = 3 * time.Minute
 
-// preflightBudgetState tracks one maintenance execution's cumulative host-preflight time.
-// Downloading and building do not consume this budget; each required check shares it.
+// preflightBudgetState 跟踪一次维护执行累计的宿主预检时间。
+// 下载与构建不消耗此预算；每项必需检查共享该预算。
 type preflightBudgetState struct {
 	remaining time.Duration
 }
 
-// consume charges only time spent inside Host.Preflight. A check that uses the last
-// available instant is considered exhausted so later checks cannot run without budget.
+// consume 只计入 Host.Preflight 内花费的时间。用到最后一个
+// 可用时刻的检查即视为耗尽，后续检查不能在无预算下运行。
 func (b *preflightBudgetState) consume(elapsed time.Duration) bool {
 	if b.remaining <= 0 || elapsed >= b.remaining {
 		b.remaining = 0

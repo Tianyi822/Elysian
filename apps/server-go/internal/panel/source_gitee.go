@@ -142,7 +142,7 @@ func (s GiteeSource) artifact(ctx context.Context, sha string) (releaseAsset, er
 	return asset, nil
 }
 
-// findRelease resolves the existing SHA-only download contract through formal tags.
+// findRelease 通过正式标签解析现有的仅 SHA 下载契约。
 func (s GiteeSource) findRelease(ctx context.Context, sha string) (giteeRelease, error) {
 	for page := 1; page <= 100; page++ {
 		var releases []giteeRelease
