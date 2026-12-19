@@ -124,8 +124,8 @@ func provisionResolutionFromIntent(intent tools.TaskReconciliation) (database.Pr
 	if err != nil || intent.Task.Digest != "" && intent.Task.Digest != digest || intent.Task.Target != "" && intent.Task.Target != target {
 		return database.ProvisionResolution{}, errors.New("数据库部署核实摘要不匹配")
 	}
-	// Older recovered references can omit target or digest. The domain rechecks
-	// both reconstructed values against its immutable acceptance record.
+	// 较早恢复的引用可能缺少 target 或 digest。领域层会用其不可变受理记录
+	// 重新核对这两个重建值。
 	return database.ProvisionResolution{
 		ID: intent.ID, TaskID: intent.Task.ID, RequestID: requestID, Target: target, Digest: digest,
 		Decision: intent.Decision, Evidence: intent.Evidence,
@@ -203,8 +203,8 @@ func agentTaskInspector(sites *websites.AgentFacade, containers *docker.AgentFac
 				status.Evidence = &tools.ExecutionEvidence{Execution: "finished", Changes: "unknown", Recovery: "verify", Stage: "exec-observed", Suggestion: "已核实命令退出状态；原输出无法恢复，请回读目标状态核对业务结果"}
 				status.ErrorCode, status.Error = "", ""
 				if task.Observation.ExitCode != 0 {
-					// A nonzero exit can leave partial changes. Termination alone
-					// does not authorize another mutation or release protection.
+					// 非零退出可能留下部分变更。仅凭进程终止
+					// 不足以授权再次变更或解除保护。
 					status.Outcome = tools.TaskUnknown
 					status.Terminal = false
 					status.ErrorCode = "docker-exec-observed-failed"
@@ -403,7 +403,7 @@ func agentTaskCanceller(sites *websites.AgentFacade, containers *docker.AgentFac
 			}
 			return provisioning.CancelProvision(ctx, ref.ID, ref.RequestID)
 		case "database":
-			// The retired worker is absent; only verify that the reference belongs to it.
+			// 已退役的 worker 不存在；此处只核实该引用确实属于它。
 			_, err := databases.Read(ctx, ref.ID, ref.RequestID)
 			return err
 		default:

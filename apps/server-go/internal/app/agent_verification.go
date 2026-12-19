@@ -78,8 +78,8 @@ func verifyUnacceptedProvision(ctx context.Context, v tools.TaskVerification, pr
 	return tools.TaskReference{Domain: v.Task.Domain, ID: task.ID, RequestID: task.RequestID, Target: task.Target, Digest: task.Digest}, nil
 }
 
-// Keep the original JSON field order and omission rules for accepted exec v2
-// receipts. An exec v3 or a v2 argv call marshals to the same bytes as before.
+// 对已受理的 exec v2 回执保留原有 JSON 字段顺序与省略规则。exec v3 或
+// v2 argv 调用编组后的字节与之前相同。
 type execReceiptInput struct {
 	docker.ContainerExecInput
 	DatabaseChange *struct {
@@ -141,7 +141,7 @@ func containerOperationInputVersion(tool, version, raw, requestID string) (any, 
 	return nil, "", errors.New("容器操作原始请求身份不匹配")
 }
 
-// Match the tool's lossless integer interpretation, including 3306.0 and 3e3.
+// 与工具的无损整数解释保持一致，包括 3306.0 和 3e3。
 func decodeContainerArguments(raw string, target any) error {
 	args, err := jsonvalue.Object([]byte(raw))
 	if err != nil {

@@ -1,4 +1,4 @@
-// platform-helper is deliberately independent of the panel and its dependencies.
+// platform-helper 有意独立于面板及其依赖。
 package main
 
 import (

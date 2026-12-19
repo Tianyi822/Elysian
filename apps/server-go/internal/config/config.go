@@ -74,7 +74,7 @@ type Config struct {
 	agentRuntimeLoaded bool
 }
 
-// NativeAgentEnabled excludes development and container launches from account provisioning.
+// NativeAgentEnabled 在开发与容器启动模式下不执行账号准备。
 func (c *Config) NativeAgentEnabled() bool {
 	return c.Mode() == ModeBareMetal && !c.Docker && !c.dockerEnvFile && !c.AuthDev
 }

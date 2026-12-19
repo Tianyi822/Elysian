@@ -1,6 +1,6 @@
 package contract
 
-// DockerPublishedPort is an active host binding reported by Docker Engine.
+// DockerPublishedPort 是 Docker Engine 报告的活动宿主绑定。
 type DockerPublishedPort struct {
 	ContainerID   string `json:"containerId"`
 	ContainerName string `json:"containerName"`

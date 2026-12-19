@@ -1,4 +1,4 @@
-// Package archguard holds the package roles and Go metadata used by dependency tests.
+// Package archguard 提供依赖测试使用的包角色定义与 Go 元数据。
 package archguard
 
 import (
@@ -124,8 +124,8 @@ type Package struct {
 	XTestImports []string
 }
 
-// List selects the real module packages from go list's JSON stream, skipping
-// test binaries and the copies recompiled for in-package tests.
+// List 从 go list 的 JSON 流中筛选真实模块包，跳过测试二进制
+// 以及为包内测试重新编译的副本。
 func List(patterns ...string) (map[string]Package, error) {
 	const fields = "ImportPath,ForTest,Imports,Deps,Dir,TestGoFiles,XTestGoFiles,TestImports,XTestImports"
 	cmd := exec.Command("go", append([]string{"list", "-test", "-json=" + fields}, patterns...)...)
