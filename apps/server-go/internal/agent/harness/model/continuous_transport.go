@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// A request has a bounded total lifetime and an independent raw-data idle timer.
-// Repeated bytes count as activity; a slow but active response is not truncated.
+// 请求具有有界总生命周期和独立的原始数据空闲计时器。
+// 重复字节也计为活动；缓慢但有响应的请求不会被截断。
 func (c *httpClient) continuousClient() *httpClient {
 	c.continuousOnce.Do(func() {
 		client := *c.client

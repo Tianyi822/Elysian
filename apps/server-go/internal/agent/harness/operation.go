@@ -136,9 +136,9 @@ func trusted(s CapabilitySnapshot, c Capability) bool {
 	if c.Source == "builtin" {
 		return confirmedPlatformRead(c)
 	}
-	// Task workspace reads are local immutable reads. They do not need the
-	// explicit trustedReadOnly opt-in required for external MCP capabilities;
-	// writes remain approval-gated because ReadOnly is false.
+	// 任务工作区读取是本地不可变读取。它们不需要外部 MCP
+	// capability 所需的显式 trustedReadOnly 选择加入；
+	// 写入仍受审批门禁约束，因为 ReadOnly 为 false。
 	if c.Source == "workspace" {
 		return c.Name == TaskWorkspaceList || c.Name == TaskWorkspaceRead
 	}
@@ -201,8 +201,8 @@ func (a *agentExecution) executeOperation(ctx context.Context, index int, propos
 		}
 		return scopeCloseError
 	}
-	// The admitted catalogue check may open a stdio process. Reap its scope
-	// on every return, including cancellation and storage errors.
+	// 已准入的目录检查可能启动 stdio 进程。每次返回时都回收其
+	// 作用域，包括取消与存储错误路径。
 	defer func() {
 		if closeErr := closeScope(); closeErr != nil {
 			m.mu.Lock()
@@ -373,8 +373,8 @@ func (a *agentExecution) resolveInvocationLocked(ctx, dbCtx context.Context, exe
 		if err != nil {
 			return err
 		}
-		// Resource identity is derived from the immutable capability snapshot and
-		// the exact JSON argument string before an approval can be created.
+		// 在创建审批前，资源身份由不可变 capability snapshot 与
+		// 精确的 JSON 参数字符串派生。
 		o.ResourceClaims, o.ResourceRules = operationResourceClaims(*a.run.Snapshot, *o)
 		o.ClaimsDigest = state.DigestJSON(o.ResourceClaims)
 	} else {
@@ -394,7 +394,7 @@ func (a *agentExecution) resolveInvocationLocked(ctx, dbCtx context.Context, exe
 		claims, refs := operationResourceClaims(*a.run.Snapshot, *o)
 		storedClaims := o.ResourceClaims
 		if storedClaims == nil {
-			storedClaims = []ResourceClaim{} // Empty claims are omitted in persisted JSON.
+			storedClaims = []ResourceClaim{} // 空 claims 在持久化 JSON 中省略。
 		}
 		if state.DigestJSON(claims) != o.ClaimsDigest || state.DigestJSON(storedClaims) != o.ClaimsDigest || state.DigestJSON(refs) != state.DigestJSON(o.ResourceRules) {
 			return bad("resource-claims-changed", "操作资源声明与固定快照不符")
@@ -569,7 +569,7 @@ func (a *agentExecution) recordOperationDispatchLocked(ctx, dbCtx context.Contex
 			return Call{}, ExecutionBarrier{}, err
 		}
 		if o.Execution != nil && o.Access.Runtime != nil {
-			// Approval is durable before downloading; no user code is dispatched by preparation.
+			// 审批在下载前已持久化；准备阶段不会派发任何用户代码。
 			m.mu.Unlock()
 			prepared, prepareErr := m.prepareAuthorizedRuntime(ctx, run, *o)
 			m.mu.Lock()
@@ -610,8 +610,8 @@ func (a *agentExecution) recordOperationDispatchLocked(ctx, dbCtx context.Contex
 			if acquireErr != nil {
 				return acquireErr
 			}
-			// Keep approval-bound fields intact while waiting. Legacy resource
-			// metadata is derived locally; dispatch starts only after acquisition.
+			// 等待时保持绑定审批的字段不变。旧资源
+			// 元数据在本地派生；只有在取得后才开始派发。
 			if err := saveOperation(dbCtx, tx, *o); err != nil {
 				return err
 			}
@@ -811,7 +811,7 @@ func (a *agentExecution) settleOperationResult(ctx, dbCtx context.Context, execu
 	}
 	o.EndedAt = stamp(m.deps.Now())
 	call.EndedAt = o.EndedAt
-	// Retry records are persisted while this invocation is outside the manager lock.
+	// 当本次调用位于 Manager 锁之外时，重试记录会被持久化。
 	var retryRaw string
 	if e := m.store.LatestInstructionResult(dbCtx, call.ID, &retryRaw); e == nil {
 		var persisted Call
@@ -908,9 +908,9 @@ func (a *agentExecution) settleOperationResult(ctx, dbCtx context.Context, execu
 				return err
 			}
 		}
-		// Every operation owns a resource lease, including trusted built-ins.
-		// Built-ins do not create an execution barrier, but their lease still
-		// must be released after the result or it would block later dispatches.
+		// 每个操作都持有资源租约，包括受信任内置操作。
+		// 内置操作不创建执行屏障，但其租约仍
+		// 必须在结果后释放，否则会阻塞后续派发。
 		if err := settleOperationProtection(dbCtx, tx, o.ID, o.EndedAt, result.r.Unknown); err != nil {
 			return err
 		}

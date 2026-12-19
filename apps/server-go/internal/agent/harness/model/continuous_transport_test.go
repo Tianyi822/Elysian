@@ -81,10 +81,10 @@ func TestModelTransportIdleTimerUsesRawDataAndCloses(t *testing.T) {
 	}
 }
 
-// Compare the actual serialized content blocks. Cache-control breakpoints are
-// transport metadata; they move as history grows and do not rewrite token input.
-// A new operation identity may only appear in appended messages, never by
-// rewriting an already transmitted tool proposal or receipt.
+// 比较实际序列化的内容块。Cache-control 断点是
+// 传输元数据；它们随历史增长而移动，不改写 token 输入。
+// 新操作标识只能出现在追加的消息中，绝不能通过
+// 改写已发送的工具提议或回执来引入。
 func TestContinuousProtocolSerializedPrefixSurvivesNewOperationID(t *testing.T) {
 	for _, format := range []string{FormatChatCompletions, FormatAnthropicMessages, FormatResponses} {
 		t.Run(format, func(t *testing.T) {

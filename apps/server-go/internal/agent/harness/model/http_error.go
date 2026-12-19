@@ -56,7 +56,7 @@ func retryAfterSeconds(value string, now time.Time) int {
 			seconds = int(math.Ceil(at.Sub(now).Seconds()))
 		}
 	}
-	// Preserve the server's full delay while keeping duration arithmetic safe.
+	// 保留服务端的完整延迟，同时保证时长运算安全。
 	return min(max(0, seconds), int((1<<63-1)/int64(time.Second)))
 }
 

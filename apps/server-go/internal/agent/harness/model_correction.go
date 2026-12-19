@@ -223,8 +223,8 @@ func (a *agentExecution) correctionCount(ctx context.Context, latest ModelReques
 	})
 }
 
-// Failure analysis uses only bounded public facts, no tools or raw provider
-// diagnostics. It is optional and preflighted against the remaining Run budget.
+// 失败分析只使用有界公开事实，不使用工具或原始供应商
+// 诊断。它是可选的，并依据剩余 Run 预算做预检。
 func (a *agentExecution) summarizeFailure(ctx context.Context, cause error) {
 	if !hstate.EvidenceRecoveryRun(a.run) || ctx.Err() != nil {
 		return

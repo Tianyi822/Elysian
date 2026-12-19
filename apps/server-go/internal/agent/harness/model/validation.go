@@ -12,8 +12,8 @@ import (
 	"unicode/utf8"
 )
 
-// MaxToolDefinitions limits the advertised catalog separately from the number
-// of calls in one response. Keep the shared protocols within 128 functions.
+// MaxToolDefinitions 单独限制公开的工具目录与一次响应中的
+// 调用数量。共享协议保持在 128 个函数以内。
 const MaxToolDefinitions = 128
 
 const maxToolCalls = 64
@@ -234,7 +234,7 @@ func validateResponse(response Response, names map[string]bool, choice string) (
 	return response, nil
 }
 
-// ToolCorrectionFingerprint contains no raw arguments or provider identifiers.
+// ToolCorrectionFingerprint 不包含原始参数或供应商标识。
 func ToolCorrectionFingerprint(calls []ToolCall) string {
 	parts := make([]string, 0, len(calls))
 	for _, call := range calls {
