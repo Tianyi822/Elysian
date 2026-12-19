@@ -271,7 +271,7 @@ func (rt *router) sqliteFileCount(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
-// sqliteCreate POST /sqlite。
+// sqliteCreate 处理 POST /sqlite。
 func (rt *router) sqliteCreate(w http.ResponseWriter, r *http.Request) error {
 	files, err := rt.requireSqlite()
 	if err != nil {
@@ -373,7 +373,7 @@ func (rt *router) sqliteReconcile(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
-// sqliteForget DELETE /sqlite/{id}/registration。
+// sqliteForget 处理 DELETE /sqlite/{id}/registration。
 func (rt *router) sqliteForget(w http.ResponseWriter, r *http.Request) error {
 	files, err := rt.requireSqlite()
 	if err != nil {

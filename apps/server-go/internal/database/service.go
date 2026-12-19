@@ -78,7 +78,7 @@ type serviceDeps struct {
 	admin adminBackend
 	// reservedPorts 是面板保留的宿主端口，Agent 部署 any-host 实例时在受理前核对。
 	reservedPorts []int
-	// provisionMutation keeps the target reserved until the change and its readback finish.
+	// provisionMutation 保持目标预留，直到变更及其回读完成。
 	provisionMutation seam.ContainerMutationLease
 }
 

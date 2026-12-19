@@ -101,7 +101,7 @@ type ProvisionTask struct {
 	Deletion        *databaseDeletion    `json:"deletion,omitempty"`
 }
 
-// ProvisionInputDigest preserves the original domain request identity.
+// ProvisionInputDigest 保留原始领域请求身份。
 func ProvisionInputDigest(input ProvisionInput) (string, error) {
 	return provisionDigest(input)
 }

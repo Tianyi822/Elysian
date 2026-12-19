@@ -8,7 +8,7 @@ import (
 	"elysian/server/internal/shared"
 )
 
-// ProvisionResolution is stored alongside the original domain receipt.
+// ProvisionResolution 与原始领域回执一并存储。
 type ProvisionResolution struct {
 	ID        string `json:"id"`
 	TaskID    string `json:"taskId"`
@@ -32,7 +32,7 @@ func sameProvisionDecision(saved, requested ProvisionResolution) bool {
 	return saved == requested
 }
 
-// ReconcileProvision records evidence without re-dispatching the original task.
+// ReconcileProvision 记录证据，不重新派发原任务。
 func (f *AgentFacade) ReconcileProvision(ctx context.Context, resolution ProvisionResolution) error {
 	task, err := f.InspectProvision(ctx, resolution.TaskID)
 	if err != nil {
@@ -109,8 +109,8 @@ func (f *AgentFacade) ReconcileProvision(ctx context.Context, resolution Provisi
 }
 
 func (f *AgentFacade) verifyProvisionResolution(ctx context.Context, task ProvisionTask, decision string) (string, error) {
-	// The entire immutable container ID and its registered volume can be
-	// verified absent even if Docker's DELETE response was lost.
+	// 即使 Docker 的 DELETE 响应丢失，也能核实整个不可变容器 ID
+	// 及其登记卷均不存在。
 	if strings.HasPrefix(task.Target, instanceDeleteTarget) && decision == "confirmed-completed" {
 		return f.verifyDeleteResolution(ctx, task, decision)
 	}

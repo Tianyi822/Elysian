@@ -502,8 +502,8 @@ func TestSubmitProvisionRecordsCreatedInstanceForOverlapProtection(t *testing.T)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	// The container ID is journaled before the registration is written. Wait
-	// for the readiness probe so the second request sees a registered instance.
+	// 容器 ID 在写入登记前先记入日志。等待
+	// 就绪探测，使第二个请求能看到已登记实例。
 	select {
 	case <-ready:
 	case <-time.After(5 * time.Second):
@@ -776,7 +776,7 @@ func TestProvisionReconciliationIsReplayableWithoutOverwritingReceipt(t *testing
 			if err := fixture.facade.ReconcileProvision(t.Context(), decision); err != nil {
 				t.Fatal(err)
 			}
-			// Re-open only the domain ledger, as after a crash before the Harness commit.
+			// 仅重新打开领域账本，模拟 Harness 提交前崩溃后的情形。
 			reopened := &AgentFacade{service: fixture.facade.service, operationRoot: fixture.facade.operationRoot}
 			fixture.admin.inspectFn = func(context.Context, adminTarget, logicalPlan) (logicalExistence, error) {
 				return logicalExistence{}, errors.New("回查现在不可用")

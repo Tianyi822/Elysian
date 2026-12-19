@@ -517,8 +517,8 @@ func liveMySQLProvisioning(t *testing.T, image string) {
 			t.Errorf("%s 应被拒绝：exit=%d out=%q err=%q", name, denied.exitCode, denied.stdout, denied.stderr)
 		}
 	}
-	// Use two independent schemas so each partial_revokes setting is exercised
-	// by a fresh grant. Neighbor schemas contain only fixture data.
+	// 使用两个独立的 schema，使每种 partial_revokes 设置都由一次
+	// 全新授权来验证。相邻 schema 只含测试夹具数据。
 	for _, mode := range []string{"off", "on"} {
 		if engine == engineMariaDB && mode == "on" {
 			continue
@@ -586,7 +586,7 @@ func TestLiveRedisACLUserAgainstOfficialImage(t *testing.T) {
 	}
 	asUser := []string{"redis-cli", "-h", "127.0.0.1", "--no-auth-warning", "--raw", "--user", plan.username}
 	userEnv := []string{"REDISCLI_AUTH=" + plan.password}
-	// The write is a prerequisite for the read.
+	// 写入是读取的前提。
 	for _, tc := range []struct {
 		name string
 		argv []string
