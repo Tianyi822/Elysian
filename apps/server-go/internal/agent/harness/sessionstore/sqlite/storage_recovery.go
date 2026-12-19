@@ -12,12 +12,12 @@ import (
 	"elysian/server/internal/agent/harness/state"
 )
 
-// An absent database is not a fresh installation when durable records survive.
-// Never create a replacement database over the evidence needed for recovery.
+// 当仍有持久记录存活时，数据库缺失并不代表全新安装。
+// 绝不在恢复所需证据之上创建替换数据库。
 func checkStoreInitialization(path string) error {
 	info, err := os.Lstat(path)
 	if err == nil && (!info.Mode().IsRegular() || info.Size() != 0) {
-		return nil // ordinary path validation below handles non-regular files
+		return nil // 下方常规路径校验会处理非普通文件
 	}
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -66,8 +66,8 @@ func (s *store) wakeRecordWorker() {
 	}
 }
 
-// Production uses one file worker. SQLite/outbox commits return independently
-// of slow file I/O; all external dispatch gates wait for their committed prefix.
+// 生产使用单个文件 worker。SQLite/outbox 提交独立于
+// 缓慢文件 I/O 返回；所有外部派发门禁等待其已提交前缀。
 func (s *store) startRecordWorker(notify func()) {
 	s.recordAsync = true
 	s.recordWake, s.recordStop, s.recordDone = make(chan struct{}, 1), make(chan struct{}), make(chan struct{})
@@ -123,7 +123,7 @@ func (s *store) stopRecordWorker() {
 	close(s.recordStop)
 	<-s.recordDone
 	s.recordStop = nil
-	// Shutdown preserves the outbox even if the final file synchronization fails.
+	// 即使最终文件同步失败，关闭仍保留 outbox。
 	if s.recordsFault() == nil {
 		if err := s.reconcileRecords(false); err != nil {
 			s.failRecords(err)

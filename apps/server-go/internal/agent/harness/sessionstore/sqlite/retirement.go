@@ -18,8 +18,8 @@ type rebuildOwner struct {
 	oldDigest string
 }
 
-// Called under the store's exclusive lock, before the replica worker or any
-// caller can append records. A committed upgrade can resume from SQLite alone.
+// 在存储独占锁下、副本 worker 或任何调用方
+// 能追加记录之前调用。已提交升级可仅凭 SQLite 恢复。
 func (s *store) migrateRetiredData() error {
 	var version int
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
@@ -178,7 +178,7 @@ func (s *store) rebuildRetiredOwner(r rebuildOwner) error {
 	}
 	switch {
 	case size == 0 && !found, size != 0 && found && actual == hex.EncodeToString(digest.Sum(nil)):
-		// A previous attempt already published the replacement.
+		// 上一次尝试已发布替换文件。
 	case !found || actual != r.oldDigest:
 		return recordIntegrity("待迁移的记录文件与已核验内容不一致")
 	case size == 0:

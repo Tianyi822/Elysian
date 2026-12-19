@@ -1,6 +1,6 @@
 package sqlite
 
-// Historical schema and record shapes are used only to upgrade pre-v11 databases.
+// 历史 schema 与记录形状仅用于升级 v11 之前的数据库。
 const wikiSchema = `
 CREATE TABLE IF NOT EXISTS wiki_spaces(id TEXT PRIMARY KEY,name TEXT NOT NULL,kind TEXT NOT NULL,document TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS wiki_space_revisions(id TEXT NOT NULL,revision INTEGER NOT NULL,document TEXT NOT NULL,PRIMARY KEY(id,revision));
@@ -50,7 +50,7 @@ var retiredWikiRecordSpecs = []recordSpec{
 	{"wiki_jobs", "ROW.id", "(SELECT session_id FROM tasks WHERE id=json_extract(ROW.document,'$.taskId'))", "COALESCE(json_extract(ROW.document,'$.runId'),'')"},
 }
 
-// Pending rows authorize one replica replacement after the SQLite commit.
+// pending 行授权在 SQLite 提交后执行一次副本替换。
 const retirementSchema = `
 CREATE TABLE context_exclusions(kind TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(kind,id));
 CREATE TABLE agent_record_rebuild(
@@ -80,8 +80,8 @@ DROP TABLE IF EXISTS wiki_cleared_sources;
 DROP TABLE IF EXISTS wiki_jobs;
 `
 
-// Only identifiers of records excluded from future use survive the migration.
-// Completed runs that merely had a tool available retain their usable history.
+// 只有被排除在未来使用之外的记录标识符在迁移后保留。
+// 仅仅曾可使用某工具的已完成 Run 保留其可用历史。
 const legacyContextExclusions = `
 INSERT OR IGNORE INTO context_exclusions
  SELECT a.kind,a.id FROM wiki_artifacts a

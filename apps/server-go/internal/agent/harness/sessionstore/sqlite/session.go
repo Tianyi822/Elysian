@@ -371,8 +371,8 @@ func (s *store) deleteSessionRows(ctx context.Context, tx *sql.Tx, id string) er
 	if _, err := tx.ExecContext(ctx, "DELETE FROM runs WHERE session_id=?", id); err != nil {
 		return err
 	}
-	// V2 scopes retain Task references. Remove their owning instances first
-	// so the scope/node cascades finish before deleting session Tasks.
+	// V2 scope 保留 Task 引用。先移除其所属实例，
+	// 使 scope/node 级联在删除会话 Task 之前完成。
 	if _, err := tx.ExecContext(ctx, "DELETE FROM workflow_instances WHERE session_id=?", id); err != nil {
 		return err
 	}

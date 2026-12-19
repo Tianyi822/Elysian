@@ -6,14 +6,14 @@ import (
 	"errors"
 )
 
-// schemaVersion is bumped whenever a durable execution fact or a memory
-// reference changes shape. v6 adds a transactional JSONL record outbox.
-// v7 adds the agent chat attachment table; its BLOB bytes never enter the
-// JSONL record copy — only reference descriptors ride on Message/Run documents.
+// schemaVersion 在有持久执行事实或记忆
+// 引用改变形状时递增。v6 增加事务性 JSONL 记录 outbox。
+// v7 增加 Agent 聊天附件表；其 BLOB 字节绝不进入
+// JSONL 记录副本——只有引用描述符随 Message/Run 文档传输。
 // v8 保存可恢复的用户澄清请求。
 // v9 保存运行时授权，并为独立 MCP 探测补齐独立 JSONL 归属。
 // v10 保存强制删除后的域任务取消清单。
-// v12 retires the knowledge tables and records resumable replica replacements.
+// v12 退役知识表并记录可恢复的副本替换。
 const schemaVersion = 12
 
 const capabilitySchema = `

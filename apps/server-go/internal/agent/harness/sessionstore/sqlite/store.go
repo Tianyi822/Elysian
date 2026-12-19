@@ -45,7 +45,7 @@ type store struct {
 	freezeContinuous bool
 	diagnosticsMu    sync.Mutex
 	diagnostics      map[string]bool
-	// recordHook injects append/fsync crash points in tests only.
+	// recordHook 只在测试中注入 append/fsync 崩溃点。
 	recordHook func(string) error
 	// beforeWrite 只供故障注入测试；生产恒 nil。
 	beforeWrite func(string) error
@@ -262,11 +262,11 @@ func (s *store) writeTransaction(ctx context.Context, op string, publish bool, f
 		return &unconfirmedCommit{op: op, err: err}
 	}
 	if !publish {
-		return nil // Startup migration reconciles the replaced files before opening.
+		return nil // 启动迁移在打开前核对被替换的文件。
 	}
-	// A committed SQLite transaction remains successful when its JSONL copy
-	// fails. Freeze new dispatch at the external-call gates, but keep accepting
-	// in-flight receipts into SQLite and its outbox for recovery at restart.
+	// 已提交的 SQLite 事务在其 JSONL 副本失败时
+	// 仍视为成功。在外部调用门禁冻结新派发，但继续接受
+	// 在途回执写入 SQLite 及其 outbox，供重启恢复。
 	if s.recordAsync {
 		s.wakeRecordWorker()
 	} else if s.recordsFault() == nil {
