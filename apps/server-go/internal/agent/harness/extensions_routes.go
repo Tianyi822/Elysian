@@ -308,10 +308,10 @@ func registerExtensionRoutes(r chi.Router, manager *Manager, services *Extension
 	registerExecutionRoutes(r, wrap)
 }
 
-// registerResourceRuleRoutes is kept separate from extension catalog routes:
-// rules are durable, versioned policy inputs consumed while creating a session
-// environment snapshot. The parent router mounts this beside the other Agent
-// capability endpoints.
+// registerResourceRuleRoutes 与扩展目录路由分开维护：
+// 规则是在创建会话环境快照时消费的持久、带版本策略输入。
+// 父路由与其他 Agent capability 端点
+// 一同挂载它。
 func registerResourceRuleRoutes(r chi.Router, service runtimeService) {
 	leaseList := func(w http.ResponseWriter, req *http.Request) {
 		m, ok := service.(*Manager)

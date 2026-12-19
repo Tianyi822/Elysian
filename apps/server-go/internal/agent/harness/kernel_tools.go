@@ -93,7 +93,7 @@ func (a *agentExecution) kernelProposalHandler(name string) (kernelHandler, erro
 			return handlerForKernelCapability(c)
 		}
 	}
-	// The special Agent tools retain their access checks for legacy or absent snapshots.
+	// 特殊 Agent 工具对旧快照或缺失快照保留其访问检查。
 	if tool, ok := state.KernelToolByName(name); ok && tool.Dispatch == state.DispatchAgent {
 		return handlerForKernelTool(tool)
 	}
@@ -148,7 +148,7 @@ func (a *agentExecution) verifyAgentProposal(record ModelRequestRecord, call mod
 }
 
 func (a *agentExecution) dispatchAgentProposal(ctx context.Context, step, index int, proposal model.ToolCall, args, canonical json.RawMessage) error {
-	// The clarification handler records one failed call per proposal in a rejected batch.
+	// 澄清 handler 会在被拒绝的批次中为每个提议记录一次失败调用。
 	if a.userInputError != "" {
 		return a.executeUserInput(ctx, index, proposal, a.userInputError)
 	}

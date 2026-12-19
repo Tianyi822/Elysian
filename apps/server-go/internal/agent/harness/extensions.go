@@ -236,9 +236,9 @@ func (e *Extensions) SnapshotForAgent(ctx context.Context, env Environment, mode
 			s.Materials = append(s.Materials, Capability{Name: capabilityAlias("prompt", ref.ID, p.Name), Description: p.Description, Parameters: params, Source: "mcp-prompt", Ref: ref, OriginalName: p.Name, CatalogDigest: catalog.Digest, ReadOnly: true})
 		}
 	}
-	// These capabilities are implemented by the harness itself. Register them
-	// before validating the selected names so they follow the same fixed
-	// snapshot path as MCP and skill capabilities.
+	// 这些 capability 由 harness 自身实现。先注册它们
+	// 再校验所选名称，使它们遵循与 MCP 和 skill
+	// capability 相同的固定快照路径。
 	for _, name := range env.Tools {
 		if capability, ok := taskWorkspaceCapability(name); ok {
 			if e.Workspaces == nil {
@@ -387,8 +387,8 @@ func (e *Extensions) Check(ctx context.Context, s CapabilitySnapshot, o Operatio
 	return nil
 }
 
-// CloseOperation ends an operation-scoped MCP stdio generation. It is safe to
-// call repeatedly; HTTP transports and non-MCP capabilities are unaffected.
+// CloseOperation 结束按操作作用域创建的 MCP stdio 代次。可安全
+// 重复调用；HTTP 传输与非 MCP capability 不受影响。
 func (e *Extensions) CloseOperation(ctx context.Context, o Operation) error {
 	if e == nil || e.MCP == nil || e.Servers == nil || (o.Capability.Source != "mcp-tool" && o.Capability.Source != "mcp-resource" && o.Capability.Source != "mcp-prompt") || o.Execution == nil {
 		return nil

@@ -36,7 +36,7 @@ type Deps struct {
 	ApprovalActive        func(hostexec.Approval) bool
 	DescribeRecreate      func(context.Context, string, string) []string
 	DescribeTarget        func(context.Context, string) (ApprovalTarget, error)
-	LegacyAgentPolicies   bool // compatibility builds and legacy-policy regression fixtures only
+	LegacyAgentPolicies   bool // 仅用于兼容性构建与旧策略回归夹具
 	VerifyTask            func(context.Context, tools.TaskVerification) (tools.TaskReference, error)
 	InspectTask           func(context.Context, tools.TaskReference) (tools.TaskStatus, error)
 	CancelTask            func(context.Context, tools.TaskReference) error
@@ -100,9 +100,9 @@ type Manager struct {
 	tokenEstimates tokenEstimateStore
 }
 
-// executionLocked returns the in-memory execution projection for a run.
-// Callers must hold Manager.mu; the projection is deliberately kept out of
-// persistence because it only contains cancellation and protocol state.
+// executionLocked 返回 Run 的内存执行投影。
+// 调用方必须持有 Manager.mu；该投影刻意不写入持久化，
+// 因为它只包含取消与协议状态。
 func (m *Manager) executionLocked(runID string) *executionState {
 	return m.executions[runID]
 }
@@ -578,7 +578,7 @@ func (m *Manager) workerLoop(slot *workerSlot) {
 			}
 			if exited || !time.Now().Before(idleDeadline) {
 				if err := closeWorkerProcess(p); err != nil {
-					// Keep ownership of the old process until its exit is confirmed.
+					// 在确认旧进程退出前保持对其的所有权。
 					if !m.waitWorkerRetry(time.Second) {
 						return
 					}
@@ -656,8 +656,8 @@ func (m *Manager) workerLoop(slot *workerSlot) {
 			continue
 		}
 		if p == nil {
-			// Reserve only the in-memory slot. After handshake the normal queue checks
-			// run again, so cancellation and maintenance still win before dispatch.
+			// 只预留内存槽位。握手后常规队列会再次检查，
+			// 因取消与维护仍会在派发前优先胜出。
 			slot.claimedID, slot.claimedRoot = r.ID, executionRoot(r)
 			m.setWorkerStateLocked(slot, "starting")
 			m.signal()

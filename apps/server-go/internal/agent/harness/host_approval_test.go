@@ -37,8 +37,8 @@ func TestUnavailableTerminalLeavesPanelToolsUsable(t *testing.T) {
 	}
 }
 
-// Exercise the actual registry, plan and dispatch gates without provisioning
-// a host account in the test container.
+// 在测试容器内不准备宿主机账号，直接验证实际注册表、
+// 计划与派发门禁。
 type testHostExecutor struct{ hostexec.Service }
 
 func (*testHostExecutor) Execute(ctx context.Context, raw []byte, d hostexec.Dispatch) (any, error) {

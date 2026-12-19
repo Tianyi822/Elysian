@@ -53,7 +53,7 @@ func TestHarnessPackageDependencies(t *testing.T) {
 	}
 }
 
-// These fixtures exercise real domain behavior through the Harness entry points.
+// 这些夹具通过 Harness 入口执行真实的领域行为。
 var testDomainImports = map[string][]string{
 	"catalog_frozen_test.go":                  {"database", "files", "platform", "security"},
 	"agent_http_integration_test.go":          {"files", "security"},
