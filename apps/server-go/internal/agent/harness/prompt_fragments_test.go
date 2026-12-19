@@ -11,7 +11,7 @@ import (
 	"elysian/server/internal/agent/tools"
 )
 
-// These hashes use the pre-refactor text with the sampling line removed for snapshots without the tool.
+// 这些哈希使用重构前的文本，并为没有该工具的旧快照移除采样行。
 func TestAgentSystemGolden(t *testing.T) {
 	builtin := func(name, domain string) Capability {
 		return Capability{Name: name, Source: "builtin", Metadata: tools.Metadata{Domain: domain}}

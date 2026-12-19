@@ -49,8 +49,8 @@ func (m *Manager) RequestProbeAccess(ctx context.Context, e *ExtensionServices, 
 	if err := m.checkRuntimeProbe(ctx, server); err != nil {
 		return result, err
 	}
-	// First return exact earlier request, without consulting mutable image tags
-	// or trying the registry again after an unknown HTTP response.
+	// 首先返回精确匹配的先前请求，不查询可变的镜像标签，
+	// 也不在收到未知 HTTP 响应后再次尝试 registry。
 	if found, err := m.findProbeRequest(ctx, server.ID, server.Revision, requestID); err != nil || found != nil {
 		if found != nil {
 			return *found, err
@@ -386,9 +386,9 @@ func probeRuntimeExecutionAuthorization(ctx context.Context, dispatchID string) 
 	return &execution.RuntimeAuthorization{ID: l.ID, DispatchID: dispatchID, ScopeID: l.ScopeID, Profile: l.Probe.Environment.Profile, Grant: &grant, ServerID: l.ServerID, ServerRevision: l.ServerRevision, CatalogDigest: l.Probe.Digest, Platform: l.Probe.Environment.Platform, Command: append([]string{}, l.Probe.Command...)}, nil
 }
 
-// The new confirmation creates its own exact authority. A legacy grant is only
-// the proposal's source; server revision and persistent MCP revocation gates
-// still apply to every confirmed operation.
+// 新确认会创建其自身的精确授权。旧 grant 仅作为
+// 提议的来源；服务端修订与持久 MCP 撤销门禁
+// 仍适用于每个已确认操作。
 func (m *Manager) checkRuntimeProbeLocked(ctx context.Context, server mcp.Server, guardErr error) error {
 	if server.Stdio != nil {
 		copy := *server.Stdio

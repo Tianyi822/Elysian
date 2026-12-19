@@ -15,9 +15,9 @@ import (
 	"elysian/server/internal/agent/tools"
 )
 
-// Administrative probes have no Run or model approval, but starting a stdio
-// server is still external execution. Its durable scope is the executor label
-// identity even if a crash happens before Docker returns a container ID.
+// 管理探测没有 Run 或模型审批，但启动 stdio
+// 服务器仍属于外部执行。其持久作用域是执行器标签
+// 身份，即使崩溃发生在 Docker 返回容器 ID 之前。
 func (m *Manager) probeServer(ctx context.Context, e *ExtensionServices, server mcp.Server) (mcp.Catalog, error) {
 	guardErr := m.checkDispatchGuard()
 	m.mu.Lock()
@@ -49,7 +49,7 @@ func (m *Manager) probeServer(ctx context.Context, e *ExtensionServices, server 
 		m.mu.Unlock()
 		return mcp.Catalog{}, storageFailure(err)
 	}
-	m.probes.Add(1) // Serialized with Close setting closed before Wait.
+	m.probes.Add(1) // 与 Close 在 Wait 前设置 closed 的操作串行化。
 	m.mu.Unlock()
 	defer m.probes.Done()
 	return m.runProbe(ctx, e, server, lease)
@@ -70,8 +70,8 @@ func (m *Manager) runProbe(ctx context.Context, e *ExtensionServices, server mcp
 	closeErr := e.MCP.CloseServer(closeCtx, server.ID, server.Revision)
 	closeCancel()
 	unknown := closeErr != nil
-	// Startup may fail after allocating a container but before publishing its
-	// pipe to the MCP client. A missing connection is not proof of cleanup.
+	// 启动可能在分配容器之后、向 MCP 客户端发布其
+	// 管道之前失败。连接缺失不能证明已清理。
 	var execErr *execution.Error
 	var mcpErr *mcp.Error
 	if errors.As(probeErr, &execErr) && execErr.OutcomeUnknown || errors.As(probeErr, &mcpErr) && mcpErr.Code == "mcp-close-unconfirmed" {
@@ -80,9 +80,9 @@ func (m *Manager) runProbe(ctx context.Context, e *ExtensionServices, server mcp
 	m.mu.Lock()
 	settleCtx, settleCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	err := writeStore(m.store, settleCtx, "probe-stop", func(tx sessionstore.Tx) error {
-		// A cancellation may have been committed while the external call was
-		// closing. Preserve its request identity so response-loss retries stay
-		// idempotent after the final stop receipt replaces this lease document.
+		// 外部调用关闭期间可能已提交取消。
+		// 保留其请求身份，使最终停止回执替换此租约文档后，
+		// 响应丢失的重试仍保持幂等。
 		if lease.Probe != nil {
 			stored, readErr := readProbeLease(settleCtx, tx, lease.ID)
 			if readErr != nil {
@@ -97,9 +97,9 @@ func (m *Manager) runProbe(ctx context.Context, e *ExtensionServices, server mcp
 			lease.EndedAt = ""
 		}
 		if lease.Probe != nil {
-			// A confirmed stop is not yet a completed probe: SaveCatalog and
-			// the final request projection must both succeed before polling can
-			// observe completed together with its catalog.
+			// 已确认停止还不等于探测完成：SaveCatalog 与
+			// 最终请求投影都必须成功，轮询才能
+			// 观察到 completed 及其目录。
 			lease.Probe.State = "running"
 			if probeErr != nil {
 				lease.Probe.State = "failed"
@@ -202,8 +202,8 @@ func (m *Manager) executeProbe(ctx context.Context, e *ExtensionServices, server
 	return catalog, nil
 }
 
-// ReconcileProbeLease only releases administrator probe leases. Run operations
-// must continue through their execution barrier so both records stay atomic.
+// ReconcileProbeLease 只释放管理员探测租约。Run 操作
+// 必须继续经过其执行屏障，使两类记录保持原子性。
 func (m *Manager) ReconcileProbeLease(ctx context.Context, id, evidence, decision string) (ResourceLease, error) {
 	guardErr := m.checkDispatchGuard()
 	m.mu.Lock()

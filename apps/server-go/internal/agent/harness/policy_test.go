@@ -62,7 +62,7 @@ func TestManagerContinuousPolicyAtStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantFrozen := os.Getenv("ELYSIAN_TEST_EXPECT_POLICY_FREEZE") == "1"
-	// In a normal build start with an existing frozen Run to verify that it thaws.
+	// 在正常构建中，从一个已存在的冻结 Run 启动，以验证其会解冻。
 	if !wantFrozen {
 		if err := store.Recover(ctx, true); err != nil {
 			t.Fatal(err)

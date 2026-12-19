@@ -11,9 +11,9 @@ import (
 	"elysian/server/internal/agent/tools"
 )
 
-// executionState contains only one run's in-memory protocol and cancellation
-// state. Durable facts remain in the parent store and Manager.mu guards this
-// projection independently for each active run.
+// executionState 只包含单个 Run 的内存协议与取消
+// 状态。持久事实仍保存在父存储中，Manager.mu 独立保护
+// 每个活动 Run 的该投影。
 type executionState struct {
 	tasks        []tools.TaskReference
 	maintenance  bool
@@ -59,7 +59,7 @@ func (m *Manager) setWorkerStateLocked(slot *workerSlot, state string) {
 	m.workerState = "unavailable"
 	allStopped := true
 	for _, other := range m.workers {
-		// Public readiness describes ability to accept work, including cold slots.
+		// 公共 readiness 描述接受工作的能力，包括冷槽位。
 		if other.state == "ready" || other.state == "idle" || other.state == "starting" {
 			m.workerState = "ready"
 			return
@@ -150,8 +150,8 @@ func (m *Manager) nextWorkerRunLocked() (Run, error) {
 	return Run{}, nil
 }
 
-// Retain these two read-only aggregate fields for older diagnostics/tests.
-// Dispatch and cancellation never consult them.
+// 为旧诊断／测试保留这两个只读聚合字段。
+// 派发与取消从不查询它们。
 func (m *Manager) refreshLegacyLocked() {
 	m.activeID, m.finishing = "", false
 	for id, execution := range m.executions {

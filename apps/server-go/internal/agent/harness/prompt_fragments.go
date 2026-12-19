@@ -10,7 +10,7 @@ import (
 
 type promptCapability struct {
 	name   string
-	source string // Empty accepts any source allowed by the existing snapshot condition.
+	source string // 为空时接受现有快照条件允许的任意 source。
 }
 
 type promptFragment struct {
@@ -22,7 +22,7 @@ type promptFragment struct {
 	render   func(*agentExecution) string
 }
 
-// The order is part of the model's stable request prefix.
+// 该顺序是模型稳定请求前缀的一部分。
 var agentPromptFragments = []promptFragment{
 	{id: "platform-sample", requires: []promptCapability{{name: "platform_sample", source: "builtin"}},
 		text: "\n查询平台占用、平台性能或类似问题时，默认以 Elysian 面板自身占用为主，用 platform_sample 以 scope=both 读取进程内存并附运行环境 CPU、内存、负载和磁盘概览。说明采样时间与范围，Linux 内核视角不等于物理宿主；没有面板进程 CPU 等指标时说明不可得，不能用系统值冒充或近似代替。"},
@@ -78,7 +78,7 @@ func toolInventoryPrompt(a *agentExecution) string {
 }
 
 func (a *agentExecution) agentSystemText(system string) string {
-	// Fixed-function memory consolidation and workflow output use their own system text.
+	// 固定函数的记忆整理与工作流输出使用各自的系统文本。
 	if system != agentSystem {
 		return system
 	}
@@ -96,7 +96,7 @@ func (a *agentExecution) agentSystemText(system string) string {
 	return out.String()
 }
 
-// This rule applies across deployments independently of planning and tool discovery.
+// 该规则跨部署适用，与规划及工具发现无关。
 const deploymentPortPrompt = "\n部署容器、数据库、网站或其他服务时，端口是影响访问方式的关键配置。先确定访问范围，区分服务或容器内的监听端口、宿主映射端口和反向代理入口。能从镜像或现有配置确定的监听端口先只读核对。" +
 	"新增或变更固定宿主映射时，宿主端口须由用户指定、确认或明确委托你选择。仅确定访问范围（如 any-host）时，宿主端口仍待决定。服务惯用端口只能作为建议。需要用户决定时，按本轮澄清规则处理后再提交。" +
 	"沿用现有映射时先核对并保留原映射，无需再问。仅内部访问、经反向代理或由目标工具自动分配时，若无需新增或变更固定宿主映射，就不额外询问宿主端口。对选定的宿主端口，使用现有只读能力核对保留和占用情况，按现有审批规则提交，完成后回读实际绑定。"
