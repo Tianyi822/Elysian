@@ -200,16 +200,16 @@ type PtyProcess interface {
 	Exited() <-chan int
 }
 
-// TerminalReadyProcess is implemented by asynchronous process adapters. A raw
-// connection becomes ready only after the real process and startup handshake.
+// TerminalReadyProcess 由异步进程适配器实现。原始
+// 连接只有在真实进程完成启动握手后才就绪。
 type TerminalReadyProcess interface {
 	WaitReady(context.Context) error
 }
 
 // TerminalHostDeps 终端宿主依赖注入形状（本机与容器两种实现各自提供）。
 type TerminalHostDeps struct {
-	// SpawnPty opens a native host PTY or Docker exec stream. The implementation
-	// owns process setup and teardown; terminal emulation belongs to the client.
+	// SpawnPty 打开本机 PTY 或 Docker exec 流。实现方
+	// 负责进程建立与回收；终端仿真属于客户端。
 	SpawnPty func(ctx context.Context, spec ShellSessionSpec, identity TerminalIdentity) (PtyProcess, error)
 }
 
@@ -224,14 +224,14 @@ type terminalAuthorization struct {
 	check func() bool
 }
 
-// WithTerminalAuthorization binds an authenticated upgrade to the credential
-// epoch and a passive login check. The context is canceled by login revocation.
+// WithTerminalAuthorization 将已认证的升级绑定到凭据
+// 代次与被动登录检查。上下文会在登录撤销时取消。
 func WithTerminalAuthorization(ctx context.Context, epoch string, check func() bool) context.Context {
 	return context.WithValue(ctx, terminalAuthorizationKey{}, terminalAuthorization{epoch: epoch, check: check})
 }
 
-// TerminalAuthorized rechecks terminal admission without renewing the login.
-// Auth-disabled runtimes and direct domain tests have no authorization value.
+// TerminalAuthorized 重新检查终端准入，不续期登录。
+// 禁用鉴权的运行时和直接域测试没有授权值。
 func TerminalAuthorized(ctx context.Context, epoch string) bool {
 	if ctx.Err() != nil {
 		return false

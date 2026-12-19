@@ -23,7 +23,7 @@ func PanelCall(ctx context.Context) PanelTools {
 	return call
 }
 
-// PanelRead keeps standalone domain routers usable without application wiring.
+// PanelRead 使独立域路由器无需应用装配即可使用。
 func PanelRead[T any](ctx context.Context, name string, local func() (T, error)) (T, error) {
 	return PanelAction(ctx, name, nil, local)
 }
