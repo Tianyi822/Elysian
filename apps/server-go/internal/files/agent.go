@@ -28,15 +28,15 @@ type AgentRoot struct {
 	Writable bool
 }
 
-// AgentRootAuthorization is the identity of a business directory captured by
-// the trusted authorizer. It is not an input accepted from the model.
+// AgentRootAuthorization 是由受信任授权器捕获的业务目录身份。
+// 它不是模型可传入的输入。
 type AgentRootAuthorization struct {
 	Path     string `json:"path"`
 	Writable bool   `json:"writable"`
 	Device   uint64 `json:"device"`
 	Inode    uint64 `json:"inode"`
-	// Only ConfiguredRoot can mark the explicit legacy startup path. Dynamic
-	// dispatch facts reconstructed by the app always recheck trusted ancestors.
+	// 只有 ConfiguredRoot 可以标记显式的旧版启动路径。由 app 重建的
+	// 动态派发事实始终会重新核对受信任的祖先目录。
 	legacy bool
 }
 
@@ -51,8 +51,8 @@ type agentRootGrant struct {
 	identity unix.Stat_t
 }
 
-// AgentFacade shares the HTTP service, but its public methods use descriptor-
-// anchored IO instead of shell commands and never follow symbolic links.
+// AgentFacade 共用 HTTP 服务，但其公开方法使用基于描述符的 IO，
+// 而非 shell 命令，并且从不跟随符号链接。
 type AgentFacade struct {
 	service     fileService
 	roots       map[string]agentRootGrant
@@ -141,12 +141,12 @@ func (f *AgentFacade) Available() bool {
 	return f != nil && f.service != nil && (len(f.roots) > 0 || f.resolveRoot != nil) && f.authorize != nil
 }
 
-// DynamicRoots reports whether roots are selected from the current dispatch.
-// It affects tool discovery only; it never grants access to any path.
+// DynamicRoots 报告根目录是否由当前派发选择。
+// 它只影响工具发现，从不授予对任何路径的访问权限。
 func (f *AgentFacade) DynamicRoots() bool { return f != nil && f.resolveRoot != nil }
 
-// ConfiguredRoot exposes an immutable startup identity for the app's explicit
-// legacy dispatch path. Dynamic authorization never falls back to this map.
+// ConfiguredRoot 为 app 的显式旧版派发路径暴露不可变的启动身份。
+// 动态授权绝不会回退到此映射表。
 func (f *AgentFacade) ConfiguredRoot(root string, write bool) (AgentRootAuthorization, error) {
 	if f != nil {
 		if grant, ok := f.roots[root]; ok && (!write || grant.Writable) {
@@ -186,9 +186,9 @@ func openAgentAbsoluteDirectory(path string) (int, error) {
 	return openAgentRootDirectory(path, false)
 }
 
-// InspectAgentRoot captures an approval-time identity without retaining a
-// descriptor or changing the facade's configured roots. Ancestors must be
-// trusted, matching the execution mount boundary.
+// InspectAgentRoot 在不保留描述符、也不改变 facade 已配置根目录的前提下，
+// 捕获审批时的身份。祖先目录必须受信任，
+// 与执行挂载边界一致。
 func InspectAgentRoot(root AgentRoot) (AgentRootAuthorization, error) {
 	if !filepath.IsAbs(root.Path) || filepath.Clean(root.Path) != root.Path || forbiddenAgentRoot(root.Path) {
 		return AgentRootAuthorization{}, errors.New("Agent 文件根必须是独立业务目录")
@@ -385,8 +385,8 @@ func (f *AgentFacade) Read(ctx context.Context, root, path string) (any, error) 
 	return map[string]any{"root": root, "path": path, "content": string(data), "version": hex.EncodeToString(sum[:])}, ctx.Err()
 }
 
-// Write compares the exact contents under the shared HTTP/Agent mutation lock.
-// External writers in the authorized directory are outside this CAS boundary.
+// Write 在共享的 HTTP/Agent 变更锁下比较精确内容。
+// 授权目录中的外部写入者不在此 CAS 边界之内。
 func (f *AgentFacade) Write(ctx context.Context, root, path, content, expected string) (any, error) {
 	if expected == "" || len(content) > agentTextLimit || !utf8.ValidString(content) || strings.IndexByte(content, 0) >= 0 {
 		return nil, errors.New("必须提供预期版本和 256 KiB 内有效文本")
@@ -520,8 +520,8 @@ func (f *agentFile) verify(parent int, name string) error {
 	return nil
 }
 
-// Web copy and move take the shared mutation lock inside the file service.
-// The Agent path takes it here and checks the source version under the lock.
+// Web 复制与移动在文件服务内部获取共享变更锁。
+// Agent 路径在这里获取锁，并在锁内检查源版本。
 func (f *AgentFacade) Change(ctx context.Context, root, path, target, expected, action string) (any, error) {
 	if seam.PanelScope(ctx) != "" {
 		if err := f.authorize(ctx); err != nil {

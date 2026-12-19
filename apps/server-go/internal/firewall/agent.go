@@ -47,7 +47,7 @@ func (f *AgentFacade) CreateRule(ctx context.Context, input RuleInput) (Firewall
 	return f.service.Create(input)
 }
 
-// AssembleAgent constructs the same service for HTTP and the narrow Agent view.
+// AssembleAgent 为 HTTP 与狭窄的 Agent 视图构造同一服务。
 func AssembleAgent(deps Deps) (chi.Router, *AgentFacade, error) {
 	f := &AgentFacade{authorize: deps.AgentAuthorize}
 	if deps.Available {
@@ -118,12 +118,12 @@ func (f *AgentFacade) Snapshot(ctx context.Context) (any, error) {
 	return map[string]any{"rules": rules, "ipRules": ips, "toggles": toggles}, ctx.Err()
 }
 
-// agentAnySource is the id token of a rule that admits any source address.
+// agentAnySource 是允许任意来源地址的规则 ID 标识。
 const agentAnySource = "any"
 
-// EnsureRule only adds an inbound allow rule for one unprivileged business
-// port, from one IP or from any address. Its complete identity is the grant
-// target, e.g. tcp:8080:10.1.2.3 or tcp:8080:any.
+// EnsureRule 只为单个非特权业务端口添加一条入站放行规则，
+// 来源可以是单个 IP 或任意地址。其完整身份就是授权目标，
+// 例如 tcp:8080:10.1.2.3 或 tcp:8080:any。
 func (f *AgentFacade) EnsureRule(ctx context.Context, id string) (any, error) {
 	if err := f.check(ctx); err != nil {
 		return nil, err
@@ -141,7 +141,7 @@ func (f *AgentFacade) EnsureRule(ctx context.Context, id string) (any, error) {
 			return nil, errors.New("不能变更系统入口规则")
 		}
 	}
-	// Any source reuses the rule row's source label; one IP stays canonical as the grant target.
+	// 任意来源复用规则行的来源标签；单个 IP 保持授权目标的规范形式。
 	source, family := SourceAllIPs, ""
 	if parts[2] != agentAnySource {
 		ip, err := netip.ParseAddr(parts[2])
@@ -164,8 +164,8 @@ func (f *AgentFacade) EnsureRule(ctx context.Context, id string) (any, error) {
 			return map[string]any{"id": id, "changed": false}, nil
 		}
 	}
-	// One inbound rule per protocol and port: reject before writing when the
-	// existing scope differs, never stack over it or rewrite it.
+	// 每个协议和端口只允许一条入站规则：若已有范围不同，
+	// 在写入前拒绝，绝不叠加或重写。
 	for _, row := range rows {
 		if row.Protocol == parts[0] && row.Port == port && row.Direction == "inbound" {
 			return nil, errors.New(existingRuleReason(row))
@@ -178,7 +178,7 @@ func (f *AgentFacade) EnsureRule(ctx context.Context, id string) (any, error) {
 	return map[string]any{"id": id, "changed": true}, nil
 }
 
-// existingRuleReason names the inbound rule that already owns the port.
+// existingRuleReason 给出已经占用该端口的入站规则原因。
 func existingRuleReason(row FirewallRule) string {
 	ports := strconv.Itoa(row.Port)
 	if row.PortTo != nil {

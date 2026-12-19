@@ -20,9 +20,9 @@ func TestAgentFilesRejectACLReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	version := agentVersion(t, f, root, "acl.txt")
-	// Linux POSIX ACL: owner rw, named user r, owning group none,
-	// effective group mask r, others none. Replacing only mode would broaden
-	// the owning group's access from none to read.
+	// Linux POSIX ACL：owner rw，命名用户 r，所属组无权限，
+	// 有效组掩码 r，其他用户无权限。若只替换 mode，会把
+	// 所属组的访问权限从无扩大到读。
 	acl := make([]byte, 4+5*8)
 	binary.LittleEndian.PutUint32(acl, 2)
 	for i, entry := range [][3]uint32{{1, 6, ^uint32(0)}, {2, 4, 1001}, {4, 0, ^uint32(0)}, {16, 4, ^uint32(0)}, {32, 0, ^uint32(0)}} {

@@ -133,8 +133,8 @@ func (r containerPortOwnership) args() []string {
 		Proto: r.Binding.Protocol, From: "0.0.0.0/0"})
 }
 
-// UFW keeps the comment on the saved rule tuple and omits it from the actual
-// iptables rule. Require both records and a unique rule before an owned delete.
+// UFW 会把 comment 保留在已保存的规则元组中，却不会写入实际的
+// iptables 规则。执行归属删除前，要求两条记录都存在且规则唯一。
 func (r containerPortOwnership) present(raw string) bool {
 	port := strconv.Itoa(r.Binding.HostPort)
 	tuple := fmt.Sprintf("### tuple ### allow %s %s 0.0.0.0/0 any 0.0.0.0/0 in comment=%s",
@@ -153,8 +153,8 @@ func (r containerPortOwnership) present(raw string) bool {
 	return matches == 1
 }
 
-// existingContainerPolicy considers ordered projected rules for a new IPv4
-// flow. Any possible earlier restriction or conditional grant keeps its policy.
+// existingContainerPolicy 考虑新 IPv4 流的有序投影规则。
+// 任何可能更早的限制或条件放行都会保留其策略。
 func existingContainerPolicy(rules []string, port int, protocol string) string {
 	for _, line := range rules[1 : len(rules)-1] {
 		args := strings.Fields(line)
@@ -258,7 +258,7 @@ func (p *containerFirewall) Allow(ctx context.Context, binding contract.DockerPu
 			return err
 		}
 		row := containerPortOwnership{Binding: binding, Comment: dockerAllowComment + randomid.UUIDv4()}
-		// Record the intent first so that an interrupted command remains traceable.
+		// 先记录意图，使被中断的命令仍可追溯。
 		if err := p.save(append(rows, row)); err != nil {
 			return err
 		}
