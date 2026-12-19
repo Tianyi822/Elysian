@@ -48,7 +48,7 @@ func (a *agentExecution) contextFacts(ctx context.Context, loadImages bool) (Wor
 		return contextFactsResult{memory, groups, shared}, err
 	})
 	if err != nil {
-		// Preserve SQLite codes until the read scope has cleaned up and retried.
+		// 保留 SQLite 错误码，直到读取作用域完成清理并重试。
 		err = m.contextStoreErrorLocked(err)
 	}
 	return result.memory, result.groups, result.shared, err

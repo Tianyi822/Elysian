@@ -184,8 +184,8 @@ func TestContinuousOperationRequestIdentityCannotBeRepurposed(t *testing.T) {
 	runtimeErrorCode(t, err, "request-id-conflict")
 }
 
-// Real worker process, HTTP serialization, temporary model failure, durable
-// scheduling and SQLite/JSONL receipts in one bounded integration test.
+// 在一个有界集成测试中覆盖真实 worker 进程、HTTP 序列化、临时模型故障、
+// 持久调度与 SQLite/JSONL 回执。
 func TestContinuousRealWorkerHTTPRecoversAndCompletes(t *testing.T) {
 	var requests, turns atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -247,7 +247,7 @@ func TestContinuousRealWorkerHTTPRecoversAndCompletes(t *testing.T) {
 	m.promoteContinuousWaiters()
 	done := runtimeFinished(t, m, r.ID)
 	calls := int(invoker.count.Load())
-	// One retry, twelve tool turns and the final answer. No trailing memory request.
+	// 一次重试、十二轮工具调用与最终答复。没有末尾的记忆请求。
 	if done.Status != StateSucceeded || done.Usage.Calls != 12 || calls != 12 || requests.Load() != 14 {
 		t.Fatalf("真实闭环失败：%+v calls=%d requests=%d", done, calls, requests.Load())
 	}

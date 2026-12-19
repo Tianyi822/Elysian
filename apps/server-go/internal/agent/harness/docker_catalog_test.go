@@ -52,7 +52,7 @@ func (*dockerCatalogViews) SelfContainerID() string   { return "" }
 func dockerCatalogBridge(t *testing.T, configure ...func(*domaindocker.AgentFacade)) (*toolbridge.Bridge, *dockerCatalogViews) {
 	t.Helper()
 	views := &dockerCatalogViews{}
-	// Unix socket paths are limited to 108 bytes on Linux; subtest names exceed it.
+	// 在 Linux 上 Unix socket 路径限制为 108 字节；子测试名称会超过该限制。
 	root, err := os.MkdirTemp("", "ely-docker-")
 	if err != nil {
 		t.Fatal(err)

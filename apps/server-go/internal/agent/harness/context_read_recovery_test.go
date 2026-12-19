@@ -10,8 +10,8 @@ import (
 	"modernc.org/sqlite"
 )
 
-// Inject at the real driver boundary so context assembly must propagate the
-// SQLite error through its nested memory reader before public error mapping.
+// 在真实 driver 边界注入，使上下文装配必须在公共错误映射之前，
+// 把 SQLite 错误经其嵌套记忆读取器传播出来。
 type interruptedContextConnector struct {
 	path        string
 	failures    int32

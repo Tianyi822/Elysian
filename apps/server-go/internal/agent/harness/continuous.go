@@ -9,8 +9,8 @@ import (
 	"elysian/server/internal/agent/harness/worker"
 )
 
-// RunWait is a durable scheduling decision, never an authorization to replay a
-// tool. Resume still passes the original operation/approval/barrier checks.
+// RunWait 是一项持久调度决定，绝不是重放工具的授权。
+// 恢复时仍要通过原操作、审批与屏障检查。
 func (a *agentExecution) suspendForRecovery(state string, failure *Failure, requestID string) error {
 	m := a.manager
 	m.mu.Lock()

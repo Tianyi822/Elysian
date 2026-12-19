@@ -25,8 +25,8 @@ func methodKey(tool string, args json.RawMessage) (string, string) {
 	return target + "|" + tool + ":" + fingerprint, target
 }
 
-// The method quarantine is rebuilt from committed receipts, not model claims.
-// Novel successful evidence for the same target releases its old quarantine.
+// 方法隔离根据已提交的回执重建，而非模型声明。
+// 针对同一目标的新成功证据会解除其旧隔离。
 func (a *agentExecution) continuousProgress(ctx context.Context, calls []Call) error {
 	counts := map[string]int{}
 	methods := map[string]BlockedMethod{}
