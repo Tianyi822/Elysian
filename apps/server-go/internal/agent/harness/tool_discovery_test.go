@@ -225,7 +225,7 @@ func TestToolDiscoveryRestoresOnlyConfirmedCurrentRunLoadsAndCapsDefinitions(t *
 	for i := 0; i < 20; i++ {
 		writeLoad(i, []string{fmt.Sprintf("extra_%02d", i)}, nil)
 	}
-	// Untrusted, failed, truncated or foreign-snapshot results never unlock tools.
+	// 不受信任、失败、被截断或来自其他快照的结果绝不解锁工具。
 	writeLoad(20, []string{"test_read"}, func(c *Call, _ *Operation, _ *toolSearchResult) { c.Status = StateFailed })
 	writeLoad(21, []string{"test_read"}, func(c *Call, _ *Operation, _ *toolSearchResult) { c.Truncated = true })
 	writeLoad(22, []string{"test_read"}, func(_ *Call, o *Operation, _ *toolSearchResult) { o.Capability.Source = "mcp-tool" })
@@ -239,7 +239,7 @@ func TestToolDiscoveryRestoresOnlyConfirmedCurrentRunLoadsAndCapsDefinitions(t *
 	if err != nil || len(visible) != maxLoadedTools+3 {
 		t.Fatalf("definition cap failed: %v %v", toolNames(model.Request{Tools: visible}), err)
 	}
-	// A successful new search can reload a definition evicted by newer searches.
+	// 成功的新搜索可以重新加载被更新搜索淘汰的定义。
 	writeLoad(25, []string{"extra_00"}, nil)
 	loaded, err = a.loadedToolNames(ctx)
 	if err != nil || !loaded["extra_00"] || loaded["extra_04"] || len(loaded) != maxLoadedTools {

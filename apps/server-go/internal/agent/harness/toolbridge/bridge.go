@@ -35,8 +35,8 @@ func New(views seam.DockerViews) (*Bridge, error) {
 	return b, nil
 }
 
-// NewWithPlugins is the production catalog. Each injected domain plugin owns
-// its resource lifecycle; availability is evaluated by the individual handler.
+// NewWithPlugins 是生产目录。每个注入的领域插件拥有
+// 其资源生命周期；可用性由各 handler 自行评估。
 func NewWithPlugins(views seam.DockerViews, plugins ...*kardia.Plugin) (*Bridge, error) {
 	hasDocker := false
 	for _, plugin := range plugins {
@@ -87,8 +87,8 @@ func (b *Bridge) Schemas() []tools.PublicSchema {
 	return result
 }
 
-// callResult is kept for package-level bridge tests that coordinate a call
-// goroutine; runtime execution itself uses tools.Runtime's private result.
+// callResult 保留给协调调用 goroutine 的包级 bridge 测试；
+// 运行时执行自身使用 tools.Runtime 的私有结果。
 type callResult struct {
 	value any
 	err   error

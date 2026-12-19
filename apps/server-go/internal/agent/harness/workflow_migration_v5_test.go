@@ -13,8 +13,8 @@ import (
 	hstate "elysian/server/internal/agent/harness/state"
 )
 
-// Build an actual v4 database: only the old schema exists, and accepted
-// Operations/approvals do not contain the resource fields introduced in v5.
+// 构建真实的 v4 数据库：只存在旧 schema，且已接受的
+// Operation/审批不包含 v5 引入的资源字段。
 func workflowV4Fixture(t *testing.T, sourcePath string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "v4.sqlite")

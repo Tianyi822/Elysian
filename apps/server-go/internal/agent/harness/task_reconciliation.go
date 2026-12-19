@@ -11,9 +11,9 @@ import (
 	"elysian/server/internal/agent/tools"
 )
 
-// Reconcile persists intent before calling the injected domain resolver outside
-// the manager lock and SQLite transaction. Repeated requests and startup retries
-// complete this same intent, never replaying the original business operation.
+// Reconcile 在调用注入的领域解析器之前先持久化意图，调用发生在
+// Manager 锁与 SQLite 事务之外。重复请求与启动重试
+// 完成同一意图，绝不重放原始业务操作。
 func (m *Manager) Reconcile(ctx context.Context, id, evidence, decision string) (ExecutionBarrier, error) {
 	m.mu.Lock()
 	var b ExecutionBarrier
@@ -174,8 +174,8 @@ func reconciliationOperationMatches(intent *tools.TaskReconciliation, o Operatio
 }
 
 func (m *Manager) settleReconciledProtection(ctx context.Context, tx sessionstore.Tx, b ExecutionBarrier) error {
-	// The unknown receipt is already charged. Reconciliation releases only the
-	// remaining reservation; it must not charge the receipt or workflow twice.
+	// unknown 回执已经计量。对账只释放
+	// 剩余预留；不得对回执或工作流重复计量。
 	o, err := readOperation(ctx, tx, b.OperationID)
 	if err != nil && !errors.Is(err, sessionstore.ErrNotFound) {
 		return err
@@ -194,8 +194,8 @@ func (m *Manager) settleReconciledProtection(ctx context.Context, tx sessionstor
 			return err
 		}
 		if !settled {
-			// A crash can precede the first receipt. Release an unsettled
-			// workflow reservation once, without inventing a business result.
+			// 崩溃可能发生在首次回执之前。释放未结清的
+			// 工作流预留一次，不虚构业务结果。
 			r, err := readRun(ctx, tx, b.RunID)
 			if err != nil {
 				return err

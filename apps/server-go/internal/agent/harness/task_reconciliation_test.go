@@ -81,7 +81,7 @@ func TestTaskReconciliationCrashPointsResumeSameDecision(t *testing.T) {
 			}
 			want := "unknown"
 			if stage == "completion-copy" {
-				want = "released" // Both authoritative stores committed; JSONL is repaired on reopen.
+				want = "released" // 两个权威存储均已提交；JSONL 在重新打开时修复。
 			}
 			assertDomainProtection(t, m, o, want)
 			path := fixture(m).dbPathForTest(t)
@@ -97,8 +97,8 @@ func TestTaskReconciliationCrashPointsResumeSameDecision(t *testing.T) {
 			if err := reopened.recover(m.ctx); err != nil {
 				t.Fatal(err)
 			}
-			// Startup retries only saved intents. An intent that never committed
-			// still requires the original explicit administrator request.
+			// 启动只重试已保存意图。从未提交的意图
+			// 仍需要原始显式管理员请求。
 			m.retryReconciliations()
 			if _, err := m.Reconcile(m.ctx, b.ID, "管理员已核实执行结束", "confirmed-stopped"); err != nil {
 				t.Fatal(err)

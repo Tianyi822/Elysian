@@ -254,7 +254,7 @@ func TestTaskReconciliationPersistsIntentAndCannotBeReopened(t *testing.T) {
 	}
 	resolved := false
 	m.deps.ReconcileTask = func(ctx context.Context, intent tools.TaskReconciliation) error {
-		// The domain hook must be outside Manager.mu and the write transaction.
+		// 领域钩子必须在 Manager.mu 与写事务之外执行。
 		if _, err := m.ResourceLeases(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -277,7 +277,7 @@ func TestTaskReconciliationPersistsIntentAndCannotBeReopened(t *testing.T) {
 	if _, err := m.Reconcile(m.ctx, b.ID, "不同证据", "confirmed-stopped"); err == nil {
 		t.Fatal("decision overwritten")
 	}
-	// A receipt arriving during reconciliation must not bypass the domain decision.
+	// 对账期间到达的回执不得绕过领域决定。
 	op, _ := readOperation(m.ctx, fixture(m), o.ID)
 	if err := m.settleDomainTask(op, tools.TaskStatus{Outcome: tools.TaskSucceeded}); err != nil {
 		t.Fatal(err)
