@@ -42,7 +42,7 @@ func (b *websiteContainerBridge) rows(ctx context.Context, id string) ([]Website
 	return result, nil
 }
 
-// Registered checks whether an exact container ID belongs to a website.
+// Registered 检查精确的容器 ID 是否属于某个网站。
 func (b *websiteContainerBridge) Registered(ctx context.Context, id string) (bool, error) {
 	if err := b.check(ctx); err != nil {
 		return false, err

@@ -1,7 +1,7 @@
-// Package websites exposes host-injected website views and Agent operations.
-// Mutations enter the shared domain service after exact grants and dispatch
-// approval; certificate material and raw application/build logs stay outside
-// model context. This package never constructs a separate task manager.
+// Package websites 暴露由宿主注入的网站视图与 Agent 操作。
+// 变更在精确授权与派发批准后进入共享业务域服务；
+// 证书材料与原始应用/构建日志留在模型上下文之外。
+// 本包绝不构造独立的任务管理器。
 package websites
 
 import (

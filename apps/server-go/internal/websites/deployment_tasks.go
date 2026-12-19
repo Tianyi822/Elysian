@@ -21,8 +21,8 @@ func (m *deploymentManager) submit(ctx context.Context, in deploymentInput) (dep
 	if !safeDeploymentID(in.RequestID) {
 		return deploymentTask{}, shared.InvalidRequest("请求标识无效")
 	}
-	// Hash the caller's complete input before defaulting or removing PEM fields.
-	// The digest permits exact retries without persisting certificate material.
+	// 在填充默认值或移除 PEM 字段之前，先对调用方完整输入做哈希。
+	// 该摘要允许精确重试，而无需持久化证书材料。
 	rawInput, err := json.Marshal(in)
 	if err != nil {
 		return deploymentTask{}, shared.InvalidRequest("部署请求格式无效")

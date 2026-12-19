@@ -17,7 +17,7 @@ import (
 
 // testChain 一条 root→intermediate→leaf 测试链的全部材料。
 type testChain struct {
-	CertificatePEM  string // leaf + intermediate
+	CertificatePEM  string // 叶子证书 + 中间证书
 	PrivateKeyPEM   string // leaf 私钥
 	RootPEM         string
 	LeafPEM         string

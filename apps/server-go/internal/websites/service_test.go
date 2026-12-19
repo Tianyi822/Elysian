@@ -17,7 +17,7 @@ import (
 // 编排服务（websitesService.test.ts 16 例的 Go 对等，fixture 全 fake docker/caddy/
 // registry/certs）。并发互斥两例用门控假件制造真实的进行中窗口。
 
-// ---------- fakes ----------
+// ---------- 假件 ----------
 
 type fakeDockerOps struct {
 	mu         sync.Mutex
@@ -221,7 +221,7 @@ func (f *fakeCatalogSource) Get(context.Context) (runtimeCatalogReport, error) {
 	return f.report, nil
 }
 
-// ---------- fixture ----------
+// ---------- 测试夹具 ----------
 
 type firewallRecord struct {
 	port int

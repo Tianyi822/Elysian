@@ -17,7 +17,7 @@ type AgentFacade struct {
 	authorize func(context.Context) error
 }
 
-// NewAgentFacade owns the same service and task manager used by the HTTP routes.
+// NewAgentFacade 拥有与 HTTP 路由相同的服务和任务管理器。
 func NewAgentFacade(deps Deps) *AgentFacade {
 	if !deps.EngineAvailable || deps.Engine == nil || deps.Views == nil {
 		return nil
@@ -54,7 +54,7 @@ type AgentRequest struct {
 	Deployment *deploymentInput `json:"deployment,omitempty"`
 }
 
-// Call accepts only typed domain operations and returns redacted projections.
+// Call 只接受有类型的领域操作，并返回脱敏后的投影。
 func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessage) (any, error) {
 	if err := a.Authorize(ctx); err != nil {
 		return nil, err
@@ -162,7 +162,7 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 		if panel {
 			return m.submit(ctx, *input.Deployment)
 		}
-		// Secrets are entered by the human through the existing secure UI only.
+		// 密钥只能由人通过现有安全 UI 录入。
 		if input.Deployment.Access.PrivateKeyPEM != nil || input.Deployment.Access.CertificatePEM != nil {
 			return nil, shared.InvalidRequest("Agent 部署不得接收证书或私钥原文，请复用已有项目")
 		}
