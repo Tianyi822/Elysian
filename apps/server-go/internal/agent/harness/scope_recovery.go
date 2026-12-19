@@ -156,9 +156,9 @@ func (m *Manager) workflowV2NodeAllowedActions(ctx context.Context, w WorkflowIn
 	return append(out, "accept-result")
 }
 
-// Common HTTP/API checks (request id, instance CAS, evidence and global
-// barriers) precede this hook. A node id is mandatory so a stale screen cannot
-// accidentally recover a different sibling when the primary error changes.
+// 常见 HTTP/API 检查（请求 ID、实例 CAS、证据与全局
+// 屏障）先于此钩子执行。节点 ID 为必填，避免在主错误变化时
+// 过期界面意外恢复另一个兄弟节点。
 func (m *Manager) recoverWorkflowV2(ctx context.Context, w WorkflowInstance, input WorkflowRecoveryInput, canonical string) (WorkflowInstance, bool, error) {
 	if input.NodeID == "" {
 		return w, false, bad("workflow-node-required", "恢复 workflow/v2 必须指定 nodeId")

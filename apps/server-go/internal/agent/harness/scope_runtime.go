@@ -54,8 +54,8 @@ func workflowScopeOutputs(ctx context.Context, q workflowTreeQuery, scopeID stri
 	return outputs, nil
 }
 
-// The caller holds Manager.mu. Expansion, the join receipt, and successor
-// readiness commit together; rerunning promotion cannot create duplicate work.
+// 调用方持有 Manager.mu。扩展、汇合回执与后继节点
+// 就绪一起提交；重跑推进不能创建重复工作。
 func (m *Manager) promoteWorkflowV2(ctx context.Context, candidate WorkflowInstance) error {
 	prepared := []workspace.Version{}
 	err := writeStore(m.store, ctx, "workflow-v2-promote", func(tx sessionstore.Tx) error {
@@ -71,7 +71,7 @@ func (m *Manager) promoteWorkflowV2(ctx context.Context, candidate WorkflowInsta
 			w.GateClosed, w.Status, w.Error = true, StateRecoveryRequired, &Failure{Code: issue.Code, Message: issue.Message}
 			return tx.WorkflowEvent(ctx, &w, "workflow/recovery-required", issue.Message)
 		}
-		// At most 256 nodes exist; each pass expands or completes at least one.
+		// 最多存在 256 个节点；每轮至少扩展或完成一个。
 		for pass := 0; pass <= workflowV2MaxNodes; pass++ {
 			changed := false
 			nodes, err := tx.SchedulableWorkflowNodes(ctx, w.ID)
@@ -511,8 +511,8 @@ func (m *Manager) copyWorkflowWorkspace(ctx context.Context, source workspace.Ve
 	return m.deps.Workspaces.PrepareImport(ctx, target, 0, f)
 }
 
-// Join keeps all parent files. A branch only publishes additions and changes in
-// a stable namespace; deletions and colliding sibling paths cannot erase data.
+// 汇合保留所有父文件。分支只在稳定命名空间中
+// 发布新增与变更；删除及冲突的兄弟路径不能擦除数据。
 func (m *Manager) joinWorkflowWorkspaces(ctx context.Context, tx sessionstore.Tx, parent workspace.Version, nodeID string, children []WorkflowScope, prepared *[]workspace.Version) error {
 	versions := []workflowChildVersion{}
 	for _, child := range children {

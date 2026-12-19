@@ -56,7 +56,7 @@ func TestForceDeleteRunningModelIgnoresLateResultAndKeepsOtherSessions(t *testin
 	runtimeEventually(t, func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		// The cancelled process can still report ready before its recycle begins.
+		// 已取消进程在其回收开始前仍可能报告 ready。
 		return m.workerState == "ready" && m.workers[0].process == nil
 	})
 	other, err := m.CreateSession(context.Background(), CreateSessionInput{ModelProfileID: session.ModelProfileID, ModelRevision: session.ModelRevision})

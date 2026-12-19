@@ -234,7 +234,7 @@ func (m *Manager) finishAccessDenied(ctx context.Context, run Run, o Operation) 
 	return m.recordRejectedOperation(ctx, run, &o, "access/denied")
 }
 
-// The caller holds Manager.mu. Record a tool result without dispatching or taking a lease.
+// 调用方持有 Manager.mu。在不派发、不获取租约的情况下记录工具结果。
 func (m *Manager) recordRejectedOperation(ctx context.Context, run Run, o *Operation, event string) error {
 	_, err := m.store.ChangeRun(ctx, run.ID, "operation-rejected", func(tx sessionstore.Tx, r *Run) error {
 		if r.CancelRequestedAt != "" || r.Status != StateRunning {

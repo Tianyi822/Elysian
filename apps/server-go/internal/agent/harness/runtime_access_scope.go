@@ -16,7 +16,7 @@ import (
 )
 
 func (e *Extensions) prepareDemandOperation(ctx context.Context, s CapabilitySnapshot, o Operation) (Operation, error) {
-	// Once prepared, preserve the exact proposed image and root identity through approval and restart.
+	// 一旦准备完成，在审批与重启期间保留精确的提议镜像与 root 身份。
 	if o.Access != nil {
 		if hstate.AccessDigest(o) != o.Access.Digest {
 			return o, bad("access-changed", "运行时授权请求内容已变化")
@@ -132,7 +132,7 @@ func accessScopeKey(o Operation) (string, error) {
 		r.RequiresDownload = false
 		a.Runtime = &r
 	}
-	// Scope order is irrelevant for permission equality, while operation payload keeps mount order.
+	// 作用域顺序不影响权限相等性，而操作载荷保留挂载顺序。
 	a.Directories = append([]execconfig.Directory{}, a.Directories...)
 	sort.Slice(a.Directories, func(i, j int) bool { return a.Directories[i].Path < a.Directories[j].Path })
 	a.Network = append([]execconfig.NetworkEndpoint{}, a.Network...)
@@ -175,7 +175,7 @@ func accessSnapshot(s CapabilitySnapshot, o Operation) CapabilitySnapshot {
 	return s
 }
 
-// RuntimeExecutionAuthorization reads only the opaque, verified dispatch payload.
+// RuntimeExecutionAuthorization 只读取不透明的、已核实派发载荷。
 func RuntimeExecutionAuthorization(ctx context.Context, dispatchID string) (*execution.RuntimeAuthorization, error) {
 	o, ok := tools.Payload(ctx).(Operation)
 	if !ok {

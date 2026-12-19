@@ -9,8 +9,8 @@ import (
 	"elysian/server/internal/agent/harness/state"
 )
 
-// Validate each local graph with the v1 reachability/dominator checker. A
-// composite is opaque to its parent: child facts can only escape via its output.
+// 用 v1 可达性／支配检查器校验每个本地图。
+// 组合体对其父级不透明：子事实只能经其输出逃逸。
 func validateWorkflowDefinitionV2(d WorkflowDefinition) error {
 	raw, err := json.Marshal(d)
 	if err != nil || len(raw) > 1<<20 {
@@ -96,12 +96,12 @@ func validateWorkflowDefinitionV2(d WorkflowDefinition) error {
 		}
 		return validateWorkflowDefinition(clone)
 	}
-	// Validate root schemas and fields without substituting its real input schema.
+	// 校验根 schema 与字段，不替换为真实输入 schema。
 	if err := body(state.DefinitionBody(d), 0); err != nil {
 		return err
 	}
 	if err := state.ValidateWorkflowJSON(d.InputSchemaJSON, "null"); err != nil {
-		// Schema validity is independent from accepting the placeholder value.
+		// schema 有效性与接受占位值相互独立。
 		if typed, ok := err.(*Error); !ok || typed.Code != "workflow-schema-mismatch" {
 			return err
 		}
@@ -109,8 +109,8 @@ func validateWorkflowDefinitionV2(d WorkflowDefinition) error {
 	return nil
 }
 
-// Closure uses explicit revisions and rejects recursion even through older
-// revisions of a template. Accepted instances keep complete immutable copies.
+// 闭包使用显式修订，并拒绝递归，即使递归经由
+// 模板的旧修订。已接受实例保留完整不可变副本。
 func workflowDefinitionClosure(ctx context.Context, q workflowQuery, root WorkflowDefinition) ([]WorkflowDefinition, error) {
 	out := []WorkflowDefinition{}
 	seen := map[string]bool{}
@@ -185,8 +185,8 @@ func workflowDefinitionClosure(ctx context.Context, q workflowQuery, root Workfl
 	return out, nil
 }
 
-// The immutable definition closure is checked before accepting the instance.
-// A nested branch has exactly the same capability boundary as a root leaf.
+// 在接受实例前校验不可变的定义闭包。
+// 嵌套分支拥有与根叶节点完全相同的 capability 边界。
 func (m *Manager) validateWorkflowCapabilities(snapshot CapabilitySnapshot, profile model.Profile, definitions []WorkflowDefinition) error {
 	allowed := map[string]bool{}
 	for _, group := range [][]Capability{snapshot.Tools, snapshot.Materials} {
