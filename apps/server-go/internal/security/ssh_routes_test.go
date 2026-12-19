@@ -17,7 +17,7 @@ import (
 	"elysian/server/internal/testutil"
 )
 
-// ---------- fake service ----------
+// ---------- 假服务 ----------
 
 type capturedKey struct {
 	name   string
@@ -480,7 +480,7 @@ func TestSshRouter守卫次序(t *testing.T) {
 		t.Errorf("GET 应放行：%d", rec3.Code)
 	}
 
-	// text/plain 415。
+	// text/plain 应返回 415。
 	req = httptest.NewRequest(http.MethodPut, "/api/security/ssh/port", strings.NewReader(`{"port":22}`))
 	req.Host = "127.0.0.1:48101"
 	req.Header.Set("Origin", testOrigin)

@@ -6,7 +6,7 @@ import (
 	"errors"
 )
 
-// AgentFacade shares the HTTP services but exposes no host credential mutation.
+// AgentFacade 共用 HTTP 服务，但不暴露任何宿主凭据变更。
 type AgentFacade struct {
 	authorize func(context.Context) error
 	ssh       sshAPI

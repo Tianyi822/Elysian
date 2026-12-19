@@ -25,8 +25,8 @@ const (
 	TERMINAL_UNAVAILABLE_MESSAGE = "真实终端仅在 Docker 容器内可用"
 )
 
-// The shell owns editing, prompts, history and pagers. Only explicit environment
-// entries are passed, so panel credentials never become shell environment.
+// shell 拥有编辑、提示符、历史与分页器。只传递显式指定的环境
+// 条目，因此面板凭据绝不会进入 shell 环境。
 func buildPtyEnv(homeDir string, extra map[string]string) map[string]string {
 	env := map[string]string{
 		"HOME": homeDir,

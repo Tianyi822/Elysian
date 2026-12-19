@@ -73,7 +73,7 @@ func TestNativePtyKeepsMemoryHistoryWithoutDiskPersistence(t *testing.T) {
 			p := realPtyAtHome(t, home)
 			_, _ = p.Write([]byte("printf '__MEMORY_%s__\\n' HISTORY\r"))
 			readCommand(t, p, "__MEMORY_HISTORY__")
-			// Native readline's up-arrow replays the last command from memory.
+			// 原生 readline 的上方向键会从内存重放上一条命令。
 			_, _ = p.Write([]byte("\x1b[A\r"))
 			readCommand(t, p, "__MEMORY_HISTORY__")
 			_, _ = p.Write([]byte("exit\r"))
@@ -152,7 +152,7 @@ func TestNativePtyResizeEditingAndExit(t *testing.T) {
 	if !strings.Contains(output, "__TERM:xterm-256color__") {
 		t.Fatalf("native TERM missing: %q", output)
 	}
-	// Left-arrow is interpreted by shell readline, not by the application.
+	// 左方向键由 shell 的 readline 解释，而不是由应用解释。
 	_, _ = p.Write([]byte("printf '__EDIT:%s__\\n' ax\x1b[D\x7fo\r"))
 	edited := readCommand(t, p, "__EDIT:ox__")
 	if !strings.Contains(edited, "__EDIT:ox__") {
@@ -181,7 +181,7 @@ func procHasSleep300() bool {
 }
 func TestDisconnectKillsForegroundJobAndIsIdempotent(t *testing.T) {
 	p := realPty(t)
-	// Drain output so shell shutdown cannot block on the master buffer.
+	// 持续读取输出，避免 shell 关闭时阻塞在主缓冲区。
 	go func() { _, _ = io.Copy(io.Discard, p.Stdout()) }()
 	_, _ = p.Write([]byte("sleep 300\r"))
 	waitFor(t, procHasSleep300, "foreground child not started")

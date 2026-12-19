@@ -17,7 +17,7 @@ import (
 	"elysian/server/internal/seam"
 )
 
-// newHostDeps connects native PTYs; all line editing belongs to the shell.
+// newHostDeps 连接本机 PTY；所有行编辑都属于 shell。
 func newHostDeps() seam.TerminalHostDeps { return seam.TerminalHostDeps{SpawnPty: spawnPtyShell} }
 
 // envPairs 组装命令环境；env 是无序集合，键序排序只为确定性。
@@ -34,7 +34,7 @@ func envPairs(env map[string]string) []string {
 	return pairs
 }
 
-// spawnPtyShell starts an interactive shell with native readline and echo.
+// spawnPtyShell 启动带原生 readline 和回显的交互式 shell。
 func spawnPtyShell(ctx context.Context, spec seam.ShellSessionSpec, identity seam.TerminalIdentity) (seam.PtyProcess, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
