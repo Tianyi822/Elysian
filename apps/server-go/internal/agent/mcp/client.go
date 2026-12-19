@@ -149,8 +149,8 @@ func (c *Client) get(ctx context.Context, s Server) (*connection, error) {
 			} else if c.factory == nil {
 				err = problem(503, "mcp-stdio-unavailable", "MCP 容器通道尚未装配")
 			} else {
-				// Container startup is deliberately outside Client.mu. Other MCP
-				// revisions remain usable while Docker allocates this process.
+				// 容器启动刻意放在 Client.mu 之外。Docker 分配此进程期间，
+				// 其他 MCP 修订仍可使用。
 				var duplex Duplex
 				duplex, err = c.factory.Open(startupCtx, cloneServer(s))
 				if err == nil && (duplex == nil || duplex.Stdin() == nil || duplex.Stdout() == nil || duplex.Stderr() == nil || !cleanText(duplex.Identity(), 200)) {
@@ -180,8 +180,8 @@ func (c *Client) get(ctx context.Context, s Server) (*connection, error) {
 			c.connections[key] = conn
 		}
 		c.mu.Unlock()
-		// A startup racing with Close belongs to the closing scope even when
-		// the factory returns success after its context has been cancelled.
+		// 即使工厂在上下文取消后返回成功，与 Close 竞争的启动仍属于
+		// 正在关闭的作用域。
 		if err != nil && conn != nil && conn.transport != nil {
 			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			if closeErr := conn.transport.close(closeCtx); closeErr != nil {
@@ -558,10 +558,9 @@ func (c *Client) Cancel(ctx context.Context, server string, revision int, reques
 	return conn.transport.notify(ctx, wireRequest{JSONRPC: "2.0", Method: "notifications/cancelled", Params: map[string]string{"requestId": requestID, "reason": "用户取消"}})
 }
 
-// CloseServer closes one stdio generation. HTTP transports are stateless and
-// remain reusable. The harness calls this when an operation enters approval or
-// resource wait and after every completed stdio operation, so a process never
-// survives beyond the operation scope.
+// CloseServer 关闭一个 stdio 代次。HTTP 传输是无状态的且
+// 可复用。harness 在操作进入审批或资源等待时，以及每个
+// stdio 操作完成后调用它，因此进程绝不会存活到操作作用域之外。
 func (c *Client) CloseServer(ctx context.Context, server string, revision int) error {
 	key := scopedConnectionKey(ctx, server, revision)
 	c.mu.Lock()

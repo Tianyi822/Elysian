@@ -25,8 +25,8 @@ func (denyLoader) Load(string) (any, error) {
 	return nil, errors.New("禁止加载外部 JSON Schema 引用")
 }
 
-// ValidationHint projects only frozen schema field names and constraint kinds.
-// ValidationError.Error() may contain instance values and must not be exposed.
+// ValidationHint 只投影已冻结 schema 的字段名与约束种类。
+// ValidationError.Error() 可能包含实例值，不得对外暴露。
 func ValidationHint(schema, instance json.RawMessage) string {
 	fallback := "参数不符合已加载工具定义的字段约束"
 	compiled, err := compileSchema(schema)

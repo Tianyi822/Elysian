@@ -7,14 +7,14 @@ import (
 
 type scopeContextKey struct{}
 
-// WithScope gives one harness operation its own stdio connection generation.
-// It does not change the server identity used for grants or revocation.
+// WithScope 为一次 harness 操作提供独立的 stdio 连接代次。
+// 它不改变用于授权或撤销的服务器身份。
 func WithScope(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, scopeContextKey{}, id)
 }
 
-// Scope identifies the execution container when opening a stdio transport.
-// Harness operations and administrator probes both use a durable unique scope.
+// Scope 标识打开 stdio 传输时使用的执行容器。
+// Harness 操作与管理员探测都使用持久且唯一的 scope。
 func Scope(ctx context.Context) string {
 	if ctx == nil {
 		return ""
@@ -38,8 +38,8 @@ func connectionKey(ctx context.Context, s Server) string {
 	return s.ID + ":" + strconv.Itoa(s.Revision)
 }
 
-// StdioIdentity returns only the observed container identity for this scope.
-// The durable scope also identifies startup failures before a pipe is returned.
+// StdioIdentity 只返回此 scope 观察到的容器身份。
+// 持久 scope 也标识管道返回前的启动失败。
 func (c *Client) StdioIdentity(ctx context.Context, server string, revision int) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()

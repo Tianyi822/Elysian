@@ -60,7 +60,7 @@ func TestSlowStdioStartupDoesNotBlockOtherScopeAndCloseReapsStartup(t *testing.T
 		}
 		close(entered)
 		<-ctx.Done()
-		// A factory may finish allocating concurrently with cancellation.
+		// 工厂可能在取消的同时完成分配。
 		return duplex, nil
 	}))
 	server := Server{ID: "mcp-00000000000000000000000000000000", Revision: 1, Name: "容器", Transport: "stdio", Active: true, Stdio: &ContainerSpec{Image: "example:test", Command: []string{"serve"}}}

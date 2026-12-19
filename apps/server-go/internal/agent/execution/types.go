@@ -25,14 +25,14 @@ type Options struct {
 	// 供派发前回查停用状态。未装配时跳过停用回查。
 	ResolveGrant   func(string, int) (*config.Grant, error)
 	ResolveProfile func(string, int) (*config.Profile, error)
-	// Authorize consumes the backend stage of a dispatched tool authorization.
-	// Production assembly supplies it; callers cannot mint authorization by ID.
+	// Authorize 消费已派发工具授权的后端阶段。
+	// 生产装配提供它；调用方不能凭 ID 铸造授权。
 	Authorize func(context.Context, string) error
-	// MCPDispatchID preserves the separate durable dispatch identity while the
-	// stdio connection remains keyed by its operation scope.
+	// MCPDispatchID 保留独立的持久派发身份，而 stdio 连接
+	// 仍以其操作 scope 为键。
 	MCPDispatchID func(context.Context) string
-	// ResolveRuntimeAuthorization reads the immutable authorization attached to
-	// this exact host-issued dispatch. A nil result keeps the legacy path.
+	// ResolveRuntimeAuthorization 读取附加到这个由宿主签发的精确派发
+	// 上的不可变授权。返回 nil 保持旧路径。
 	ResolveRuntimeAuthorization func(context.Context, string) (*RuntimeAuthorization, error)
 	// 注入仅供测试；生产使用系统 DNS 和 TCP 拨号。
 	LookupIP    func(context.Context, string) ([]net.IPAddr, error)
