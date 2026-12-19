@@ -21,11 +21,11 @@ const (
 	mysqlReadyPause   = 2 * time.Second
 	// mysqlCommandTimeout 是单条管理命令的执行上限。
 	mysqlCommandTimeout = 30 * time.Second
-	// Older MariaDB images may ship only mysql. Select the executable before
-	// attempting a login or write so a failed command is never dispatched twice.
+	// 较旧的 MariaDB 镜像可能只带 mysql。先选定可执行文件，再
+	// 尝试登录或写入，确保失败的命令不会被重复派发。
 	mariaDBClientShell = `if command -v mariadb >/dev/null 2>&1; then exec mariadb "$@"; fi; exec mysql "$@"`
-	// SQL containing passwords goes through stdin, so it never becomes a
-	// client process argument visible through /proc.
+	// 含密码的 SQL 经 stdin 传递，因此不会成为
+	// 可通过 /proc 看到的客户端进程参数。
 	mysqlAdminShell = `printf '%s' "$MYSQL_SCRIPT" | "$@" -u"$MYSQL_ADMIN_USER"`
 )
 
@@ -174,7 +174,7 @@ func (d *dockerAPI) createMySQLLogical(ctx context.Context, target adminTarget, 
 	return nil
 }
 
-// mysqlGrantDatabase separates a schema identifier from a database-level grant pattern.
+// mysqlGrantDatabase 区分库标识符与数据库级授权模式。
 func (d *dockerAPI) mysqlGrantDatabase(ctx context.Context, target adminTarget, database string) (string, error) {
 	if !strings.Contains(database, "_") {
 		return database, nil
@@ -202,7 +202,7 @@ func exactMySQLGrants(output, database, username string) bool {
 		if line == "1:1" {
 			continue
 		}
-		// Both clients quote account names, using different quote characters.
+		// 两个客户端都会为账号名加引号，但使用不同的引号字符。
 		matched := false
 		for _, quote := range []string{"'", "`"} {
 			account := quote + username + quote + "@" + quote + "%" + quote

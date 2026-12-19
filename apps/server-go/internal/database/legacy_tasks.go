@@ -13,7 +13,7 @@ import (
 	"elysian/server/internal/atomicfile"
 )
 
-// LegacyTaskLedger reads receipts from the retired database task runner.
+// LegacyTaskLedger 读取已退役数据库任务运行器的回执。
 type LegacyTaskLedger struct {
 	StateDir string
 }
@@ -42,7 +42,7 @@ func legacyTaskID(requestID string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Read accepts either persisted identity and compares both when supplied.
+// Read 接受任一持久化身份，两者都提供时进行比对。
 func (l LegacyTaskLedger) Read(ctx context.Context, id, requestID string) (LegacyTaskReceipt, error) {
 	if err := ctx.Err(); err != nil {
 		return LegacyTaskReceipt{}, err

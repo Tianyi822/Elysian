@@ -279,7 +279,7 @@ func TestValidateLogicalNamesForRedisPrefix(t *testing.T) {
 	}
 }
 
-// redisReadback uses the structured Redis 7 ACL reply.
+// redisReadback 使用结构化的 Redis 7 ACL 回复。
 func redisReadback(flags, keyPattern, channelPattern, passwordHash string) string {
 	raw, _ := json.Marshal(map[string]any{"flags": []string{flags, "sanitize-payload"},
 		"passwords": []string{passwordHash}, "commands": strings.Join(redisTenantCommands, " "),

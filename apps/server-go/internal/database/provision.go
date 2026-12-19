@@ -175,8 +175,8 @@ func (s *databaseService) prepareProvision(ctx context.Context, input ProvisionI
 	if err != nil {
 		return spec, err
 	}
-	// An approved, explicit reuse can recover a running pending instance.
-	// A discovery read alone never changes its registration.
+	// 已批准的显式复用可以恢复运行中的待确认实例。
+	// 仅靠发现读取绝不会改变其登记状态。
 	if plan.Action == planInstanceNeedsCheck && input.Instance != "" && plan.Instance.Ownership != instanceUnmanaged {
 		check, err := s.checkInstance(ctx, input.Instance)
 		if err != nil {
@@ -402,7 +402,7 @@ func (f *AgentFacade) submitProvision(ctx context.Context, requestID, digest str
 		}
 	}
 
-	// Resolve and inspect again while container-level operations are excluded.
+	// 在排除容器级操作期间再次解析并检查。
 	spec, err = prepare(ctx)
 	if err != nil {
 		if task, found, lookupErr := f.existingProvision(id, digest); found || lookupErr != nil {

@@ -63,7 +63,7 @@ func (d *dockerAPI) redisReady(ctx context.Context, containerID string, admin da
 	if err != nil {
 		return false, err
 	}
-	// redis-cli can print PONG after a failed AUTH on an unprotected instance.
+	// 在未受保护的实例上，AUTH 失败后 redis-cli 仍可能打印 PONG。
 	return result.exitCode == 0 && strings.TrimSpace(result.stdout) == "PONG" && strings.TrimSpace(result.stderr) == "", nil
 }
 
@@ -123,8 +123,8 @@ func (d *dockerAPI) createRedisACLUser(ctx context.Context, containerID string, 
 	return nil
 }
 
-// The additional exclusions cover commands that reveal information about the
-// whole keyspace or enumerate channels beyond the tenant's channel pattern.
+// 额外排除项覆盖会泄露整个键空间信息，或枚举租户频道模式之外
+// 频道的命令。
 var redisTenantCommands = []string{
 	"-@all", "+@read", "+@write", "+@transaction", "+@pubsub",
 	"+hello", "+ping", "+auth", "+select", "+quit", "+reset", "+echo",
@@ -151,8 +151,8 @@ func (d *dockerAPI) inspectRedisLogical(ctx context.Context, target adminTarget,
 }
 
 func parseRedisACL(output string, plan logicalPlan) (logicalExistence, error) {
-	// redis-cli --json uses RESP3 maps. Pin the accepted shape to the
-	// fields needed for evidence, including the absence of extra selectors.
+	// redis-cli --json 使用 RESP3 map。将可接受结构固定为
+	// 取证所需字段，并要求不包含额外的 selector。
 	var reply *struct {
 		Flags     []string
 		Passwords []string

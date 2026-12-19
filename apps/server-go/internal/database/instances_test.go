@@ -262,7 +262,7 @@ func TestPlanProvisionHonoursAnExplicitInstance(t *testing.T) {
 	}
 }
 
-// Discovery separates a running registration awaiting verification from a stopped instance.
+// 发现逻辑区分等待核实的运行中登记与已停止实例。
 func TestInstanceViewIsNotReusableWhileNeedsAttention(t *testing.T) {
 	service := newInstanceService([]instanceSpec{
 		{id: hexID("1"), ref: "mysql:8.0", running: true, labels: map[string]string{"elysian.managed": "true", "elysian.database.engine": "MySQL", "elysian.database.version": "8.0"}},
