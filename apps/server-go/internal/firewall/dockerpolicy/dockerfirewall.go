@@ -85,8 +85,8 @@ func (d *Firewall) families() []string {
 	return []string{"iptables"}
 }
 
-// dockerPlans builds all families before touching either one. Once protection
-// is installed an unprojectable edit must not retain stale access grants.
+// dockerPlans 在触碰任一地址族之前先构建全部地址族。一旦保护
+// 已安装，无法投影的编辑绝不能保留过期的访问放行。
 func (d *Firewall) dockerPlans(ctx context.Context, first, remove, restrict bool) ([]dockerFilterPlan, error) {
 	var active, ufwIPv6 bool
 	var configurationErr error
@@ -188,8 +188,8 @@ func (d *Firewall) reconcile(ctx context.Context, remove bool) error {
 	return policyErr
 }
 
-// WithChange keeps the last verified policy in place during the
-// panel's temporary UFW disable/enable cycle and also reconciles partial edits.
+// WithChange 在面板临时禁用/启用 UFW 的周期内保持最后
+// 已验证策略，并同时对该过程中的部分编辑进行对账。
 func (d *Firewall) WithChange(change func() error) error {
 	if d == nil {
 		return change()

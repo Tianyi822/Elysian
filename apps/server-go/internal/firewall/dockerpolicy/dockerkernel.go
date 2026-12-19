@@ -45,8 +45,8 @@ func (f dockerFilter) owned() bool {
 	if containsDockerRule(f.docker, dockerEntry) || containsDockerRule(f.forward, dockerEntry) {
 		return true
 	}
-	// The terminal verdict binds a complete, installed chain to our format
-	// even if a firewall reload removes the jump to it.
+	// 末尾判定会把完整的已安装链绑定到我们的格式，
+	// 即使防火墙重载移除了指向它的跳转。
 	return len(f.input) > 0 && strings.HasPrefix(f.input[len(f.input)-1], "-m comment --comment "+dockerRuleOwner+"-")
 }
 
@@ -88,8 +88,8 @@ func stampDockerPolicy(rules []string) []string {
 	return append(append([]string(nil), rules[:len(rules)-1]...), last)
 }
 
-// dockerFilterBatch edits only owned rules. A filter-table COMMIT swaps the
-// complete chain and its dispatch rules together within one address family.
+// dockerFilterBatch 只编辑归属规则。filter 表的 COMMIT 会在同一
+// 地址族内同时替换整条链及其派发规则。
 func dockerFilterBatch(current dockerFilter, input []string, restore *dockerFilter) string {
 	lines := []string{"*filter"}
 	if current.hasInput {
@@ -123,9 +123,9 @@ func dockerFilterBatch(current dockerFilter, input []string, restore *dockerFilt
 			if len(current.forward) > 0 && current.forward[0] == "-j "+dockerUserChain {
 				lines = append(lines, "-I "+dockerUserChain+" 1 "+dockerEntry)
 			} else {
-				// Before Docker initializes this family, or when another
-				// FORWARD rule comes first, gate directly without changing
-				// the order of the administrator's DOCKER-USER rules.
+				// 在 Docker 初始化该地址族之前，或当另一条
+				// FORWARD 规则排在最前时，直接设置闸门，不改动
+				// 管理员 DOCKER-USER 规则的顺序。
 				lines = append(lines, "-I FORWARD 1 "+dockerEntry)
 			}
 		} else {
@@ -183,8 +183,8 @@ func (d *Firewall) applyDockerFilters(ctx context.Context, plans []dockerFilterP
 	}
 	applied := 0
 	for i, plan := range plans {
-		// If a command times out, the commit may have happened. Include the
-		// attempted family in the recovery and inspect it before reverting.
+		// 如果命令超时，提交可能已经发生。将已尝试
+		// 的地址族纳入恢复范围，并在回退前先检查它。
 		applied = i + 1
 		_, err := d.run(ctx, plan.batch, plan.binary+"-restore", "-w", "5", "--noflush")
 		if err == nil {

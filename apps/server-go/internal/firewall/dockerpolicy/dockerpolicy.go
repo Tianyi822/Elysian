@@ -17,9 +17,9 @@ var (
 	xtablesRecent = regexp.MustCompile(`^\w+$`)
 )
 
-// ProjectInput uses UFW's ordered iptables-restore rules, including rules
-// which ufw show added (or the panel's parser of that output) cannot represent.
-// The destination address and port must refer to the original conntrack tuple.
+// ProjectInput 使用 UFW 有序的 iptables-restore 规则，包括
+// ufw show added（或面板对该输出的解析器）无法表达的规则。
+// 目的地址与端口必须指向原始 conntrack 元组。
 func ProjectInput(userRules, beforeRules string, ipv6 bool) ([]string, error) {
 	prefix, scanFamily := "ufw", "v4"
 	if ipv6 {
@@ -79,7 +79,7 @@ func dockerEstablished() []string {
 }
 
 func projectDockerRule(args []string, prefix string) ([]string, error) {
-	// Docker port publishing uses TCP, UDP or SCTP.
+	// Docker 端口发布使用 TCP、UDP 或 SCTP。
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] == "-p" {
 			switch args[i+1] {
@@ -176,7 +176,7 @@ func projectDockerRule(args []string, prefix string) ([]string, error) {
 			}
 			recent = append(recent, flag, value)
 		case "--comment":
-			// Comments have no effect on the decision and may contain quotes.
+			// 注释不影响判定结果，且可能包含引号。
 		case "-j":
 			switch value {
 			case "ACCEPT", prefix + "-user-limit-accept":
@@ -186,7 +186,7 @@ func projectDockerRule(args []string, prefix string) ([]string, error) {
 			case prefix + "-user-limit":
 				action = "REJECT"
 			case prefix + "-user-logging-input":
-				// The next UFW rule supplies the actual verdict.
+				// 下一条 UFW 规则给出实际判定结果。
 				return nil, nil
 			default:
 				return nil, fmt.Errorf("不支持规则目标 %q", value)

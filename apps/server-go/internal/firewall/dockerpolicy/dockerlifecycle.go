@@ -61,8 +61,8 @@ func Installed() (bool, error) {
 	return true, nil
 }
 
-// StartDockerFirewall is reached by the candidate binary, including when the
-// update worker belongs to the previous version and never runs install.sh.
+// candidate 二进制会调用 StartDockerFirewall，包括更新 worker
+// 属于上一版本且从不运行 install.sh 的情况。
 func StartDockerFirewall(ctx context.Context, socket string, image HelperImage) error {
 	ctx, cancel := context.WithTimeout(ctx, dockerFirewallTimeout)
 	defer cancel()
@@ -78,8 +78,8 @@ func startDockerFirewall(ctx context.Context, socket string, image HelperImage) 
 		return err
 	}
 	if !owned {
-		// The release smoke test and unmanaged bare-metal processes have no
-		// systemd. A real installation must be able to keep the policy alive.
+		// 发布冒烟测试和未受管的裸机进程没有 systemd。
+		// 真实安装必须能够保持策略持续生效。
 		if _, err := os.Stat("/run/systemd/system"); errors.Is(err, os.ErrNotExist) {
 			if _, socketErr := os.Stat(socket); errors.Is(socketErr, os.ErrNotExist) {
 				return nil
@@ -116,8 +116,8 @@ func startDockerFirewall(ctx context.Context, socket string, image HelperImage) 
 	return nil
 }
 
-// CheckDockerFirewall is the read-only candidate preflight used before the
-// installer or an upgraded online worker takes down the current panel.
+// CheckDockerFirewall 是安装器或升级后的在线 worker 停掉当前
+// 面板之前执行的只读候选预检。
 func CheckDockerFirewall(ctx context.Context, socket string) error {
 	d := New()
 	if err := d.checkDockerSetup(ctx, socket); err != nil {
@@ -210,9 +210,9 @@ func dockerFirewallUnitLinked() (bool, error) {
 	return linked, nil
 }
 
-// removeInstalled removes only the dedicated unit and tagged kernel rules.
-// Unlink the dependency and reload systemd before stopping the unit so that a
-// Docker daemon retained by the uninstaller stays up.
+// removeInstalled 只移除专用 unit 和带标记的内核规则。
+// 在停止 unit 之前先解除依赖并重载 systemd，使卸载器
+// 保留的 Docker daemon 继续运行。
 func removeInstalled(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, dockerFirewallTimeout)
 	defer cancel()
@@ -238,8 +238,8 @@ func removeDockerFirewall(ctx context.Context) error {
 			return err
 		}
 	}
-	// disable can remove the primary link. Stopping by the name of an
-	// unloaded unit after that is unnecessary.
+	// disable 可能移除主链接。此后按名称停止一个
+	// 未加载的 unit 是不必要的。
 	if linked {
 		if _, err := d.run(ctx, "", "systemctl", "stop", dockerFirewallService); err != nil {
 			return err
@@ -258,8 +258,8 @@ func removeDockerFirewall(ctx context.Context) error {
 	})
 }
 
-// runDockerFirewall runs inside the stable systemd installation. A short poll
-// covers bare ufw commands, atomic file replacements and kernel-chain drift.
+// runDockerFirewall 在稳定的 systemd 安装环境中运行。短轮询
+// 覆盖直接执行的 ufw 命令、原子文件替换和内核链漂移。
 func runDockerFirewall(ctx context.Context, watch bool, warnings io.Writer) error {
 	owned, err := Installed()
 	if err != nil || !owned {
@@ -345,8 +345,8 @@ func (d *Firewall) checkDockerSetup(ctx context.Context, socket string) error {
 	if err != nil || info.Mode()&os.ModeSocket == 0 {
 		return errors.Join(err, errors.New("无法确认 Docker Engine 的本机 Unix socket"))
 	}
-	// Avoid activating Docker through its socket while the existing guard
-	// dependency is failed or the administrator has stopped the daemon.
+	// 当现有 guard 依赖处于 failed 状态或管理员已停止
+	// daemon 时，避免通过 Docker socket 激活它。
 	state, stateErr := d.systemctl(ctx, "show", "--property=ActiveState", "--value", "docker.service")
 	if stateErr == nil && (strings.TrimSpace(state) == "inactive" || strings.TrimSpace(state) == "failed") {
 		return nil

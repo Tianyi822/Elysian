@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// Run only in a disposable Linux container with --network none, NET_ADMIN,
-// SYS_ADMIN and both forwarding sysctls set to 1. No Docker socket is needed.
+// 只能在一次性 Linux 容器中运行：--network none、NET_ADMIN、
+// SYS_ADMIN，且两个转发 sysctl 都设为 1。不需要 Docker socket。
 func TestDockerFirewallKernel(t *testing.T) {
 	if os.Getenv("ELYSIAN_TEST_DOCKER_FIREWALL_NETNS") != "1" {
 		t.Skip("requires an isolated Linux router network namespace")
@@ -147,8 +147,8 @@ except (TimeoutError, ConnectionRefusedError):
 	}
 	open4 := isOpen("4", "192.0.2.3", "tcp", "12081")
 	open6 := isOpen("6", "2001:db8:1::2", "udp", "13478")
-	// A cold neighbor cache in a fresh namespace may delay the first IPv6
-	// packet past the probe deadline. Warm the paths only before enforcement.
+	// 新命名空间中的冷邻居缓存可能使第一个 IPv6 包延迟到
+	// 探测截止时间之后。只在启用防护前预热路径。
 	if !open6 {
 		open6 = isOpen("6", "2001:db8:1::2", "udp", "13478")
 	}

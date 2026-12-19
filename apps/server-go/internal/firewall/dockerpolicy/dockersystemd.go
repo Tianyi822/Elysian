@@ -46,9 +46,9 @@ RestartSec=2s
 [Install]
 WantedBy=multi-user.target
 `
-	// Preserve the v1 ownership template used by old panel binaries. If
-	// rollback enables that template again, Docker only depends on a finite
-	// synchronization, never on the independent watcher process.
+	// 保留旧面板二进制使用的 v1 归属模板。如果
+	// 回滚再次启用该模板，Docker 只依赖有限时间的
+	// 同步，绝不依赖独立的 watcher 进程。
 	dockerLegacyUnit = `[Service]
 Type=oneshot
 RemainAfterExit=yes
@@ -155,11 +155,11 @@ func (d *Firewall) installSystemd(ctx context.Context, image *HelperImage) (resu
 		}
 		recovery, cancel := context.WithTimeout(context.Background(), dockerFirewallTimeout)
 		defer cancel()
-		// Keep the old unit and its recovery drop-in until the new watchdog
-		// and the Docker startup hook have both been verified.
+		// 在新 watchdog 与 Docker 启动钩子都验证通过之前，
+		// 保留旧 unit 及其恢复 drop-in。
 		if !watchWasInstalled {
 			_, disableErr := d.systemctl(recovery, "disable", "--now", dockerWatchService)
-			// A failure before enable can leave no link or running service.
+			// enable 之前的失败可能尚未创建链接或运行中的服务。
 			if linked, linkErr := dockerSystemdLink(watchLink, dockerWatchFile); linked || linkErr != nil {
 				result = errors.Join(result, disableErr, linkErr)
 			}
@@ -197,7 +197,7 @@ func (d *Firewall) installSystemd(ctx context.Context, image *HelperImage) (resu
 	}
 	for _, file := range missing {
 		if err := writeDockerUnit(file); err != nil {
-			// An fsync error may follow a successful atomic replace.
+			// fsync 错误可能发生在原子替换成功之后。
 			if installed, _ := ownedSystemdFile(file.path, file.content); installed {
 				added = append(added, file)
 			}
@@ -293,7 +293,7 @@ func (d *Firewall) retireLegacyDockerDependency(ctx context.Context) error {
 			return err
 		}
 	}
-	// An administrator's own drop-in is left in place.
+	// 管理员自己的 drop-in 保持不动。
 	if owned, _ := ownedSystemdFile(dockerRecoveryFile, dockerRecoveryUnit); owned {
 		if err := removeOwnedDockerUnit(dockerUnitFile{dockerRecoveryFile, dockerRecoveryUnit}); err != nil {
 			return err
