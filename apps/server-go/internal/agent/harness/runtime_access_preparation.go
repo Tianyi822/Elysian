@@ -52,7 +52,7 @@ func (m *Manager) prepareAuthorizedRuntime(ctx context.Context, run Run, o Opera
 		})
 		return storageFailure(err)
 	}
-	// Ensure persists the pulling transition before making the Docker mutation.
+	// Ensure 在执行 Docker 变更之前先持久化 pulling 转换。
 	var err error
 	if o.Preparation != nil && o.Preparation.State == "unknown" {
 		installed, inspectErr := e.Executor.InspectRuntime(ctx, env)
@@ -71,8 +71,8 @@ func (m *Manager) prepareAuthorizedRuntime(ctx context.Context, run Run, o Opera
 		if m.ctx.Err() == nil {
 			return o, ctx.Err()
 		}
-		// Shutdown interrupts the download stream, never the durable permission wait.
-		// Preserve the original Run at a new verification-only request.
+		// 关闭会中断下载流，绝不中断持久权限等待。
+		// 以新的仅核实请求保留原 Run。
 		err = &execution.Error{Status: 409, Code: "runtime-preparation-unknown", Message: "面板关闭时镜像准备结果未确认", OutcomeUnknown: true}
 	}
 	m.mu.Lock()

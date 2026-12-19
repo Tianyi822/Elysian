@@ -26,7 +26,7 @@ func businessFailure(b *tools.BusinessError) *Failure {
 	return &Failure{Code: b.Code, Message: b.Message, Evidence: e}
 }
 
-// MCP errors alone do not establish whether an external write took effect.
+// 仅凭 MCP 错误无法确定外部写入是否生效。
 func classifyRecoveryResult(s CapabilitySnapshot, o Operation, result CapabilityResult) CapabilityResult {
 	if !hstate.SupportedRecoveryPolicy(s.RecoveryPolicy) || result.BusinessError == nil {
 		return result
@@ -115,7 +115,7 @@ func waitRecoveryRetry(ctx context.Context, attempt int) error {
 	}
 }
 
-// Exclude transport identities, never business identifiers such as container id.
+// 排除传输标识，绝不排除容器 ID 之类的业务标识。
 func recoveryArguments(c Call) string {
 	raw := json.RawMessage(c.ArgumentsJSON)
 	if len(raw) == 0 {
@@ -125,8 +125,8 @@ func recoveryArguments(c Call) string {
 	return key
 }
 
-// Rebuild from durable facts: restarts cannot reset the no-progress limit.
-// New read evidence counts once; search, planning and identical reads do not.
+// 从持久事实重建：重启无法重置无进展限制。
+// 新的读取证据只计一次；搜索、规划与相同读取不计。
 func (a *agentExecution) checkRecoveryProgress(ctx context.Context) error {
 	if !hstate.EvidenceRecoveryRun(a.run) {
 		return nil
@@ -195,7 +195,7 @@ func (a *agentExecution) checkRecoveryProgress(ctx context.Context) error {
 	return nil
 }
 
-// One bounded observation is durably scheduled before I/O, including after restart.
+// 在 I/O 之前持久调度一次有界观测，包括重启后。
 func (m *Manager) recoveryObservation(expected Operation) (bool, error) {
 	if expected.Recovery == nil {
 		return true, nil
@@ -258,8 +258,8 @@ func (m *Manager) recoveryObservation(expected Operation) (bool, error) {
 	return allowed, err
 }
 
-// The intent is committed before entering the domain fence. The final binding
-// is conditional on the same dispatch; retry after any crash is idempotent.
+// 意图在进入领域屏障前提交。最终绑定
+// 以同一次派发为条件；任何崩溃后的重试都是幂等的。
 func (m *Manager) verifyMissingTask(ctx context.Context, expected Operation) (tools.TaskReference, error) {
 	m.mu.Lock()
 	if m.closed || m.storageError || m.deps.VerifyTask == nil {
@@ -334,8 +334,8 @@ func (m *Manager) verifyMissingTask(ctx context.Context, expected Operation) (to
 	return ref, err
 }
 
-// VerifyRecovery only observes/fences the original task; it grants no execution
-// permission and never starts a new Run. It also supports historical orphans.
+// VerifyRecovery 只观测／围栏原任务；它不授予执行
+// 权限，也绝不启动新 Run。它同样支持历史孤儿。
 func (m *Manager) VerifyRecovery(ctx context.Context, id string) (Run, error) {
 	m.mu.Lock()
 	if m.closed || m.storageError {

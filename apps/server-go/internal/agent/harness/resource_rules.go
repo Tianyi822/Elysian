@@ -135,9 +135,9 @@ func resourceRuleMatches(rule ResourceRule, c Capability) bool {
 
 func operationResourceClaims(snapshot CapabilitySnapshot, o Operation) ([]ResourceClaim, []RevisionRef) {
 	claims := []ResourceClaim{}
-	// Operation omits an empty rules slice in its persisted JSON. Keep the
-	// derived zero-rule representation nil so a resumed approval has the
-	// same immutable digest as the original proposal.
+	// 操作在其持久化 JSON 中省略空 rules 切片。保持
+	// 派生的零规则表示为 nil，使恢复的审批具有
+	// 与原始提议相同的不变摘要。
 	var refs []RevisionRef
 	complete := false
 	args, err := jsonvalue.Decode(json.RawMessage(o.ArgumentsJSON))
@@ -227,17 +227,17 @@ func operationResourceClaims(snapshot CapabilitySnapshot, o Operation) ([]Resour
 			}
 		}
 		claims = append(claims, ResourceClaim{Kind: kind, Authority: "local", Key: key, Access: access, Subtree: key == "/"})
-		// Website content lives under host directories. Its public
-		// resource IDs cannot identify every backing path, so serialize it
-		// against all granted host filesystem access.
+		// 网站内容位于宿主机目录下。其公开
+		// 资源 ID 无法标识每个后端路径，因此让它
+		// 与所有已授予的宿主机文件系统访问串行化。
 		if meta.Domain == "website" || kind == "website" {
 			claims = append(claims, ResourceClaim{Kind: "filesystem", Authority: "local", Key: "/", Access: access, Subtree: true})
 		}
 		complete = true
 	case "workspace":
-		// Scope the lease to the task and relative path. Independent files can
-		// proceed concurrently while read/write and write/write collisions wait
-		// on the existing resource lease machinery.
+		// 将租约限定到任务及相对路径。独立文件可
+		// 并发进行，而读／写与写／写冲突在既有
+		// 资源租约机制上等待。
 		value, decodeErr := jsonvalue.Decode(json.RawMessage(o.ArgumentsJSON))
 		pathValue := ""
 		if decodeErr == nil {
@@ -272,9 +272,9 @@ func operationResourceClaims(snapshot CapabilitySnapshot, o Operation) ([]Resour
 	if o.Execution != nil {
 		// stdio 的启动和后台代码拥有整个 grant，不能用工具参数缩小这个范围。
 		complete = o.Execution.Grant == nil || len(o.Execution.Grant.Network) == 0
-		// Persisted operations always have an ID. Synthetic callers used by
-		// catalog tests may omit it; do not turn an otherwise precise
-		// workspace claim into a global lock solely because of that omission.
+		// 已持久化操作始终有 ID。目录测试使用的
+		// 合成调用方可能省略它；不要仅因此
+		// 就把原本精确的工作区声明变成全局锁。
 		if o.ID != "" {
 			claims = append(claims, ResourceClaim{Kind: "runtime", Authority: "local", Key: o.ID, Access: "write"})
 		}

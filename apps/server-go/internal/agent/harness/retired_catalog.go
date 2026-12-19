@@ -31,8 +31,8 @@ func (m *Manager) withCurrentAgentTools(env Environment) Environment {
 			selected[name] = true
 		}
 	}
-	// The host plugin can be absent after a failed boot probe. Its saved
-	// selections must not disable ordinary panel tools in the same chat.
+	// 宿主插件可能在启动探测失败后缺失。其已保存的
+	// 选择不得禁用同一聊天中的普通面板工具。
 	if env.Tools != nil {
 		current := make([]string, 0, len(env.Tools)+len(hostTools))
 		for _, name := range env.Tools {

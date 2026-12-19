@@ -7,10 +7,10 @@ import (
 	hstate "elysian/server/internal/agent/harness/state"
 )
 
-// promoteResourceWaiters moves only resource-waiting runs whose claims are
-// currently available back to the normal queue. The lease remains waiting;
-// the subsequent dispatch transaction acquires it together with its approval,
-// budget reservation and dispatch marker.
+// promoteResourceWaiters 只把声明当前可用的资源等待中 Run
+// 移回常规队列。租约保持等待状态；
+// 后续派发事务会连同其审批、预算预留
+// 与派发标记一起取得租约。
 func (m *Manager) promoteResourceWaiters(ctx context.Context) (int, error) {
 	leases, err := storeRead(ctx, m.store, "WaitingResourceLeases", func(ctx context.Context) ([]ResourceLease, error) {
 		return readView(ctx, m.store).WaitingResourceLeases(ctx)

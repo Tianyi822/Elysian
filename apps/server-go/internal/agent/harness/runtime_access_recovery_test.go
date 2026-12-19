@@ -366,8 +366,8 @@ func TestRuntimePreparationShutdownCancellation(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("approved image preparation never reached the download stream")
 			}
-			// Persist explicit cancellation first, then interrupt the stream. This
-			// also deterministically covers cancellation concurrent with shutdown.
+			// 先持久化显式取消，再中断流。这也
+			// 确定性地覆盖取消与关闭并发。
 			if tc.userCanceled {
 				if _, err := m.Cancel(ctx, run.ID); err != nil {
 					t.Fatal(err)
