@@ -52,8 +52,8 @@ func NewAgentFacade(deps Deps) *AgentFacade {
 	return f
 }
 
-// lockProvisionTarget reserves both aliases atomically. Only a submitting
-// deployment waits for a short-lived reservation; container operations fail fast.
+// lockProvisionTarget 原子地预留两个别名。只有发起提交的
+// 部署会短暂等待预留；容器操作则快速失败。
 func (f *AgentFacade) lockProvisionTarget(ctx context.Context, id, name string, wait bool) (func(), error) {
 	keys := make([]string, 0, 2)
 	if id != "" {
@@ -104,7 +104,7 @@ func (f *AgentFacade) lockProvisionTarget(ctx context.Context, id, name string, 
 	}
 }
 
-// BeginContainerMutation holds the reservation through the caller's write and readback.
+// BeginContainerMutation 将预留保持到调用方完成写入与回读。
 func (f *AgentFacade) BeginContainerMutation(ctx context.Context, id, name string) (func(), error) {
 	if !f.Available() {
 		return func() {}, nil
@@ -148,7 +148,7 @@ func (f *AgentFacade) checkProvision(ctx context.Context) error {
 	return f.authorize(ctx)
 }
 
-// InstanceList shares discovery but keeps Web-only fields out of the model projection.
+// InstanceList 共享实例发现逻辑，但不向模型投影暴露仅 Web 使用的字段。
 func (f *AgentFacade) InstanceList(ctx context.Context, engine, version string) (any, error) {
 	if seam.PanelScope(ctx) == "" {
 		return f.Instances(ctx, engine, version)

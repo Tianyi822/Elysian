@@ -284,12 +284,12 @@ type portBindingSpec struct {
 	HostPort string `json:"HostPort"`
 }
 
-// restartPolicySpec RestartPolicy。
+// restartPolicySpec 对应 RestartPolicy。
 type restartPolicySpec struct {
 	Name string `json:"Name"`
 }
 
-// hostConfigSpec HostConfig。
+// hostConfigSpec 对应 HostConfig。
 type hostConfigSpec struct {
 	Memory        int64                        `json:"Memory,omitempty"`
 	NanoCpus      int64                        `json:"NanoCpus,omitempty"`
@@ -303,7 +303,7 @@ type hostConfigSpec struct {
 // networkEndpointSpec NetworkingConfig.EndpointsConfig 行。
 type networkEndpointSpec struct{}
 
-// networkingConfigSpec NetworkingConfig。
+// networkingConfigSpec 对应 NetworkingConfig。
 type networkingConfigSpec struct {
 	EndpointsConfig map[string]networkEndpointSpec `json:"EndpointsConfig"`
 }
@@ -319,8 +319,8 @@ type containerCreateSpec struct {
 	Env              []string                  `json:"Env,omitempty"`
 }
 
-// provisionRequest journals an Engine write for the Agent path. The page path
-// uses the same transport with no provision journal attached.
+// provisionRequest 为 Agent 路径记录 Engine 写入日志。页面路径
+// 使用同一传输，但不附带部署日志。
 func (d *dockerAPI) provisionRequest(ctx context.Context, write provisionWrite, method, path string, query url.Values, body any) (seam.EngineResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return seam.EngineResponse{}, err

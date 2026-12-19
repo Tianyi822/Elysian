@@ -15,8 +15,8 @@ const (
 	instanceLoginVerified   = "verified"
 )
 
-// InstanceCheck separates container and registration facts from an actual
-// login probe. It never carries a credential or raw client output.
+// InstanceCheck 区分容器与登记事实和真实登录探测结果。
+// 它从不携带凭据或原始客户端输出。
 type InstanceCheck struct {
 	ID                string `json:"id"`
 	Name              string `json:"name"`
@@ -35,7 +35,7 @@ func (f *AgentFacade) CheckInstance(ctx context.Context, id string) (InstanceChe
 	return f.service.checkInstance(ctx, id)
 }
 
-// The first registered administrator is also the one exposed by Reveal.
+// 首位已登记的管理员也是 Reveal 所暴露的管理员。
 func instanceAdminRegistration(rows []databaseRecord) databaseRecord {
 	for _, row := range rows {
 		if row.Admin.Password != "" {

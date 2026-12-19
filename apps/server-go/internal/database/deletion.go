@@ -19,8 +19,8 @@ const (
 
 var sqlLogicalIDPattern = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
 
-// DeleteInput binds the approval to the listed instance and, for logical
-// deletion, to one specific registration even if the name is reused later.
+// DeleteInput 将审批绑定到所列实例，并在逻辑删除时
+// 绑定到一条具体登记，即使该名称之后被复用。
 type DeleteInput struct {
 	ID           string `json:"id"`
 	InstanceName string `json:"instanceName"`
@@ -185,8 +185,8 @@ func (s *databaseService) executeDelete(ctx context.Context, spec provisionSpec,
 		if err := docker.maintainMySQLLogical(ctx, target, row.Logical[index], operation); err != nil {
 			return receipt, err
 		}
-		// Preserve the positive readback even if writing the terminal task
-		// receipt fails after the registration has already been cleared.
+		// 即使登记已被清除后写入终态任务回执失败，
+		// 也要保留已核实的肯定回读结果。
 		if err := recordProvisionWrite(ctx, provisionWrite{Stage: "logical-delete-verified", InstanceID: id, Finished: true}); err != nil {
 			return receipt, err
 		}
@@ -207,8 +207,8 @@ func (s *databaseService) clearLogicalRegistration(row databaseRecord, index int
 	return s.deps.registry.put(row)
 }
 
-// Reconciliation can read the engine and finish registration cleanup. It never
-// sends another DROP or Docker DELETE.
+// 对账可以读取引擎并完成登记清理，但绝不会
+// 再次发送 DROP 或 Docker DELETE。
 func (f *AgentFacade) verifyDeleteResolution(ctx context.Context, task ProvisionTask, decision string) (string, error) {
 	s := f.service
 	s.mutationMu.Lock()

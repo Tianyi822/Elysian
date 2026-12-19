@@ -18,8 +18,8 @@ func (task ProvisionTask) IsInstanceCreate() bool {
 	return strings.HasPrefix(task.Target, instanceCreateTargetPrefix)
 }
 
-// InstanceCreateInput is the instance-only Agent contract. The container name is
-// present in the approved arguments even when the model proposes a default.
+// InstanceCreateInput 是仅创建实例的 Agent 契约。即使模型提议默认名，
+// 已批准参数中也会包含容器名称。
 type InstanceCreateInput struct {
 	Engine       string `json:"engine"`
 	Version      string `json:"version"`
@@ -38,7 +38,7 @@ type instanceCreateReceipt struct {
 	FirewallPort    *contract.FirewallPortSync `json:"firewallPort,omitempty"`
 }
 
-// Identity is shared by submission, missing-task verification and reconciliation.
+// Identity 由提交、缺失任务核实与对账共享。
 func (input InstanceCreateInput) Identity() (target, digest string, err error) {
 	if !provisionIDPattern.MatchString(input.RequestID) {
 		return "", "", shared.InvalidRequest("创建数据库实例需要稳定的 64 位小写十六进制请求标识 requestId")

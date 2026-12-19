@@ -14,8 +14,8 @@ type containerBridge struct {
 	verify func(context.Context) error
 }
 
-// ContainerBridge shares the page's service and registration mutex. The caller
-// consumes its dispatch ticket once; verify checks that same authorization.
+// ContainerBridge 共用页面的服务与登记互斥锁。调用方
+// 一次性消费派发票据；verify 校验同一份授权。
 func (f *AgentFacade) ContainerBridge(verify func(context.Context) error) seam.AgentDatabaseContainers {
 	return &containerBridge{facade: f, verify: verify}
 }
@@ -84,7 +84,7 @@ func (b *containerBridge) Lifecycle(ctx context.Context, id, action string) (boo
 	if err := s.checkContainerMutation(ctx, row.ContainerID, row.ContainerName); err != nil {
 		return true, bridgePreflightFailure(err)
 	}
-	// The shared removal path acquires its own reservation.
+	// 共享删除路径会自行获取预留。
 	if action != "remove" || row.Source != sourceManaged {
 		release, err := s.beginProvisionMutation(ctx, row.ContainerID, row.ContainerName)
 		if err != nil {
