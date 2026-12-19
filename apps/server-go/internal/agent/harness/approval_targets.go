@@ -21,8 +21,8 @@ type approvalResponse struct {
 	target   *ApprovalTarget
 }
 
-// MarshalJSON adds display data to the HTTP response without changing the
-// serialized approval used by storage, decisions and replay.
+// MarshalJSON 向 HTTP 响应添加展示数据，不改变
+// 存储、审批与回放使用的序列化 approval。
 func (r approvalResponse) MarshalJSON() ([]byte, error) {
 	raw, err := json.Marshal(r.approval)
 	if err != nil || r.target == nil {

@@ -29,8 +29,8 @@ func TestBlockedTimelineTracksLiveSourcesThroughHistoricalVerification(t *testin
 				return err
 			}
 		}
-		// An already reconciled legacy operation may remain unknown for audit.
-		// It must not make this Run's otherwise available verifier disappear.
+		// 已核对的旧操作可能因审计需要保持 unknown。
+		// 它不得让本 Run 原本可用的核实器消失。
 		if err := saveOperation(ctx, tx, Operation{ID: "manually-reconciled", RunID: old.ID, TaskID: old.TaskID, CallIndex: 1, Status: "unknown"}); err != nil {
 			return err
 		}
@@ -73,7 +73,7 @@ func TestBlockedTimelineTracksLiveSourcesThroughHistoricalVerification(t *testin
 	if verifies != 0 {
 		t.Fatal("read projection performed verification")
 	}
-	// A second unknown may appear after the first wait was recorded.
+	// 记录第一个等待后可能又出现第二个 unknown。
 	other := createRuntimeTestRun(t, s, "second-unknown", runtimeStoreTestTime)
 	if err := s.write(ctx, "second-fence", func(tx sessionstore.Tx) error {
 		if err := saveOperation(ctx, tx, Operation{ID: "second-operation", RunID: other.ID, TaskID: other.TaskID, Status: "unknown"}); err != nil {
@@ -182,8 +182,8 @@ func TestCurrentBlockingRecoveryKeepsGlobalAndScopedProtectionAligned(t *testing
 	if err != nil || len(items) != 1 || items[0].OperationID != "scope-source" {
 		t.Fatalf("scoped read exposed unrelated global protection: %+v %v", items, err)
 	}
-	// Old external waiters could store the concrete resource. They still obey
-	// the global fence when their originally recorded source has been settled.
+	// 旧的外部等待者可能保存了具体资源。当其原先记录的来源已结清时，
+	// 它们仍然服从全局屏障。
 	waiter.Capability.ReadOnly = false
 	if err := s.write(ctx, "legacy-concrete-global-wait", func(tx sessionstore.Tx) error {
 		if err := saveOperation(ctx, tx, waiter); err != nil {

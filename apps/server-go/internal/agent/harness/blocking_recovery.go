@@ -9,8 +9,8 @@ import (
 	hstate "elysian/server/internal/agent/harness/state"
 )
 
-// Use the same live protection set for the timeline and continuation. Historical
-// wait records retain their original source even after that source is settled.
+// 时间线与续聊使用同一份实时保护集合。历史等待记录
+// 即使来源已结清，也保留其原始来源。
 func currentBlockingRecovery(ctx context.Context, db recoveryReader, runID string) ([]BlockingRecovery, error) {
 	result := []BlockingRecovery{}
 	waiters, err := readView(ctx, db).ResourceBlockedOperations(ctx, runID)
@@ -41,7 +41,7 @@ func currentBlockingRecovery(ctx context.Context, db recoveryReader, runID strin
 	}
 	for _, waiter := range waiters {
 		taskControl := waiter.Capability.Metadata.Async && waiter.Capability.Metadata.Action == "cancel" && waiter.Capability.Metadata.TaskDomain != "" && waiter.Capability.Metadata.TaskIDArgument != ""
-		// Older global waiters may have stored a concrete conflicting resource.
+		// 较早的全局等待者可能已保存具体的冲突资源。
 		globalFence := waiter.ResourceWait.Resource == "external:*" || hstate.ExternalOperation(waiter) && !taskControl
 		for _, barrier := range barriers {
 			if globalFence || barrier.OperationID == waiter.ResourceWait.OperationID {
@@ -67,8 +67,8 @@ func currentBlockingRecovery(ctx context.Context, db recoveryReader, runID strin
 	return result, nil
 }
 
-// The manager lock is held by ChatSnapshot. This projection never verifies or
-// changes a historical operation; recovery still requires an explicit action.
+// ChatSnapshot 调用时已持有 Manager 锁。该投影绝不核实或
+// 修改历史操作；恢复仍须显式操作。
 func (m *Manager) blockingRecovery(ctx context.Context, run Run) ([]BlockingRecovery, error) {
 	current, err := currentBlockingRecovery(ctx, m.store, run.ID)
 	if err != nil {

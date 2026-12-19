@@ -146,9 +146,9 @@ func (m *Manager) snapshotWithMode(ctx context.Context, e Environment, modern bo
 			}
 		}
 	}
-	// Task workspace capabilities are supplied by the harness itself rather
-	// than the Docker bridge. The environment still explicitly selects them so
-	// the immutable capability snapshot records the user's choice.
+	// 任务工作区 capability 由 harness 自身提供，而不经由 Docker
+	// bridge。环境仍会显式选择它们，使不可变的 capability
+	// snapshot 记录用户的选择。
 	for _, name := range e.Tools {
 		if capability, ok := taskWorkspaceCapability(name); ok {
 			if m.deps.Workspaces == nil {
@@ -304,8 +304,8 @@ func (m *Manager) ToolCatalog(ctx context.Context, sessionID, domain string, ava
 			if !errors.As(err, &limit) || limit.Code != "capability-limit" {
 				return result, err
 			}
-			// Keep oversized existing selections editable without treating this
-			// read-only catalog as a valid execution snapshot.
+			// 保持超限的既有选择可编辑，同时不把这份
+			// 只读目录视为有效的执行快照。
 			snapshot.Digest = ""
 		}
 		result.SnapshotDigest = snapshot.Digest

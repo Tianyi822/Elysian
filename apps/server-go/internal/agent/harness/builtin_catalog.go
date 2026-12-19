@@ -10,7 +10,7 @@ import (
 
 const catalogChangedCode = "tool-catalog-changed"
 
-// A rejection from this gate proves the selected handler was never entered.
+// 此门禁的拒绝可证明所选 handler 从未被进入。
 type catalogRejection struct{ cause *Error }
 
 func (e *catalogRejection) Error() string { return e.cause.Error() }

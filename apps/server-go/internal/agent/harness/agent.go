@@ -318,8 +318,8 @@ func (a *agentExecution) commitFinal(ctx context.Context, tx sessionstore.Tx, r 
 		r.WorkflowOutputRequestID = a.workflowOutput.RequestID
 	}
 	if hstate.ContinuousRun(*r) {
-		// Keep the last checkpoint. The next round includes unsummarized
-		// facts and compacts them if it reaches the context threshold.
+		// 保留最后一个 checkpoint。下一轮会包含尚未整理的
+		// 事实，并在达到上下文阈值时进行压缩。
 		r.MemoryStatus = "stale"
 	} else if a.stale {
 		r.MemoryStatus = "stale"
