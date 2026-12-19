@@ -120,8 +120,8 @@ var writeCancellationMu sync.Mutex
 
 var writeCancellation context.CancelFunc
 
-// Cancel from inside a real INSERT, after SQLite has evaluated 64 rows. This
-// exercises rollback/connection reuse rather than cancelling a preflight SELECT.
+// 在真实 INSERT 中取消，此时 SQLite 已评估 64 行。这
+// 覆盖回滚／连接复用，而不是取消预检 SELECT。
 func TestActualInsertCancellationPreservesRollbackProtection(t *testing.T) {
 	writeCancellationOnce.Do(func() {
 		if err := sqlite.RegisterScalarFunction("elysian_test_cancel_insert", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {

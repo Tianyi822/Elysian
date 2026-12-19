@@ -20,9 +20,9 @@ ON CONFLICT(id) DO UPDATE SET state=excluded.state,document=excluded.document`, 
 	return err
 }
 
-// resourceLeaseAvailable checks whether a waiting lease can become held. It
-// deliberately has no write side effects so a waiter can be promoted back to
-// queued without reserving its call budget or consuming its approval.
+// resourceLeaseAvailable 检查等待中的租约能否变为持有。它
+// 刻意不产生写入副作用，使等待者能被提升回
+// 排队状态，而不预留调用预算或消耗审批。
 func resourceLeaseAvailable(ctx context.Context, tx *sql.Tx, o Operation, lease ResourceLease) (bool, error) {
 	taskControl := o.Capability.Metadata.Async && o.Capability.Metadata.Action == "cancel" && o.Capability.Metadata.TaskDomain != "" && o.Capability.Metadata.TaskIDArgument != ""
 	if state.ExternalOperation(o) && !taskControl {
@@ -50,9 +50,9 @@ func resourceLeaseAvailable(ctx context.Context, tx *sql.Tx, o Operation, lease 
 	return true, nil
 }
 
-// acquireResourceLease is called in the dispatch transaction before reserving
-// budgets or consuming approval. A denied acquisition commits only a waiter.
-// Earlier conflicting waiters cannot be bypassed by a later operation.
+// acquireResourceLease 在派发事务中、预留预算或消耗审批
+// 之前调用。被拒绝的获取只提交一个等待者。
+// 更早的冲突等待者不能被后续操作绕过。
 func acquireResourceLease(ctx context.Context, tx *sql.Tx, o Operation, now string) (bool, error) {
 	lease := ResourceLease{ID: o.ID, OperationID: o.ID, RunID: o.RunID, ScopeID: o.ID, State: "waiting", Claims: o.ResourceClaims, CreatedAt: now}
 	if o.ScopeID != "" {
@@ -93,13 +93,13 @@ func acquireResourceLease(ctx context.Context, tx *sql.Tx, o Operation, now stri
 	return true, saveResourceLease(ctx, tx, lease)
 }
 
-// settleResourceLease retains unknown claims until reconciliation provides
-// external evidence. Confirmed completion and lease release commit together.
+// settleResourceLease 保留 unknown 声明，直到对账提供
+// 外部证据。已确认完成与租约释放一起提交。
 func settleResourceLease(ctx context.Context, tx *sql.Tx, operationID, now string, unknown bool, evidence, decision string) error {
 	var raw string
 	err := tx.QueryRowContext(ctx, "SELECT document FROM resource_leases WHERE operation_id=?", operationID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil // Pre-v5 operations have no resource lease.
+		return nil // v5 之前的操作没有资源租约。
 	}
 	if err != nil {
 		return err
@@ -118,9 +118,9 @@ func settleResourceLease(ctx context.Context, tx *sql.Tx, operationID, now strin
 	return saveResourceLease(ctx, tx, lease)
 }
 
-// releaseWaitingResourceLeases is used by cancellation/expiry paths. Held or
-// unknown leases are intentionally untouched; only an explicit result or
-// reconciliation can prove that an external operation stopped.
+// releaseWaitingResourceLeases 供取消／过期路径使用。已持有或
+// unknown 的租约故意保持不变；只有显式结果或
+// 对账才能证明外部操作已停止。
 func releaseWaitingResourceLeases(ctx context.Context, tx *sql.Tx, runID, now string) error {
 	leases, err := readDocuments[ResourceLease](ctx, tx, "SELECT document FROM resource_leases WHERE run_id=? AND state='waiting'", runID)
 	if err != nil {
@@ -192,8 +192,8 @@ func resourceWaitReason(ctx context.Context, tx *sql.Tx, o Operation, now string
 	return wait, nil
 }
 
-// Unknown protection is inspected before asking for approval and again in the
-// dispatch transaction. This read does not acquire a lease or authorize work.
+// 未知保护会在请求审批前检查一次，并在
+// 派发事务中再次检查。此读取不获取租约，也不授权工作。
 func unknownResourceWait(ctx context.Context, db interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, o Operation, now string) (*ResourceWait, error) {
@@ -248,10 +248,10 @@ func interruptResourceWaiter(ctx context.Context, tx *sql.Tx, s *store, r *Run, 
 
 type ResourceWait = state.ResourceWait
 
-// recoverRuntimePreparations recovers only the pre-dispatch image preparation
-// boundary. A pull may still be running in Docker, so recovery requests a new
-// human decision and retains unknown preparation: confirmation can inspect the
-// approved digest, but cannot start another pull or replay a command.
+// recoverRuntimePreparations 只恢复派发前的镜像准备
+// 边界。拉取可能仍在 Docker 中运行，因此恢复会请求新的
+// 人工决定并保留 unknown 准备：确认可以检查
+// 已批准摘要，但不能启动另一次拉取或重放命令。
 func (s *store) recoverRuntimePreparations(ctx context.Context, tx *sql.Tx) error {
 	operations, err := readDocuments[Operation](ctx, tx, `SELECT o.document FROM operations o JOIN runs r ON r.id=o.run_id
  WHERE r.state='running' AND json_extract(o.document,'$.preparation.state')='pulling'`)

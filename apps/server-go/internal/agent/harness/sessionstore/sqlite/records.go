@@ -18,9 +18,9 @@ import (
 	"syscall"
 )
 
-// The outbox is part of the same SQLite transaction as each fact. It retains
-// the exact persisted document until its owner expires, so a missing JSONL
-// file can be reconstructed without asking a model or replaying an operation.
+// outbox 与每个事实处于同一 SQLite 事务中。它保留
+// 精确的已持久化文档直到其所有者过期，因此缺失的 JSONL
+// 文件无需询问模型或重放操作即可重建。
 const recordSchema = `
 CREATE TABLE agent_record_outbox (
  seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -51,8 +51,8 @@ CREATE TABLE agent_record_cleanup (
  PRIMARY KEY(owner_kind,owner_id)
 );`
 
-// ROW is substituted only with NEW (trigger) or x (snapshot query). Every
-// other part is a fixed SQL fragment, never caller-provided text.
+// ROW 只会被替换为 NEW（触发器）或 x（快照查询）。其余
+// 部分都是固定 SQL 片段，绝不包含调用方文本。
 type recordSpec struct{ table, key, session, run string }
 
 var sessionAuthorizationRecordSpec = recordSpec{"session_authorizations", "ROW.id", "ROW.session_id", "''"}
@@ -127,7 +127,7 @@ func migrateRecordOutbox(tx *sql.Tx, specs []recordSpec) error {
 		return err
 	}
 	for _, spec := range specs {
-		// Existing v5 rows are current-state snapshots, not invented history.
+		// 既有 v5 行是当前状态快照，不是虚构的历史。
 		if _, err := tx.Exec(recordInsertSQL(spec, "x", "snapshot", "FROM "+spec.table+" AS x") + " ORDER BY x.rowid"); err != nil {
 			return fmt.Errorf("记录旧 %s 状态快照失败：%w", spec.table, err)
 		}
@@ -135,8 +135,8 @@ func migrateRecordOutbox(tx *sql.Tx, specs []recordSpec) error {
 			return err
 		}
 	}
-	// A batch Task is inserted before its Run, so its owner cannot be resolved
-	// in the Task trigger. Bind it when the first batch Run is inserted.
+	// 批次 Task 在其 Run 之前插入，因此无法在 Task 触发器中
+	// 解析其所有者。在插入首个批次 Run 时绑定它。
 	return installBatchTaskRecordTrigger(tx)
 }
 
@@ -151,9 +151,9 @@ func installBatchTaskRecordTrigger(tx *sql.Tx) error {
 	return nil
 }
 
-// v9 widens the outbox owner CHECK without modifying existing sequences or
-// documents. JSONL bytes and watermarks remain valid; only previously omitted
-// standalone probe leases receive current-state snapshots.
+// v9 放宽 outbox 所有者的 CHECK，不修改既有序列或
+// 文档。JSONL 字节与水位保持有效；只有此前遗漏的
+// 独立探测租约获得当前状态快照。
 func migrateProbeRecordOwners(tx *sql.Tx, specs []recordSpec) error {
 	var previousSequence int64
 	if err := tx.QueryRow("SELECT COALESCE(MAX(seq),0) FROM sqlite_sequence WHERE name='agent_record_outbox'").Scan(&previousSequence); err != nil {
@@ -464,8 +464,8 @@ func (s *store) reconcileRecordOwner(owner recordOwner, verifyAll bool) error {
 				case readErr == nil && bytes.Equal(actual, b):
 					offset += int64(len(b))
 				case (errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF)) && len(actual) < len(b) && bytes.HasPrefix(b, actual):
-					// An interrupted append may leave only a prefix of the next
-					// committed line. The authoritative outbox supplies the rest.
+					// 中断的追加可能只留下下一条已提交行的
+					// 前缀。权威 outbox 提供其余部分。
 					if err := f.Truncate(offset); err != nil {
 						return err
 					}
@@ -569,7 +569,7 @@ func purgeRecordOwner(ctx context.Context, tx *sql.Tx, owner recordOwner) error 
 	return err
 }
 
-// recordBatch releases the sole SQLite connection before JSONL reads/writes.
+// recordBatch 在 JSONL 读写前释放唯一的 SQLite 连接。
 type recordEntry struct {
 	line     recordLine
 	sequence int64

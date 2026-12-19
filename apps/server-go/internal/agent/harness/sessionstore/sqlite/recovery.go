@@ -239,8 +239,8 @@ type recoveryReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-// Use the same live protection set for the timeline and continuation. Historical
-// wait records retain their original source even after that source is settled.
+// 时间线与续聊使用同一份实时保护集合。历史等待记录
+// 即使来源已结清，也保留其原始来源。
 func currentBlockingRecovery(ctx context.Context, db recoveryReader, runID string) ([]BlockingRecovery, error) {
 	result := []BlockingRecovery{}
 	waiters, err := readDocuments[Operation](ctx, db, `SELECT document FROM operations WHERE run_id=? AND json_extract(document,'$.resourceWait.unknown')=1`, runID)
@@ -271,7 +271,7 @@ func currentBlockingRecovery(ctx context.Context, db recoveryReader, runID strin
 	}
 	for _, waiter := range waiters {
 		taskControl := waiter.Capability.Metadata.Async && waiter.Capability.Metadata.Action == "cancel" && waiter.Capability.Metadata.TaskDomain != "" && waiter.Capability.Metadata.TaskIDArgument != ""
-		// Older global waiters may have stored a concrete conflicting resource.
+		// 较早的全局等待者可能已保存具体的冲突资源。
 		globalFence := waiter.ResourceWait.Resource == "external:*" || state.ExternalOperation(waiter) && !taskControl
 		for _, barrier := range barriers {
 			if globalFence || barrier.OperationID == waiter.ResourceWait.OperationID {
@@ -299,8 +299,8 @@ func currentBlockingRecovery(ctx context.Context, db recoveryReader, runID strin
 
 type BlockingRecovery = state.BlockingRecovery
 
-// Recover only a proven checkpoint. Unknown tools retain their original
-// identities and are left to the existing domain reconciliation monitor.
+// 只恢复已有证明的 checkpoint。unknown 工具保留其原始
+// 身份，交由现有领域对账监视器处理。
 func (s *store) recoverContinuous(ctx context.Context, tx *sql.Tx, r *Run) (bool, error) {
 	if !state.ContinuousRun(*r) || state.Terminal(r.Status) || r.PolicyFrozen || r.CancelRequestedAt != "" || r.SupersededByRunID != "" {
 		return false, nil
@@ -370,9 +370,9 @@ func (s *store) freezeContinuousRuns(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// A supporting build may unfreeze scheduling only after validating the same
-// active Run and its durable execution protection. Terminal/cancelled history
-// remains frozen; no operation is resubmitted by this transition.
+// 提供支持的构建只有在验证同一活动 Run 及其持久
+// 执行保护后，才能解除调度冻结。终态／已取消历史
+// 保持冻结；此转换不会重投任何操作。
 func (s *store) thawContinuousRuns(ctx context.Context, tx *sql.Tx) error {
 	if s.freezeContinuous {
 		return nil

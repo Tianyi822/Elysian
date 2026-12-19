@@ -171,7 +171,7 @@ func TestAgentRecordsRecoverCommitAndAppendCrashPoints(t *testing.T) {
 				}
 				return nil
 			}
-			// The database commit is successful even if its file copy fails.
+			// 即使文件副本失败，数据库提交仍然成功。
 			_, err := s.change(context.Background(), run.ID, "receipt", func(tx *sql.Tx, r *Run) error {
 				r.Status, r.EndedAt = StateSucceeded, stamp(s.now())
 				return s.event(context.Background(), tx, r, "run/succeeded", "", nil, nil)
@@ -336,8 +336,8 @@ func TestAgentRecordsRetentionAndCleanupRecovery(t *testing.T) {
 		file, _ := s.recordPath(owner)
 		paths = append(paths, file)
 	}
-	// A replica fault leaves persistent cleanup work; restart removes both
-	// files before deleting their cleanup markers.
+	// 副本故障留下持久清理工作；重启会在删除清理
+	// 标记之前移除两个文件。
 	s.failRecords(errors.New("disk unavailable"))
 	if err := s.sweep(context.Background(), 30); err != nil {
 		t.Fatal(err)

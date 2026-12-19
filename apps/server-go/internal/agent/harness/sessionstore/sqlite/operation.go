@@ -66,8 +66,8 @@ func recoverOperations(ctx context.Context, tx *sql.Tx, now time.Time) error {
 		if err = saveOperation(ctx, tx, o); err != nil {
 			return err
 		}
-		// Even a trusted read can lose its stop acknowledgement at restart.
-		// Every retained unknown lease needs an explicit reconciliation handle.
+		// 即使是受信任读取，也可能在重启时丢失停止确认。
+		// 每个保留的 unknown 租约都需要显式对账句柄。
 		var barriers int
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM execution_barriers WHERE operation_id=?", o.ID).Scan(&barriers); err != nil {
 			return err
@@ -108,8 +108,8 @@ func saveSessionAuthorization(ctx context.Context, tx *sql.Tx, a SessionAuthoriz
 	return err
 }
 
-// Synchronous receipts and domain receipts share the same protection transition.
-// Only administrative reconciliation may release an unknown result without a receipt.
+// 同步回执与领域回执共享同一保护状态转换。
+// 只有管理对账可以在没有回执时释放 unknown 结果。
 func settleOperationProtection(ctx context.Context, tx *sql.Tx, id, ended string, unknown bool) error {
 	barriers, err := readDocuments[ExecutionBarrier](ctx, tx, "SELECT document FROM execution_barriers WHERE operation_id=?", id)
 	if err != nil {
@@ -154,8 +154,8 @@ func readProbeLease(ctx context.Context, db interface {
 	return lease, nil
 }
 
-// Only confirmed released probes expire. Pending review, in-flight, and
-// unknown execution facts retain their lease and complete recovery ledger.
+// 只有已确认释放的探测租约才过期。待审阅、在途与
+// unknown 执行事实保留其租约和完整恢复账本。
 func sweepProbeRecords(ctx context.Context, tx *sql.Tx, cutoff string) error {
 	leases, err := readDocuments[ResourceLease](ctx, tx, `SELECT document FROM resource_leases
  WHERE run_id='' AND operation_id='' AND state='released' AND json_extract(document,'$.source')='mcp-probe'
