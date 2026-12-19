@@ -551,8 +551,8 @@ func TestListRetainsCleanupAfterContainerDeletionPartiallySucceeds(t *testing.T)
 	if err := fixture.service.RemoveContainer(ctx, row.ContainerID); err == nil {
 		t.Fatal("expected volume removal failure")
 	}
-	// The initial list can race with Docker deleting the container. A later list
-	// has no container ID at all; both must retain the same cleanup row.
+	// 首次列表可能与 Docker 删除容器竞争。之后的列表
+	// 完全没有容器 ID；两者都必须保留同一条清理行。
 	for range 2 {
 		rows, err := fixture.service.List(ctx)
 		if err != nil || len(rows) != 1 || rows[0].ID != row.ContainerID || rows[0].Status != statusMissing || rows[0].VolumeName != row.VolumeName || !rows[0].NeedsAttention || rows[0].CredentialsVerified {

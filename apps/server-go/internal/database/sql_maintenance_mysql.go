@@ -75,9 +75,9 @@ func (d *dockerAPI) prepareSQLMaintenance(ctx context.Context, target adminTarge
 		return nil, shared.Conflict("无法用登记凭据核验数据库管理员")
 	}
 	operation.Accounts = []mysqlAdminAccount{{Host: host}}
-	// Official managed images can initialize a second root account for TCP
-	// access on the container network. Rotate it only after proving that it
-	// authenticates with the same registered credential.
+	// 官方受管镜像可能为容器网络上的 TCP 访问初始化第二个 root 账号。
+	// 只有在证明它使用同一份已登记凭据可以通过认证后，
+	// 才能轮换它。
 	if address := mysqlNetworkAddress(info); managed && address != "" {
 		networkHost, err := d.mysqlAdminHost(ctx, target, address)
 		if err != nil {

@@ -7,7 +7,7 @@ import (
 	"elysian/server/internal/shared"
 )
 
-// Web waits for the original task to commit. Only its public receipt goes to disk.
+// Web 等待原任务提交。只有其公开回执会写入磁盘。
 type webProvisionResult struct {
 	value any
 	err   error
@@ -130,8 +130,8 @@ func (f *AgentFacade) deleteWeb(ctx context.Context, id, logicalID, volume strin
 	return err
 }
 
-// The caller already holds the database provision reservation, so adoption
-// cannot start or end between this read and the ordinary Docker deletion.
+// 调用方已持有数据库部署预留，因此在此次读取与普通 Docker 删除之间，
+// 接管不会开始或结束。
 func (f *AgentFacade) CheckGenericRemoval(ctx context.Context, id string) error {
 	if !f.Available() {
 		return shared.Unavailable("数据库登记管理不可用")

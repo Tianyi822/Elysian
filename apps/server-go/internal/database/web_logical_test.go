@@ -38,7 +38,7 @@ func TestWebLogicalRouteBindsInstanceAndRestoresTask(t *testing.T) {
 		t.Fatalf("任务不得混入其他实例：%d %s", other.Code, other.Body.String())
 	}
 	f.facade.operationMu.Lock()
-	f.facade.operations = nil // simulate a reload from disk
+	f.facade.operations = nil // 模拟从磁盘重新加载
 	f.facade.operationMu.Unlock()
 	listed := doRequest(t, router, "GET", "/"+id+"/logical-database-tasks?requestId="+provisionRequest, sameOriginHeaders(), nil)
 	var tasks []webLogicalTask

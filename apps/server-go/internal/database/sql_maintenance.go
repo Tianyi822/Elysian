@@ -21,8 +21,8 @@ type sqlMaintenanceView struct {
 	LogicalID string `json:"logicalId,omitempty"`
 }
 
-// Persist the replacement credential and the exact Exec identity before a
-// write can run. Reveal continues to reject this target until readback commits.
+// 在写入可以执行前，先持久化替换凭据与精确的 Exec 身份。
+// 在回读提交之前，Reveal 继续拒绝该目标。
 type sqlMaintenance struct {
 	sqlMaintenanceView
 	Password string              `json:"password,omitempty"`
@@ -96,8 +96,8 @@ func (f *AgentFacade) maintainSQL(ctx context.Context, id string, intent sqlMain
 	if err != nil {
 		return err
 	}
-	// Use the same reservation as provision and Docker, without excluding a
-	// retry of this operation's own pending journal.
+	// 使用与部署和 Docker 相同的预留，同时不排除
+	// 对本次操作自身待处理日志的重试。
 	release, err := f.lockProvisionTarget(ctx, id, row.ContainerName, false)
 	if err != nil {
 		return err
