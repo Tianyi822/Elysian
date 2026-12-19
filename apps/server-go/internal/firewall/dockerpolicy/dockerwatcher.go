@@ -26,16 +26,16 @@ func trustedDockerHelper(path string, uid uint32) (*os.File, error) {
 	})
 }
 
-// HelperImage carries the release manifest without opening the embedded ELF.
-// Development builds supply only Open and hand off the running executable.
+// HelperImage 携带发布清单，而无需打开内嵌 ELF。
+// 开发构建只提供 Open，并移交正在运行的可执行文件。
 type HelperImage struct {
 	Size   int64
 	SHA256 string
 	Open   func(dir string) (*os.File, error)
 }
 
-// stageDockerHelper retains the last working file across an interrupted handoff.
-// The lifecycle lock covers both files and the watcher verification.
+// stageDockerHelper 在交接中断时保留上一份可用文件。
+// 生命周期锁同时覆盖这两个文件与 watcher 校验。
 func stageDockerHelper(dir string, image HelperImage, uid uint32) (pending bool, err error) {
 	backup := filepath.Join(dir, dockerHelperBackup)
 	saved, err := trustedDockerHelper(backup, uid)
@@ -72,8 +72,8 @@ func stageDockerHelper(dir string, image HelperImage, uid uint32) (pending bool,
 	}
 	if !pending {
 		if err := writeDockerFirewallHelper(backup, current); err != nil {
-			// A failed directory sync can follow a successful rename. The
-			// installed helper has not been replaced in that case.
+			// 目录同步失败可能发生在 rename 成功之后。此时
+			// 已安装的 helper 尚未被替换。
 			return false, err
 		}
 	}
@@ -128,7 +128,7 @@ func restoreDockerHelper(dir string, uid uint32) error {
 		return err
 	}
 	defer saved.Close()
-	// Keep the durable backup until the restored watcher is verified.
+	// 保留持久备份，直到恢复后的 watcher 验证通过。
 	return writeDockerFirewallHelper(filepath.Join(dir, dockerHelperName), saved)
 }
 
@@ -136,8 +136,8 @@ func finishDockerHelper(dir string) error {
 	if err := atomicfile.SyncDirectory(dir); err != nil {
 		return err
 	}
-	// If cleanup is interrupted and the backup reappears, the next startup
-	// verifies the currently selected watcher before retiring it again.
+	// 如果清理被中断且备份再次出现，下次启动会先校验
+	// 当前选中的 watcher，再将其退役。
 	return os.Remove(filepath.Join(dir, dockerHelperBackup))
 }
 

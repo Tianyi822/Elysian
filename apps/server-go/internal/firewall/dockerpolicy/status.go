@@ -15,7 +15,7 @@ type FirewallPaths struct {
 	UfwConf       string
 }
 
-// defaultFirewallPaths DEFAULT_FIREWALL_PATHS。
+// defaultFirewallPaths 对应 DEFAULT_FIREWALL_PATHS。
 func DefaultPaths() FirewallPaths {
 	return FirewallPaths{
 		DefaultUfw:    "/etc/default/ufw",
@@ -76,8 +76,8 @@ func (d *Firewall) GuardStatus(ctx context.Context) Status {
 	if err != nil || !owned {
 		return result
 	}
-	// On v1 (including the production recovery drop-in), the original unit
-	// still runs the watcher. For v2 the compatibility unit only runs sync.
+	// 在 v1（包括生产恢复 drop-in）中，原始 unit
+	// 仍运行 watcher。在 v2 中兼容 unit 只运行 sync。
 	unit := dockerFirewallService
 	if installed, err := ownedSystemdFile(dockerWatchFile, dockerWatchUnit); err == nil && installed {
 		unit = dockerWatchService
