@@ -22,6 +22,7 @@ export interface Step {
 export interface StepperProps {
   steps: Step[]
   current: number
+  currentStatus?: string
   completed?: boolean
   failed?: boolean
   ariaLabel?: string
@@ -33,6 +34,7 @@ export interface StepperProps {
 export function Stepper({
   steps,
   current,
+  currentStatus = '进行中',
   completed = false,
   failed = false,
   ariaLabel = 'Progress',
@@ -55,7 +57,7 @@ export function Stepper({
     'flex min-w-0',
     vertical
       ? 'items-start gap-3 text-left'
-      : 'w-full flex-col items-center gap-2 px-1.5 text-center',
+      : 'w-full flex-col items-center gap-2 px-1.5 text-center @max-[21rem]/stepper:px-0.5',
   )
 
   React.useEffect(() => {
@@ -94,6 +96,7 @@ export function Stepper({
   const list = (
     <motion.ol
       ref={vertical ? undefined : viewportRef}
+      data-easyui="stepper"
       layoutScroll={!vertical}
       role="list"
       aria-label={ariaLabel}
@@ -119,7 +122,7 @@ export function Stepper({
                 ? 'current'
                 : 'upcoming'
         const clickable = Boolean(onStepChange) && state === 'complete'
-        const status = state === 'complete' ? '已完成' : state === 'failed' ? '失败' : state === 'current' ? '进行中' : '待执行'
+        const status = state === 'complete' ? '已完成' : state === 'failed' ? '失败' : state === 'current' ? currentStatus : '待执行'
 
         const indicator = (
           <span
@@ -131,7 +134,7 @@ export function Stepper({
               state === 'upcoming' && 'border-line text-fg-subtle',
             )}
           >
-            {state === 'current' && !reduced ? (
+            {vertical && state === 'current' && !reduced ? (
               <motion.span
                 layoutId={`${uid}-ring`}
                 transition={spring}
@@ -160,7 +163,7 @@ export function Stepper({
             <span
               className={cn(
                 'text-sm transition-colors duration-300',
-                vertical ? 'truncate' : 'text-balance',
+                vertical ? 'truncate' : 'text-balance @max-[21rem]/stepper:text-xs',
                 state === 'upcoming' ? 'text-fg-subtle' : 'font-medium text-fg',
               )}
             >
@@ -199,6 +202,18 @@ export function Stepper({
             className={cn('relative min-w-0', vertical && 'pb-7 last:pb-0')}
           >
             {row}
+            {/* 横向各列等宽，以首列为原点平移，弹窗高度改变时不补间屏幕坐标。 */}
+            {!vertical && index === 0 && !completed && !failed && !reduced && (
+              <motion.span
+                aria-hidden
+                initial={false}
+                animate={{ x: `${active * 100}%` }}
+                transition={spring}
+                className="pointer-events-none absolute inset-x-0 top-0 flex h-7 items-center justify-center"
+              >
+                <span className="size-9 shrink-0 rounded-full border border-line" />
+              </motion.span>
+            )}
             {index < last ? (
               <span
                 aria-hidden

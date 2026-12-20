@@ -24,6 +24,8 @@
     "PeekCard.tsx": "src/components/ui/PeekCard.tsx",
     "Sidebar.tsx": "src/components/ui/sidebar.tsx",
     "Stepper.tsx": "src/components/ui/stepper.tsx",
+    "AnimatedFileUpload.tsx": "src/components/ui/AnimatedFileUpload.tsx",
+    "Form.tsx": "src/components/ui/Form.tsx",
     "ThinkingOrb.tsx": "src/components/ui/ThinkingOrb.tsx",
     "Sheet.tsx": "src/components/ui/sheet.tsx",
     "SmoothAccordion.tsx": "src/components/ui/SmoothAccordion.tsx",
@@ -33,6 +35,8 @@
     "Loader.tsx": "src/components/ui/Loader.tsx"
   },
   "adaptations": [
+    "Adapt AnimatedFileUpload's compact drop zone, drag springs and file row to a controlled single archive. Support keyboard selection, replacement, removal and reduced motion. Let the deployment dialog validate selections and start the actual upload on confirmation. Omit automatic uploads, timers and simulated progress.",
+    "Use the Form input, textarea and controlled radio group with panel field styles, native keyboard behavior and a local radio dot animation. Use the shared Stepper for website deployment, with accessible stage labels from task state and no forward navigation. Translate the horizontal ring in equal column widths to keep the animation inside the track when a dialog recenters.",
     "Adapt the EasyUI Combobox panel's measured sliding highlight and 520/40/0.6 spring for SpringSelect card sorting. Use 44px rows, 14px highlights and a 20px surface. Radix radio items own focus, selection and scrolling without a second search input. Keep the sort prefix on the trigger and honor reduced motion.",
     "Share StatCard surface and typography with the dashboard overview. Adapt the official DonutChart semi layout and SVG arc geometry as a static used-capacity gauge with semantic colors and an adjacent text readout.",
     "Adapt Sheet and SmoothAccordion to the container detail drawer. Preserve the right-side spring and swipe dismissal, use Radix for modal focus and the shared ScrollArea for the body, and apply semantic colors and reduced-motion support. Use full viewport width on phones.",
@@ -84,6 +88,8 @@
     "PeekCard.tsx": "f2287ce01ae6b6e7be28ca8d6a803dff91a20c96",
     "Sidebar.tsx": "a64cd82c1adc0b44ec4f495e45b3b4d76f1f0143",
     "Stepper.tsx": "a64cd82c1adc0b44ec4f495e45b3b4d76f1f0143",
+    "AnimatedFileUpload.tsx": "f7193ce6f96d38fb39734c0ed8be43567a7eee4a",
+    "Form.tsx": "f7193ce6f96d38fb39734c0ed8be43567a7eee4a",
     "ThinkingOrb.tsx": "f2287ce01ae6b6e7be28ca8d6a803dff91a20c96",
     "AnimatedTabs.tsx": "bffca39c47c9d212356ba62cc8bee7571c7adc82",
     "SpringSelect.tsx": "bffca39c47c9d212356ba62cc8bee7571c7adc82",
