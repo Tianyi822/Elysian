@@ -6,12 +6,41 @@
  */
 'use client';
 
-import React, { useState, useRef, useId } from 'react';
-import { motion, AnimatePresence, useReducedMotion, type HTMLMotionProps } from 'framer-motion';
+import React, { useLayoutEffect, useState, useRef } from 'react';
+import { animate, motion, AnimatePresence, useMotionValue, useReducedMotion, type HTMLMotionProps } from 'framer-motion';
 import { ChevronDown } from 'lucide-react';
 import { cn } from './utils';
 import { motionTransitions } from './motion-tokens';
 import { Button } from '../Button'
+
+/** 只在同一条轨道内移动两侧边缘。切换后再量两个按钮，弹窗重排、滚动和外层位移不会进入动画。 */
+function usePillIndicator() {
+  const ref = useRef<HTMLSpanElement>(null);
+  const previous = useRef<HTMLElement | null>(null);
+  const left = useMotionValue(0);
+  const right = useMotionValue(0);
+
+  useLayoutEffect(() => {
+    const from = previous.current;
+    const to = ref.current?.parentElement ?? null;
+    if (from === to) return;
+    previous.current = to;
+    if (!from || !to || from.parentElement !== to.parentElement || !from.offsetWidth || !to.offsetWidth) {
+      left.jump(0);
+      right.jump(0);
+      return;
+    }
+
+    // 连续切换时从滑块当前的可见位置接续，纵向始终贴合按钮。
+    const dx = from.offsetLeft - to.offsetLeft;
+    left.jump(left.get() + dx);
+    right.jump(right.get() - dx + to.offsetWidth - from.offsetWidth);
+    animate(left, 0, motionTransitions.springMorph);
+    animate(right, 0, motionTransitions.springMorph);
+  });
+
+  return { ref, style: { left, right } };
+}
 
 export interface PillSubItem {
   id: string;
@@ -72,7 +101,8 @@ export const PillNavigation: React.FC<PillNavigationProps> = ({
 }) => {
   const [internalActiveId, setActiveId] = useState(defaultValue || items[0]?.id || '');
   const activeId = value ?? internalActiveId;
-  const instanceId = useId();
+  const mainIndicator = usePillIndicator();
+  const subIndicator = usePillIndicator();
   const [activeSubId, setActiveSubId] = useState<string | undefined>(defaultSubValue);
   const [submenuOpen, setSubmenuOpen] = useState(true);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -154,7 +184,7 @@ export const PillNavigation: React.FC<PillNavigationProps> = ({
     >
       {/* 1. Main Segmented Control Bar */}
       <div
-        className="inline-flex max-w-full items-center overflow-x-auto rounded-full border border-control-line bg-surface-raised p-1 [scrollbar-width:none]"
+        className="relative inline-flex max-w-full items-center overflow-x-auto rounded-full border border-control-line bg-surface-raised p-1 [scrollbar-width:none]"
       >
         {items.map((item) => {
           const active = item.id === activeId;
@@ -181,9 +211,8 @@ export const PillNavigation: React.FC<PillNavigationProps> = ({
                 <motion.span
                   data-easyui-indicator
                   aria-hidden="true"
-                  layoutId={`easyui-pill-main-${instanceId}`}
-                  transition={motionTransitions.springMorph}
-                  className="absolute inset-0 rounded-full bg-fg"
+                  {...mainIndicator}
+                  className="pointer-events-none absolute inset-0 rounded-full bg-fg"
                 />
               )}
               {active && reducedMotion && (
@@ -211,14 +240,13 @@ export const PillNavigation: React.FC<PillNavigationProps> = ({
         {activeItem && hasSubmenu && submenuOpen && (
           <motion.div
             key={activeItem.id}
-            layout={!reducedMotion}
             initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.96 }}
             animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
             exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.96 }}
             transition={motionTransitions.springGentle}
             role="menu"
             aria-label={`${activeItem.label}子选项`}
-            className="inline-flex items-center gap-1 rounded-full border border-control-line bg-surface p-1"
+            className="relative inline-flex items-center gap-1 rounded-full border border-control-line bg-surface p-1"
           >
             {(activeItem.children || []).map((subItem) => {
               const isSubActive = subItem.id === activeSubId;
@@ -239,9 +267,8 @@ export const PillNavigation: React.FC<PillNavigationProps> = ({
                 >
                   {isSubActive && !reducedMotion && (
                     <motion.span
-                      layoutId={`easyui-pill-sub-${instanceId}`}
-                      transition={motionTransitions.springMorph}
-                      className="absolute inset-0 rounded-full bg-surface-raised border border-control-line"
+                      {...subIndicator}
+                      className="pointer-events-none absolute inset-0 rounded-full bg-surface-raised border border-control-line"
                     />
                   )}
                   {isSubActive && reducedMotion && (
