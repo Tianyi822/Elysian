@@ -12,8 +12,8 @@ import { StaleDataBanner } from '../../components/states/StaleDataBanner'
 import { RefreshButton } from '../../components/RefreshState'
 import { useWebsitesStore } from '../../stores/websitesStore'
 import { accessConfigEntryVisible, useDependencyProbeStore } from '../../stores/dependencyProbeStore'
-import { CTL_PRIMARY, CTL_TOOLBAR } from '../../components/formControl'
-import { SelectDropdown } from '../../components/SelectDropdown'
+import { CTL_CARD_GRID, CTL_PRIMARY, CTL_TOOLBAR } from '../../components/formControl'
+import { GooeySelect } from '../../components/GooeySelect'
 import { WebsiteDetailSheet } from './WebsiteDetailSheet'
 import { WebsitesCard } from './WebsitesCard'
 import { WebsitesCreateDialog } from './WebsitesCreateDialog'
@@ -24,7 +24,7 @@ import { filterWebsiteProjects } from './websitesListing'
 import { useFeedbackMessage } from '../../components/useFeedbackMessage'
 import { useSilentPolling } from '../../components/useSilentPolling'
 import { useMessageStore } from '../../stores/messageStore'
-import { Button } from '../../components/Button'
+import { Button, ButtonPressFeedback } from '../../components/Button'
 import { messageOf } from '../../utils/errorMessage'
 import { captureAuthGeneration } from '../../utils/authGeneration'
 
@@ -33,8 +33,6 @@ import { captureAuthGeneration } from '../../utils/authGeneration'
  * 同款卡片网格、详情抽屉。五种运行时类型共用一张列表，类型在创建时选择、
  * 在卡片与详情抽屉上以标签呈现。横幅是域级状态：通道不可用或配置漂移时如实
  * 呈现，不影响四状态判定。
- *
- * 瀑布列布局：卡片高度随内容伸缩，不强制对齐。
  */
 
 const TOOL_BUTTON_CLASS = CTL_PRIMARY
@@ -146,79 +144,74 @@ export function WebsitesPanel() {
     }
   }
 
+  // 空态上下等分留白。窄屏页头已占用 3rem，在底部留出对应空间。
   return (
-    <div>
-      {refreshError ? <StaleDataBanner className="mb-3" error={refreshError} onRetry={() => void load(gateway)} /> : null}
-      <div className={`${CTL_TOOLBAR} rect-toolbar shell-first-row mb-4 flex flex-wrap items-center gap-2 panel-surface px-4 py-3`}>
-        <Button variant="primary" type="button" onClick={openCreate} className={TOOL_BUTTON_CLASS}>
-          添加项目
-        </Button>
-        <Button variant="primary" type="button" className={TOOL_BUTTON_CLASS} aria-expanded={taskListOpen} onClick={() => setTaskListOpen((value) => !value)}>部署任务{tasks.some((task) => websiteDeploymentIsActive(task.state) || task.state === 'awaiting-config') ? `（${tasks.filter((task) => websiteDeploymentIsActive(task.state) || task.state === 'awaiting-config').length}）` : ''}</Button>
-        {accessConfigEntryVisible(dependencyReport, dependencyStatus) ? (
-          <Button variant="primary" type="button" onClick={() => setCaddyConfigOpen(true)} className={TOOL_BUTTON_CLASS}>
-            访问配置
-          </Button>
-        ) : null}
+    <div className={filtered.length === 0
+      ? 'grid min-h-[calc(100%-3rem)] grid-cols-1 grid-rows-[1fr_auto_1fr] max-md:pb-12 md:min-h-full'
+      : undefined}>
+      <div className="flex flex-col">
+        {refreshError ? <StaleDataBanner className="mb-3" error={refreshError} onRetry={() => void load(gateway)} /> : null}
+        <ButtonPressFeedback value={false}>
+          <div role="group" aria-label="网站项目工具栏"
+            className={`${CTL_TOOLBAR} shell-first-row mb-4 flex flex-wrap items-center gap-2 md:first:-mt-2 [--ctl-height:var(--message-button-size)] [--easyui-search-height:var(--ctl-height)]`}>
+            <Button variant="primary" type="button" onClick={openCreate} className={TOOL_BUTTON_CLASS}>
+              添加项目
+            </Button>
+            <Button variant="primary" type="button" className={TOOL_BUTTON_CLASS} aria-expanded={taskListOpen} onClick={() => setTaskListOpen((value) => !value)}>部署任务{tasks.some((task) => websiteDeploymentIsActive(task.state) || task.state === 'awaiting-config') ? `（${tasks.filter((task) => websiteDeploymentIsActive(task.state) || task.state === 'awaiting-config').length}）` : ''}</Button>
+            {accessConfigEntryVisible(dependencyReport, dependencyStatus) ? (
+              <Button variant="primary" type="button" onClick={() => setCaddyConfigOpen(true)} className={TOOL_BUTTON_CLASS}>
+                访问配置
+              </Button>
+            ) : null}
 
-        <div className="flex w-full flex-wrap items-center gap-2 lg:ml-auto lg:w-auto">
-          <SelectDropdown
-            ariaLabel="项目分类"
-            items={[
-              { value: 'all', label: '全部分类' },
-              ...WEBSITE_CATEGORIES.map((value: WebsiteCategory) => ({
-                value,
-                label: WEBSITE_CATEGORY_LABELS[value],
-              })),
-            ]}
-            value={category}
-            onSelect={setCategory}
-          />
-          <div className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
-            <SearchInput
-              id="website-search"
-              label="搜索项目名称或备注"
-              value={search}
-              onChange={setSearch}
-              placeholder="请输入项目名称或备注"
-              className="w-full"
-            />
+            <div className="flex w-full flex-wrap items-center gap-2 lg:ml-auto lg:w-auto">
+              <GooeySelect
+                width={168}
+                ariaLabel="项目分类"
+                items={[
+                  { value: 'all', label: '全部分类' },
+                  ...WEBSITE_CATEGORIES.map((value: WebsiteCategory) => ({
+                    value,
+                    label: WEBSITE_CATEGORY_LABELS[value],
+                  })),
+                ]}
+                value={category}
+                onSelect={setCategory}
+              />
+              <div className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
+                <SearchInput
+                  id="website-search"
+                  expandOnFocus={false}
+                  label="搜索项目名称或备注"
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="请输入项目名称或备注"
+                  className="w-full"
+                />
+              </div>
+              <RefreshButton onPress={() => { void Promise.all([load(gateway), recheck(gateway)]) }} busy={refreshing || rechecking} />
+            </div>
           </div>
-          <RefreshButton onPress={() => { void Promise.all([load(gateway), recheck(gateway)]) }} busy={refreshing || rechecking} />
-        </div>
+        </ButtonPressFeedback>
+        {taskListOpen && <div className="mb-4 space-y-2 panel-surface p-4" aria-label="部署任务列表">
+          {taskError ? <p role="alert" className="text-xs text-danger">{taskError}</p> : tasks.length === 0 ? <p className="text-xs text-fg-muted">暂无部署任务</p> : tasks.map((task) => <Button unstyled type="button" key={task.id} onClick={() => setSelectedTask(task)} className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3 text-left text-xs hover:bg-surface-raised"><span className="min-w-0 break-all">{task.name}</span><span className="flex flex-col gap-1 text-right"><span>{deploymentTaskSummary(task)}</span>{!websiteDeploymentIsActive(task.state) && task.state !== 'awaiting-config' ? <time dateTime={task.updatedAt} className="text-fg-muted">完成于 {formatDateTime(task.updatedAt)}</time> : null}</span></Button>)}
+        </div>}
+        {projects.some((project) => project.accessMode === 'domain') && (proxyStatus.state === 'unavailable' || proxyStatus.detail !== null) ? (
+          <ProxyStatusBanner
+            detail={proxyStatus.detail}
+            unavailable={proxyStatus.state === 'unavailable'}
+            reconciling={reconciling}
+            onReconcile={() => void reconcileProxy(gateway)}
+          />
+        ) : null}
       </div>
-      {taskListOpen && <div className="mb-4 space-y-2 panel-surface p-4" aria-label="部署任务列表">
-        {taskError ? <p role="alert" className="text-xs text-danger">{taskError}</p> : tasks.length === 0 ? <p className="text-xs text-fg-muted">暂无部署任务</p> : tasks.map((task) => <Button unstyled type="button" key={task.id} onClick={() => setSelectedTask(task)} className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3 text-left text-xs hover:bg-surface-raised"><span className="min-w-0 break-all">{task.name}</span><span className="flex flex-col gap-1 text-right"><span>{deploymentTaskSummary(task)}</span>{!websiteDeploymentIsActive(task.state) && task.state !== 'awaiting-config' ? <time dateTime={task.updatedAt} className="text-fg-muted">完成于 {formatDateTime(task.updatedAt)}</time> : null}</span></Button>)}
-      </div>}
-      {projects.some((project) => project.accessMode === 'domain') && (proxyStatus.state === 'unavailable' || proxyStatus.detail !== null) ? (
-        <ProxyStatusBanner
-          detail={proxyStatus.detail}
-          unavailable={proxyStatus.state === 'unavailable'}
-          reconciling={reconciling}
-          onReconcile={() => void reconcileProxy(gateway)}
-        />
-      ) : null}
 
       {filtered.length === 0 ? (
-        projects.length === 0 ? (
-          <EmptyState
-            title="您的列表为空"
-            description="添加一个项目，从这里统一查看各运行时的网站与部署信息。"
-            action={
-              <Button variant="primary" type="button" onClick={openCreate} className={TOOL_BUTTON_CLASS}>
-                添加一个项目
-              </Button>
-            }
-          />
-        ) : (
-          <EmptyState title="没有匹配的项目" description="换个关键词，或清空搜索与分类筛选。" />
-        )
+        <EmptyState variant="plain" title={projects.length === 0 ? '项目为空' : '没有匹配的项目'} />
       ) : (
-        <ul
-          aria-label="网站项目列表"
-          className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] items-start gap-4"
-        >
+        <ul aria-label="网站项目列表" className={CTL_CARD_GRID}>
           {filtered.map((project) => (
-            <li key={project.id} className="min-w-0">
+            <li key={project.id} className="h-full min-w-0">
               <WebsitesCard
                 project={project}
                 busy={busyIds.includes(project.id) || rollbackIds.includes(project.id) || tasks.some((task) => task.projectId === project.id && (websiteDeploymentIsActive(task.state) || task.state === 'awaiting-config'))}
@@ -239,9 +232,6 @@ export function WebsitesPanel() {
         </ul>
       )}
 
-      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-fg-muted">
-        <span className="ml-auto tabular-nums">共 {projects.length} 个项目</span>
-      </div>
       {createDialogOpen ? <WebsitesCreateDialog /> : null}
       {redeployTarget ? <WebsitesCreateDialog project={redeployTarget} onClose={() => setRedeployTarget(undefined)} /> : null}
       {selectedTask ? <WebsitesCreateDialog existingTask={selectedTask} project={projects.find((project) => project.id === selectedTask.projectId)} onClose={() => setSelectedTask(undefined)} /> : null}

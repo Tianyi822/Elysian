@@ -1,21 +1,80 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DependencyProbeReport } from '@elysian/contracts'
 import { createMockGateway } from '../../adapters/mock/gateway'
-import { resetWebsitesData } from '../../adapters/mock/websitesData'
+import { addWebsiteProject, resetWebsitesData, setWebsiteProjectRunning } from '../../adapters/mock/websitesData'
+import { CTL_CARD_GRID } from '../../components/formControl'
 import { useDependencyProbeStore } from '../../stores/dependencyProbeStore'
 import { useWebsitesStore } from '../../stores/websitesStore'
 import { renderApp } from '../../test/renderApp'
 
 beforeEach(() => {
   resetWebsitesData()
-  useWebsitesStore.setState({ status: 'idle', projects: [], createDialogOpen: false, refreshing: false, errorMessage: undefined, proxyStatus: { state: 'active', detail: null } })
+  useWebsitesStore.setState({ status: 'idle', projects: [], search: '', category: 'all', createDialogOpen: false, refreshing: false, errorMessage: undefined, proxyStatus: { state: 'active', detail: null } })
   useDependencyProbeStore.getState().reset()
 })
 
 const READY: DependencyProbeReport = { docker: { state: 'ok', detail: null }, caddy: { state: 'ok', detail: null } }
 const CADDY_MISSING: DependencyProbeReport = { docker: READY.docker, caddy: { state: 'missing', detail: '未接通' } }
+
+describe('网站项目列表', () => {
+  it('空列表显示无框图标与文案，保留工具栏添加入口，隐藏项目总数', async () => {
+    renderApp('/websites')
+    const empty = await screen.findByText('项目为空')
+    expect(empty.closest('.panel-surface')).toBeNull()
+    expect(empty.parentElement?.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.getByRole('button', { name: '添加项目' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '添加一个项目' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/共\s*\d+\s*个项目/)).not.toBeInTheDocument()
+  })
+
+  it('已有项目使用共享卡片网格，搜索无匹配与未部署分开提示', async () => {
+    const user = userEvent.setup()
+    const docs = addWebsiteProject('html', { name: 'docs', port: 8088, access: { mode: 'direct' } })
+    setWebsiteProjectRunning(docs.id, true)
+    addWebsiteProject('html', { name: 'portal', port: 8089, access: { mode: 'direct' } })
+    renderApp('/websites')
+    const list = await screen.findByRole('list', { name: '网站项目列表' })
+    expect(list).toHaveClass(CTL_CARD_GRID)
+    expect(within(list).getByRole('article', { name: 'docs' })).toHaveTextContent('运行中')
+    expect(within(list).getByRole('article', { name: 'portal' })).toHaveTextContent('已停止')
+    expect(screen.queryByText(/共\s*\d+\s*个项目/)).not.toBeInTheDocument()
+    const search = screen.getByRole('searchbox', { name: '搜索项目名称或备注' })
+    await user.type(search, 'other')
+    expect(screen.getByText('没有匹配的项目').closest('.panel-surface')).toBeNull()
+    expect(screen.queryByText('项目为空')).not.toBeInTheDocument()
+    await user.clear(search)
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+  })
+
+  it('无外框工具栏关闭按压回弹，分类菜单支持点击和键盘筛选', async () => {
+    const user = userEvent.setup()
+    const gateway = createMockGateway({ eventIntervalMs: 60_000, eventStream: 'memory' })
+    vi.spyOn(gateway.dependencies, 'probe').mockResolvedValue(READY)
+    renderApp('/websites', { gateway })
+    await screen.findByRole('button', { name: '访问配置' })
+    const toolbar = screen.getByRole('group', { name: '网站项目工具栏' })
+    expect(toolbar).not.toHaveClass('panel-surface')
+    const controls = within(toolbar)
+    const search = controls.getByRole('searchbox', { name: '搜索项目名称或备注' })
+    await user.type(search, 'demo')
+    for (const button of controls.getAllByRole('button')) {
+      expect(button).not.toHaveAttribute('data-press-button')
+    }
+    await user.click(controls.getByRole('button', { name: '清空搜索' }))
+    const trigger = controls.getByRole('button', { name: '项目分类：全部分类' })
+    expect(trigger.closest('[data-easyui="gooey-menu"]')).toBeInTheDocument()
+    await user.click(trigger)
+    await user.click(screen.getByRole('option', { name: '测试环境' }))
+    expect(useWebsitesStore.getState().category).toBe('testing')
+    expect(trigger).toHaveAccessibleName('项目分类：测试环境')
+    expect(trigger).toHaveFocus()
+    await user.keyboard('{Enter}{Home}{Enter}')
+    expect(useWebsitesStore.getState().category).toBe('all')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  })
+})
 
 describe('网站页依赖入口', () => {
   it('Caddy 缺失时显示添加项目，不显示访问配置', async () => {

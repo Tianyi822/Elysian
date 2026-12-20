@@ -5,14 +5,15 @@ import {
   WEBSITE_CATEGORY_LABELS,
   WEBSITE_RUN_STATE_LABELS,
 } from '@elysian/contracts'
-import { Pencil, Play, Square, Trash2 } from '../../components/icons'
+import { Globe, Pencil, Play, Square, Trash2 } from '../../components/icons'
+import { CTL_CARD_ACTION, CTL_TILE } from '../../components/formControl'
 import { IconButton } from '../../components/IconButton'
 import { StatusTag } from '../../components/StatusTag'
 import type { StatusTone } from '../../components/StatusTag'
 import { Button } from '../../components/Button'
 
 /*
- * 网站项目卡片：瀑布列表里的单卡，高度随内容伸缩。
+ * 网站项目卡片与容器、数据库共用网格和信息格，同一行的操作区底部对齐。
  * 纯展示组件，数据与回调全部由 props 注入，列布局由面板负责。
  * 卡片整体点击打开详情；内部的链接与按钮都要阻断冒泡，避免误触发。
  */
@@ -31,15 +32,12 @@ const RUNTIME_SHORT: Record<WebsiteProjectKind, string> = {
   html: 'HTML',
 }
 
-const ACTION_BUTTON =
-  'action-button gap-1 border border-line px-2 py-1 text-xs text-fg-muted transition-colors hover:text-fg disabled:cursor-not-allowed disabled:opacity-50'
-
 /** 元信息格：标签在上、值在下，密度与容器卡片的指标格一致。 */
 function MetaCell({ label, value, numeric = false }: { label: string; value: string; numeric?: boolean }) {
   return (
-    <p className="rounded-lg bg-surface-raised px-3 py-2">
+    <p className={CTL_TILE}>
       <span className="block text-xs text-fg-subtle">{label}</span>
-      <span className={`mt-0.5 block truncate text-xs font-medium text-fg ${numeric ? 'tabular-nums' : ''}`}>
+      <span className={`mt-0.5 block wrap-anywhere font-medium text-fg ${numeric ? 'tabular-nums' : ''}`}>
         {value}
       </span>
     </p>
@@ -82,24 +80,29 @@ export function WebsitesCard({
       aria-label={project.name}
       aria-busy={refreshing}
       onClick={onOpenDetail}
-      className="flex cursor-pointer flex-col gap-2 panel-surface p-4"
+      className="flex h-full min-w-0 cursor-pointer flex-col gap-2 panel-surface p-4"
     >
-      {/* 不用 header 元素：测试工具链将其一律算作 banner 角色，会与顶栏 banner 冲突。 */}
       <div className="flex min-w-0 items-center gap-2">
-        <h3 className="min-w-0 flex-1 truncate text-sm font-semibold" title={project.name}>
-          {project.name}
-        </h3>
+        <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-control-line bg-surface-raised text-fg-muted">
+          <Globe aria-hidden size={18} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 className="wrap-anywhere text-sm font-semibold">{project.name}</h3>
+          <p className="mt-0.5 wrap-anywhere text-xs text-fg-muted">
+            {project.accessMode === 'direct' ? '端口直连' : project.domain}
+          </p>
+        </div>
         <StatusTag label={WEBSITE_RUN_STATE_LABELS[project.runState]} tone={RUN_TONE[project.runState]} />
       </div>
       {/* 元信息：端口、环境、运行时（含类型短名）；PID 仅运行中且有进程号。 */}
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-2 [&>:last-child:nth-child(odd)]:col-span-2">
         <MetaCell label="端口" value={String(project.port)} numeric />
         <MetaCell label="环境" value={WEBSITE_CATEGORY_LABELS[project.category]} />
-        {running && project.pid !== null ? <MetaCell label="PID" value={String(project.pid)} numeric /> : null}
         <MetaCell label="运行时版本" value={runtimeVersionLabel(project)} />
+        {running && project.pid !== null ? <MetaCell label="PID" value={String(project.pid)} numeric /> : null}
         {project.buildRuntimeVersion && <MetaCell label="构建版本" value={`${RUNTIME_SHORT[project.kind]} ${project.buildRuntimeVersion}`} />}
       </div>
-      <p className="rounded-lg bg-surface-raised px-3 py-2">
+      <p className={CTL_TILE}>
         <span className="block text-xs text-fg-subtle">根目录</span>
         <Link
           to={`/files${project.rootDir}`}
@@ -113,7 +116,7 @@ export function WebsitesCard({
       <div className="mt-auto flex flex-wrap items-center gap-2">
         <Button variant="outline"
           type="button"
-          className={ACTION_BUTTON}
+          className={CTL_CARD_ACTION}
           disabled={busy}
           onClick={(event) => {
             event.stopPropagation()
@@ -122,8 +125,8 @@ export function WebsitesCard({
         >
           详情
         </Button>
-        {onRedeploy && <Button variant="outline" type="button" className={ACTION_BUTTON} disabled={busy} onClick={(event) => { event.stopPropagation(); onRedeploy() }}>重新部署</Button>}
-        {onRollback && <Button variant="outline" type="button" className={ACTION_BUTTON} disabled={busy} onClick={(event) => { event.stopPropagation(); onRollback() }}>回滚</Button>}
+        {onRedeploy && <Button variant="outline" type="button" className={CTL_CARD_ACTION} disabled={busy} onClick={(event) => { event.stopPropagation(); onRedeploy() }}>重新部署</Button>}
+        {onRollback && <Button variant="outline" type="button" className={CTL_CARD_ACTION} disabled={busy} onClick={(event) => { event.stopPropagation(); onRollback() }}>回滚</Button>}
         <div className="ml-auto flex items-center gap-1.5" onClick={(event) => event.stopPropagation()}>
           <IconButton
             label={running ? '停止' : '启动'}
