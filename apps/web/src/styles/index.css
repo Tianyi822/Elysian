@@ -276,6 +276,7 @@
 
 /* 全站共用形状与外壳尺寸，业务页面不另设主题变体。 */
 @theme {
+  --radius-dialog: 1.375rem;
   --radius-xl: 0.875rem;
   --radius-lg: 0.5rem;
 }
@@ -296,6 +297,7 @@
 
   .panel-surface[role="dialog"],
   .panel-surface[role="alertdialog"] {
+    border-radius: var(--radius-dialog);
     box-shadow: 0 20px 64px -16px var(--t-panel-shadow);
   }
 

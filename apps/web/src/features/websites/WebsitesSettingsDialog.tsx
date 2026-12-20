@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useState } from 'react'
 import { useGateway } from '../../adapters/GatewayProvider'
-import { X } from '../../components/icons'
+import { DialogCloseButton } from '../../components/DialogSurface'
 import { FORM_CONTROL_HEIGHT_CLASS } from '../../components/formControl'
 import { useWebsitesStore } from '../../stores/websitesStore'
 import { Button } from '../../components/Button'
@@ -48,17 +48,9 @@ export function WebsitesSettingsDialog() {
           className="fixed left-1/2 top-1/2 z-[55] flex max-h-[min(40rem,calc(100vh-3rem))] w-[min(30rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden panel-surface shadow-2xl"
         >
           <Dialog.Title className="sr-only">设置项目 {settingsTarget.name}</Dialog.Title>
-          <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5">
-            <span className="text-sm font-medium text-fg">设置项目 {settingsTarget.name}</span>
-            <Dialog.Close asChild>
-              <Button variant="ghost" size="icon"
-                type="button"
-                aria-label="关闭弹窗"
-                className="inline-flex size-7 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-raised hover:text-fg"
-              >
-                <X aria-hidden size={15} />
-              </Button>
-            </Dialog.Close>
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-2.5">
+            <span className="min-w-0 text-sm font-medium text-fg wrap-anywhere">设置项目 {settingsTarget.name}</span>
+            <DialogCloseButton tooltip={false} />
           </div>
 
           <div className="flex flex-col gap-4 overflow-y-auto px-4 py-4">

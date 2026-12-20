@@ -3,7 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { useRef, useState } from 'react'
 import { isValidWebsiteDomain, type WebsiteAccessInput, type WebsiteProject } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
-import { X } from '../../components/icons'
+import { DialogCloseButton } from '../../components/DialogSurface'
 import { accessConfigEntryVisible, useDependencyProbeStore } from '../../stores/dependencyProbeStore'
 import { useWebsitesStore } from '../../stores/websitesStore'
 import { Button } from '../../components/Button'
@@ -100,7 +100,7 @@ export function CaddyConfigDialog({ onClose, onAddProject }: { onClose: () => vo
       <Dialog.Content aria-describedby="access-config-description" className="fixed left-1/2 top-1/2 z-[55] flex max-h-[calc(100vh-2rem)] w-[min(52rem,calc(100vw-1.5rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden panel-surface shadow-2xl">
         <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
           <div><Dialog.Title className="text-base font-semibold text-fg">访问配置</Dialog.Title><Dialog.Description id="access-config-description" className="mt-1 text-xs text-fg-muted">选择项目，再选择 IP 直连或域名 HTTPS 访问。</Dialog.Description></div>
-          <Dialog.Close asChild><Button variant="outline" type="button" aria-label="关闭访问配置" disabled={saving} className="rounded-lg p-1.5 text-fg-muted hover:bg-surface-raised hover:text-fg"><X aria-hidden size={16} /></Button></Dialog.Close>
+          <DialogCloseButton label="关闭访问配置" disabled={saving} tooltip={false} />
         </div>
         <div className="space-y-4 overflow-y-auto p-4 sm:p-5">
           <div role="status" className={`${SECTION} text-xs ${available ? 'text-success' : 'text-warning'}`}>
