@@ -3,23 +3,31 @@ import { deploymentTaskSummary } from './deploymentTaskSummary'
 import * as Dialog from '@radix-ui/react-dialog'
 import { ChipGroup } from '../../components/ChipGroup'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { WEBSITE_PROJECT_KIND_LABELS, isValidWebsiteProjectName, isValidWebsitePort, isValidWebsiteDomain, parseProjectNameFromGitUrl, websiteDeploymentIsActive } from '@elysian/contracts'
+import { WEBSITE_DEPLOYMENT_STATE_LABELS, WEBSITE_PROJECT_KIND_LABELS, isValidWebsiteProjectName, isValidWebsitePort, isValidWebsiteDomain, parseProjectNameFromGitUrl, websiteDeploymentIsActive } from '@elysian/contracts'
 import type { WebsiteSource, WebsiteBuildConfig, WebsiteDeploymentTask, WebsiteProject, WebsiteRuntimeCatalogReport } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { useWebsitesStore } from '../../stores/websitesStore'
 import { useWebsiteDeploymentsStore } from '../../stores/websiteDeploymentsStore'
 import { accessConfigEntryVisible, useDependencyProbeStore } from '../../stores/dependencyProbeStore'
-import { IconButton } from '../../components/IconButton'
+import { DialogCloseButton } from '../../components/DialogSurface'
+import { AnimatedFileUpload } from '../../components/easyui/AnimatedFileUpload'
+import { Input, RadioGroup, Textarea } from '../../components/easyui/Form'
+import { Stepper } from '../../components/easyui/Stepper'
+import { ScrollArea } from '../../components/ScrollArea'
 import { SelectDropdown } from '../../components/SelectDropdown'
-import { X } from '../../components/icons'
-import { FORM_CONTROL_HEIGHT_CLASS } from '../../components/formControl'
+import { ToggleSwitch } from '../../components/ToggleSwitch'
 import { useSilentPolling } from '../../components/useSilentPolling'
 import { useMessageStore } from '../../stores/messageStore'
 import { Button } from '../../components/Button'
 import { messageOf } from '../../utils/errorMessage'
 import { captureAuthGeneration } from '../../utils/authGeneration'
 
-const INPUT = `${FORM_CONTROL_HEIGHT_CLASS} w-full rounded-lg border border-control-line bg-surface-raised px-2.5 text-sm text-fg placeholder:text-fg-subtle disabled:opacity-60`
+const DEPLOYMENT_STEPS = [{ title: '项目来源' }, { title: '识别与部署配置' }, { title: '执行进度' }]
+const ARCHIVE_EXTENSIONS = ['.zip', '.tar.gz', '.tgz']
+const PACKAGE_MODES = [
+  { value: 'source', label: '源码（测试并构建）' },
+  { value: 'artifact', label: '已构建产物（跳过测试与构建）' },
+] as const
 const BUTTON = 'rounded-lg border border-control-line bg-surface-raised px-3 py-2 text-xs font-medium text-fg hover:border-fg-subtle disabled:cursor-not-allowed disabled:opacity-50'
 const TOOL_LABEL: Record<string, string> = { javac: '普通 Java · JDK', maven: 'Maven', gradle: 'Gradle', npm: 'npm', pnpm: 'pnpm', yarn: 'Yarn', bun: 'Bun', go: 'Go Modules', pip: 'Python / pip', uv: 'Python / uv', poetry: 'Python / Poetry', static: '静态目录', artifact: '已构建产物' }
 const TEST_LABEL = { pending: '等待测试', passed: '测试与检查已通过', failed: '测试或构建未完成，请查看日志', absent: '未发现测试', skipped: '已明确跳过测试' }
@@ -39,7 +47,7 @@ export function WebsitesCreateDialog({ project, existingTask, onClose }: { proje
   const close = onClose ?? useWebsitesStore.getState().closeCreate
   const [auth] = useState(captureAuthGeneration)
   const currentSession = () => auth === captureAuthGeneration()
-  const [step, setStep] = useState(1)
+  const [step, setStep] = useState(existingTask ? 3 : 1)
   const [sourceType, setSourceType] = useState<'archive' | 'git'>('archive')
   const [mode, setMode] = useState<'source' | 'artifact'>('source')
   const [file, setFile] = useState<File>()
@@ -122,11 +130,19 @@ export function WebsitesCreateDialog({ project, existingTask, onClose }: { proje
     if (!name) setName(prepared.type === 'git' ? parseProjectNameFromGitUrl(prepared.gitUrl ?? url) ?? prepared.name : prepared.name.replace(/\.(?:zip|tar\.gz)$/i, ''))
     if (prepared.report.candidates.length === 1) chooseCandidate(prepared.report.candidates[0]!.id, prepared)
   }
+  const selectArchive = (files: File[]) => {
+    const archive = files[0]
+    let problem: string | undefined
+    if (files.length > 1) problem = '请一次选择一个项目压缩包'
+    else if (archive && !ARCHIVE_EXTENSIONS.some(ext => archive.name.toLowerCase().endsWith(ext))) problem = '请选择 ZIP、tar.gz 或 tgz 压缩包'
+    else if (archive && archive.size > 512 * 1024 * 1024) problem = '压缩包不能超过 512 MiB'
+    setFile(problem ? undefined : archive)
+    setError(problem)
+  }
   const prepare = async () => {
     if (!currentSession()) return
     if (!api) { setError('部署接口尚未接入'); return }
-    if (sourceType === 'archive' && !file) { setError('请选择 ZIP 或 tar.gz 压缩包'); return }
-    if (file && file.size > 512 * 1024 * 1024) { setError('压缩包不能超过 512 MiB'); return }
+    if (sourceType === 'archive' && !file) { setError(error ?? '请选择 ZIP、tar.gz 或 tgz 压缩包'); return }
     const controller = new AbortController(); abort.current = controller; setBusy(true); setError(undefined)
     const current = () => !controller.signal.aborted && currentSession()
     try {
@@ -173,78 +189,106 @@ export function WebsitesCreateDialog({ project, existingTask, onClose }: { proje
     void api?.cancel(task.id).catch((e: unknown) => { if (currentSession()) setError(errorOf(e)) })
   }
   const waiting = task?.state === 'awaiting-config'
+  const archiveError = step === 1 && sourceType === 'archive' && !file ? error : undefined
   const configuration = step === 2 || (step === 3 && waiting)
+  const warnings = configuration ? configurationWarning(source, config.candidateId) : ''
   const label = (id: string, text: string, children: React.ReactNode) => <div className="space-y-1"><label htmlFor={id} className="block text-xs font-medium text-fg-muted">{text}</label>{children}</div>
   const runtimeSelect = (field: 'buildVersion' | 'runtimeVersion', title: string) => <div className="space-y-1"><p id={`deploy-${field}-label`} className="text-xs font-medium text-fg-muted">{title}</p><SelectDropdown ariaLabel={title} items={entries.map((entry) => ({ value: entry.version, label: entry.version }))} value={config[field] ?? ''} fallbackLabel={catalogLoading ? '正在加载版本…' : '请选择精确版本'} onSelect={(value) => patch({ [field]: value })} fullWidth disabled={busy || waiting} search={{ ariaLabel: `搜索${title}`, placeholder: '搜索版本号（包含历史补丁）' }} /></div>
 
   return <Dialog.Root open onOpenChange={(open) => { if (!open) closeDialog() }}><Dialog.Portal>
     <Dialog.Overlay className="fixed inset-0 z-50 bg-overlay" />
     <Dialog.Content aria-describedby="deployment-description" onOpenAutoFocus={(event) => { event.preventDefault(); document.getElementById('deployment-description')?.focus() }} onPointerDownOutside={(e) => e.preventDefault()} onInteractOutside={(e) => e.preventDefault()} className="fixed left-1/2 top-1/2 z-[55] flex max-h-[calc(100dvh-2rem)] w-[min(38rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden panel-surface shadow-2xl">
-      <div className="flex items-center justify-between border-b border-line px-4 py-3"><Dialog.Title className="text-sm font-medium">{existingTask ? `部署任务 · ${existingTask.name}` : project ? `重新部署 ${project.name}` : '添加项目'}</Dialog.Title><IconButton label="关闭弹窗" onPress={closeDialog}><X aria-hidden size={15} /></IconButton></div>
-      <div className="flex flex-wrap gap-2 border-b border-line px-4 py-3 text-xs" aria-label="部署步骤">{['项目来源', '识别与部署配置', '执行进度'].map((text, i) => <span key={text} aria-current={step === i + 1 ? 'step' : undefined} className={step === i + 1 ? 'font-medium text-fg' : 'text-fg-subtle'}>{i + 1}. {text}</span>)}</div>
-      <div className="space-y-4 overflow-y-auto px-4 py-4">
-        <Dialog.Description id="deployment-description" tabIndex={-1} className="text-xs text-fg-muted">获取项目后确认配置，测试与构建在隔离容器内执行。每个项目使用独立运行容器。</Dialog.Description>
-        {step === 1 && <>
-          <ChipGroup ariaLabel="项目来源" value={sourceType} onSelect={setSourceType} disabled={busy}
-            items={[{ value: 'archive', label: '上传压缩包' }, { value: 'git', label: 'Git 仓库' }]} />
-          {sourceType === 'archive' ? label('deploy-archive', '项目压缩包', <input id="deploy-archive" type="file" accept=".zip,.tar.gz,.tgz" disabled={busy} onChange={(e) => setFile(e.target.files?.[0])} className="block w-full text-xs text-fg-muted file:mr-3 file:rounded-lg file:border file:border-line file:bg-surface-raised file:px-3 file:py-2 file:text-fg" />) : <>
-            {label('deploy-git', 'Git 地址（HTTPS）', <input id="deploy-git" className={INPUT} value={url} disabled={busy} placeholder="https://github.com/org/repo.git" onChange={(e) => setUrl(e.target.value)} />)}
-            {label('deploy-ref', '分支、标签或提交（可选）', <input id="deploy-ref" className={INPUT} value={gitRef} disabled={busy} placeholder="留空使用远端默认分支" onChange={(e) => setGitRef(e.target.value)} />)}
-            {label('deploy-token', '私有仓库令牌（可选）', <input id="deploy-token" type="password" autoComplete="off" className={INPUT} value={token} disabled={busy} placeholder="仅用于本次拉取，不保存或写入日志" onChange={(e) => setToken(e.target.value)} />)}
-          </>}
-          <div className="space-y-2"><p className="text-xs font-medium text-fg-muted">包内容</p>{(['source', 'artifact'] as const).map((value) => <label key={value} className="mr-4 inline-flex items-center gap-2 text-xs"><input type="radio" name="deploy-mode" checked={mode === value} disabled={busy} onChange={() => setMode(value)} />{value === 'source' ? '源码（测试并构建）' : '已构建产物（跳过测试与构建）'}</label>)}</div>
-          <p className="text-xs text-fg-subtle">支持 ZIP / tar.gz，默认上限 512 MiB；展开上限 2 GiB、10 万条目。来源保留 24 小时。</p>
-          {busy && <p role="status" className="text-xs text-fg-muted">{source?.state === 'preparing' ? '正在拉取并识别项目…' : '正在上传、解压并识别项目…'}</p>}
-        </>}
-        {configuration && <>
-          {source?.commit && <p className="break-all text-xs text-fg-muted">已固定提交：{source.commit}</p>}
-          {source?.report?.warnings.map((warning) => <p key={warning} className="text-xs text-warning">{warning}</p>)}
-          <SelectDropdown ariaLabel="项目目录与构建工具" items={(source?.report?.candidates ?? []).map((c) => ({ value: c.id, label: `${c.directory} · ${WEBSITE_PROJECT_KIND_LABELS[c.kind]} · ${TOOL_LABEL[c.tool]}` }))} value={config.candidateId} fallbackLabel="请选择项目目录与构建工具" onSelect={chooseCandidate} fullWidth disabled={busy || waiting} />
-          {candidate && <>
-            {candidate.warnings.map((warning) => <p key={warning} className="text-xs text-warning">{warning}</p>)}
-            {label('deploy-name', '项目名称 *', <input id="deploy-name" className={INPUT} value={name} disabled={busy || !!project || waiting} onChange={(e) => setName(e.target.value)} placeholder="如 订单中心-api" />)}
-            {runtimeKind && source?.mode === 'source' && runtimeSelect('buildVersion', candidate.kind === 'java' ? '构建 JDK 版本' : '构建运行时版本')}
-            {(candidate.kind === 'node' || candidate.kind === 'html') && <SelectDropdown ariaLabel="部署目标" items={candidate.kind === 'html' ? [{ value: 'static', label: 'Nginx 静态站点' }] : [{ value: 'service', label: 'Node 服务' }, { value: 'static', label: 'Nginx 静态站点' }]} value={config.target} onSelect={(target) => patch({ target, artifact: '' })} fullWidth disabled={busy || waiting} />}
-            {runtimeKind && config.target === 'service' && runtimeSelect('runtimeVersion', candidate.kind === 'java' ? '运行 JRE 版本' : '运行时版本')}
-            {config.target === 'static' && <p className="text-xs text-fg-muted">运行环境：固定官方 Nginx；构建版本单独记录。</p>}
-            {candidate.requiredVersion && <p className="text-xs text-fg-muted">项目声明版本要求：{candidate.requiredVersion}</p>}
-            {candidate.entries.length > 0 ? <SelectDropdown ariaLabel="项目入口或主类" items={candidate.entries.map((entry) => ({ value: entry, label: entry }))} value={config.entry ?? ''} fallbackLabel="请选择入口（多个入口必须选择）" onSelect={(entry) => patch({ entry })} fullWidth disabled={busy} /> : label('deploy-entry', candidate.kind === 'java' ? '主类（非可执行 JAR 必填）' : '项目入口（可选）', <input id="deploy-entry" className={INPUT} value={config.entry ?? ''} disabled={busy} onChange={(e) => patch({ entry: e.target.value })} placeholder={candidate.kind === 'java' ? '如 com.example.Main' : '无法自动识别时补充入口'} />)}
-            {source?.mode === 'source' && <div className="rounded-lg border border-line p-3 text-xs"><p>测试：{candidate.testSteps.length ? candidate.testSteps.join(' → ') : '未发现测试'}</p><p className="mt-2">构建：{candidate.buildSteps.join(' → ') || '无需构建'}</p><p className="mt-2">构建工具：{TOOL_LABEL[candidate.tool]}{candidate.wrapper ? ' · 项目 Wrapper' : ''}{config.toolVersion ? ` ${config.toolVersion}` : ''}</p></div>}
-            {task?.artifacts && task.artifacts.length > 0 ? <SelectDropdown ariaLabel="部署产物" items={task.artifacts.map((artifact) => ({ value: artifact, label: artifact }))} value={config.artifact ?? ''} fallbackLabel="请选择构建产物" onSelect={(artifact) => patch({ artifact })} fullWidth disabled={busy} /> : label('deploy-artifact', '产物位置（可选）', <input id="deploy-artifact" className={INPUT} value={config.artifact ?? ''} onChange={(e) => patch({ artifact: e.target.value })} placeholder={candidate.artifacts.join(' / ') || '自动查找；多产物时暂停等待选择'} disabled={busy} />)}
-            {label('deploy-port', '端口 *', <input id="deploy-port" className={INPUT} inputMode="numeric" value={port} disabled={busy || !!project || waiting} onChange={(e) => setPort(Number(e.target.value.replace(/\D/g, '')))} />)}
-            {config.target === 'service' && <>
-              {label('deploy-command', '启动命令 *', <input id="deploy-command" className={INPUT} value={config.command} disabled={busy} placeholder={task?.suggestedCommand || candidate.suggestedCommand || '填写项目实际启动命令；Java 可在构建后确认'} onChange={(e) => patch({ command: e.target.value })} />)}
-              {(task?.suggestedCommand || candidate.suggestedCommand) && <Button variant="outline" type="button" className={BUTTON} disabled={busy} onClick={() => patch({ command: task?.suggestedCommand || candidate.suggestedCommand })}>采用建议</Button>}
-              <p className="text-xs text-fg-subtle">服务需监听容器内的 0.0.0.0:{port}；启动命令作为参数执行。普通 JAR 根据清单、主类与依赖确定启动方式。</p>
-            </>}
-            {caddyReady && !project && !waiting && <div className="space-y-2"><SelectDropdown ariaLabel="访问方式" items={[{ value: 'direct', label: 'IP＋端口直连 · HTTP' }, { value: 'domain', label: '域名访问 · HTTPS' }]} value={accessMode} onSelect={setAccessMode} fullWidth />{finalAccessMode === 'domain' && <>{label('deploy-domain', '域名 *', <input id="deploy-domain" className={INPUT} value={domain} onChange={(e) => setDomain(e.target.value)} />)}{label('deploy-cert', '公开 CA 证书链', <input id="deploy-cert" type="file" accept=".pem,.crt" onChange={(e) => void readCertificate(e.target.files?.[0], false)} className="block w-full text-xs" />)}{label('deploy-key', '私钥', <input id="deploy-key" type="file" accept=".pem,.key" onChange={(e) => void readCertificate(e.target.files?.[0], true)} className="block w-full text-xs" />)}</>}</div>}
-            {label('deploy-note', '备注（可选）', <input id="deploy-note" className={INPUT} value={note} onChange={(e) => setNote(e.target.value)} disabled={busy || waiting} />)}
-            {source?.mode === 'source' && candidate.kind !== 'html' && !waiting && <>
-              <Button variant="link" type="button" className="text-xs text-fg-muted underline underline-offset-4" aria-expanded={advanced} onClick={() => setAdvanced((old) => !old)}>高级构建配置</Button>
-              {advanced && <div className="space-y-3"><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={config.skipTests} onChange={(e) => patch({ skipTests: e.target.checked })} />明确跳过测试（将记录跳过原因）</label>{!candidate.wrapper && TOOL_DEFAULT[candidate.tool] && label('deploy-tool', '构建工具精确版本', <input id="deploy-tool" className={INPUT} value={config.toolVersion ?? ''} onChange={(e) => patch({ toolVersion: e.target.value })} />)}{label('deploy-tests', '自定义测试步骤（每行一个命令）', <textarea id="deploy-tests" className={`${INPUT} min-h-20 resize-none py-2`} value={customTests} onChange={(e) => setCustomTests(e.target.value)} placeholder="留空使用识别出的测试" />)}{label('deploy-build', '自定义构建步骤（每行一个命令）', <textarea id="deploy-build" className={`${INPUT} min-h-20 resize-none py-2`} value={customBuild} onChange={(e) => setCustomBuild(e.target.value)} placeholder="留空使用识别出的构建步骤" />)}<p className="text-xs text-fg-subtle">步骤只在该任务的非特权构建容器内执行；默认 2 CPU / 2 GiB，20 分钟超时。</p></div>}
-            </>}
-          </>}
-        </>}
-        {step === 3 && task && <>
-          <p role="status" className="text-sm font-medium">{deploymentTaskSummary(task)}</p>
-          <p className="text-xs text-fg-muted">{TEST_LABEL[task.testResult]}</p>
-          {task.buildImage && <p className="break-all text-xs text-fg-muted">构建镜像：{task.buildImage}</p>}
-          {task.runtimeImage && <p className="break-all text-xs text-fg-muted">运行镜像：{task.runtimeImage}</p>}
-          {task.error && <p role="alert" className="text-xs text-danger">{task.error}</p>}
-          {waiting && task.artifacts?.length === 0 && <p className="text-xs text-warning">未找到产物，请填写工作区内的产物路径。</p>}
-          <pre role="log" aria-label="部署日志" tabIndex={0} className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-line bg-surface p-3 font-mono text-xs text-fg-muted">{logs || '等待任务日志…'}</pre>
-          <p className="text-xs text-fg-subtle">任务记录与日志保留 30 天。关闭窗口后，可从「部署任务」重新进入；页面刷新不会重新提交任务。</p>
-        </>}
-        {error && <p role="alert" className="text-xs text-danger">{error}</p>}
-        {configuration && configurationWarning(source, config.candidateId) && <p role="status" className="text-xs text-warning">{configurationWarning(source, config.candidateId)}</p>}
-        {configuration && catalog?.stale && <p role="status" className="text-xs text-warning">{catalog.detail || '使用已获取的版本目录缓存'}</p>}
-        {configuration && runtimeKind && catalogError && <div role="alert" className="text-xs text-danger">{catalogError}<Button variant="outline" type="button" className={`${BUTTON} ml-2`} onClick={() => setCatalogAttempt((old) => old + 1)}>重试版本目录</Button></div>}
+      <div className="flex shrink-0 items-center justify-between gap-3 px-4 pt-4 sm:px-5">
+        <Dialog.Title className="min-w-0 text-base font-semibold wrap-anywhere">{existingTask ? `部署任务 · ${existingTask.name}` : project ? `重新部署 ${project.name}` : '添加项目'}</Dialog.Title>
+        <DialogCloseButton />
       </div>
-      <div className="flex flex-wrap justify-end gap-2 border-t border-line px-4 py-3">
-        {step === 1 && busy ? <Button variant="outline" type="button" className={BUTTON} onClick={() => { abort.current?.abort(); if (source?.id) void api?.discardSource(source.id).catch(() => {}) }}>取消准备</Button> : <Button variant="outline" type="button" className={BUTTON} onClick={closeDialog}>{step === 3 && websiteDeploymentIsActive(task?.state ?? 'failed') ? '关闭，后台继续' : '关闭'}</Button>}
-        {step === 1 && <Button variant="outline" type="button" className={BUTTON} disabled={busy || !api} onClick={() => void prepare()}>{busy ? '准备中…' : '获取并识别'}</Button>}
-        {step === 2 && <><Button variant="outline" type="button" className={BUTTON} disabled={busy} onClick={() => setStep(1)}>返回来源</Button><Button variant="outline" type="button" className={BUTTON} disabled={busy || !candidate || (runtimeKind !== undefined && !(source?.mode === 'artifact' && config.target === 'static') && !catalog)} onClick={() => void deploy()}>{busy ? '正在提交…' : source?.mode === 'artifact' ? '部署并启动' : '构建并部署'}</Button></>}
-        {step === 3 && waiting && <Button variant="primary" type="button" className={BUTTON} disabled={busy} onClick={() => void deploy(true)}>确认并继续部署</Button>}
+      <div className="shrink-0 border-b border-line px-2 py-3 sm:px-5">
+        <Stepper ariaLabel="部署步骤" steps={DEPLOYMENT_STEPS} current={step - 1} className="auto-cols-fr"
+          currentStatus={step === 3 && task ? WEBSITE_DEPLOYMENT_STATE_LABELS[task.state] : undefined}
+          completed={step === 3 && task?.state === 'succeeded'}
+          failed={step === 3 && task?.state === 'failed'} />
+      </div>
+      <ScrollArea label="部署表单" key={step}>
+        <div className="space-y-4 p-4 sm:p-5">
+          <Dialog.Description id="deployment-description" tabIndex={-1} className="text-xs leading-5 text-fg-muted">获取项目后确认配置。测试和构建在隔离容器中进行，每个项目使用独立容器运行。</Dialog.Description>
+          {step === 1 && <>
+            <ChipGroup ariaLabel="项目来源" value={sourceType} disabled={busy}
+              onSelect={next => { if (next !== sourceType) { setError(undefined); setSourceType(next) } }}
+              items={[{ value: 'archive', label: '上传压缩包' }, { value: 'git', label: 'Git 仓库' }]} />
+            {sourceType === 'archive' ? (
+              <AnimatedFileUpload id="deploy-archive" label="项目压缩包" accept={ARCHIVE_EXTENSIONS.join(',')}
+                file={file} error={archiveError} disabled={busy} onFilesSelected={selectArchive}
+                dropTitle={file ? '点击或拖入新压缩包以替换' : '拖入项目压缩包，或点击选择文件'}
+                dropSubtitle="支持 ZIP、tar.gz、tgz，最大 512 MiB" />
+            ) : <>
+              {label('deploy-git', 'Git 地址（HTTPS）', <Input id="deploy-git" value={url} disabled={busy} placeholder="https://github.com/org/repo.git" onChange={(e) => setUrl(e.target.value)} />)}
+              {label('deploy-ref', '分支、标签或提交（可选）', <Input id="deploy-ref" value={gitRef} disabled={busy} placeholder="留空使用远端默认分支" onChange={(e) => setGitRef(e.target.value)} />)}
+              {label('deploy-token', '私有仓库令牌（可选）', <Input id="deploy-token" type="password" autoComplete="off" value={token} disabled={busy} placeholder="仅用于本次拉取，不保存或写入日志" onChange={(e) => setToken(e.target.value)} />)}
+            </>}
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-fg-muted">包内容</p>
+              <RadioGroup name="deploy-mode" ariaLabel="包内容" options={PACKAGE_MODES} value={mode} onChange={setMode} disabled={busy} />
+            </div>
+            <p className="text-xs leading-5 text-fg-subtle">{sourceType === 'archive' && '解压后最多 2 GiB、10 万个条目。'}项目来源保留 24 小时。</p>
+            {busy && <p role="status" className="text-xs text-fg-muted">{sourceType === 'git' ? '正在拉取并识别项目…' : '正在上传、解压并识别项目…'}</p>}
+          </>}
+          {configuration && <>
+            {source?.commit && <p className="break-all text-xs text-fg-muted">已固定提交：{source.commit}</p>}
+            {warnings && <p role="status" className="whitespace-pre-line text-xs leading-5 text-warning wrap-anywhere">{warnings}</p>}
+            <SelectDropdown ariaLabel="项目目录与构建工具" items={(source?.report?.candidates ?? []).map((c) => ({ value: c.id, label: `${c.directory} · ${WEBSITE_PROJECT_KIND_LABELS[c.kind]} · ${TOOL_LABEL[c.tool]}` }))} value={config.candidateId} fallbackLabel="请选择项目目录与构建工具" onSelect={chooseCandidate} fullWidth disabled={busy || waiting} />
+            {candidate && <>
+              {label('deploy-name', '项目名称 *', <Input id="deploy-name" value={name} disabled={busy || !!project || waiting} onChange={(e) => setName(e.target.value)} placeholder="如 订单中心-api" />)}
+              {runtimeKind && source?.mode === 'source' && runtimeSelect('buildVersion', candidate.kind === 'java' ? '构建 JDK 版本' : '构建运行时版本')}
+              {(candidate.kind === 'node' || candidate.kind === 'html') && <SelectDropdown ariaLabel="部署目标" items={candidate.kind === 'html' ? [{ value: 'static', label: 'Nginx 静态站点' }] : [{ value: 'service', label: 'Node 服务' }, { value: 'static', label: 'Nginx 静态站点' }]} value={config.target} onSelect={(target) => patch({ target, artifact: '' })} fullWidth disabled={busy || waiting} />}
+              {runtimeKind && config.target === 'service' && runtimeSelect('runtimeVersion', candidate.kind === 'java' ? '运行 JRE 版本' : '运行时版本')}
+              {config.target === 'static' && <p className="text-xs text-fg-muted">运行环境：固定官方 Nginx；构建版本单独记录。</p>}
+              {candidate.requiredVersion && <p className="text-xs text-fg-muted">项目声明版本要求：{candidate.requiredVersion}</p>}
+              {candidate.entries.length > 0 ? <SelectDropdown ariaLabel="项目入口或主类" items={candidate.entries.map((entry) => ({ value: entry, label: entry }))} value={config.entry ?? ''} fallbackLabel="请选择入口（多个入口必须选择）" onSelect={(entry) => patch({ entry })} fullWidth disabled={busy} /> : label('deploy-entry', candidate.kind === 'java' ? '主类（非可执行 JAR 必填）' : '项目入口（可选）', <Input id="deploy-entry" value={config.entry ?? ''} disabled={busy} onChange={(e) => patch({ entry: e.target.value })} placeholder={candidate.kind === 'java' ? '如 com.example.Main' : '无法自动识别时补充入口'} />)}
+              {source?.mode === 'source' && <div className="rounded-lg border border-line p-3 text-xs"><p>测试：{candidate.testSteps.length ? candidate.testSteps.join(' → ') : '未发现测试'}</p><p className="mt-2">构建：{candidate.buildSteps.join(' → ') || '无需构建'}</p><p className="mt-2">构建工具：{TOOL_LABEL[candidate.tool]}{candidate.wrapper ? ' · 项目 Wrapper' : ''}{config.toolVersion ? ` ${config.toolVersion}` : ''}</p></div>}
+              {task?.artifacts && task.artifacts.length > 0 ? <SelectDropdown ariaLabel="部署产物" items={task.artifacts.map((artifact) => ({ value: artifact, label: artifact }))} value={config.artifact ?? ''} fallbackLabel="请选择构建产物" onSelect={(artifact) => patch({ artifact })} fullWidth disabled={busy} /> : label('deploy-artifact', '产物位置（可选）', <Input id="deploy-artifact" value={config.artifact ?? ''} onChange={(e) => patch({ artifact: e.target.value })} placeholder={candidate.artifacts.join(' / ') || '自动查找；多产物时暂停等待选择'} disabled={busy} />)}
+              {label('deploy-port', '端口 *', <Input id="deploy-port" inputMode="numeric" value={port} disabled={busy || !!project || waiting} onChange={(e) => setPort(Number(e.target.value.replace(/\D/g, '')))} />)}
+              {config.target === 'service' && <>
+                {label('deploy-command', '启动命令 *', <Input id="deploy-command" value={config.command} disabled={busy} placeholder={task?.suggestedCommand || candidate.suggestedCommand || '填写项目实际启动命令；Java 可在构建后确认'} onChange={(e) => patch({ command: e.target.value })} />)}
+                {(task?.suggestedCommand || candidate.suggestedCommand) && <Button variant="outline" type="button" className={BUTTON} disabled={busy} onClick={() => patch({ command: task?.suggestedCommand || candidate.suggestedCommand })}>采用建议</Button>}
+                <p className="text-xs text-fg-subtle">服务需监听容器内的 0.0.0.0:{port}；启动命令作为参数执行。普通 JAR 根据清单、主类与依赖确定启动方式。</p>
+              </>}
+              {caddyReady && !project && !waiting && <div className="space-y-2"><SelectDropdown ariaLabel="访问方式" items={[{ value: 'direct', label: 'IP＋端口直连 · HTTP' }, { value: 'domain', label: '域名访问 · HTTPS' }]} value={accessMode} onSelect={setAccessMode} fullWidth />{finalAccessMode === 'domain' && <>{label('deploy-domain', '域名 *', <Input id="deploy-domain" value={domain} onChange={(e) => setDomain(e.target.value)} />)}{label('deploy-cert', '公开 CA 证书链', <input id="deploy-cert" type="file" accept=".pem,.crt" onChange={(e) => void readCertificate(e.target.files?.[0], false)} className="block w-full text-xs" />)}{label('deploy-key', '私钥', <input id="deploy-key" type="file" accept=".pem,.key" onChange={(e) => void readCertificate(e.target.files?.[0], true)} className="block w-full text-xs" />)}</>}</div>}
+              {label('deploy-note', '备注（可选）', <Input id="deploy-note" value={note} onChange={(e) => setNote(e.target.value)} disabled={busy || waiting} />)}
+              {source?.mode === 'source' && candidate.kind !== 'html' && !waiting && <>
+                <Button variant="link" type="button" className="text-xs text-fg-muted underline underline-offset-4" aria-expanded={advanced} onClick={() => setAdvanced((old) => !old)}>高级构建配置</Button>
+                {advanced && <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-3 text-sm">
+                    <span>明确跳过测试（将记录跳过原因）</span>
+                    <ToggleSwitch label="明确跳过测试（将记录跳过原因）" checked={config.skipTests} onCheckedChange={skipTests => patch({ skipTests })} disabled={busy} />
+                  </div>
+                  {!candidate.wrapper && TOOL_DEFAULT[candidate.tool] && label('deploy-tool', '构建工具精确版本', <Input id="deploy-tool" value={config.toolVersion ?? ''} onChange={(e) => patch({ toolVersion: e.target.value })} />)}
+                  {label('deploy-tests', '自定义测试步骤（每行一个命令）', <Textarea id="deploy-tests" value={customTests} onChange={(e) => setCustomTests(e.target.value)} placeholder="留空使用识别出的测试" />)}
+                  {label('deploy-build', '自定义构建步骤（每行一个命令）', <Textarea id="deploy-build" value={customBuild} onChange={(e) => setCustomBuild(e.target.value)} placeholder="留空使用识别出的构建步骤" />)}
+                  <p className="text-xs text-fg-subtle">步骤只在该任务的非特权构建容器内执行，默认 2 CPU / 2 GiB，20 分钟超时。</p>
+                </div>}
+              </>}
+            </>}
+          </>}
+          {step === 3 && task && <>
+            <p role="status" className="text-sm font-medium">{deploymentTaskSummary(task)}</p>
+            <p className="text-xs text-fg-muted">{TEST_LABEL[task.testResult]}</p>
+            {task.buildImage && <p className="break-all text-xs text-fg-muted">构建镜像：{task.buildImage}</p>}
+            {task.runtimeImage && <p className="break-all text-xs text-fg-muted">运行镜像：{task.runtimeImage}</p>}
+            {task.error && <p role="alert" className="text-xs text-danger">{task.error}</p>}
+            {waiting && task.artifacts?.length === 0 && <p className="text-xs text-warning">未找到产物，请填写工作区内的产物路径。</p>}
+            <pre role="log" aria-label="部署日志" tabIndex={0} className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-line bg-surface p-3 font-mono text-xs text-fg-muted">{logs || '等待任务日志…'}</pre>
+            <p className="text-xs text-fg-subtle">任务记录与日志保留 30 天。{websiteDeploymentIsActive(task.state) && '关闭窗口后任务仍会在后台继续。'}可从「部署任务」重新进入，页面刷新不会重新提交任务。</p>
+          </>}
+          {error && !archiveError && <p role="alert" className="text-xs text-danger">{error}</p>}
+          {configuration && catalog?.stale && <p role="status" className="text-xs text-warning">{catalog.detail || '使用已获取的版本目录缓存'}</p>}
+          {configuration && runtimeKind && catalogError && <div role="alert" className="text-xs text-danger">{catalogError}<Button variant="outline" type="button" className={`${BUTTON} ml-2`} onClick={() => setCatalogAttempt((old) => old + 1)}>重试版本目录</Button></div>}
+        </div>
+      </ScrollArea>
+      <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-line px-4 py-3 empty:hidden sm:px-5">
+        {step === 1 && busy && <Button variant="outline" type="button" className={BUTTON} onClick={() => { abort.current?.abort(); if (source?.id) void api?.discardSource(source.id).catch(() => {}) }}>取消准备</Button>}
+        {step === 1 && <Button variant="primary" type="button" isLoading={busy} disabled={!api} onClick={() => void prepare()}>{busy ? '准备中…' : '获取并识别'}</Button>}
+        {step === 2 && <><Button variant="outline" type="button" className={BUTTON} disabled={busy} onClick={() => setStep(1)}>返回来源</Button><Button variant="primary" type="button" isLoading={busy} disabled={!candidate || (runtimeKind !== undefined && !(source?.mode === 'artifact' && config.target === 'static') && !catalog)} onClick={() => void deploy()}>{busy ? '正在提交…' : source?.mode === 'artifact' ? '部署并启动' : '构建并部署'}</Button></>}
+        {step === 3 && waiting && <Button variant="primary" type="button" isLoading={busy} onClick={() => void deploy(true)}>确认并继续部署</Button>}
         {step === 3 && task && (websiteDeploymentIsActive(task.state) || waiting) && <Button variant="outline" type="button" className={BUTTON} onClick={cancelTask}>取消任务</Button>}
         {step === 3 && task && ['failed', 'cancelled', 'interrupted'].includes(task.state) && source?.state === 'ready' && <Button variant="outline" type="button" className={BUTTON} onClick={() => { setStep(2); setRequestId(randomId()); setConfig(task.config); setTask(undefined); setLogs(''); offset.current = 0 }}>重新配置并部署</Button>}
       </div>
