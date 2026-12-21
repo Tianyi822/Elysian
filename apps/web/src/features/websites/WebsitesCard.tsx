@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import { Link } from 'react-router'
-import type { WebsiteProject, WebsiteProjectKind } from '@elysian/contracts'
+import type { WebsiteDeploymentTask, WebsiteProject, WebsiteProjectKind } from '@elysian/contracts'
 import {
   WEBSITE_CATEGORY_LABELS,
   WEBSITE_RUN_STATE_LABELS,
@@ -10,6 +10,7 @@ import { CTL_CARD_ACTION, CTL_TILE } from '../../components/formControl'
 import { IconButton } from '../../components/IconButton'
 import { StatusTag } from '../../components/StatusTag'
 import type { StatusTone } from '../../components/StatusTag'
+import { DeploymentActions, DeploymentStatus, type OpenDeployment } from './WebsiteDeploymentViews'
 import { Button } from '../../components/Button'
 
 /*
@@ -59,8 +60,8 @@ export function WebsitesCard({
   onToggleRunning,
   onOpenSettings,
   onOpenRemove,
-  onRedeploy,
-  onRollback,
+  update,
+  onOpenTask,
 }: {
   project: WebsiteProject
   busy: boolean
@@ -70,10 +71,11 @@ export function WebsitesCard({
   onToggleRunning: () => void
   onOpenSettings: () => void
   onOpenRemove: () => void
-  onRedeploy?: () => void
-  onRollback?: () => void
+  update?: WebsiteDeploymentTask
+  onOpenTask?: OpenDeployment
 }): JSX.Element {
   const running = project.runState === 'running'
+  const subtitle = project.accessMode === 'domain' ? project.domain : project.note
 
   return (
     <article
@@ -88,9 +90,7 @@ export function WebsitesCard({
         </span>
         <div className="min-w-0 flex-1">
           <h3 className="wrap-anywhere text-sm font-semibold">{project.name}</h3>
-          <p className="mt-0.5 wrap-anywhere text-xs text-fg-muted">
-            {project.accessMode === 'direct' ? '端口直连' : project.domain}
-          </p>
+          {subtitle && <p title={subtitle} className="mt-0.5 truncate text-xs text-fg-muted">{subtitle}</p>}
         </div>
         <StatusTag label={WEBSITE_RUN_STATE_LABELS[project.runState]} tone={RUN_TONE[project.runState]} />
       </div>
@@ -99,6 +99,7 @@ export function WebsitesCard({
         <MetaCell label="端口" value={String(project.port)} numeric />
         <MetaCell label="环境" value={WEBSITE_CATEGORY_LABELS[project.category]} />
         <MetaCell label="运行时版本" value={runtimeVersionLabel(project)} />
+        <MetaCell label="访问方式" value={project.accessMode === 'domain' ? '域名 HTTPS' : '直连 HTTP'} />
         {running && project.pid !== null ? <MetaCell label="PID" value={String(project.pid)} numeric /> : null}
         {project.buildRuntimeVersion && <MetaCell label="构建版本" value={`${RUNTIME_SHORT[project.kind]} ${project.buildRuntimeVersion}`} />}
       </div>
@@ -113,11 +114,14 @@ export function WebsitesCard({
           {project.rootDir}
         </Link>
       </p>
+      {update && onOpenTask && <div className="space-y-2 rounded-lg border border-line p-2">
+        <DeploymentStatus task={update} />
+        <DeploymentActions task={update} onOpen={onOpenTask} />
+      </div>}
       <div className="mt-auto flex flex-wrap items-center gap-2">
         <Button variant="outline"
           type="button"
           className={CTL_CARD_ACTION}
-          disabled={busy}
           onClick={(event) => {
             event.stopPropagation()
             onOpenDetail()
@@ -125,8 +129,6 @@ export function WebsitesCard({
         >
           详情
         </Button>
-        {onRedeploy && <Button variant="outline" type="button" className={CTL_CARD_ACTION} disabled={busy} onClick={(event) => { event.stopPropagation(); onRedeploy() }}>重新部署</Button>}
-        {onRollback && <Button variant="outline" type="button" className={CTL_CARD_ACTION} disabled={busy} onClick={(event) => { event.stopPropagation(); onRollback() }}>回滚</Button>}
         <div className="ml-auto flex items-center gap-1.5" onClick={(event) => event.stopPropagation()}>
           <IconButton
             label={running ? '停止' : '启动'}

@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMockGateway } from '../../adapters/mock/gateway'
-import { resetWebsitesData } from '../../adapters/mock/websitesData'
+import { addWebsiteProject, resetWebsitesData } from '../../adapters/mock/websitesData'
 import { useDependencyProbeStore } from '../../stores/dependencyProbeStore'
 import { useWebsitesStore } from '../../stores/websitesStore'
 import { useWebsiteDeploymentsStore } from '../../stores/websiteDeploymentsStore'
@@ -14,7 +14,7 @@ import type { WebsiteDeploymentTask, WebsiteProjectKind } from '@elysian/contrac
 
 beforeEach(() => {
   resetWebsitesData()
-  useWebsitesStore.setState({ status: 'idle', projects: [], createDialogOpen: false, detailTarget: undefined, settingsTarget: undefined, removeTarget: undefined, proxyStatus: { state: 'active', detail: null }, busyProjectIds: [] })
+  useWebsitesStore.getState().clearDisplay()
   useWebsiteDeploymentsStore.getState().clearDisplay()
   useDependencyProbeStore.getState().reset()
 })
@@ -53,7 +53,7 @@ describe('三步构建与部署', () => {
     expect(archive).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: '获取并识别' }))
     expect(archive).toHaveBeenCalledExactlyOnceWith(file, 'source', expect.any(AbortSignal))
-    expect(await within(steps).findByRole('listitem', { name: /识别与部署配置.*进行中/ })).toHaveAttribute('aria-current', 'step')
+    expect(await within(steps).findByRole('listitem', { name: /项目配置.*进行中/ })).toHaveAttribute('aria-current', 'step')
     expect(screen.getAllByText(/演示环境不执行 Git 拉取/)).toHaveLength(1)
     await user.click(screen.getByRole('button', { name: '返回来源' }))
     expect(screen.getByText(file.name)).toBeInTheDocument()
@@ -150,7 +150,7 @@ describe('三步构建与部署', () => {
     const submit = vi.spyOn(gateway.websites.deployment!, 'submit')
     await prepare('html', user)
     expect(screen.queryByRole('button', { name: /访问方式：/ })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '构建并部署' }))
+    await user.click(screen.getByRole('button', { name: '添加并部署' }))
     await screen.findByText(/演示部署完成/)
     expect(submit).toHaveBeenCalledWith(expect.objectContaining({ access: { mode: 'direct' }, config: expect.objectContaining({ target: 'static', command: '' }) }))
     await user.click(screen.getByRole('button', { name: '关闭弹窗' }))
@@ -167,7 +167,7 @@ describe('三步构建与部署', () => {
     await user.click(screen.getByRole('button', { name: '添加项目' }))
     await user.upload(screen.getByLabelText('项目压缩包'), new File(['demo'], 'bundle.zip', { type: 'application/zip' }))
     await user.click(screen.getByRole('button', { name: '获取并识别' }))
-    expect(await screen.findByRole('button', { name: '构建并部署' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: '添加并部署' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: /项目目录与构建工具：/ }))
     await user.click(screen.getByRole('menuitemradio', { name: /Go项目/ }))
     expect(screen.queryByRole('textbox', { name: /搜索.*版本/ })).not.toBeInTheDocument()
@@ -186,7 +186,7 @@ describe('三步构建与部署', () => {
     await user.click(screen.getByRole('button', { name: '获取并识别' }))
     await user.click(screen.getByRole('button', { name: /项目目录与构建工具：/ }))
     await user.click(screen.getByRole('menuitemradio', { name: /HTML项目/ }))
-    await user.click(screen.getByRole('button', { name: '部署并启动' }))
+    await user.click(screen.getByRole('button', { name: '添加并部署' }))
     expect(await screen.findByText('已明确跳过测试')).toBeInTheDocument()
   })
   it('Node 静态目标使用 Nginx，构建版本独立显示', async () => {
@@ -194,7 +194,7 @@ describe('三步构建与部署', () => {
     await user.click(screen.getByRole('button', { name: /部署目标：/ }))
     await user.click(screen.getByRole('menuitemradio', { name: 'Nginx 静态站点' }))
     expect(screen.queryByLabelText('启动命令 *')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '构建并部署' }))
+    await user.click(screen.getByRole('button', { name: '添加并部署' }))
     await screen.findByText(/演示部署完成/)
     await user.click(screen.getByRole('button', { name: '关闭弹窗' }))
     const project = await screen.findByRole('article', { name: 'docs' })
@@ -231,7 +231,7 @@ describe('三步构建与部署', () => {
     // 暂停演示任务的首次回读，让弹窗保持在排队状态。
     vi.spyOn(api, 'task').mockReturnValueOnce(new Promise<WebsiteDeploymentTask>(() => {}))
     await prepare('html', user)
-    await user.click(screen.getByRole('button', { name: '构建并部署' }))
+    await user.click(screen.getByRole('button', { name: '添加并部署' }))
     expect(await screen.findByRole('button', { name: '取消任务' })).toBeEnabled()
     expect(screen.getByRole('listitem', { name: /执行进度.*等待构建/ })).toHaveAttribute('aria-current', 'step')
     expect(screen.queryByRole('button', { name: '关闭，后台继续' })).not.toBeInTheDocument()
@@ -252,24 +252,24 @@ describe('三步构建与部署', () => {
       vi.spyOn(api, 'task').mockResolvedValue(task)
       return task
     })
-    await user.click(screen.getByRole('button', { name: '构建并部署' }))
+    await user.click(screen.getByRole('button', { name: '添加并部署' }))
     const steps = within(screen.getByRole('list', { name: '部署步骤' }))
     expect(await steps.findByRole('listitem', { name: '执行进度：失败' })).toHaveAttribute('aria-current', 'step')
     expect(steps.getAllByRole('listitem', { name: /已完成/ })).toHaveLength(2)
-    await user.click(screen.getByRole('button', { name: '重新配置并部署' }))
-    expect(steps.getByRole('listitem', { name: /识别与部署配置.*进行中/ })).toHaveAttribute('aria-current', 'step')
+    await user.click(screen.getByRole('button', { name: '重新配置' }))
+    expect(await steps.findByRole('listitem', { name: /项目配置.*进行中/ })).toHaveAttribute('aria-current', 'step')
     expect(steps.getByRole('listitem', { name: /执行进度.*待执行/ })).toBeInTheDocument()
   })
 
-  it('关闭任务后可从任务列表恢复，键盘焦点在弹窗内', async () => {
+  it('关闭任务后可从详情的部署记录恢复，键盘焦点在弹窗内', async () => {
     const user = userEvent.setup(); await open(); await prepare('html', user)
     expect(screen.queryByRole('button', { name: '关闭' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '构建并部署' })); await screen.findByText(/演示部署完成/)
+    await user.click(screen.getByRole('button', { name: '添加并部署' })); await screen.findByText(/演示部署完成/)
     expect(within(screen.getByRole('list', { name: '部署步骤' })).getAllByRole('listitem', { name: /已完成/ })).toHaveLength(3)
     expect(screen.queryByRole('button', { name: '关闭' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '关闭弹窗' }))
-    await user.click(screen.getByRole('button', { name: '部署任务' }))
-    await user.click(within(screen.getByLabelText('部署任务列表')).getByRole('button', { name: /docs/ }))
+    await user.click(await screen.findByRole('button', { name: '详情' }))
+    await user.click(within(screen.getByRole('list', { name: '部署记录' })).getByRole('button', { name: /docs/ }))
     const dialog = await screen.findByRole('dialog')
     await user.tab(); expect(dialog).toContainElement(document.activeElement as HTMLElement)
     expect(await screen.findByRole('log', { name: '部署日志' })).toHaveTextContent('演示环境')
@@ -284,7 +284,7 @@ describe('三步构建与部署', () => {
     const pending = new Promise<WebsiteDeploymentTask>((resolve, reject) => { finish = resolve; fail = reject })
     const submit = vi.spyOn(api, 'submit').mockReturnValueOnce(pending)
     await prepare('html', user)
-    await user.click(screen.getByRole('button', { name: '构建并部署' }))
+    await user.click(screen.getByRole('button', { name: '添加并部署' }))
     expect(submit).toHaveBeenCalledTimes(1)
     const input = submit.mock.calls[0]![0]
     await act(async () => { useSessionStore.getState().expire() })
@@ -309,7 +309,8 @@ describe('三步构建与部署', () => {
     const pending = new Promise<WebsiteDeploymentTask>(resolve => { finish = resolve })
     const rollback = vi.spyOn(gateway.websites.deployment!, 'rollback').mockReturnValueOnce(pending)
     renderApp('/websites', { gateway })
-    await userEvent.click(await screen.findByRole('button', { name: /^回滚$/ }))
+    await userEvent.click(await screen.findByRole('button', { name: '详情' }))
+    await userEvent.click(await screen.findByRole('button', { name: '回滚上一版本' }))
     expect(rollback).toHaveBeenCalledExactlyOnceWith(project.id)
     await act(async () => { useSessionStore.getState().expire() })
     const messages = useMessageStore.getState().messages
@@ -335,7 +336,7 @@ describe('三步构建与部署', () => {
     vi.useFakeTimers()
     const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
     try {
-      fireEvent.click(screen.getByRole('button', { name: '构建并部署' }))
+      fireEvent.click(screen.getByRole('button', { name: '添加并部署' }))
       await advance(0)
       const log = screen.getByRole('log', { name: '部署日志' })
       expect(screen.getByText(/演示部署完成/)).toBeInTheDocument()
@@ -357,25 +358,227 @@ describe('三步构建与部署', () => {
     }
   })
 
-  it('任务列表展开时在后台每两秒回读，收起且无活动任务时停止', async () => {
+  it('关闭进度后仍每两秒回读，任务完成后换成一张正式卡片并停止轮询', async () => {
+    const user = userEvent.setup()
     const gateway = await open()
-    const list = vi.spyOn(gateway.websites.deployment!, 'list')
-    const button = screen.getByRole('button', { name: '部署任务' })
+    const api = gateway.websites.deployment!
+    vi.spyOn(api, 'task').mockReturnValueOnce(new Promise<WebsiteDeploymentTask>(() => {}))
+    const submit = vi.spyOn(api, 'submit')
+    const list = vi.spyOn(api, 'list')
+    let release!: () => void
+    const slow = new Promise<void>(resolve => { release = resolve })
+    const readProjects = gateway.websites.list.bind(gateway.websites)
+    vi.spyOn(gateway.websites, 'list').mockImplementationOnce(async () => {
+      await slow
+      return readProjects()
+    })
+    await prepare('html', user)
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
     vi.useFakeTimers()
     const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
     try {
-      fireEvent.click(button)
+      fireEvent.click(screen.getByRole('button', { name: '添加并部署' }))
+      await advance(0)
+      fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }))
+      await advance(0)
+      const article = screen.getByRole('article', { name: 'docs' })
+      expect(article).toHaveTextContent('等待构建')
+      expect(article.querySelector('[data-loading-orb]')).toHaveAttribute('data-paused', 'true')
       await advance(1999)
       expect(list).not.toHaveBeenCalled()
       await advance(1)
       expect(list).toHaveBeenCalledTimes(1)
-      fireEvent.click(button)
+      expect(screen.getByRole('article', { name: 'docs' })).toHaveTextContent('等待读取项目运行状态')
+      expect(screen.queryByRole('button', { name: '重新配置' })).not.toBeInTheDocument()
+      release()
+      await advance(0)
+      expect(screen.getAllByRole('article')).toHaveLength(1)
+      expect(screen.getByRole('article', { name: 'docs' })).toHaveTextContent('运行中')
+      expect(screen.queryByRole('button', { name: '重新部署' })).not.toBeInTheDocument()
       await advance(6000)
       expect(list).toHaveBeenCalledTimes(1)
+      expect(submit).toHaveBeenCalledTimes(1)
     } finally {
       visibility.mockRestore()
       vi.useRealTimers()
     }
   })
+})
+
+const pending: WebsiteDeploymentTask = {
+  id: 'first', sourceId: 'source', name: 'example-api', port: 8080,
+  state: 'building', stage: '安装依赖、测试与构建', testResult: 'pending',
+  createdAt: '2026-10-04T07:30:00Z', updatedAt: '2026-10-04T07:30:00Z',
+  config: { candidateId: 'html', target: 'static', command: '', skipTests: false },
+}
+
+function restore(...tasks: WebsiteDeploymentTask[]) {
+  const gateway = createMockGateway({ eventStream: 'memory' })
+  const api = gateway.websites.deployment!
+  vi.spyOn(api, 'list').mockResolvedValue(tasks)
+  vi.spyOn(api, 'task').mockImplementation(async id => tasks.find(row => row.id === id)!)
+  const submit = vi.spyOn(api, 'submit')
+  renderApp('/websites', { gateway })
+  return { gateway, api, submit }
+}
+
+describe('从服务端恢复部署', () => {
+  it('首次发布已分配 ID 但还未登记时仍显示临时卡片，支持搜索和取消，不虚构分类', async () => {
+    const user = userEvent.setup()
+    const task = { ...pending, projectId: 'future', state: 'publishing', projectStatus: 'not-created', stage: '检查内部端口' } as const
+    const { api, submit } = restore(task)
+    const cancel = vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+    const card = await screen.findByRole('article', { name: task.name })
+    expect(card).toHaveTextContent('检查内部端口')
+    expect(card.querySelector('[data-loading-orb]')).not.toHaveAttribute('data-paused')
+    const search = screen.getByRole('searchbox', { name: '搜索项目名称或备注' })
+    await user.type(search, 'other')
+    expect(screen.getByText('没有匹配的项目')).toBeInTheDocument()
+    await user.clear(search)
+    await user.type(search, 'API')
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: '项目分类：全部分类' }))
+    await user.click(screen.getByRole('option', { name: '测试环境' }))
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '项目分类：测试环境' }))
+    await user.click(screen.getByRole('option', { name: '全部分类' }))
+    vi.mocked(api.task).mockResolvedValue({ ...task, state: 'cancelled', stage: '已取消' })
+    await user.click(screen.getByRole('button', { name: '取消任务' }))
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(task.id)
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '添加项目' }))
+    await user.click(screen.getByText('最近部署记录'))
+    expect(screen.getByRole('button', { name: /example-api.*已取消/ })).toBeInTheDocument()
+    expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('等待补充配置时只恢复产物选择，继续原任务不再创建部署', async () => {
+    const user = userEvent.setup()
+    const task = { ...pending, state: 'awaiting-config', artifacts: ['dist', 'out'], stage: '请选择唯一部署产物' } as const
+    const { api, submit } = restore(task)
+    const resumed = { ...task, state: 'publishing', stage: '检查端口' } as const
+    const resume = vi.spyOn(api, 'resume').mockImplementation(async () => {
+      vi.mocked(api.task).mockResolvedValue(resumed)
+      return resumed
+    })
+    await user.click(await screen.findByRole('button', { name: '补充配置' }))
+    expect(screen.queryByLabelText('项目名称 *')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /部署产物：/ }))
+    await user.click(screen.getByRole('menuitemradio', { name: 'dist' }))
+    await user.click(screen.getByRole('button', { name: '保存并继续' }))
+    expect(resume).toHaveBeenCalledExactlyOnceWith(task.id, { ...pending.config, artifact: 'dist' })
+    expect(submit).not.toHaveBeenCalled()
+    expect(within(screen.getByRole('dialog')).getByText(/检查端口/)).toBeInTheDocument()
+  })
+
+  it.each(['failed', 'interrupted'] as const)('首次部署 %s 保留原因，来源过期提示重新提供，收起后仍能查看日志', async state => {
+    const user = userEvent.setup()
+    const { api, submit } = restore({ ...pending, state, error: '产物不可用' },
+      { ...pending, name: 'old', id: 'deleted', projectStatus: 'deleted', projectId: 'gone', state: 'succeeded' })
+    vi.spyOn(api, 'source').mockRejectedValue(new Error('来源不存在或已过期'))
+    expect(await screen.findByRole('article')).toHaveTextContent('产物不可用')
+    await user.click(screen.getByRole('button', { name: '重新配置' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('请重新提供源码')
+    await user.click(screen.getByRole('button', { name: '关闭弹窗' }))
+    await user.click(screen.getByRole('button', { name: '收起至历史' }))
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '添加项目' }))
+    const recent = screen.getByText('最近部署记录')
+    expect(recent.closest('details')).not.toHaveAttribute('open')
+    await user.click(recent)
+    expect(screen.getByRole('button', { name: /old.*项目已删除/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /example-api.*查看日志/ }))
+    await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('演示环境'))
+    expect(submit).not.toHaveBeenCalled()
+  })
+})
+
+it('已有项目在原卡片显示更新，完成后同步当前详情、运行日志和回滚目标', async () => {
+  const user = userEvent.setup()
+  const project = addWebsiteProject('html', { name: pending.name, port: 8080, access: { mode: 'direct' } })
+  const task = { ...pending, projectId: project.id, projectStatus: 'present' } as const
+  const { gateway, api } = restore(task)
+  const card = await screen.findByRole('article', { name: project.name })
+  await waitFor(() => expect(card).toHaveTextContent(task.stage))
+  expect(screen.getAllByRole('article')).toHaveLength(1)
+  expect(within(card).getByRole('button', { name: '启动' })).toBeDisabled()
+  expect(within(card).queryByRole('button', { name: '更新版本' })).not.toBeInTheDocument()
+  const logs = vi.spyOn(gateway.websites, 'logs').mockResolvedValueOnce(['上一版本']).mockResolvedValue(['新版本日志'])
+  await user.click(within(card).getByRole('button', { name: '详情' }))
+  expect(await screen.findByText('上一版本')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '更新版本' })).toBeDisabled()
+  const previousRelease = {
+    id: 'release-v1', sourceId: 'old', createdAt: task.createdAt, directory: '/srv/docs', target: 'static' as const,
+    runtimeImage: 'nginx', command: '', containerId: 'old-web', containerName: 'old-web',
+  }
+  const list = vi.spyOn(gateway.websites, 'list').mockResolvedValue({
+    projects: [{ ...project, previousRelease, runState: 'running' }], proxy: { state: 'active', detail: null },
+  })
+  vi.mocked(api.list).mockResolvedValue([{ ...task, state: 'succeeded', stage: '部署成功' }])
+  await act(async () => useWebsiteDeploymentsStore.getState().load(gateway))
+  expect(screen.getByText('新版本日志')).toBeInTheDocument()
+  expect(screen.getByText('release-v1')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '更新版本' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: '回滚上一版本' })).toBeEnabled()
+  expect(list).toHaveBeenCalledTimes(1)
+  expect(logs).toHaveBeenCalledTimes(2)
+  const rollbackTask = { ...task, id: 'rollback', state: 'publishing' as const, stage: '切换上一成功版本',
+    config: { ...task.config, candidateId: 'rollback' } }
+  vi.mocked(api.task).mockResolvedValue(rollbackTask)
+  const rollback = vi.spyOn(api, 'rollback').mockResolvedValue(rollbackTask)
+  await user.click(screen.getByRole('button', { name: '回滚上一版本' }))
+  expect(rollback).toHaveBeenCalledExactlyOnceWith(project.id)
+  expect(await screen.findByRole('log', { name: '部署日志' })).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '关闭弹窗' }))
+  expect(screen.getByRole('article', { name: project.name })).toHaveTextContent('切换上一成功版本')
+})
+
+it('详情更新版本保持已登记的名称、端口和访问模式，只提交一次更新', async () => {
+  const user = userEvent.setup()
+  const project = addWebsiteProject('html', { name: 'site', port: 8111,
+    access: { mode: 'domain', domain: 'site.example.org', certificatePem: 'cert', privateKeyPem: 'key' } })
+  const gateway = await open()
+  const submit = vi.spyOn(gateway.websites.deployment!, 'submit')
+  await user.click(await screen.findByRole('button', { name: '详情' }))
+  await user.click(screen.getByRole('button', { name: '更新版本' }))
+  await user.upload(screen.getByLabelText('项目压缩包'), new File(['v2'], 'site.zip'))
+  await user.click(screen.getByRole('button', { name: '获取并识别' }))
+  expect(await screen.findByLabelText('项目名称 *')).toBeDisabled()
+  expect(screen.getByLabelText('端口 *')).toBeDisabled()
+  expect(screen.queryByRole('button', { name: /访问方式：/ })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '更新版本' }))
+  await screen.findByText(/演示部署完成/)
+  expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    projectId: project.id, name: 'site', port: 8111, access: { mode: 'domain', domain: 'site.example.org' },
+  }))
+  await user.click(screen.getByRole('button', { name: '关闭弹窗' }))
+  expect(screen.getAllByRole('article')).toHaveLength(1)
+})
+
+it('同一提交遇到网络错误后保留请求标识，快速重复点击不产生额外请求', async () => {
+  const user = userEvent.setup()
+  const gateway = await open()
+  const submit = vi.spyOn(gateway.websites.deployment!, 'submit').mockRejectedValueOnce(new Error('请求超时'))
+  await prepare('html', user)
+  const confirm = screen.getByRole('button', { name: '添加并部署' })
+  await user.click(confirm)
+  expect(await screen.findByRole('alert')).toHaveTextContent('请求超时')
+  await user.dblClick(confirm)
+  await screen.findByText(/演示部署完成/)
+  expect(submit).toHaveBeenCalledTimes(2)
+  expect(submit.mock.calls[0]?.[0].requestId).toBeTruthy()
+  expect(submit.mock.calls[1]?.[0].requestId).toEqual(submit.mock.calls[0]?.[0].requestId)
+})
+
+it('同名项目同秒重试时优先显示新任务，失败和删除记录仍可从历史查询', async () => {
+  const user = userEvent.setup()
+  restore({ ...pending, id: 'old', state: 'failed', error: '旧构建失败' },
+    { ...pending, id: 'removed', projectStatus: 'deleted', state: 'succeeded' }, pending)
+  expect(await screen.findByRole('article')).toHaveTextContent('安装依赖、测试与构建')
+  expect(screen.queryByText('旧构建失败')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '添加项目' }))
+  await user.click(screen.getByText('最近部署记录'))
+  const history = within(screen.getByRole('list', { name: '部署记录' }))
+  expect(history.getByRole('button', { name: /部署失败/ })).toBeInTheDocument()
+  expect(history.getByRole('button', { name: /项目已删除/ })).toBeInTheDocument()
 })

@@ -1,9 +1,7 @@
-import { deploymentTaskSummary } from './deploymentTaskSummary'
-import { formatDateTime } from '../../components/format'
-import { useWebsiteDeploymentsStore } from '../../stores/websiteDeploymentsStore'
+import { deploymentPending, useWebsiteDeploymentsStore } from '../../stores/websiteDeploymentsStore'
 import type { WebsiteCategory, WebsiteProject, WebsiteDeploymentTask } from '@elysian/contracts'
-import { useState, useEffect, useMemo } from 'react'
-import { WEBSITE_CATEGORIES, WEBSITE_CATEGORY_LABELS, websiteDeploymentIsActive } from '@elysian/contracts'
+import { useState, useEffect } from 'react'
+import { WEBSITE_CATEGORIES, WEBSITE_CATEGORY_LABELS } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { RefreshCw } from '../../components/icons'
 import { SearchInput } from '../../components/SearchInput'
@@ -11,7 +9,7 @@ import { EmptyState } from '../../components/states/StateViews'
 import { StaleDataBanner } from '../../components/states/StaleDataBanner'
 import { RefreshButton } from '../../components/RefreshState'
 import { useWebsitesStore } from '../../stores/websitesStore'
-import { accessConfigEntryVisible, useDependencyProbeStore } from '../../stores/dependencyProbeStore'
+import { useDependencyProbeStore } from '../../stores/dependencyProbeStore'
 import { CTL_CARD_GRID, CTL_TOOLBAR } from '../../components/formControl'
 import { GooeySelect } from '../../components/GooeySelect'
 import { WebsiteDetailSheet } from './WebsiteDetailSheet'
@@ -19,8 +17,8 @@ import { WebsitesCard } from './WebsitesCard'
 import { WebsitesCreateDialog } from './WebsitesCreateDialog'
 import { WebsitesRemoveDialog } from './WebsitesRemoveDialog'
 import { WebsitesSettingsDialog } from './WebsitesSettingsDialog'
-import { CaddyConfigDialog } from './CaddyConfigDialog'
-import { filterWebsiteProjects } from './websitesListing'
+import { TemporaryProjectCard, type OpenDeployment } from './WebsiteDeploymentViews'
+import { filterWebsiteProjects, projectDeployments } from './websitesListing'
 import { useFeedbackMessage } from '../../components/useFeedbackMessage'
 import { useSilentPolling } from '../../components/useSilentPolling'
 import { useMessageStore } from '../../stores/messageStore'
@@ -83,23 +81,19 @@ function ProxyStatusBanner({
 }
 
 export function WebsitesPanel() {
-  const [caddyConfigOpen, setCaddyConfigOpen] = useState(false)
   const gateway = useGateway()
-  const [redeployTarget, setRedeployTarget] = useState<WebsiteProject>()
-  const [selectedTask, setSelectedTask] = useState<WebsiteDeploymentTask>()
-  const [taskListOpen, setTaskListOpen] = useState(false)
+  const [dialog, setDialog] = useState<{ project?: WebsiteProject; task?: WebsiteDeploymentTask; retry?: boolean }>()
+  const dismissed = useWebsiteDeploymentsStore(s => s.dismissed)
+  const loadTasks = useWebsiteDeploymentsStore(s => s.load)
   const tasks = useWebsiteDeploymentsStore((s) => s.tasks)
   const taskError = useWebsiteDeploymentsStore((s) => s.errorMessage)
   const [operationError, setOperationError] = useState<string>()
   useFeedbackMessage(operationError)
   useFeedbackMessage(taskError)
   const [rollbackIds, setRollbackIds] = useState<readonly string[]>([])
-  const hasActiveTask = tasks.some((task) => websiteDeploymentIsActive(task.state))
-  const pendingTaskCount = tasks.filter((task) => websiteDeploymentIsActive(task.state) || task.state === 'awaiting-config').length
-  useEffect(() => { void useWebsiteDeploymentsStore.getState().load(gateway) }, [gateway])
-  const taskListScope = useMemo(() => [gateway, taskListOpen, hasActiveTask], [gateway, taskListOpen, hasActiveTask])
-  useSilentPolling(() => useWebsiteDeploymentsStore.getState().load(gateway), {
-    intervalMs: 2000, enabled: taskListOpen || hasActiveTask, pauseOnHidden: false, scope: taskListScope,
+  useEffect(() => { void loadTasks(gateway) }, [gateway, loadTasks])
+  useSilentPolling(() => loadTasks(gateway), {
+    intervalMs: 2000, enabled: tasks.some(deploymentPending), pauseOnHidden: false, scope: gateway,
   })
   const refreshError = useWebsitesStore(s => s.errorMessage)
   const projects = useWebsitesStore((s) => s.projects)
@@ -118,25 +112,36 @@ export function WebsitesPanel() {
   const openCreate = useWebsitesStore((s) => s.openCreate)
   const load = useWebsitesStore((s) => s.load)
   const reconcileProxy = useWebsitesStore((s) => s.reconcileProxy)
-  // 「访问配置」入口由探测报告驱动：Docker 与 Caddy 都就绪才出现，缺 Caddy 时不显示入口。
-  const dependencyReport = useDependencyProbeStore((s) => s.report)
-  const dependencyStatus = useDependencyProbeStore((s) => s.status)
   const rechecking = useDependencyProbeStore((s) => s.rechecking)
   const recheck = useDependencyProbeStore((s) => s.recheck)
 
+  const syncingProjectIds = useWebsitesStore(s => s.syncingProjectIds)
+  const { updates, temporary, history } = projectDeployments(projects, tasks, dismissed, syncingProjectIds)
   const filtered = filterWebsiteProjects(projects, { category, search })
+  const pendingCards = category === 'all'
+    ? temporary.filter(task => task.name.toLowerCase().includes(search.trim().toLowerCase()))
+    : []
+  const empty = !pendingCards.length && !filtered.length
+  const noProjects = !projects.length && !temporary.length
+  const isBusy = (id: string) => busyIds.includes(id) || rollbackIds.includes(id) || updates.has(id) || syncingProjectIds.includes(id)
+  const openTask: OpenDeployment = (task, retry) => {
+    const project = task.projectStatus === 'deleted' ? undefined : projects.find(row => row.id === task.projectId)
+    useWebsitesStore.getState().closeDetail()
+    if (createDialogOpen) useWebsitesStore.getState().closeCreate()
+    setDialog({ project, task, retry })
+  }
 
   async function rollbackProject(project: WebsiteProject) {
     const deployment = gateway.websites.deployment
-    if (!deployment) return
+    if (!deployment || isBusy(project.id)) return
     const auth = captureAuthGeneration()
     setOperationError(undefined)
     setRollbackIds((ids) => [...ids, project.id])
     try {
       const task = await deployment.rollback(project.id)
       if (auth !== captureAuthGeneration()) return
-      useWebsiteDeploymentsStore.getState().put(task)
-      setSelectedTask(task)
+      useWebsiteDeploymentsStore.getState().put(task, gateway)
+      if (useWebsitesStore.getState().detailTarget?.id === project.id) openTask(task)
       useMessageStore.getState().notify({ tone: 'info', message: `已提交项目 ${project.name} 的回滚任务` })
     } catch (error) {
       if (auth === captureAuthGeneration()) setOperationError(messageOf(error, '回滚提交失败'))
@@ -147,7 +152,7 @@ export function WebsitesPanel() {
 
   // 空态上下等分留白。窄屏页头已占用 3rem，在底部留出对应空间。
   return (
-    <div className={filtered.length === 0
+    <div className={empty
       ? 'grid min-h-[calc(100%-3rem)] grid-cols-1 grid-rows-[1fr_auto_1fr] max-md:pb-12 md:min-h-full'
       : undefined}>
       <div className="flex flex-col">
@@ -179,28 +184,16 @@ export function WebsitesPanel() {
                 value={category}
                 onSelect={setCategory}
               />
-              <RefreshButton onPress={() => { void Promise.all([load(gateway), recheck(gateway)]) }} busy={refreshing || rechecking} />
+              <RefreshButton onPress={() => { void Promise.all([load(gateway), loadTasks(gateway), recheck(gateway)]) }} busy={refreshing || rechecking} />
             </div>
-            <div className="mr-10 ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 whitespace-nowrap max-md:ml-10 max-md:flex-1 max-[360px]:gap-1">
-              <Button variant="success" type="button" onClick={openCreate} className={TOOL_BUTTON_CLASS}>
-                添加项目
-              </Button>
-              <Button variant="secondary" type="button" className={`${TOOL_BUTTON_CLASS} aria-expanded:bg-surface-raised`}
-                aria-expanded={taskListOpen} onClick={() => setTaskListOpen((value) => !value)}>
-                部署任务{pendingTaskCount > 0 ? `（${pendingTaskCount}）` : ''}
-              </Button>
-              {accessConfigEntryVisible(dependencyReport, dependencyStatus) ? (
-                <Button variant="outline" type="button" onClick={() => setCaddyConfigOpen(true)} className={TOOL_BUTTON_CLASS}>
-                  访问配置
-                </Button>
-              ) : null}
-            </div>
+            <Button variant="outline" type="button" onClick={openCreate}
+              className={`mr-10 ml-auto shrink-0 whitespace-nowrap ${TOOL_BUTTON_CLASS}`}>
+              添加项目
+            </Button>
           </div>
         </ButtonPressFeedback>
         {refreshError ? <StaleDataBanner className="mb-3" error={refreshError} onRetry={() => void load(gateway)} /> : null}
-        {taskListOpen && <div className="mb-4 space-y-2 panel-surface p-4" aria-label="部署任务列表">
-          {taskError ? <p role="alert" className="text-xs text-danger">{taskError}</p> : tasks.length === 0 ? <p className="text-xs text-fg-muted">暂无部署任务</p> : tasks.map((task) => <Button unstyled type="button" key={task.id} onClick={() => setSelectedTask(task)} className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3 text-left text-xs hover:bg-surface-raised"><span className="min-w-0 break-all">{task.name}</span><span className="flex flex-col gap-1 text-right"><span>{deploymentTaskSummary(task)}</span>{!websiteDeploymentIsActive(task.state) && task.state !== 'awaiting-config' ? <time dateTime={task.updatedAt} className="text-fg-muted">完成于 {formatDateTime(task.updatedAt)}</time> : null}</span></Button>)}
-        </div>}
+        {taskError && <StaleDataBanner className="mb-3" error={taskError} onRetry={() => void loadTasks(gateway)} />}
         {projects.some((project) => project.accessMode === 'domain') && (proxyStatus.state === 'unavailable' || proxyStatus.detail !== null) ? (
           <ProxyStatusBanner
             detail={proxyStatus.detail}
@@ -211,21 +204,28 @@ export function WebsitesPanel() {
         ) : null}
       </div>
 
-      {filtered.length === 0 ? (
+      {empty ? (
         <EmptyState
           variant="page"
-          title={projects.length === 0 ? '还没有网站项目' : '没有匹配的项目'}
-          description={projects.length === 0
+          title={noProjects ? '还没有网站项目' : '没有匹配的项目'}
+          description={noProjects
             ? '点击右上角的「添加项目」，上传压缩包或从 Git 仓库导入代码。\n部署后，可在这里查看运行状态和日志。'
             : '试试其他关键词，或切换项目分类。'}
         />
       ) : (
         <ul aria-label="网站项目列表" className={CTL_CARD_GRID}>
+          {pendingCards.map(task => (
+            <li key={task.id} className="h-full min-w-0">
+              <TemporaryProjectCard task={task} onOpen={openTask} />
+            </li>
+          ))}
           {filtered.map((project) => (
             <li key={project.id} className="h-full min-w-0">
               <WebsitesCard
                 project={project}
-                busy={busyIds.includes(project.id) || rollbackIds.includes(project.id) || tasks.some((task) => task.projectId === project.id && (websiteDeploymentIsActive(task.state) || task.state === 'awaiting-config'))}
+                busy={isBusy(project.id)}
+                update={updates.get(project.id)}
+                onOpenTask={openTask}
                 refreshing={refreshing}
                 onOpenDetail={() => useWebsitesStore.getState().openDetail(gateway, project)}
                 onToggleRunning={() =>
@@ -233,8 +233,6 @@ export function WebsitesPanel() {
                     .getState()
                     .setRunning(gateway, project, project.runState !== 'running')
                 }
-                onRedeploy={() => setRedeployTarget(project)}
-                onRollback={project.previousRelease ? () => void rollbackProject(project) : undefined}
                 onOpenSettings={() => useWebsitesStore.getState().openSettings(project)}
                 onOpenRemove={() => useWebsitesStore.getState().openRemove(project)}
               />
@@ -243,20 +241,19 @@ export function WebsitesPanel() {
         </ul>
       )}
 
-      {createDialogOpen ? <WebsitesCreateDialog /> : null}
-      {redeployTarget ? <WebsitesCreateDialog project={redeployTarget} onClose={() => setRedeployTarget(undefined)} /> : null}
-      {selectedTask ? <WebsitesCreateDialog existingTask={selectedTask} project={projects.find((project) => project.id === selectedTask.projectId)} onClose={() => setSelectedTask(undefined)} /> : null}
-      {caddyConfigOpen ? (
-        <CaddyConfigDialog
-          onClose={() => setCaddyConfigOpen(false)}
-          onAddProject={() => { setCaddyConfigOpen(false); openCreate() }}
-        />
-      ) : null}
+      {createDialogOpen && <WebsitesCreateDialog history={history} onOpenTask={openTask} />}
+      {dialog && <WebsitesCreateDialog project={dialog.project} existingTask={dialog.task}
+        retry={dialog.retry} onClose={() => setDialog(undefined)} />}
       {/* 设置弹窗的表单初始值取自 settingsTarget，必须条件挂载：
           常驻挂载时 useState 惰性初始化只跑一次（目标是 undefined），预填会永久失效。 */}
-      {settingsTarget ? <WebsitesSettingsDialog key={settingsTarget.id} /> : null}
+      {settingsTarget ? <WebsitesSettingsDialog key={settingsTarget.id} project={settingsTarget} /> : null}
       <WebsitesRemoveDialog />
-      <WebsiteDetailSheet />
+      <WebsiteDetailSheet tasks={tasks} onOpenTask={openTask} isBusy={isBusy}
+        onUpdate={project => {
+          useWebsitesStore.getState().closeDetail()
+          setDialog({ project })
+        }}
+        onRollback={project => void rollbackProject(project)} />
     </div>
   )
 }

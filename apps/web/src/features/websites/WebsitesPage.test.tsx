@@ -54,15 +54,15 @@ describe('网站项目列表', () => {
     expect(screen.getAllByRole('article')).toHaveLength(2)
   })
 
-  it('从搜索框按 Tab 依次进入分类、刷新和三个项目操作', async () => {
+  it('从搜索框按 Tab 依次进入分类、刷新和添加项目', async () => {
     const user = userEvent.setup()
     const gateway = createMockGateway({ eventIntervalMs: 60_000, eventStream: 'memory' })
     vi.spyOn(gateway.dependencies, 'probe').mockResolvedValue(READY)
     renderApp('/websites', { gateway })
-    await screen.findByRole('button', { name: '访问配置' })
+    await screen.findByRole('button', { name: '添加项目' })
     const controls = within(screen.getByRole('group', { name: '网站项目工具栏' }))
     await user.click(controls.getByRole('searchbox', { name: '搜索项目名称或备注' }))
-    for (const name of ['项目分类：全部分类', '刷新', '添加项目', '部署任务', '访问配置']) {
+    for (const name of ['项目分类：全部分类', '刷新', '添加项目']) {
       await user.tab()
       expect(controls.getByRole('button', { name })).toHaveFocus()
     }
@@ -73,9 +73,11 @@ describe('网站项目列表', () => {
     const gateway = createMockGateway({ eventIntervalMs: 60_000, eventStream: 'memory' })
     vi.spyOn(gateway.dependencies, 'probe').mockResolvedValue(READY)
     renderApp('/websites', { gateway })
-    await screen.findByRole('button', { name: '访问配置' })
+    await screen.findByRole('button', { name: '添加项目' })
     const toolbar = screen.getByRole('group', { name: '网站项目工具栏' })
     expect(toolbar).not.toHaveClass('panel-surface')
+    expect(within(toolbar).queryByRole('button', { name: /部署任务|访问配置/ })).not.toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: '添加项目' })).toHaveClass('bg-transparent', 'border-control-line', 'text-fg')
     const controls = within(toolbar)
     const search = controls.getByRole('searchbox', { name: '搜索项目名称或备注' })
     await user.type(search, 'demo')

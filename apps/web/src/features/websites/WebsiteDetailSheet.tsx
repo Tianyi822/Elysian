@@ -7,8 +7,10 @@ import {
   WEBSITE_PROJECT_KIND_LABELS,
   WEBSITE_RUN_STATE_LABELS,
 } from '@elysian/contracts'
-import type { WebsiteProject } from '@elysian/contracts'
+import type { WebsiteDeploymentTask, WebsiteProject } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
+import { DeploymentHistory, type OpenDeployment } from './WebsiteDeploymentViews'
+import { Button } from '../../components/Button'
 import { CopyButton } from '../../components/CopyButton'
 import { IconButton } from '../../components/IconButton'
 import { RefreshButton } from '../../components/RefreshState'
@@ -78,7 +80,13 @@ function Metric({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** 右侧滑出的项目详情面板：Esc 与点遮罩可关，同一时间只开一个。 */
-export function WebsiteDetailSheet() {
+export function WebsiteDetailSheet({ tasks = [], isBusy, onOpenTask, onUpdate, onRollback }: {
+  tasks?: readonly WebsiteDeploymentTask[]
+  isBusy?: (id: string) => boolean
+  onOpenTask?: OpenDeployment
+  onUpdate?: (project: WebsiteProject) => void
+  onRollback?: (project: WebsiteProject) => void
+}) {
   const gateway = useGateway()
   const detailTarget = useWebsitesStore((s) => s.detailTarget)
   const detailLogs = useWebsitesStore((s) => s.detailLogs)
@@ -94,7 +102,7 @@ export function WebsiteDetailSheet() {
 
   if (!project) return null
 
-  const showPid = true
+  const busy = isBusy?.(project.id)
 
   return (
     <Dialog.Root
@@ -110,7 +118,7 @@ export function WebsiteDetailSheet() {
           className="fixed inset-y-0 right-0 z-50 flex w-full max-w-xl flex-col overflow-y-auto panel-surface rounded-none p-6 shadow-xl will-change-transform motion-reduce:animate-none data-[state=open]:animate-sheet-panel-in data-[state=closed]:animate-sheet-panel-out"
         >
           <header className="flex items-start justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere">
               <Dialog.Title className="text-lg font-semibold tracking-tight">{project.name}</Dialog.Title>
               <StatusTag
                 label={WEBSITE_RUN_STATE_LABELS[project.runState]}
@@ -128,14 +136,8 @@ export function WebsiteDetailSheet() {
           </header>
           <div className="mt-5 space-y-4">
             <section aria-label="运行快览">
-              <div
-                className={
-                  showPid
-                    ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-4'
-                    : 'grid grid-cols-2 gap-2.5 sm:grid-cols-3'
-                }
-              >
-                {showPid ? <Metric label="PID">{project.pid ?? '—'}</Metric> : null}
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <Metric label="PID">{project.pid ?? '—'}</Metric>
                 <Metric label="端口">{project.port}</Metric>
                 <Metric label="今日流量">{formatTodayTraffic(project.traffic.todayMb)}</Metric>
                 <Metric label="累计流量">{project.traffic.totalGb} GB</Metric>
@@ -145,7 +147,6 @@ export function WebsiteDetailSheet() {
               <dl className="divide-y divide-line">
                 <Row label="类型">{WEBSITE_PROJECT_KIND_LABELS[project.kind]}</Row>
                 <Row label="分类">{WEBSITE_CATEGORY_LABELS[project.category]}</Row>
-                <Row label="访问方式">{project.accessMode === 'direct' ? `IP＋端口直连（HTTP，端口 ${project.port}）` : '域名 HTTPS'}</Row>
                 {project.runtimeVersion !== null && (
                   <Row label="运行时版本">
                     <span className="tabular-nums">{project.runtimeVersion}</span>
@@ -153,14 +154,6 @@ export function WebsiteDetailSheet() {
                 )}
                 {project.deploymentTarget === 'static' && <Row label="运行环境">Nginx 静态站点</Row>}
                 {project.buildRuntimeVersion && <Row label="构建版本">{project.buildRuntimeVersion}</Row>}
-                {project.currentRelease && <Row label="发布版本"><span className="break-all font-mono text-xs">{project.currentRelease.commit || project.currentRelease.id}</span></Row>}
-                <Row label="域名">
-                  {project.domain ? (
-                    <span className="break-all">{project.domain}</span>
-                  ) : (
-                    '—'
-                  )}
-                </Row>
                 <Row label="容器 ID">
                   {project.containerId ? (
                     <span className="break-all font-mono text-xs">{project.containerId}</span>
@@ -191,6 +184,21 @@ export function WebsiteDetailSheet() {
                     '长期有效'
                   )}
                 </Row>
+                <Row label="备注">
+                  <span className="break-all">{project.note ?? '—'}</span>
+                </Row>
+              </dl>
+            </Section>
+            <Section title="访问与证书">
+              <dl className="divide-y divide-line">
+                <Row label="访问方式">{project.accessMode === 'direct' ? `IP＋端口直连（HTTP，端口 ${project.port}）` : '域名 HTTPS'}</Row>
+                <Row label="域名">
+                  {project.domain ? (
+                    <span className="break-all">{project.domain}</span>
+                  ) : (
+                    '—'
+                  )}
+                </Row>
                 <Row label="域名路由">
                   <StatusTag
                     label={routeStatusLabel(project)}
@@ -198,9 +206,6 @@ export function WebsiteDetailSheet() {
                   />
                 </Row>
                 {project.certificate ? <Row label="证书"><span>{project.certificate.applied ? '已下发' : '待下发'} · 有效至 {project.certificate.notAfter.slice(0, 10)}{Date.parse(project.certificate.notAfter) - Date.now() < 30 * 86400_000 ? ' · 请尽快重新上传' : ''}</span></Row> : null}
-                <Row label="备注">
-                  <span className="break-all">{project.note ?? '—'}</span>
-                </Row>
               </dl>
             </Section>
             <Section
@@ -255,6 +260,22 @@ export function WebsiteDetailSheet() {
                 <p className="text-sm text-fg-muted">暂无日志</p>
               )}
             </Section>
+            {onOpenTask && <Section title="部署记录与构建日志">
+              <DeploymentHistory tasks={tasks.filter(task => task.projectId === project.id && task.projectStatus !== 'deleted')} onOpen={onOpenTask} />
+            </Section>}
+            {onUpdate && gateway.websites.deployment && <Section title="版本管理">
+              <dl className="divide-y divide-line">
+                {project.currentRelease && <Row label="发布版本"><span className="break-all font-mono text-xs">{project.currentRelease.commit || project.currentRelease.id}</span></Row>}
+                {project.previousRelease && <Row label="上一版本">
+                  <span className="break-all font-mono text-xs">{project.previousRelease.commit || project.previousRelease.id}</span>
+                </Row>}
+              </dl>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button variant="outline" type="button" disabled={busy} onClick={() => onUpdate(project)}>更新版本</Button>
+                {onRollback && project.previousRelease && <Button variant="outline" type="button" disabled={busy}
+                  onClick={() => onRollback(project)}>回滚上一版本</Button>}
+              </div>
+            </Section>}
           </div>
         </Dialog.Content>
       </Dialog.Portal>
