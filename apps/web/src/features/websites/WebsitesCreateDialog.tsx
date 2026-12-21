@@ -1,14 +1,14 @@
 import { randomId } from '../../utils/randomId'
-import { deploymentTaskSummary } from './deploymentTaskSummary'
+import { CancelDeployment, DeploymentHistory, DeploymentStatus, type OpenDeployment } from './WebsiteDeploymentViews'
 import * as Dialog from '@radix-ui/react-dialog'
 import { ChipGroup } from '../../components/ChipGroup'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { WEBSITE_DEPLOYMENT_STATE_LABELS, WEBSITE_PROJECT_KIND_LABELS, isValidWebsiteProjectName, isValidWebsitePort, isValidWebsiteDomain, parseProjectNameFromGitUrl, websiteDeploymentIsActive } from '@elysian/contracts'
+import { WEBSITE_DEPLOYMENT_STATE_LABELS, WEBSITE_PROJECT_KIND_LABELS, isValidWebsiteProjectName, isValidWebsitePort, parseProjectNameFromGitUrl, websiteDeploymentIsActive } from '@elysian/contracts'
 import type { WebsiteSource, WebsiteBuildConfig, WebsiteDeploymentTask, WebsiteProject, WebsiteRuntimeCatalogReport } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { useWebsitesStore } from '../../stores/websitesStore'
-import { useWebsiteDeploymentsStore } from '../../stores/websiteDeploymentsStore'
-import { accessConfigEntryVisible, useDependencyProbeStore } from '../../stores/dependencyProbeStore'
+import { deploymentPending, useWebsiteDeploymentsStore } from '../../stores/websiteDeploymentsStore'
+import { useWebsiteAccess, WebsiteAccessFields } from './WebsiteAccessFields'
 import { DialogCloseButton } from '../../components/DialogSurface'
 import { AnimatedFileUpload } from '../../components/easyui/AnimatedFileUpload'
 import { Input, RadioGroup, Textarea } from '../../components/easyui/Form'
@@ -22,7 +22,7 @@ import { Button } from '../../components/Button'
 import { messageOf } from '../../utils/errorMessage'
 import { captureAuthGeneration } from '../../utils/authGeneration'
 
-const DEPLOYMENT_STEPS = [{ title: '项目来源' }, { title: '识别与部署配置' }, { title: '执行进度' }]
+const DEPLOYMENT_STEPS = [{ title: '项目来源' }, { title: '项目配置' }, { title: '执行进度' }]
 const ARCHIVE_EXTENSIONS = ['.zip', '.tar.gz', '.tgz']
 const PACKAGE_MODES = [
   { value: 'source', label: '源码（测试并构建）' },
@@ -39,11 +39,18 @@ function configurationWarning(source: WebsiteSource | undefined, candidateId: st
   return [...new Set(warnings)].join('\n')
 }
 
-/** 三步部署；来源与任务存在服务端，关闭弹窗后可从部署任务入口恢复。 */
-export function WebsitesCreateDialog({ project, existingTask, onClose }: { project?: WebsiteProject; existingTask?: WebsiteDeploymentTask; onClose?: () => void } = {}) {
+/** 仅在项目配置完成后提交，进度页从服务端恢复，补充配置沿用原任务。 */
+export function WebsitesCreateDialog({ project, existingTask, retry, history, onOpenTask, onClose }: {
+  project?: WebsiteProject
+  existingTask?: WebsiteDeploymentTask
+  retry?: boolean
+  history?: readonly WebsiteDeploymentTask[]
+  onOpenTask?: OpenDeployment
+  onClose?: () => void
+} = {}) {
   const gateway = useGateway()
   const api = gateway.websites.deployment
-  const caddyReady = useDependencyProbeStore((s) => accessConfigEntryVisible(s.report, s.status))
+  const access = useWebsiteAccess(project)
   const close = onClose ?? useWebsitesStore.getState().closeCreate
   const [auth] = useState(captureAuthGeneration)
   const currentSession = () => auth === captureAuthGeneration()
@@ -60,64 +67,94 @@ export function WebsitesCreateDialog({ project, existingTask, onClose }: { proje
   const [catalogError, setCatalogError] = useState<string>()
   const [catalogLoading, setCatalogLoading] = useState(false)
   const [catalogAttempt, setCatalogAttempt] = useState(0)
-  const [name, setName] = useState(project?.name ?? '')
+  const [name, setName] = useState(project?.name ?? existingTask?.name ?? '')
   const [port, setPort] = useState(project?.port ?? existingTask?.port ?? 8080)
   const [note, setNote] = useState(project?.note ?? '')
-  const [accessMode, setAccessMode] = useState<'direct' | 'domain'>(project?.accessMode ?? 'direct')
-  const [domain, setDomain] = useState(project?.domain ?? '')
-  const [certificate, setCertificate] = useState('')
-  const [privateKey, setPrivateKey] = useState('')
   const [advanced, setAdvanced] = useState(false)
   const [customTests, setCustomTests] = useState('')
   const [customBuild, setCustomBuild] = useState('')
-  const [task, setTask] = useState<WebsiteDeploymentTask | undefined>(existingTask)
+  const [submitted, setSubmitted] = useState<WebsiteDeploymentTask | undefined>(existingTask)
+  const task = useWebsiteDeploymentsStore(state => state.tasks.find(row => row.id === submitted?.id)) ?? submitted
+  const cancelling = useWebsiteDeploymentsStore(state => !!task && state.cancelling.includes(task.id))
+  const [retrying, setRetrying] = useState(!!retry)
+  const [logError, setLogError] = useState<string>()
   const [logs, setLogs] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [requestId, setRequestId] = useState(() => randomId())
   const abort = useRef<AbortController | null>(null)
   const offset = useRef(0)
-  const completed = useRef(false)
+  const submitting = useRef(false)
   const candidate = source?.report?.candidates.find((entry) => entry.id === config.candidateId)
   const runtimeKind = candidate?.kind === 'html' ? undefined : candidate?.kind
   const entries = runtimeKind ? catalog?.catalog[runtimeKind] ?? [] : []
-  const finalAccessMode = project ? project.accessMode : caddyReady ? accessMode : 'direct'
+  const showCatalog = step !== 3
 
   useEffect(() => () => abort.current?.abort(), [])
   useEffect(() => {
+    if (!showCatalog) return
     const controller = new AbortController()
     setCatalogLoading(true)
     void gateway.websites.runtimeCatalog(controller.signal).then((report) => { if (!controller.signal.aborted) { setCatalog(report); setCatalogError(undefined) } }).catch((e: unknown) => { if (!controller.signal.aborted) setCatalogError(errorOf(e)) }).finally(() => { if (!controller.signal.aborted) setCatalogLoading(false) })
     return () => controller.abort()
-  }, [gateway, catalogAttempt])
+  }, [gateway, catalogAttempt, showCatalog])
+  // 历史日志的读取与来源有效期无关。只有重新配置才需要重新获取来源。
   useEffect(() => {
-    if (!existingTask || !api || auth !== captureAuthGeneration()) return
-    setTask(existingTask); setStep(3); setName(existingTask.name)
-    void api.source(existingTask.sourceId).then((prepared) => {
-      if (auth === captureAuthGeneration()) setSource(prepared)
-    }).catch(() => {})
-  }, [existingTask, api, auth])
+    if (!retrying || !submitted || !api || auth !== captureAuthGeneration()) return
+    const controller = new AbortController()
+    const current = () => !controller.signal.aborted && auth === captureAuthGeneration()
+    void api.source(submitted.sourceId, controller.signal).then(prepared => {
+      if (!current()) return
+      if (prepared.state !== 'ready' || !prepared.report) throw new Error(prepared.error || '项目来源不可用')
+      setSource(prepared)
+      setMode(prepared.mode)
+      setSourceType(prepared.type)
+      setUrl(prepared.gitUrl ?? '')
+      setConfig(submitted.config)
+      setGitRef(prepared.ref ?? '')
+      setCustomTests(submitted.config.testSteps?.join('\n') ?? '')
+      setCustomBuild(submitted.config.buildSteps?.join('\n') ?? '')
+      setAdvanced(!!(submitted.config.testSteps || submitted.config.buildSteps || submitted.config.skipTests))
+      setStep(2)
+      setError(undefined)
+    }).catch((cause: unknown) => {
+      if (!current()) return
+      setSource(undefined)
+      setStep(1)
+      setError(errorOf(cause) + '。项目来源保留 24 小时，请重新提供源码或已构建产物。')
+    }).finally(() => {
+      if (!current()) return
+      setSubmitted(undefined)
+      setRetrying(false)
+      setRequestId(randomId())
+      setLogs('')
+      setLogError(undefined)
+      offset.current = 0
+    })
+    return () => controller.abort()
+  }, [retrying, submitted, api, auth])
   useEffect(() => {
-    if (!candidate) return
+    if (!candidate || step !== 2) return
     setConfig((previous) => ({ ...previous, buildVersion: previous.buildVersion || entries[0]?.version, runtimeVersion: previous.runtimeVersion || project?.runtimeVersion || entries[0]?.version }))
-  }, [candidate?.id, catalog, project?.runtimeVersion]) // 版本目录回填，不回填启动命令
+  }, [candidate?.id, catalog, project?.runtimeVersion, step]) // 版本目录回填，不回填启动命令
   const taskId = task?.id
-  const taskReadScope = useMemo(() => [gateway, api, taskId], [gateway, api, taskId])
+  const taskReadScope = useMemo(() => [gateway, api, submitted], [gateway, api, submitted])
   useSilentPolling(async signal => {
     if (!taskId || !api || !currentSession()) return false
     try {
+      const previous = useWebsiteDeploymentsStore.getState().tasks.find(row => row.id === taskId)
       const [latest, batch] = await Promise.all([api.task(taskId), api.logs(taskId, offset.current)])
       if (signal.aborted || !currentSession()) return false
-      setTask(latest); useWebsiteDeploymentsStore.getState().put(latest)
+      const store = useWebsiteDeploymentsStore.getState()
+      if (previous === store.tasks.find(row => row.id === taskId)) store.put(latest, gateway)
+      setLogError(undefined)
       if (batch.next > offset.current) { setLogs((text) => (text + batch.lines.join('')).slice(-128_000)); offset.current = batch.next }
-      const finished = !websiteDeploymentIsActive(latest.state) && latest.state !== 'awaiting-config'
-      if (finished && !completed.current) { completed.current = true; void useWebsitesStore.getState().load(gateway) }
-      return !finished || batch.next < batch.total
+      return deploymentPending(latest) || batch.next < batch.total
     } catch (e) {
       if (!currentSession()) return false
-      if (!signal.aborted) setError(errorOf(e))
+      if (!signal.aborted) setLogError(errorOf(e))
     }
-  }, { intervalMs: 2000, enabled: step === 3 && !!taskId && !!api, immediate: true, pauseOnHidden: false, scope: taskReadScope })
+  }, { intervalMs: 2000, enabled: step === 3 && !!taskId && !!api && !retrying, immediate: true, pauseOnHidden: false, scope: taskReadScope })
 
   const patch = (values: Partial<WebsiteBuildConfig>) => setConfig((old) => ({ ...old, ...values }))
   const chooseCandidate = (id: string, prepared = source) => {
@@ -127,8 +164,14 @@ export function WebsitesCreateDialog({ project, existingTask, onClose }: { proje
   const acceptSource = (prepared: WebsiteSource) => {
     if (prepared.state !== 'ready' || !prepared.report) throw new Error(prepared.error || '项目来源未准备完成')
     setSource(prepared); setStep(2); setRequestId(randomId())
+    setAdvanced(false)
+    setCustomTests('')
+    setCustomBuild('')
     if (!name) setName(prepared.type === 'git' ? parseProjectNameFromGitUrl(prepared.gitUrl ?? url) ?? prepared.name : prepared.name.replace(/\.(?:zip|tar\.gz)$/i, ''))
-    if (prepared.report.candidates.length === 1) chooseCandidate(prepared.report.candidates[0]!.id, prepared)
+    const candidates = prepared.report.candidates.filter(entry => !project || entry.kind === project.kind)
+    if (candidates.length === 1) chooseCandidate(candidates[0]!.id, prepared)
+    else setConfig(initialConfig)
+    if (project && !candidates.length) setError('更新版本需要与当前项目相同的运行环境，请重新选择来源。')
   }
   const selectArchive = (files: File[]) => {
     const archive = files[0]
@@ -140,7 +183,7 @@ export function WebsitesCreateDialog({ project, existingTask, onClose }: { proje
     setError(problem)
   }
   const prepare = async () => {
-    if (!currentSession()) return
+    if (!currentSession() || busy || abort.current) return
     if (!api) { setError('部署接口尚未接入'); return }
     if (sourceType === 'archive' && !file) { setError(error ?? '请选择 ZIP、tar.gz 或 tgz 压缩包'); return }
     const controller = new AbortController(); abort.current = controller; setBusy(true); setError(undefined)
@@ -162,55 +205,89 @@ export function WebsitesCreateDialog({ project, existingTask, onClose }: { proje
       abort.current = null
     }
   }
-  const deploy = async (resume = false) => {
-    if (!currentSession()) return
-    if (!api || !source || !candidate) { setError('请选择识别出的项目目录'); return }
+  const deploy = async () => {
+    if (submitting.current || busy || !currentSession() || !api) return
+    if (task?.state === 'awaiting-config') {
+      const artifact = task.artifacts?.length === 1 ? task.artifacts[0] : config.artifact?.trim()
+      if (task.artifacts?.length && !task.artifacts.includes(artifact ?? '')) { setError('请选择构建产物'); return }
+      if (!artifact) { setError('请选择或填写部署产物'); return }
+      if (config.target === 'service' && !config.command.trim()) { setError('请填写容器启动命令或采用建议'); return }
+      return submit(() => api.resume(task.id, {
+        ...task.config, artifact, entry: config.entry?.trim(), command: config.command.trim(),
+      }))
+    }
+    if (step !== 2 || task) return
+    if (!source || !candidate || (project && project.kind !== candidate.kind)) { setError('请选择识别出的项目目录'); return }
     if (!isValidWebsiteProjectName(name.trim())) { setError('项目名称需为 1-64 个字符，不能包含路径字符'); return }
     if (!isValidWebsitePort(port)) { setError('端口需为 1-65535 的整数'); return }
     if (config.target === 'service' && !config.command.trim() && !(candidate.kind === 'java' && source.mode === 'source')) { setError('请填写容器启动命令或采用建议'); return }
     if (candidate.entries.length > 1 && !config.entry) { setError('请选择项目入口'); return }
-    if (!project && finalAccessMode === 'domain' && (!isValidWebsiteDomain(domain.trim()) || !certificate || !privateKey)) { setError('请填写有效域名并上传公开 CA 证书链与私钥'); return }
-    const chosen = { ...config, command: config.command.trim(), ...(advanced && customTests.trim() ? { testSteps: customTests.split('\n').filter((line) => line.trim()) } : {}), ...(advanced && customBuild.trim() ? { buildSteps: customBuild.split('\n').filter((line) => line.trim()) } : {}) }
-    setBusy(true); setError(undefined)
+    const chosen = {
+      ...config, command: config.command.trim(),
+      testSteps: advanced && customTests.trim() ? customTests.split('\n').filter(line => line.trim()) : undefined,
+      buildSteps: advanced && customBuild.trim() ? customBuild.split('\n').filter(line => line.trim()) : undefined,
+    }
+    return submit(async () => {
+      const input = project
+        ? project.accessMode === 'direct' ? { mode: 'direct' as const } : { mode: 'domain' as const, domain: project.domain ?? '' }
+        : await access.read()
+      if (!currentSession()) throw new Error('当前会话已失效')
+      return api.submit({
+        sourceId: source.id, projectId: project?.id, requestId, name: name.trim(), port,
+        note: note.trim() || undefined, access: input, config: chosen,
+      })
+    })
+  }
+  async function submit(start: () => Promise<WebsiteDeploymentTask>) {
+    submitting.current = true
+    setBusy(true)
+    setError(undefined)
     try {
-      const started = resume && task ? await api.resume(task.id, chosen) : await api.submit({ sourceId: source.id, projectId: project?.id, requestId, name: name.trim(), port, note: note.trim() || undefined, access: finalAccessMode === 'direct' ? { mode: 'direct' } : { mode: 'domain', domain: domain.trim(), certificatePem: certificate, privateKeyPem: privateKey }, config: chosen })
+      const started = await start()
       if (!currentSession()) return
-      setTask(started); useWebsiteDeploymentsStore.getState().put(started); setStep(3); completed.current = false
-      useMessageStore.getState().notify({ tone: 'info', message: resume ? '部署任务已继续' : `已提交项目 ${started.name} 的部署任务` })
+      setSubmitted(started)
+      setConfig(started.config)
+      useWebsiteDeploymentsStore.getState().put(started, gateway)
+      setStep(3)
+      access.resetFiles()
+      useMessageStore.getState().notify({ tone: 'info', message: task ? '部署任务已继续' : `已提交项目 ${started.name} 的部署任务` })
     } catch (e) {
       if (!currentSession()) return
-      setError(errorOf(e)); useMessageStore.getState().notify({ tone: 'danger', message: errorOf(e) })
-    } finally { if (currentSession()) setBusy(false) }
+      setError(errorOf(e))
+      useMessageStore.getState().notify({ tone: 'danger', message: errorOf(e) })
+    } finally {
+      submitting.current = false
+      if (currentSession()) setBusy(false)
+    }
   }
-  const readCertificate = async (file: File | undefined, key: boolean) => { if (!file) return; if (file.size > 256 * 1024) { setError('证书文件不能超过 256 KiB'); return }; try { const text = await file.text(); if (key) setPrivateKey(text); else setCertificate(text) } catch (e) { setError(errorOf(e)) } }
   const closeDialog = () => { abort.current?.abort(); if (currentSession() && source?.state === 'preparing') void api?.discardSource(source.id).catch(() => {}); close() }
-  const cancelTask = () => {
-    if (!task || !currentSession()) return
-    void api?.cancel(task.id).catch((e: unknown) => { if (currentSession()) setError(errorOf(e)) })
-  }
   const waiting = task?.state === 'awaiting-config'
+  const canRetry = task && (task.state === 'failed' || task.state === 'interrupted' || task.state === 'cancelled')
+    && task.config.candidateId !== 'rollback' && task.projectStatus !== 'deleted'
+    && (!!project || !task.projectId || task.projectStatus === 'not-created')
   const archiveError = step === 1 && sourceType === 'archive' && !file ? error : undefined
-  const configuration = step === 2 || (step === 3 && waiting)
+  const configuration = step === 2
+  const needsCatalog = runtimeKind !== undefined && !(source?.mode === 'artifact' && config.target === 'static')
   const warnings = configuration ? configurationWarning(source, config.candidateId) : ''
   const label = (id: string, text: string, children: React.ReactNode) => <div className="space-y-1"><label htmlFor={id} className="block text-xs font-medium text-fg-muted">{text}</label>{children}</div>
-  const runtimeSelect = (field: 'buildVersion' | 'runtimeVersion', title: string) => <div className="space-y-1"><p id={`deploy-${field}-label`} className="text-xs font-medium text-fg-muted">{title}</p><SelectDropdown ariaLabel={title} items={entries.map((entry) => ({ value: entry.version, label: entry.version }))} value={config[field] ?? ''} fallbackLabel={catalogLoading ? '正在加载版本…' : '请选择精确版本'} onSelect={(value) => patch({ [field]: value })} fullWidth disabled={busy || waiting} search={{ ariaLabel: `搜索${title}`, placeholder: '搜索版本号（包含历史补丁）' }} /></div>
+  const runtimeSelect = (field: 'buildVersion' | 'runtimeVersion', title: string) => <div className="space-y-1"><p id={`deploy-${field}-label`} className="text-xs font-medium text-fg-muted">{title}</p><SelectDropdown ariaLabel={title} items={entries.map((entry) => ({ value: entry.version, label: entry.version }))} value={config[field] ?? ''} fallbackLabel={catalogLoading ? '正在加载版本…' : '请选择精确版本'} onSelect={(value) => patch({ [field]: value })} fullWidth disabled={busy} search={{ ariaLabel: `搜索${title}`, placeholder: '搜索版本号（包含历史补丁）' }} /></div>
 
   return <Dialog.Root open onOpenChange={(open) => { if (!open) closeDialog() }}><Dialog.Portal>
     <Dialog.Overlay className="fixed inset-0 z-50 bg-overlay" />
     <Dialog.Content aria-describedby="deployment-description" onOpenAutoFocus={(event) => { event.preventDefault(); document.getElementById('deployment-description')?.focus() }} onPointerDownOutside={(e) => e.preventDefault()} onInteractOutside={(e) => e.preventDefault()} className="fixed left-1/2 top-1/2 z-[55] flex max-h-[calc(100dvh-2rem)] w-[min(38rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden panel-surface shadow-2xl">
       <div className="flex shrink-0 items-center justify-between gap-3 px-4 pt-4 sm:px-5">
-        <Dialog.Title className="min-w-0 text-base font-semibold wrap-anywhere">{existingTask ? `部署任务 · ${existingTask.name}` : project ? `重新部署 ${project.name}` : '添加项目'}</Dialog.Title>
+        <Dialog.Title className="min-w-0 text-base font-semibold wrap-anywhere">{existingTask && task ? `部署记录 · ${task.name}` : project ? `更新版本 · ${project.name}` : '添加项目'}</Dialog.Title>
         <DialogCloseButton />
       </div>
       <div className="shrink-0 border-b border-line px-2 py-3 sm:px-5">
         <Stepper ariaLabel="部署步骤" steps={DEPLOYMENT_STEPS} current={step - 1} className="auto-cols-fr"
           currentStatus={step === 3 && task ? WEBSITE_DEPLOYMENT_STATE_LABELS[task.state] : undefined}
           completed={step === 3 && task?.state === 'succeeded'}
-          failed={step === 3 && task?.state === 'failed'} />
+          failed={step === 3 && (task?.state === 'failed' || task?.state === 'interrupted')} />
       </div>
       <ScrollArea label="部署表单" key={step}>
         <div className="space-y-4 p-4 sm:p-5">
-          <Dialog.Description id="deployment-description" tabIndex={-1} className="text-xs leading-5 text-fg-muted">获取项目后确认配置。测试和构建在隔离容器中进行，每个项目使用独立容器运行。</Dialog.Description>
+          <Dialog.Description id="deployment-description" tabIndex={-1} className="text-xs leading-5 text-fg-muted">{step === 3 ? '任务记录与日志保留 30 天。' : '获取项目后确认配置。测试和构建在隔离容器中进行，每个项目使用独立容器运行。'}</Dialog.Description>
           {step === 1 && <>
             <ChipGroup ariaLabel="项目来源" value={sourceType} disabled={busy}
               onSelect={next => { if (next !== sourceType) { setError(undefined); setSourceType(next) } }}
@@ -230,31 +307,38 @@ export function WebsitesCreateDialog({ project, existingTask, onClose }: { proje
               <RadioGroup name="deploy-mode" ariaLabel="包内容" options={PACKAGE_MODES} value={mode} onChange={setMode} disabled={busy} />
             </div>
             <p className="text-xs leading-5 text-fg-subtle">{sourceType === 'archive' && '解压后最多 2 GiB、10 万个条目。'}项目来源保留 24 小时。</p>
+            {history && onOpenTask && <details className="border-t border-line pt-3">
+              <summary className="cursor-pointer text-sm font-medium">最近部署记录</summary>
+              <div className="mt-2 space-y-2">
+                <p className="text-xs text-fg-muted">这里保留 30 天内尚未创建成功或已删除项目的记录。已有项目的记录可在详情中查看。</p>
+                <DeploymentHistory tasks={history} onOpen={onOpenTask} disabled={busy} />
+              </div>
+            </details>}
             {busy && <p role="status" className="text-xs text-fg-muted">{sourceType === 'git' ? '正在拉取并识别项目…' : '正在上传、解压并识别项目…'}</p>}
           </>}
           {configuration && <>
             {source?.commit && <p className="break-all text-xs text-fg-muted">已固定提交：{source.commit}</p>}
             {warnings && <p role="status" className="whitespace-pre-line text-xs leading-5 text-warning wrap-anywhere">{warnings}</p>}
-            <SelectDropdown ariaLabel="项目目录与构建工具" items={(source?.report?.candidates ?? []).map((c) => ({ value: c.id, label: `${c.directory} · ${WEBSITE_PROJECT_KIND_LABELS[c.kind]} · ${TOOL_LABEL[c.tool]}` }))} value={config.candidateId} fallbackLabel="请选择项目目录与构建工具" onSelect={chooseCandidate} fullWidth disabled={busy || waiting} />
+            <SelectDropdown ariaLabel="项目目录与构建工具" items={(source?.report?.candidates ?? []).filter(entry => !project || entry.kind === project.kind).map((c) => ({ value: c.id, label: `${c.directory} · ${WEBSITE_PROJECT_KIND_LABELS[c.kind]} · ${TOOL_LABEL[c.tool]}` }))} value={config.candidateId} fallbackLabel="请选择项目目录与构建工具" onSelect={chooseCandidate} fullWidth disabled={busy} />
             {candidate && <>
-              {label('deploy-name', '项目名称 *', <Input id="deploy-name" value={name} disabled={busy || !!project || waiting} onChange={(e) => setName(e.target.value)} placeholder="如 订单中心-api" />)}
+              {label('deploy-name', '项目名称 *', <Input id="deploy-name" value={name} disabled={busy || !!project} onChange={(e) => setName(e.target.value)} placeholder="如 订单中心-api" />)}
               {runtimeKind && source?.mode === 'source' && runtimeSelect('buildVersion', candidate.kind === 'java' ? '构建 JDK 版本' : '构建运行时版本')}
-              {(candidate.kind === 'node' || candidate.kind === 'html') && <SelectDropdown ariaLabel="部署目标" items={candidate.kind === 'html' ? [{ value: 'static', label: 'Nginx 静态站点' }] : [{ value: 'service', label: 'Node 服务' }, { value: 'static', label: 'Nginx 静态站点' }]} value={config.target} onSelect={(target) => patch({ target, artifact: '' })} fullWidth disabled={busy || waiting} />}
+              {(candidate.kind === 'node' || candidate.kind === 'html') && <SelectDropdown ariaLabel="部署目标" items={candidate.kind === 'html' ? [{ value: 'static', label: 'Nginx 静态站点' }] : [{ value: 'service', label: 'Node 服务' }, { value: 'static', label: 'Nginx 静态站点' }]} value={config.target} onSelect={(target) => patch({ target, artifact: '' })} fullWidth disabled={busy} />}
               {runtimeKind && config.target === 'service' && runtimeSelect('runtimeVersion', candidate.kind === 'java' ? '运行 JRE 版本' : '运行时版本')}
               {config.target === 'static' && <p className="text-xs text-fg-muted">运行环境：固定官方 Nginx；构建版本单独记录。</p>}
               {candidate.requiredVersion && <p className="text-xs text-fg-muted">项目声明版本要求：{candidate.requiredVersion}</p>}
               {candidate.entries.length > 0 ? <SelectDropdown ariaLabel="项目入口或主类" items={candidate.entries.map((entry) => ({ value: entry, label: entry }))} value={config.entry ?? ''} fallbackLabel="请选择入口（多个入口必须选择）" onSelect={(entry) => patch({ entry })} fullWidth disabled={busy} /> : label('deploy-entry', candidate.kind === 'java' ? '主类（非可执行 JAR 必填）' : '项目入口（可选）', <Input id="deploy-entry" value={config.entry ?? ''} disabled={busy} onChange={(e) => patch({ entry: e.target.value })} placeholder={candidate.kind === 'java' ? '如 com.example.Main' : '无法自动识别时补充入口'} />)}
               {source?.mode === 'source' && <div className="rounded-lg border border-line p-3 text-xs"><p>测试：{candidate.testSteps.length ? candidate.testSteps.join(' → ') : '未发现测试'}</p><p className="mt-2">构建：{candidate.buildSteps.join(' → ') || '无需构建'}</p><p className="mt-2">构建工具：{TOOL_LABEL[candidate.tool]}{candidate.wrapper ? ' · 项目 Wrapper' : ''}{config.toolVersion ? ` ${config.toolVersion}` : ''}</p></div>}
-              {task?.artifacts && task.artifacts.length > 0 ? <SelectDropdown ariaLabel="部署产物" items={task.artifacts.map((artifact) => ({ value: artifact, label: artifact }))} value={config.artifact ?? ''} fallbackLabel="请选择构建产物" onSelect={(artifact) => patch({ artifact })} fullWidth disabled={busy} /> : label('deploy-artifact', '产物位置（可选）', <Input id="deploy-artifact" value={config.artifact ?? ''} onChange={(e) => patch({ artifact: e.target.value })} placeholder={candidate.artifacts.join(' / ') || '自动查找；多产物时暂停等待选择'} disabled={busy} />)}
-              {label('deploy-port', '端口 *', <Input id="deploy-port" inputMode="numeric" value={port} disabled={busy || !!project || waiting} onChange={(e) => setPort(Number(e.target.value.replace(/\D/g, '')))} />)}
+              {label('deploy-artifact', '产物位置（可选）', <Input id="deploy-artifact" value={config.artifact ?? ''} onChange={(e) => patch({ artifact: e.target.value })} placeholder={candidate.artifacts.join(' / ') || '自动查找；多产物时暂停等待选择'} disabled={busy} />)}
+              {label('deploy-port', '端口 *', <Input id="deploy-port" inputMode="numeric" value={port} disabled={busy || !!project} onChange={(e) => setPort(Number(e.target.value.replace(/\D/g, '')))} />)}
               {config.target === 'service' && <>
-                {label('deploy-command', '启动命令 *', <Input id="deploy-command" value={config.command} disabled={busy} placeholder={task?.suggestedCommand || candidate.suggestedCommand || '填写项目实际启动命令；Java 可在构建后确认'} onChange={(e) => patch({ command: e.target.value })} />)}
-                {(task?.suggestedCommand || candidate.suggestedCommand) && <Button variant="outline" type="button" className={BUTTON} disabled={busy} onClick={() => patch({ command: task?.suggestedCommand || candidate.suggestedCommand })}>采用建议</Button>}
+                {label('deploy-command', '启动命令 *', <Input id="deploy-command" value={config.command} disabled={busy} placeholder={candidate.suggestedCommand || '填写项目实际启动命令；Java 可在构建后确认'} onChange={(e) => patch({ command: e.target.value })} />)}
+                {candidate.suggestedCommand && <Button variant="outline" type="button" className={BUTTON} disabled={busy} onClick={() => patch({ command: candidate.suggestedCommand })}>采用建议</Button>}
                 <p className="text-xs text-fg-subtle">服务需监听容器内的 0.0.0.0:{port}；启动命令作为参数执行。普通 JAR 根据清单、主类与依赖确定启动方式。</p>
               </>}
-              {caddyReady && !project && !waiting && <div className="space-y-2"><SelectDropdown ariaLabel="访问方式" items={[{ value: 'direct', label: 'IP＋端口直连 · HTTP' }, { value: 'domain', label: '域名访问 · HTTPS' }]} value={accessMode} onSelect={setAccessMode} fullWidth />{finalAccessMode === 'domain' && <>{label('deploy-domain', '域名 *', <Input id="deploy-domain" value={domain} onChange={(e) => setDomain(e.target.value)} />)}{label('deploy-cert', '公开 CA 证书链', <input id="deploy-cert" type="file" accept=".pem,.crt" onChange={(e) => void readCertificate(e.target.files?.[0], false)} className="block w-full text-xs" />)}{label('deploy-key', '私钥', <input id="deploy-key" type="file" accept=".pem,.key" onChange={(e) => void readCertificate(e.target.files?.[0], true)} className="block w-full text-xs" />)}</>}</div>}
-              {label('deploy-note', '备注（可选）', <Input id="deploy-note" value={note} onChange={(e) => setNote(e.target.value)} disabled={busy || waiting} />)}
-              {source?.mode === 'source' && candidate.kind !== 'html' && !waiting && <>
+              {!project && (access.available || access.mode === 'domain') && <WebsiteAccessFields access={access} disabled={busy} />}
+              {label('deploy-note', '备注（可选）', <Input id="deploy-note" value={note} onChange={(e) => setNote(e.target.value)} disabled={busy} />)}
+              {source?.mode === 'source' && candidate.kind !== 'html' && <>
                 <Button variant="link" type="button" className="text-xs text-fg-muted underline underline-offset-4" aria-expanded={advanced} onClick={() => setAdvanced((old) => !old)}>高级构建配置</Button>
                 {advanced && <div className="space-y-3">
                   <div className="flex items-center justify-between gap-3 text-sm">
@@ -270,14 +354,25 @@ export function WebsitesCreateDialog({ project, existingTask, onClose }: { proje
             </>}
           </>}
           {step === 3 && task && <>
-            <p role="status" className="text-sm font-medium">{deploymentTaskSummary(task)}</p>
+            <DeploymentStatus task={task} />
+            {waiting && <div className="space-y-3">
+              {task.artifacts?.length ? <SelectDropdown ariaLabel="部署产物" items={task.artifacts.map(artifact => ({ value: artifact, label: artifact }))}
+                value={task.artifacts.length === 1 ? task.artifacts[0]! : config.artifact ?? ''}
+                fallbackLabel="请选择构建产物" onSelect={artifact => patch({ artifact })} fullWidth disabled={busy} />
+                : label('deploy-artifact', '工作区内的产物路径 *', <Input id="deploy-artifact" value={config.artifact ?? ''} disabled={busy} onChange={event => patch({ artifact: event.target.value })} />)}
+              {config.target === 'service' && <>
+                {label('deploy-entry', '项目入口或主类（可选）', <Input id="deploy-entry" value={config.entry ?? ''} disabled={busy} onChange={event => patch({ entry: event.target.value })} />)}
+                {label('deploy-command', '启动命令 *', <Input id="deploy-command" value={config.command} disabled={busy} onChange={event => patch({ command: event.target.value })} />)}
+                {task.suggestedCommand && <Button variant="outline" type="button" disabled={busy} onClick={() => patch({ command: task.suggestedCommand })}>采用建议</Button>}
+              </>}
+            </div>}
             <p className="text-xs text-fg-muted">{TEST_LABEL[task.testResult]}</p>
             {task.buildImage && <p className="break-all text-xs text-fg-muted">构建镜像：{task.buildImage}</p>}
             {task.runtimeImage && <p className="break-all text-xs text-fg-muted">运行镜像：{task.runtimeImage}</p>}
             {task.error && <p role="alert" className="text-xs text-danger">{task.error}</p>}
-            {waiting && task.artifacts?.length === 0 && <p className="text-xs text-warning">未找到产物，请填写工作区内的产物路径。</p>}
+            {logError && <p role="alert" className="text-xs text-danger">{logError}</p>}
             <pre role="log" aria-label="部署日志" tabIndex={0} className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-line bg-surface p-3 font-mono text-xs text-fg-muted">{logs || '等待任务日志…'}</pre>
-            <p className="text-xs text-fg-subtle">任务记录与日志保留 30 天。{websiteDeploymentIsActive(task.state) && '关闭窗口后任务仍会在后台继续。'}可从「部署任务」重新进入，页面刷新不会重新提交任务。</p>
+            {websiteDeploymentIsActive(task.state) && <p className="text-xs text-fg-subtle">关闭窗口后任务仍会在后台继续。可从项目卡片查看进度，刷新页面不会重复提交。</p>}
           </>}
           {error && !archiveError && <p role="alert" className="text-xs text-danger">{error}</p>}
           {configuration && catalog?.stale && <p role="status" className="text-xs text-warning">{catalog.detail || '使用已获取的版本目录缓存'}</p>}
@@ -287,10 +382,20 @@ export function WebsitesCreateDialog({ project, existingTask, onClose }: { proje
       <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-line px-4 py-3 empty:hidden sm:px-5">
         {step === 1 && busy && <Button variant="outline" type="button" className={BUTTON} onClick={() => { abort.current?.abort(); if (source?.id) void api?.discardSource(source.id).catch(() => {}) }}>取消准备</Button>}
         {step === 1 && <Button variant="primary" type="button" isLoading={busy} disabled={!api} onClick={() => void prepare()}>{busy ? '准备中…' : '获取并识别'}</Button>}
-        {step === 2 && <><Button variant="outline" type="button" className={BUTTON} disabled={busy} onClick={() => setStep(1)}>返回来源</Button><Button variant="primary" type="button" isLoading={busy} disabled={!candidate || (runtimeKind !== undefined && !(source?.mode === 'artifact' && config.target === 'static') && !catalog)} onClick={() => void deploy()}>{busy ? '正在提交…' : source?.mode === 'artifact' ? '部署并启动' : '构建并部署'}</Button></>}
-        {step === 3 && waiting && <Button variant="primary" type="button" isLoading={busy} onClick={() => void deploy(true)}>确认并继续部署</Button>}
-        {step === 3 && task && (websiteDeploymentIsActive(task.state) || waiting) && <Button variant="outline" type="button" className={BUTTON} onClick={cancelTask}>取消任务</Button>}
-        {step === 3 && task && ['failed', 'cancelled', 'interrupted'].includes(task.state) && source?.state === 'ready' && <Button variant="outline" type="button" className={BUTTON} onClick={() => { setStep(2); setRequestId(randomId()); setConfig(task.config); setTask(undefined); setLogs(''); offset.current = 0 }}>重新配置并部署</Button>}
+        {step === 2 && <>
+          <Button variant="outline" type="button" disabled={busy} onClick={() => {
+            setError(undefined)
+            access.resetFiles()
+            setStep(1)
+          }}>返回来源</Button>
+          <Button variant="primary" type="button" isLoading={busy} loadingText="正在提交…"
+            disabled={!candidate || (needsCatalog && !catalog)} onClick={() => void deploy()}>
+            {project ? '更新版本' : '添加并部署'}
+          </Button>
+        </>}
+        {step === 3 && waiting && <Button variant="primary" type="button" disabled={cancelling} isLoading={busy} onClick={() => void deploy()}>保存并继续</Button>}
+        {step === 3 && task && deploymentPending(task) && <CancelDeployment task={task} disabled={busy} />}
+        {step === 3 && canRetry && <Button variant="outline" type="button" isLoading={retrying} onClick={() => setRetrying(true)}>重新配置</Button>}
       </div>
     </Dialog.Content>
   </Dialog.Portal></Dialog.Root>
