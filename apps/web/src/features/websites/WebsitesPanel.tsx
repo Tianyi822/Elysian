@@ -207,7 +207,13 @@ export function WebsitesPanel() {
       </div>
 
       {filtered.length === 0 ? (
-        <EmptyState variant="plain" title={projects.length === 0 ? '项目为空' : '没有匹配的项目'} />
+        <EmptyState
+          variant="page"
+          title={projects.length === 0 ? '还没有网站项目' : '没有匹配的项目'}
+          description={projects.length === 0
+            ? '点击右上角的「添加项目」，上传压缩包或从 Git 仓库导入代码。\n部署后，可在这里查看运行状态和日志。'
+            : '试试其他关键词，或切换项目分类。'}
+        />
       ) : (
         <ul aria-label="网站项目列表" className={CTL_CARD_GRID}>
           {filtered.map((project) => (

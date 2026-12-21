@@ -21,7 +21,7 @@ beforeEach(() => {
 async function open() {
   const gateway = createMockGateway({ eventIntervalMs: 60_000, eventStream: 'memory' })
   renderApp('/websites', { gateway })
-  await screen.findByText('项目为空')
+  await screen.findByRole('button', { name: '添加项目' })
   return gateway
 }
 async function prepare(kind: WebsiteProjectKind, user: ReturnType<typeof userEvent.setup>) {

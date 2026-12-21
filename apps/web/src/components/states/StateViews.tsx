@@ -32,13 +32,18 @@ export function EmptyState({
   title: string
   description?: string
   action?: ReactNode
-  variant?: 'panel' | 'plain'
+  variant?: 'panel' | 'plain' | 'page'
 }) {
+  const page = variant === 'page'
   return (
-    <div className={`flex flex-col items-center gap-1.5 text-center ${variant === 'panel' ? 'panel-surface p-6' : 'py-6'}`}>
-      <Inbox aria-hidden size={20} className="text-fg-subtle" />
-      <p className="text-sm font-medium">{title}</p>
-      {description ? <p className="max-w-prose text-xs text-fg-muted">{description}</p> : null}
+    <div className={`flex flex-col items-center text-center ${page ? 'gap-2' : 'gap-1.5'} ${variant === 'panel' ? 'panel-surface p-6' : 'py-6'}`}>
+      <Inbox aria-hidden size={page ? 56 : 20} strokeWidth={page ? 1.4 : 2} className={page ? 'mb-2 text-fg-subtle' : 'text-fg-subtle'} />
+      <p className={page ? 'text-lg font-semibold' : 'text-sm font-medium'}>{title}</p>
+      {description ? (
+        <p className={`max-w-prose text-fg-muted ${page ? 'text-sm leading-6 whitespace-pre-line text-balance' : 'text-xs'}`}>
+          {description}
+        </p>
+      ) : null}
       {action}
     </div>
   )
