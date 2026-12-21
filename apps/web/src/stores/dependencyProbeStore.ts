@@ -29,11 +29,7 @@ function notify(message: string, tone: 'success' | 'danger' = 'success'): void {
   useMessageStore.getState().notify({ message, tone })
 }
 
-/**
- * 网站页「访问配置」入口的可见性：Docker 与 Caddy 都就绪才开放，缺 Caddy 时不显示入口，
- * 而不是让人点进去再在保存处吃错误。随之一起关闭的还有改成 IP 直连、把域名项目切回直连
- * 这两条不依赖 Caddy 的路径——它们要等 Caddy 装好才可达。
- */
+/** 创建和修改域名访问均需要本次探测确认 Docker 与 Caddy 已就绪。 */
 export function accessConfigEntryVisible(report: DependencyProbeReport | undefined, status: DependencyProbeStatus): boolean {
   return status === 'ready' && report !== undefined && report.docker.state === 'ok' && report.caddy.state === 'ok'
 }

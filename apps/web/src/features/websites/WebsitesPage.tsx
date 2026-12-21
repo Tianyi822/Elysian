@@ -10,7 +10,7 @@ import { WebsitesPanel } from './WebsitesPanel'
  * 点击卡片详情查看部署命令、流量与运行日志。数据经网站 adapter 提供：
  * Docker 运行时走同源 HTTP（容器、站点目录与宿主 Caddy 配置），
  * 宿主机本地开发走内存演示数据集。依赖探测层挂在三分支之外：探测报告供
- * 工具栏「访问配置」入口与创建弹窗的域名访问判定消费，与页面四状态机制互不侵入。
+ * 项目设置与创建弹窗的域名访问判定消费，与页面四状态机制互不侵入。
  */
 export function WebsitesPage() {
   const gateway = useGateway()
