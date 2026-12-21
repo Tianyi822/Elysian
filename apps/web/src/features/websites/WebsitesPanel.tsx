@@ -12,7 +12,7 @@ import { StaleDataBanner } from '../../components/states/StaleDataBanner'
 import { RefreshButton } from '../../components/RefreshState'
 import { useWebsitesStore } from '../../stores/websitesStore'
 import { accessConfigEntryVisible, useDependencyProbeStore } from '../../stores/dependencyProbeStore'
-import { CTL_CARD_GRID, CTL_PRIMARY, CTL_TOOLBAR } from '../../components/formControl'
+import { CTL_CARD_GRID, CTL_TOOLBAR } from '../../components/formControl'
 import { GooeySelect } from '../../components/GooeySelect'
 import { WebsiteDetailSheet } from './WebsiteDetailSheet'
 import { WebsitesCard } from './WebsitesCard'
@@ -29,13 +29,13 @@ import { messageOf } from '../../utils/errorMessage'
 import { captureAuthGeneration } from '../../utils/authGeneration'
 
 /**
- * 网站项目面板：工具栏（添加项目 + 分类/搜索/刷新）、代理通道横幅、Docker 区
+ * 网站项目面板：工具栏（搜索、分类、刷新与项目操作）、代理通道横幅、Docker 区
  * 同款卡片网格、详情抽屉。五种运行时类型共用一张列表，类型在创建时选择、
  * 在卡片与详情抽屉上以标签呈现。横幅是域级状态：通道不可用或配置漂移时如实
  * 呈现，不影响四状态判定。
  */
 
-const TOOL_BUTTON_CLASS = CTL_PRIMARY
+const TOOL_BUTTON_CLASS = 'max-sm:px-2 max-[360px]:text-xs'
 
 /** 反向代理通道横幅：unavailable 为降级说明，active 且有 detail 为漂移说明附对账按钮。 */
 function ProxyStatusBanner({
@@ -95,6 +95,7 @@ export function WebsitesPanel() {
   useFeedbackMessage(taskError)
   const [rollbackIds, setRollbackIds] = useState<readonly string[]>([])
   const hasActiveTask = tasks.some((task) => websiteDeploymentIsActive(task.state))
+  const pendingTaskCount = tasks.filter((task) => websiteDeploymentIsActive(task.state) || task.state === 'awaiting-config').length
   useEffect(() => { void useWebsiteDeploymentsStore.getState().load(gateway) }, [gateway])
   const taskListScope = useMemo(() => [gateway, taskListOpen, hasActiveTask], [gateway, taskListOpen, hasActiveTask])
   useSilentPolling(() => useWebsiteDeploymentsStore.getState().load(gateway), {
@@ -150,23 +151,23 @@ export function WebsitesPanel() {
       ? 'grid min-h-[calc(100%-3rem)] grid-cols-1 grid-rows-[1fr_auto_1fr] max-md:pb-12 md:min-h-full'
       : undefined}>
       <div className="flex flex-col">
-        {refreshError ? <StaleDataBanner className="mb-3" error={refreshError} onRetry={() => void load(gateway)} /> : null}
         <ButtonPressFeedback value={false}>
+          {/* 空间不足时操作组留在铃铛左侧，筛选组整行移到下方。窄屏首行左侧还要给导航按钮留位。 */}
           <div role="group" aria-label="网站项目工具栏"
-            className={`${CTL_TOOLBAR} shell-first-row mb-4 flex flex-wrap items-center gap-2 md:first:-mt-2 [--ctl-height:var(--message-button-size)] [--easyui-search-height:var(--ctl-height)]`}>
-            <Button variant="primary" type="button" onClick={openCreate} className={TOOL_BUTTON_CLASS}>
-              添加项目
-            </Button>
-            <Button variant="primary" type="button" className={TOOL_BUTTON_CLASS} aria-expanded={taskListOpen} onClick={() => setTaskListOpen((value) => !value)}>部署任务{tasks.some((task) => websiteDeploymentIsActive(task.state) || task.state === 'awaiting-config') ? `（${tasks.filter((task) => websiteDeploymentIsActive(task.state) || task.state === 'awaiting-config').length}）` : ''}</Button>
-            {accessConfigEntryVisible(dependencyReport, dependencyStatus) ? (
-              <Button variant="primary" type="button" onClick={() => setCaddyConfigOpen(true)} className={TOOL_BUTTON_CLASS}>
-                访问配置
-              </Button>
-            ) : null}
-
-            <div className="flex w-full flex-wrap items-center gap-2 lg:ml-auto lg:w-auto">
+            className={`${CTL_TOOLBAR} -mt-12 mb-4 flex flex-wrap-reverse items-center gap-2 md:-mt-2 [--ctl-height:var(--message-button-size)] [--easyui-search-height:var(--ctl-height)]`}>
+            <div className="flex min-w-0 basis-full items-center gap-2 md:flex-[1_1_20rem]">
+              <SearchInput
+                id="website-search"
+                expandOnFocus={false}
+                label="搜索项目名称或备注"
+                value={search}
+                onChange={setSearch}
+                placeholder="搜索项目"
+                className="flex-1 sm:max-w-56"
+              />
               <GooeySelect
                 width={168}
+                className="shrink-0"
                 ariaLabel="项目分类"
                 items={[
                   { value: 'all', label: '全部分类' },
@@ -178,21 +179,25 @@ export function WebsitesPanel() {
                 value={category}
                 onSelect={setCategory}
               />
-              <div className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
-                <SearchInput
-                  id="website-search"
-                  expandOnFocus={false}
-                  label="搜索项目名称或备注"
-                  value={search}
-                  onChange={setSearch}
-                  placeholder="请输入项目名称或备注"
-                  className="w-full"
-                />
-              </div>
               <RefreshButton onPress={() => { void Promise.all([load(gateway), recheck(gateway)]) }} busy={refreshing || rechecking} />
+            </div>
+            <div className="mr-10 ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 whitespace-nowrap max-md:ml-10 max-md:flex-1 max-[360px]:gap-1">
+              <Button variant="success" type="button" onClick={openCreate} className={TOOL_BUTTON_CLASS}>
+                添加项目
+              </Button>
+              <Button variant="secondary" type="button" className={`${TOOL_BUTTON_CLASS} aria-expanded:bg-surface-raised`}
+                aria-expanded={taskListOpen} onClick={() => setTaskListOpen((value) => !value)}>
+                部署任务{pendingTaskCount > 0 ? `（${pendingTaskCount}）` : ''}
+              </Button>
+              {accessConfigEntryVisible(dependencyReport, dependencyStatus) ? (
+                <Button variant="outline" type="button" onClick={() => setCaddyConfigOpen(true)} className={TOOL_BUTTON_CLASS}>
+                  访问配置
+                </Button>
+              ) : null}
             </div>
           </div>
         </ButtonPressFeedback>
+        {refreshError ? <StaleDataBanner className="mb-3" error={refreshError} onRetry={() => void load(gateway)} /> : null}
         {taskListOpen && <div className="mb-4 space-y-2 panel-surface p-4" aria-label="部署任务列表">
           {taskError ? <p role="alert" className="text-xs text-danger">{taskError}</p> : tasks.length === 0 ? <p className="text-xs text-fg-muted">暂无部署任务</p> : tasks.map((task) => <Button unstyled type="button" key={task.id} onClick={() => setSelectedTask(task)} className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3 text-left text-xs hover:bg-surface-raised"><span className="min-w-0 break-all">{task.name}</span><span className="flex flex-col gap-1 text-right"><span>{deploymentTaskSummary(task)}</span>{!websiteDeploymentIsActive(task.state) && task.state !== 'awaiting-config' ? <time dateTime={task.updatedAt} className="text-fg-muted">完成于 {formatDateTime(task.updatedAt)}</time> : null}</span></Button>)}
         </div>}

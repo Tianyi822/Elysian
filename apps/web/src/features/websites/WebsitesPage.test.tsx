@@ -52,6 +52,20 @@ describe('网站项目列表', () => {
     expect(screen.getAllByRole('article')).toHaveLength(2)
   })
 
+  it('从搜索框按 Tab 依次进入分类、刷新和三个项目操作', async () => {
+    const user = userEvent.setup()
+    const gateway = createMockGateway({ eventIntervalMs: 60_000, eventStream: 'memory' })
+    vi.spyOn(gateway.dependencies, 'probe').mockResolvedValue(READY)
+    renderApp('/websites', { gateway })
+    await screen.findByRole('button', { name: '访问配置' })
+    const controls = within(screen.getByRole('group', { name: '网站项目工具栏' }))
+    await user.click(controls.getByRole('searchbox', { name: '搜索项目名称或备注' }))
+    for (const name of ['项目分类：全部分类', '刷新', '添加项目', '部署任务', '访问配置']) {
+      await user.tab()
+      expect(controls.getByRole('button', { name })).toHaveFocus()
+    }
+  })
+
   it('无外框工具栏关闭按压回弹，分类菜单支持点击和键盘筛选', async () => {
     const user = userEvent.setup()
     const gateway = createMockGateway({ eventIntervalMs: 60_000, eventStream: 'memory' })
