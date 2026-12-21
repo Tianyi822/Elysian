@@ -47,6 +47,9 @@ type WebsitesState = {
   busyProjectIds: readonly string[]
   clearDisplay: () => void
   load: (gateway: ElysianGateway, options?: { silent?: boolean }) => Promise<void>
+  /** 等待终态之后的项目快照，期间保持成功卡片或锁定正在切换的版本。 */
+  syncingProjectIds: readonly string[]
+  refreshAfterDeployment: (gateway: ElysianGateway, projectIds: readonly string[]) => void
   /** 域级对账：从登记全量重新下发反向代理配置，成功后刷新列表与通道状态。 */
   reconcileProxy: (gateway: ElysianGateway) => Promise<void>
   setSearch: (search: string) => void
@@ -102,6 +105,7 @@ const initialDisplay = {
   detailLogsLoading: false,
   detailLogsError: undefined,
   busyProjectIds: [],
+  syncingProjectIds: [],
 } as const
 
 export const useWebsitesStore = create<WebsitesState>((set, get) => {
@@ -159,7 +163,17 @@ export const useWebsitesStore = create<WebsitesState>((set, get) => {
       operation.promise = (async () => {
         try {
           const { projects, proxy } = await gateway.websites.list()
-          if (current() && operation.snapshot === get().projects && operation.proxy === get().proxyStatus) set({ status: 'ready', projects, proxyStatus: proxy })
+          if (current() && operation.snapshot === get().projects && operation.proxy === get().proxyStatus) {
+            const { detailTarget, settingsTarget } = get()
+            set({
+              status: 'ready', projects, proxyStatus: proxy, syncingProjectIds: [],
+              detailTarget: detailTarget && projects.find(project => project.id === detailTarget.id),
+              settingsTarget: settingsTarget && projects.find(project => project.id === settingsTarget.id),
+            })
+          } else if (current() && get().syncingProjectIds.length) {
+            // 并发的项目操作改变了快照，旧结果不能覆盖它，重新获取新版本。
+            void get().load(gateway, { silent: true })
+          }
         } catch (error) {
           if (!current()) return
           const message = messageOf(error, '网站数据读取失败')
@@ -173,6 +187,18 @@ export const useWebsitesStore = create<WebsitesState>((set, get) => {
         }
       })()
       return operation.promise
+    },
+
+    refreshAfterDeployment(gateway, projectIds) {
+      // 部署前发出的列表和日志请求不包含最新版本，不能复用或覆盖本轮结果。
+      pendingLoad = undefined
+      set(state => ({ syncingProjectIds: [...new Set([...state.syncingProjectIds, ...projectIds])] }))
+      void get().load(gateway, { silent: true })
+      const target = get().detailTarget
+      if (target && projectIds.includes(target.id)) {
+        pendingDetail = undefined
+        void get().reloadDetailLogs(gateway)
+      }
     },
 
     async reconcileProxy(gateway) {
@@ -239,6 +265,7 @@ export const useWebsitesStore = create<WebsitesState>((set, get) => {
         set((state) => ({
           projects: state.projects.map((project) => project.id === projectId ? updated : project),
           detailTarget: state.detailTarget?.id === projectId ? updated : state.detailTarget,
+          settingsTarget: state.settingsTarget?.id === projectId ? updated : state.settingsTarget,
         }))
         notify(`项目 ${updated.name} 的访问配置已保存${NOTICE_SUFFIX}`)
         notifyFirewallPortSync(firewallPort)
@@ -269,7 +296,7 @@ export const useWebsitesStore = create<WebsitesState>((set, get) => {
         if (!current()) return false
         set((state) => ({
           projects: state.projects.map((project) => (project.id === updated.id ? updated : project)),
-          settingsTarget: undefined,
+          settingsTarget: updated,
           saving: false,
         }))
         notify(`项目 ${updated.name} 已修改${NOTICE_SUFFIX}`)

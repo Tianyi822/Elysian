@@ -126,11 +126,29 @@ describe('网站部署通知', () => {
 
   it('初次读取历史任务不弹通知，运行任务等待配置时通知警告', async () => {
     const gateway = createMockGateway({ eventStream: 'memory' })
-    vi.spyOn(gateway.websites.deployment!, 'list').mockResolvedValue([{ ...task, state: 'succeeded' }])
+    vi.spyOn(gateway.websites.deployment!, 'list').mockResolvedValue([{ ...task, id: 'history', state: 'succeeded' }])
     await useWebsiteDeploymentsStore.getState().load(gateway)
     expect(useMessageStore.getState().messages).toHaveLength(0)
     useWebsiteDeploymentsStore.getState().put(task)
     useWebsiteDeploymentsStore.getState().put({ ...task, state: 'awaiting-config', error: '请选择构建产物' })
     expect(useMessageStore.getState().messages[0]).toMatchObject({ tone: 'warning', message: expect.stringContaining('请选择构建产物') })
   })
+})
+
+it('旧清单不得丢失刚提交的任务，也不会让已完成的任务重新进入构建', async () => {
+  const gateway = createMockGateway({ eventStream: 'memory' })
+  const slow = deferred<readonly WebsiteDeploymentTask[]>()
+  vi.spyOn(gateway.websites.deployment!, 'list').mockReturnValueOnce(slow.promise).mockResolvedValue([task])
+  const store = useWebsiteDeploymentsStore.getState()
+  const pending = store.load(gateway)
+  store.put(task)
+  slow.resolve([])
+  await pending
+  expect(useWebsiteDeploymentsStore.getState().tasks).toEqual([task])
+  const finished = { ...task, state: 'succeeded' } as const
+  store.put(finished)
+  store.put(task)
+  await store.load(gateway)
+  expect(useWebsiteDeploymentsStore.getState().tasks).toEqual([finished])
+  expect(useMessageStore.getState().messages).toHaveLength(1)
 })

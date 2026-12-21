@@ -6,12 +6,14 @@ import { createMockGateway } from '../../adapters/mock/gateway'
 import { addWebsiteProject, resetWebsitesData, setWebsiteProjectRunning } from '../../adapters/mock/websitesData'
 import { CTL_CARD_GRID } from '../../components/formControl'
 import { useDependencyProbeStore } from '../../stores/dependencyProbeStore'
+import { useWebsiteDeploymentsStore } from '../../stores/websiteDeploymentsStore'
 import { useWebsitesStore } from '../../stores/websitesStore'
 import { renderApp } from '../../test/renderApp'
 
 beforeEach(() => {
   resetWebsitesData()
-  useWebsitesStore.setState({ status: 'idle', projects: [], search: '', category: 'all', createDialogOpen: false, refreshing: false, errorMessage: undefined, proxyStatus: { state: 'active', detail: null } })
+  useWebsitesStore.getState().clearDisplay()
+  useWebsiteDeploymentsStore.getState().clearDisplay()
   useDependencyProbeStore.getState().reset()
 })
 
