@@ -54,6 +54,7 @@ export function MessageCenter() {
   const [snapshot, setSnapshot] = useState<{ messages: readonly FeedbackMessage[]; visible: string[]; height: number; listHeight: number; hasMore: boolean; errorMessage?: string } | null>(null)
   const panel = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
+  const restoringFocus = useRef(false)
   const list = useRef<HTMLOListElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const mounted = useRef(true)
@@ -129,8 +130,11 @@ export function MessageCenter() {
 
   return <>
     <section className="message-center" data-message-center>
-    <Tooltip.Root>
-      <Tooltip.Trigger asChild>
+    <Tooltip.Root disableHoverableContent>
+      <Tooltip.Trigger asChild onFocus={event => {
+        // 关闭抽屉时只归还焦点，避免自动弹出的提示挡住下一行工具。
+        if (restoringFocus.current) event.preventDefault()
+      }}>
         <NotificationBell ref={trigger} aria-label="消息" aria-haspopup="dialog"
           isOpen={open} onOpenChange={changeOpen} unread={state.unread} arrivalKey={state.announcement?.id}
           aria-controls={open ? contentId : undefined}
@@ -152,7 +156,9 @@ export function MessageCenter() {
           }}
           onCloseAutoFocus={event => {
             event.preventDefault()
+            restoringFocus.current = true
             trigger.current?.focus({ preventScroll: true })
+            restoringFocus.current = false
           }}>
           <div className="message-heading">
             <Dialog.Title className="sr-only">消息</Dialog.Title>

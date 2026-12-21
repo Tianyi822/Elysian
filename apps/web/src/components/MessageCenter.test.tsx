@@ -69,6 +69,10 @@ describe('全局消息组件', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await waitFor(() => expect(screen.getByRole('button', { name: '消息' })).toHaveFocus())
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    await userEvent.tab()
+    await userEvent.tab()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('消息')
   })
   it('业务弹窗隔离消息入口，关闭后恢复未读入口', async () => {
     const user = userEvent.setup()
