@@ -57,7 +57,22 @@ func TestDeploymentSourceAndResumeRoutes(t *testing.T) {
 	if response := call("DELETE", "/sources/"+source.ID, ""); response.Code != 409 {
 		t.Fatal("等待配置时允许删除来源")
 	}
+	for _, invalid := range []buildConfig{
+		cfg, {CandidateID: cfg.CandidateID, Target: "static", Artifact: ".", SkipTests: true},
+		{CandidateID: cfg.CandidateID, Target: "static", Artifact: ".", ToolVersion: "other"},
+		{CandidateID: cfg.CandidateID, Target: "static", Artifact: "../outside"},
+	} {
+		data, _ := json.Marshal(invalid)
+		if got := call("POST", "/deployments/"+id+"/resume", string(data)); got.Code != 400 {
+			t.Fatalf("unexpected resume %d %s", got.Code, got.Body.String())
+		}
+	}
+	cfg.Artifact = "."
 	body, _ := json.Marshal(cfg)
+	if got := call("POST", "/deployments/"+id+"/resume", string(body)); got.Code != 409 {
+		t.Fatal("丢失已构建目录时不应重新构建")
+	}
+	putFixture(t, filepath.Join(m.sourceRoot, id+"-output"), map[string]string{".ready": "ready"})
 	if response := call("POST", "/deployments/"+id+"/resume", string(body)); response.Code != 202 {
 		t.Fatalf("继续失败：%s", response.Body.String())
 	}

@@ -5,11 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"time"
 
@@ -116,7 +116,7 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 			middleware.WriteError(w, err)
 			return
 		}
-		shared.SendJSON(w, 202, task)
+		shared.SendJSON(w, 202, deploymentResponse(task))
 	})
 	r.Get("/deployments", func(w http.ResponseWriter, r *http.Request) {
 		rows, err := seam.PanelRead(r.Context(), "website_deployments_list", func() ([]deploymentTask, error) { return m.taskRows(""), nil })
@@ -167,7 +167,7 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 		_, err := seam.PanelAction(r.Context(), "website_deployment_cancel", map[string]any{"taskId": id}, func() (deploymentTask, error) {
 			task, err := m.getTask(id)
 			if err == nil {
-				m.cancelTask(task)
+				err = m.cancelTask(task)
 			}
 			return task, err
 		})
@@ -193,13 +193,28 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 			middleware.WriteError(w, err)
 			return
 		}
-		if cfg.CandidateID != task.Config.CandidateID || cfg.BuildVersion != task.Config.BuildVersion || cfg.RuntimeVersion != task.Config.RuntimeVersion || cfg.Target != task.Config.Target {
+		allowed := task.Config
+		allowed.Artifact = cfg.Artifact
+		if allowed.Target == "service" {
+			allowed.Entry, allowed.Command = cfg.Entry, cfg.Command
+		}
+		if !reflect.DeepEqual(cfg, allowed) {
 			shared.SendError(w, 400, "构建已完成，仅可补充入口、产物和启动命令")
+			return
+		}
+		if cfg.Artifact == "" {
+			shared.SendError(w, 400, "请填写部署产物路径")
 			return
 		}
 		src, err := m.getSource(task.SourceID)
 		if err == nil {
-			_, _, _, err = m.validateConfig(r.Context(), src, cfg)
+			c, e := candidateFor(src, cfg.CandidateID)
+			if e == nil {
+				e = validateDeploymentOptions(src, c, cfg)
+			}
+			if e != nil {
+				err = shared.InvalidRequest(e.Error())
+			}
 		}
 		if err != nil {
 			middleware.WriteError(w, err)
@@ -207,15 +222,25 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 		}
 		m.mu.Lock()
 		t := m.tasks[id]
-		if t.State != "awaiting-config" {
+		if t == nil || t.State != "awaiting-config" || !reflect.DeepEqual(t.Config, task.Config) {
 			m.mu.Unlock()
 			shared.SendError(w, 409, "任务已经继续执行")
+			return
+		}
+		expiry, _ := time.Parse(time.RFC3339, src.ExpiresAt)
+		if !expiry.After(time.Now()) || !exists(filepath.Join(m.sourceRoot, id+"-output", ".ready")) {
+			m.mu.Unlock()
+			m.cleanup()
+			shared.SendError(w, 409, "来源已过期或已构建工作区丢失，请取消原任务并重新部署")
 			return
 		}
 		updated := task
 		updated.Config = cfg
 		updated.Input.Config = cfg
 		updated.State = "queued"
+		updated.Stage = "等待继续发布"
+		updated.Artifacts = nil
+		updated.SuggestedCommand = ""
 		updated.Error = ""
 		updated.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 		err = m.publishTaskLocked(id, &updated)
@@ -227,9 +252,9 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 		ctx, cancel := context.WithCancel(context.Background())
 		m.cancel[id] = cancel
 		m.mu.Unlock()
-		go m.execute(ctx, id)
+		go m.execute(ctx, id, true)
 		copy, _ := m.getTask(id)
-		shared.SendJSON(w, 202, copy)
+		shared.SendJSON(w, 202, deploymentResponse(copy))
 	})
 	r.Post("/deployments/rollback/{projectId}", func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "projectId")
@@ -238,7 +263,7 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 			middleware.WriteError(w, err)
 			return
 		}
-		shared.SendJSON(w, 202, task)
+		shared.SendJSON(w, 202, deploymentResponse(task))
 	})
 }
 func (m *deploymentManager) logPage(id string, offset int64) (tasklog.Page, error) {
@@ -274,6 +299,18 @@ func (m *deploymentManager) rollbackRequest(ctx context.Context, id, requestID, 
 		}
 		m.mu.Unlock()
 	}
+	if !m.service.inProgress.acquire(id) {
+		return deploymentTask{}, shared.Conflict("项目正在执行其他操作")
+	}
+	started := false
+	defer func() {
+		if !started {
+			m.service.inProgress.remove(id)
+		}
+	}()
+	if m.blocked(id, "") {
+		return deploymentTask{}, shared.Conflict("项目已有未结束的部署任务")
+	}
 	row, err := m.service.record(ctx, id)
 	if err != nil {
 		return deploymentTask{}, err
@@ -281,27 +318,38 @@ func (m *deploymentManager) rollbackRequest(ctx context.Context, id, requestID, 
 	if row.PreviousRelease == nil {
 		return deploymentTask{}, shared.InvalidRequest("没有上一成功版本可回滚")
 	}
+	if err = checkTarget(row, row.PreviousRelease.Target); err != nil {
+		return deploymentTask{}, err
+	}
 	if releaseID != "" && row.PreviousRelease.ID != releaseID {
 		return deploymentTask{}, shared.InvalidRequest("上一成功版本已变化，请重新读取并审批")
 	}
-	if !m.service.inProgress.acquire(id) {
-		return deploymentTask{}, shared.InvalidRequest("项目正在执行其他操作")
-	}
 	taskID := newDeploymentID()
 	now := time.Now().UTC().Format(time.RFC3339)
-	t := deploymentTask{RequestDigest: digest, Port: row.Port, ID: taskID, SourceID: row.PreviousRelease.SourceID, ProjectID: id, Name: row.Name, State: "queued", Stage: "等待回滚", CreatedAt: now, UpdatedAt: now, TestResult: "skipped", Input: deploymentInput{ProjectID: id, RequestID: requestID}, Config: buildConfig{CandidateID: "rollback", Target: row.PreviousRelease.Target, Command: row.PreviousRelease.Command, RuntimeVersion: row.PreviousRelease.RuntimeVersion, BuildVersion: row.PreviousRelease.BuildVersion, SkipTests: true}}
+	t := deploymentTask{RequestDigest: digest, Port: row.Port, ID: taskID, SourceID: row.PreviousRelease.SourceID, ProjectID: id, Name: row.Name, State: "queued", Stage: "等待回滚", CreatedAt: now, UpdatedAt: now, TestResult: "skipped", Input: deploymentInput{ProjectID: id, RequestID: requestID}, Config: buildConfig{SPAFallback: row.PreviousRelease.SPAFallback, HealthCheck: row.PreviousRelease.HealthCheck, CandidateID: "rollback", Target: row.PreviousRelease.Target, Command: row.PreviousRelease.Command, RuntimeVersion: row.PreviousRelease.RuntimeVersion, BuildVersion: row.PreviousRelease.BuildVersion, SkipTests: true}}
 	parent, cancelTask := context.WithCancel(context.Background())
 	m.mu.Lock()
-	m.cancel[taskID] = cancelTask
-	m.tasks[taskID] = &t
-	err = writeDeploymentJSON(m.ledger().Path(taskID), &t)
+	for _, other := range m.tasks {
+		if conflictsWithDeployment(other, id, row.Name) {
+			m.mu.Unlock()
+			cancelTask()
+			return deploymentTask{}, shared.Conflict("项目已有未结束的部署任务")
+		}
+	}
+	err = m.publishTaskLocked(taskID, &t)
+	if err == nil {
+		m.cancel[taskID] = cancelTask
+	}
 	m.mu.Unlock()
 	if err != nil {
-		m.service.inProgress.remove(id)
-		return t, err
+		cancelTask()
+		return deploymentTask{}, err
 	}
+	started = true
 	go func() {
-		defer func() { m.mu.Lock(); delete(m.cancel, taskID); m.mu.Unlock() }()
+		defer cancelTask()
+		var finish func(*deploymentTask)
+		defer func() { m.finishExecution(taskID, finish, parent.Err() != nil) }()
 		defer m.service.inProgress.remove(id)
 		ctx, cancel := context.WithTimeout(parent, m.engine.limits.Timeout)
 		defer cancel()
@@ -326,9 +374,32 @@ func (m *deploymentManager) rollbackRequest(ctx context.Context, id, requestID, 
 			previousRunning, _ = object(info["State"])["Running"].(bool)
 		}
 		oldRelease := *row.PreviousRelease
+		if err := validateHealthCheck(oldRelease.HealthCheck); err != nil {
+			m.fail(taskID, err, false)
+			return
+		}
+		if staticSite(row) {
+			updated := copyRecord(row)
+			updated.Enabled = true
+			updated.CurrentRelease = &oldRelease
+			updated.PreviousRelease = row.CurrentRelease
+			updated.BuildRuntimeVersion = oldRelease.BuildVersion
+			var persisted bool
+			if err = m.publishStatic(ctx, taskID, &row, updated, t, &persisted); err != nil {
+				m.fail(taskID, err, ctx.Err() != nil)
+				return
+			}
+			finish = finishSuccessfulRelease
+			return
+		}
+		if err := m.prepareImages(ctx, taskID, oldRelease.RuntimeImage); err != nil {
+			m.fail(taskID, err, ctx.Err() == context.Canceled)
+			return
+		}
 		updated := releaseAsRecord(row, oldRelease)
 		updated.PreviousRelease = row.CurrentRelease
 		name := m.service.deps.docker.NewContainerName()
+		creation := time.Now()
 		container, err := m.service.deps.docker.Create(ctx, containerCreateInput{ImageRef: oldRelease.RuntimeImage, Kind: runtimeRecordKind(updated), Version: runtimeRecordVersion(updated), ProjectID: id, Port: row.Port, BindSource: oldRelease.Directory, AccessMode: row.AccessMode, Command: updated.DeployCommand, ContainerName: name})
 		if err != nil {
 			m.fail(taskID, err, ctx.Err() == context.Canceled)
@@ -339,6 +410,7 @@ func (m *deploymentManager) rollbackRequest(ctx context.Context, id, requestID, 
 		updated = syncReleaseRecord(updated)
 		if err = m.mutate(taskID, func(t *deploymentTask) {
 			t.State = "publishing"
+			t.Phases = append(t.Phases, deploymentPhase{Name: "创建候选容器", Result: "passed", DurationMS: time.Since(creation).Milliseconds()})
 			t.Stage = "切换上一成功版本"
 			t.Previous = &row
 			t.PreviousRunning = previousRunning
@@ -348,60 +420,50 @@ func (m *deploymentManager) rollbackRequest(ctx context.Context, id, requestID, 
 			m.fail(taskID, err, ctx.Err() == context.Canceled)
 			return
 		}
-		m.service.queue.run(func() {
-			err = m.service.deps.docker.Stop(ctx, stringOrEmpty(row.ContainerID))
-			if err == nil {
-				err = m.service.deps.docker.Start(ctx, container)
-			}
-			if err == nil {
-				err = m.ready(ctx, updated, taskID)
-			}
-			if err == nil {
-				err = m.service.deps.registry.Put(ctx, updated)
-			}
-			if err != nil {
-				restoreCtx, c := context.WithTimeout(context.Background(), 60*time.Second)
-				defer c()
-				current, _ := m.getTask(taskID)
-				if e := m.restoreInterrupted(restoreCtx, &current); e != nil {
-					err = errors.New(err.Error() + "；恢复失败：" + e.Error())
-				} else if e := m.mutate(taskID, func(t *deploymentTask) { t.Pending, t.Previous = nil, nil }); e != nil {
-					err = errors.Join(err, e)
-				}
-			}
-		})
+		err = m.switchRelease(ctx, taskID, &row, updated)
 		if err != nil {
 			m.fail(taskID, err, ctx.Err() == context.Canceled)
 			return
 		}
 		retired := releaseAsRecord(row, oldRelease)
-		_, _ = m.service.deps.docker.RemoveManaged(ctx, recordIdentity(retired, m.service.deps.selfContainerID))
-		_ = m.mutate(taskID, func(t *deploymentTask) {
-			t.State = "succeeded"
-			t.Stage = "已回滚"
-			t.Release = updated.CurrentRelease
-			t.Previous = nil
-			t.Pending = nil
-		})
+		if _, e := m.service.deps.docker.RemoveManaged(ctx, recordIdentity(retired, m.service.deps.selfContainerID)); e != nil {
+			m.log(taskID, "回滚前的备用容器清理需要处理："+e.Error())
+		}
+		finish = finishSuccessfulRelease
 	}()
 	return t, nil
 }
 
-func (m *deploymentManager) cancelTask(task deploymentTask) {
-	id := task.ID
+func (m *deploymentManager) cancelTask(task deploymentTask) error {
 	m.mu.Lock()
-	cancel := m.cancel[id]
-	m.mu.Unlock()
-	if cancel != nil {
-		cancel()
-		if activeDeployment(task.State) {
-			_ = m.mutate(id, func(t *deploymentTask) { t.Stage = "正在取消并清理资源" })
+	defer m.mu.Unlock()
+	current := m.tasks[task.ID]
+	if current == nil {
+		return shared.NotFound("部署任务不存在")
+	}
+	if current.State == "unknown" {
+		return shared.Conflict("清理或恢复尚未确认，请刷新核实结果")
+	}
+	if current.State == "awaiting-config" {
+		updated := *current
+		updated.State, updated.Stage = "cancelled", "已取消"
+		updated.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		if err := m.publishTaskLocked(task.ID, &updated); err != nil {
+			return err
 		}
+		m.releaseStagedCertificate(&updated)
+		if cancel := m.cancel[task.ID]; cancel != nil {
+			cancel()
+		}
+		return os.RemoveAll(filepath.Join(m.sourceRoot, task.ID+"-output"))
 	}
-	if task.State == "awaiting-config" {
-		_ = m.mutate(id, func(t *deploymentTask) { t.State = "cancelled"; t.Stage = "已取消" })
-		_ = os.RemoveAll(filepath.Join(m.sourceRoot, id+"-output"))
+	if cancel := m.cancel[task.ID]; cancel != nil && activeDeployment(current.State) && current.Release == nil {
+		cancel()
+		updated := *current
+		updated.Stage = "正在取消并清理资源"
+		return m.publishTaskLocked(task.ID, &updated)
 	}
+	return nil
 }
 
 func (m *deploymentManager) taskRows(project string) []deploymentTask {
@@ -418,4 +480,9 @@ func (m *deploymentManager) taskRows(project string) []deploymentTask {
 		rows = append(rows, copy)
 	}
 	return rows
+}
+
+func deploymentResponse(t deploymentTask) deploymentTask {
+	t.Pending, t.Previous, t.StagedCertificate = nil, nil, nil
+	return t
 }
