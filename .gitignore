@@ -76,6 +76,32 @@ $RECYCLE.BIN/
 /docs/
 /.scratch/
 
+# 网站部署本地验收。成套导出放在 .scratch/，单独复制的文件按名称排除。
+.deployment-test-*/
+
+# 验收报告、采样与任务摘要
+网站部署验证报告.md
+网站部署修复复测报告.md
+Caddy网站部署验收报告.md
+网站部署切换采样.csv
+Caddy切换采样.csv
+网站部署复测摘要.csv
+部署任务摘要.csv
+Caddy测试摘要.txt
+
+# 复测项目与浏览器截图
+网站部署复测样例.zip
+网站部署[0-9]*个复测样例.zip
+Caddy静态托管复测样例.zip
+网站部署浏览器截图.zip
+Caddy发布配置.png
+Caddy手机站点列表.png
+Caddy等待补充配置.png
+Caddy访问日志.png
+恢复待核实.png
+指定目录缺失.png
+测试通过构建失败.png
+
 # superpowers 技能工作目录
 .superpowers/
 
