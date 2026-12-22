@@ -73,6 +73,15 @@ func releaseAsRecord(r WebsiteRecord, release releaseRecord) WebsiteRecord {
 	return r
 }
 func (s *websiteService) assertRecordContainer(ctx context.Context, r WebsiteRecord) error {
+	if legacyStatic(r) {
+		return errLegacyStatic
+	}
+	if staticSite(r) {
+		return nil
+	}
+	if s.deps.dockerDisabled {
+		return errDockerUnavailable
+	}
 	if r.ContainerID == nil {
 		return nil
 	}
@@ -93,9 +102,7 @@ func (s *websiteService) assertRecordContainer(ctx context.Context, r WebsiteRec
 		return errors.New("站点容器身份核对失败")
 	}
 	target := siteAppTarget
-	if identity.Kind == KindHTML {
-		target = siteHTMLTarget
-	}
+
 	mounts, _ := info["Mounts"].([]any)
 	for _, v := range mounts {
 		m := object(v)
@@ -128,7 +135,10 @@ func (m *deploymentManager) publish(ctx context.Context, id, app, artifact strin
 		if e != nil {
 			return e
 		}
-		if r.Kind != c.Kind {
+		if err = checkTarget(r, t.Config.Target); err != nil {
+			return err
+		}
+		if !acceptsSource(r, c, src.Mode) {
 			return errors.New("重新部署的项目类型必须与原项目一致")
 		}
 		if err = m.service.assertRecordContainer(ctx, r); err != nil {
@@ -156,9 +166,15 @@ func (m *deploymentManager) publish(ctx context.Context, id, app, artifact strin
 				return errors.New("域名已被使用")
 			}
 		}
-		if e = m.service.assertPortAvailable(ctx, t.Input.Port, rows); e != nil {
+		if e = m.service.validatePort(ctx, t.Input.Port, rows, t.Config.Target == "static"); e != nil {
 			return e
 		}
+		base, e := wwwrootBase(m.service.deps.mountRoot)
+		if e != nil {
+			return e
+		}
+		_, statErr := os.Lstat(filepath.Join(base, t.Name))
+		t.CreatedSiteRoot = os.IsNotExist(statErr)
 		root, e := m.service.deps.docker.EnsureSiteDir(t.Name, m.service.deps.mountRoot)
 		if e != nil {
 			return e
@@ -181,6 +197,8 @@ func (m *deploymentManager) publish(ctx context.Context, id, app, artifact strin
 		}
 	} else if !os.IsNotExist(err) {
 		return err
+	} else {
+		t.CreatedReleases = true
 	}
 	releaseDir := filepath.Join(releases, id, "app")
 	if _, err = os.Lstat(filepath.Dir(releaseDir)); err == nil {
@@ -190,6 +208,7 @@ func (m *deploymentManager) publish(ctx context.Context, id, app, artifact strin
 	defer func() {
 		if !published {
 			_ = os.RemoveAll(filepath.Dir(releaseDir))
+			removeEmptyDeploymentDirs(row.RootDir, t)
 		}
 	}()
 	if err = m.prepareRelease(ctx, app, artifact, releaseDir, c, t.Config); err != nil {
@@ -199,7 +218,7 @@ func (m *deploymentManager) publish(ctx context.Context, id, app, artifact strin
 	if src.GitURL != "" {
 		row.GitURL = stringPtr(src.GitURL)
 	}
-	release := releaseRecord{ID: id, CreatedAt: time.Now().UTC().Format(time.RFC3339), SourceID: t.SourceID, Commit: src.Commit, Directory: releaseDir, Target: t.Config.Target, BuildImage: t.BuildImage, RuntimeImage: t.RuntimeImage, BuildVersion: t.Config.BuildVersion, RuntimeVersion: t.Config.RuntimeVersion, Command: t.Config.Command}
+	release := releaseRecord{SPAFallback: t.Config.SPAFallback, HealthCheck: t.Config.HealthCheck, ID: id, CreatedAt: time.Now().UTC().Format(time.RFC3339), SourceID: t.SourceID, Commit: src.Commit, Directory: releaseDir, Target: t.Config.Target, BuildImage: t.BuildImage, RuntimeImage: t.RuntimeImage, BuildVersion: t.Config.BuildVersion, RuntimeVersion: t.Config.RuntimeVersion, Command: t.Config.Command}
 	row.CurrentRelease = &release
 	row.DeploymentTarget = t.Config.Target
 	row.BuildRuntimeVersion = t.Config.BuildVersion
@@ -216,11 +235,22 @@ func (m *deploymentManager) publish(ctx context.Context, id, app, artifact strin
 		if previous.CurrentRelease != nil {
 			old := *previous.CurrentRelease
 			row.PreviousRelease = &old
-		} else {
+		} else if !staticSite(row) {
 			row.PreviousRelease = &releaseRecord{ID: newDeploymentID(), CreatedAt: previous.CreatedAt, Directory: previous.RootDir, Target: map[bool]string{true: "static", false: "service"}[previous.Kind == KindHTML], RuntimeImage: stringOrEmpty(previous.ImageRef), RuntimeVersion: stringOrEmpty(previous.RuntimeVersion), Command: stringOrEmpty(previous.DeployCommand), ContainerID: stringOrEmpty(previous.ContainerID), ContainerName: stringOrEmpty(previous.ContainerName)}
 		}
 	}
+	if staticSite(row) {
+		if row.ProbeToken == "" {
+			row.ProbeToken = newDeploymentID()
+		}
+		row.ImageRef = nil
+		row.DeployCommand = nil
+		row.ContainerID = nil
+		row.ContainerName = nil
+		return m.publishStatic(ctx, id, previous, row, t, &published)
+	}
 	name := m.service.deps.docker.NewContainerName()
+	creation := time.Now()
 	container, err := m.service.deps.docker.Create(ctx, containerCreateInput{ImageRef: t.RuntimeImage, Kind: runtimeRecordKind(row), Version: runtimeRecordVersion(row), ProjectID: row.ID, Port: row.Port, BindSource: releaseDir, AccessMode: row.AccessMode, Command: row.DeployCommand, ContainerName: name})
 	if err != nil {
 		return err
@@ -228,9 +258,12 @@ func (m *deploymentManager) publish(ctx context.Context, id, app, artifact strin
 	row.ContainerID = stringPtr(container)
 	row.ContainerName = stringPtr(name)
 	row = syncReleaseRecord(row)
+	createdSiteRoot, createdReleases := t.CreatedSiteRoot, t.CreatedReleases
 	if err = m.mutate(id, func(t *deploymentTask) {
+		t.CreatedSiteRoot, t.CreatedReleases = createdSiteRoot, createdReleases
+		t.Phases = append(t.Phases, deploymentPhase{Name: "创建候选容器", Result: "passed", DurationMS: time.Since(creation).Milliseconds()})
 		t.State = "publishing"
-		t.Stage = "切换容器并检查内部端口"
+		t.Stage = "切换容器并检查就绪状态"
 		t.Previous = previous
 		t.PreviousRunning = previousRunning
 		t.Pending = &row
@@ -239,48 +272,14 @@ func (m *deploymentManager) publish(ctx context.Context, id, app, artifact strin
 		_ = m.service.deps.docker.RemoveCreated(context.WithoutCancel(ctx), container)
 		return err
 	}
-	// 与访问配置、删除的整配置下发共用串行队列。
-	m.service.queue.run(func() {
-		if previous != nil && previous.ContainerID != nil {
-			err = m.service.deps.docker.Stop(ctx, *previous.ContainerID)
-		}
-		if err == nil {
-			err = m.service.deps.docker.Start(ctx, container)
-		}
-		if err == nil {
-			err = m.ready(ctx, row, id)
-		}
-		if err == nil {
-			err = m.service.deps.registry.Put(ctx, row)
-		}
-		if err == nil && row.Domain != nil {
-			rows, e := m.service.deps.registry.List(ctx)
-			if e != nil {
-				err = e
-			} else {
-				_, err = m.service.pushCaddyConfig(ctx, rows, expectedProxyHosts(rows))
-			}
-		}
-		if err != nil {
-			restoreCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-			defer cancel()
-			latest, _ := m.getTask(id)
-			if e := m.restoreInterrupted(restoreCtx, &latest); e != nil {
-				err = fmt.Errorf("%w；恢复上一版本失败，需要处理：%s", err, e.Error())
-			} else if e := m.mutate(id, func(t *deploymentTask) { t.Pending, t.Previous = nil, nil }); e != nil {
-				err = errors.Join(err, e)
-			}
-		}
-	})
-	if err != nil {
+	// 从持久化检查点开始，失败版本目录只由恢复流程清理。
+	published = true
+	if err = m.switchRelease(ctx, id, previous, row); err != nil {
 		return err
 	}
 	if row.AccessMode == AccessModeDirect {
 		sync := m.service.deps.openFirewallPort(context.WithoutCancel(ctx), row.Port, "Elysian 网站 "+row.Name)
 		m.log(id, fmt.Sprintf("直连端口同步状态：%s", sync.State))
-	}
-	if err = m.mutate(id, func(t *deploymentTask) { t.Release = row.CurrentRelease; t.Pending = nil; t.Previous = nil }); err != nil {
-		return err
 	}
 	if previous != nil && previous.PreviousRelease != nil {
 		retired := releaseAsRecord(*previous, *previous.PreviousRelease)
@@ -290,7 +289,6 @@ func (m *deploymentManager) publish(ctx context.Context, id, app, artifact strin
 			_ = os.RemoveAll(filepath.Dir(retired.CurrentRelease.Directory))
 		}
 	}
-	published = true
 	return nil
 }
 func (m *deploymentManager) prepareRelease(ctx context.Context, app, artifact, dest string, c projectCandidate, cfg buildConfig) error {
@@ -301,6 +299,9 @@ func (m *deploymentManager) prepareRelease(ctx context.Context, app, artifact, d
 	info, err := os.Stat(src)
 	if err != nil {
 		return err
+	}
+	if cfg.Target == "static" {
+		return copyStatic(ctx, src, dest, false)
 	}
 	if info.IsDir() {
 		return copyDeploymentTree(ctx, src, dest)
@@ -358,47 +359,26 @@ func copySingleFile(ctx context.Context, src, dest string) error {
 	}
 	return ce
 }
-func (m *deploymentManager) ready(ctx context.Context, row WebsiteRecord, taskID string) (result error) {
-	port := row.Port
-	if runtimeRecordKind(row) == KindHTML {
-		port = 80
+
+// 仅回收本次创建且仍为空的目录，保留站点已有的文件和空目录。
+func removeEmptyDeploymentDirs(root string, t deploymentTask) {
+	if t.CreatedReleases {
+		_ = os.Remove(filepath.Join(root, ".releases"))
 	}
-	if err := m.engine.pull(ctx, websiteHTMLImage); err != nil {
-		return err
+	if t.CreatedSiteRoot {
+		_ = os.Remove(root)
 	}
-	body := map[string]any{"Image": websiteHTMLImage, "User": "65532:65532", "Cmd": []string{"sh", "-c", fmt.Sprintf("addr=$(ip -4 -o addr show dev eth0 | awk '{print $4}' | cut -d/ -f1); for i in $(seq 1 60); do if nc -w 1 $addr %d </dev/null; then exit 0; fi; sleep 1; done; exit 1", port)}, "Entrypoint": []string{}, "Labels": map[string]string{"elysian.managed": "true", "elysian.website.probe": "true", "elysian.website.deployment-owner": m.engine.owner}, "HostConfig": map[string]any{"NetworkMode": "container:" + stringOrEmpty(row.ContainerID), "CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges:true"}, "Memory": 64 << 20, "PidsLimit": 64}}
-	out, err := m.engine.json(ctx, "POST", "/containers/create", body)
-	if err != nil {
-		return err
-	}
-	id, _ := out["Id"].(string)
-	if !containerIDPattern.MatchString(id) {
-		return errors.New("探测容器 ID 无效")
-	}
-	if err = m.trackAuxContainer(taskID, id); err != nil {
-		_ = m.engine.remove(id)
-		return err
-	}
-	defer func() {
-		if err := m.removeTaskContainer(taskID, id); err != nil {
-			result = errors.Join(result, err)
-		}
-	}()
-	probeCtx, cancel := context.WithTimeout(ctx, 75*time.Second)
-	defer cancel()
-	if err = m.engine.run(probeCtx, id, io.Discard); err != nil {
-		return fmt.Errorf("内部端口 %d 未就绪：%w", port, err)
-	}
-	return nil
 }
+
 func (m *deploymentManager) restoreInterrupted(ctx context.Context, t *deploymentTask) error {
 	if t.Pending == nil {
 		return nil
 	}
+	if staticSite(*t.Pending) {
+		return m.restoreStatic(ctx, t)
+	}
 	if t.Pending.ContainerID != nil {
-		if err := m.service.assertRecordContainer(ctx, *t.Pending); err != nil {
-			return err
-		}
+		// RemoveManaged 自行核实完整身份，重启重试时允许候选容器已经删除。
 		if _, err := m.service.deps.docker.RemoveManaged(ctx, recordIdentity(*t.Pending, m.service.deps.selfContainerID)); err != nil {
 			return err
 		}
@@ -421,14 +401,152 @@ func (m *deploymentManager) restoreInterrupted(ctx context.Context, t *deploymen
 		}
 	}
 	if t.Pending.CurrentRelease != nil && t.Pending.CurrentRelease.ID == t.ID && strings.HasPrefix(t.Pending.CurrentRelease.Directory, filepath.Join(t.Pending.RootDir, ".releases")+string(filepath.Separator)) {
-		_ = os.RemoveAll(filepath.Dir(t.Pending.CurrentRelease.Directory))
+		if err := os.RemoveAll(filepath.Dir(t.Pending.CurrentRelease.Directory)); err != nil {
+			return fmt.Errorf("候选版本目录清理未确认：%w", err)
+		}
+		removeEmptyDeploymentDirs(t.Pending.RootDir, *t)
 	}
 	rows, err := m.service.deps.registry.List(ctx)
 	if err != nil {
 		return err
 	}
-	if t.Pending.Domain != nil {
-		_, err = m.service.pushCaddyConfig(ctx, rows, expectedProxyHosts(append(rows, *t.Pending)))
+	var restored *WebsiteRecord
+	for i := range rows {
+		if rows[i].ID == t.Pending.ID {
+			restored = &rows[i]
+			break
+		}
 	}
+	if (t.Previous == nil) != (restored == nil) || (restored != nil && stringOrEmpty(restored.ContainerID) != stringOrEmpty(t.Previous.ContainerID)) {
+		return errors.New("原项目登记恢复尚未确认")
+	}
+	if t.Pending.Domain != nil {
+		var pushed caddyPushResult
+		pushed, err = m.service.pushCaddyConfig(ctx, rows, projectRows(rows, t.Pending.ID, t.Pending))
+		if err == nil && !pushed.applied {
+			return errors.New("原项目域名路由恢复未确认")
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if restored != nil && restored.ContainerID != nil {
+		info, e := m.service.deps.docker.Inspect(ctx, *restored.ContainerID)
+		if e != nil {
+			return e
+		}
+		running, ok := object(info["State"])["Running"].(bool)
+		if !ok || running != t.PreviousRunning {
+			return errors.New("原容器运行状态未恢复")
+		}
+		if running && m.engine.transport != nil {
+			if e = m.ready(ctx, *restored, t.ID); e != nil {
+				return fmt.Errorf("原容器就绪检查失败：%w", e)
+			}
+		}
+	}
+	return nil
+}
+
+// 发布和回滚共用切换队列。旧容器停止后不再下载镜像或准备工作区。
+func (m *deploymentManager) switchRelease(ctx context.Context, id string, previous *WebsiteRecord, next WebsiteRecord) (err error) {
+	m.service.queue.run(func() {
+		if previous != nil && previous.ContainerID != nil {
+			err = m.timed(id, "停止原容器", func() error { return m.service.deps.docker.Stop(ctx, *previous.ContainerID) })
+		}
+		if err == nil {
+			err = m.timed(id, "启动候选容器", func() error { return m.service.deps.docker.Start(ctx, *next.ContainerID) })
+		}
+		if err == nil {
+			err = m.timed(id, "就绪检查", func() error { return m.ready(ctx, next, id) })
+		}
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err == nil {
+			err = m.service.deps.registry.Put(ctx, next)
+		}
+		if err == nil && next.Domain != nil {
+			rows, e := m.service.deps.registry.List(ctx)
+			if e != nil {
+				err = e
+			} else {
+				var pushed caddyPushResult
+				pushed, err = m.service.pushCaddyConfig(ctx, rows, projectRows(rows, next.ID, previous))
+				if err == nil && !pushed.applied {
+					err = errors.New("域名路由下发未确认")
+				}
+			}
+		}
+		if err == nil {
+			err = m.mutate(id, func(t *deploymentTask) {
+				t.Release = next.CurrentRelease
+				t.Pending, t.Previous = nil, nil
+				t.Stage = "版本已切换，正在完成清理"
+			})
+		}
+		if err == nil {
+			return
+		}
+		restoreCtx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+		defer cancel()
+		latest, e := m.getTask(id)
+		if e == nil {
+			e = m.timed(id, "恢复原版本", func() error { return m.restoreInterrupted(restoreCtx, &latest) })
+		}
+		if e != nil {
+			err = fmt.Errorf("%w；恢复结果未确认：%s", err, e)
+			return
+		}
+		err = errors.Join(err, m.mutate(id, func(t *deploymentTask) { t.Pending, t.Previous = nil, nil }))
+	})
 	return err
+}
+
+// 先归还项目互斥和工作槽，再发布可继续或已完成状态，避免随后操作撞上上一轮清理。
+func (m *deploymentManager) finishExecution(id string, finish func(*deploymentTask), cancelled bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cancel := m.cancel[id]; cancel != nil {
+		cancel()
+		delete(m.cancel, id)
+	}
+	if m.tasks[id] == nil {
+		return
+	}
+	updated := *m.tasks[id]
+	if finish == nil {
+		m.releaseStagedCertificate(&updated)
+		return
+	}
+	finish(&updated)
+	if updated.State == "awaiting-config" && cancelled {
+		updated.State, updated.Stage = "cancelled", "已取消"
+	}
+	updated.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if err := m.publishTaskLocked(id, &updated); err != nil {
+		m.log(id, "任务结果写入失败："+err.Error())
+		return
+	}
+	if updated.State == "cancelled" {
+		_ = os.RemoveAll(filepath.Join(m.sourceRoot, id+"-output"))
+		m.releaseStagedCertificate(&updated)
+	}
+	if updated.State == "succeeded" {
+		m.log(id, updated.Stage)
+	}
+}
+
+func finishSuccessfulRelease(t *deploymentTask) {
+	t.State = "succeeded"
+	t.Stage = readinessLabel(t.Config.HealthCheck)
+	if t.Config.Target == "static" {
+		t.Stage = "Caddy 路由和首页内容校验通过"
+		if t.Config.HealthCheck != nil {
+			t.Stage += "，" + readinessLabel(t.Config.HealthCheck)
+		}
+	}
+	if t.Config.CandidateID == "rollback" {
+		t.Stage = "已回滚，" + t.Stage
+	}
 }
