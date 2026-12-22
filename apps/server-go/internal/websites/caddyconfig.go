@@ -11,7 +11,7 @@ import (
 
 /*
  * Caddy 配置生成与判读的纯函数集（caddyConfig.ts 逐字移植）：零 IO。
- * 面板对宿主 Caddy 的驱动方式是整配置原子替换（POST /load）——配置永远由登记
+ * 面板对宿主 Caddy 的驱动方式是整配置条件替换（POST /config/）——配置永远由登记
  * 全量重新推导，路由按域名排序生成保证同输入同输出（可复现、可测）。
  */
 
@@ -22,12 +22,14 @@ const (
 	caddyRedirectHandler = "static_response"
 )
 
-// CaddyManagedSite 面板管理的一个域名站点投影：只有域名模式生成反向代理路由。
+// CaddyManagedSite 面板管理的静态站点或动态服务域名投影。
 type CaddyManagedSite struct {
-	Domain         string
-	Port           int
-	CertificatePEM *string
-	PrivateKeyPEM  *string
+	ID, Root, ProbeToken string
+	SPA                  bool
+	Domain               string
+	Port                 int
+	CertificatePEM       *string
+	PrivateKeyPEM        *string
 }
 
 // caddyAdminSection / caddyLogging / caddyApps 配置骨架（键序即 TS 对象插入序）。
@@ -115,17 +117,24 @@ type caddyConfigRoot struct {
 	Apps    caddyApps           `json:"apps"`
 }
 
-// BuildCaddyConfig 从登记投影生成 Caddy 原生 JSON 配置：域名站一律 reverse_proxy 到
-// 127.0.0.1:<port>（容器端口发布的宿主回环）。无域名站点不生成路由；80 全量重定向
-// 443；两个 server 都关自动签发。
+// BuildCaddyConfig 为域名站生成 HTTPS 与重定向，为直连静态站生成独立 HTTP 监听。
+// 仅动态域名站反代到宿主回环的容器发布端口。
 func BuildCaddyConfig(sites []CaddyManagedSite, adminListen string) ([]byte, error) {
 	ordered := make([]CaddyManagedSite, len(sites))
 	copy(ordered, sites)
 	// 路由按域名 `<` 比较、certificates/redirect 按 localeCompare 排序——域名经
 	// 校验层统一小写 ASCII，两种序一致，同输入同输出。
-	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Domain < ordered[j].Domain })
+	sort.SliceStable(ordered, func(i, j int) bool {
+		if ordered[i].Domain == ordered[j].Domain {
+			return ordered[i].ID < ordered[j].ID
+		}
+		return ordered[i].Domain < ordered[j].Domain
+	})
 	routes := make([]caddyRoute, 0, len(ordered))
 	for _, site := range ordered {
+		if site.Domain == "" {
+			continue
+		}
 		handle, err := marshalJSONCompact(caddyProxyHandle{
 			Handler:   caddyProxyHandler,
 			Upstreams: []caddyUpstream{{Dial: "127.0.0.1:" + strconv.Itoa(site.Port)}},
@@ -141,6 +150,9 @@ func BuildCaddyConfig(sites []CaddyManagedSite, adminListen string) ([]byte, err
 	redirectRoutes := make([]caddyRoute, 0, len(ordered))
 	certificates := make([]caddyLoadedPEM, 0, len(ordered))
 	for _, site := range ordered {
+		if site.Domain == "" {
+			continue
+		}
 		handle, err := marshalJSONCompact(caddyRedirectHandle{
 			Handler:    caddyRedirectHandler,
 			StatusCode: "308",
@@ -181,7 +193,7 @@ func BuildCaddyConfig(sites []CaddyManagedSite, adminListen string) ([]byte, err
 	if err != nil {
 		return nil, fmt.Errorf("生成 Caddy 完整配置失败：%w", err)
 	}
-	return data, nil
+	return addStaticConfig(data, ordered)
 }
 
 // ManagedHosts 从当前配置提取面板管理 server（apps.http.servers.elysian）的路由 host
@@ -385,6 +397,12 @@ func AppliedManagedHosts(sites []CaddyManagedSite, config any) map[string]struct
 		routes = []any{}
 	}
 	for _, site := range sites {
+		if site.Root != "" {
+			if staticApplied(config, site) {
+				applied[siteKey(site)] = struct{}{}
+			}
+			continue
+		}
 		if siteApplied(routes, site.Domain, site.Port) {
 			applied[site.Domain] = struct{}{}
 		}

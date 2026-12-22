@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"reflect"
 	"syscall"
 	"time"
 
@@ -121,6 +122,9 @@ func errnoName(code syscall.Errno) string {
 // guardedRequest 执行一次 socket 请求并读全响应：超限「Caddy 响应过大」、坏 JSON
 // 「Caddy 响应不是有效 JSON」、空体回 nil。
 func (c *caddyClient) guardedRequest(ctx context.Context, method, path string, body []byte) (int, any, error) {
+	return c.requestConfig(ctx, method, path, body, "", nil)
+}
+func (c *caddyClient) requestConfig(ctx context.Context, method, path string, body []byte, match string, tag *string) (int, any, error) {
 	var payload io.Reader
 	if body != nil {
 		payload = bytes.NewReader(body)
@@ -133,6 +137,9 @@ func (c *caddyClient) guardedRequest(ctx context.Context, method, path string, b
 		req.Header.Set("Content-Type", "application/json")
 		req.ContentLength = int64(len(body))
 	}
+	if match != "" {
+		req.Header.Set("If-Match", match)
+	}
 	var response *http.Response
 	if c.requestFunc != nil {
 		response, err = c.requestFunc(req)
@@ -143,6 +150,9 @@ func (c *caddyClient) guardedRequest(ctx context.Context, method, path string, b
 		return 0, nil, classifyChannelError(err)
 	}
 	defer response.Body.Close()
+	if tag != nil {
+		*tag = response.Header.Get("ETag")
+	}
 	data, err := readLimited(response.Body, caddyMaxBytes)
 	if err != nil {
 		return 0, nil, classifyChannelError(err)
@@ -246,4 +256,27 @@ func caddyChannelStatus(err error) websiteProxyStatus {
 		return websiteProxyStatus{State: ProxyStateUnavailable, Detail: &detail}
 	}
 	return proxyStatusFromAnyError(err)
+}
+
+// Replace 重新读取同一配置资源的 ETag，比较完成后由 Caddy 原子检查写入条件。
+func (c *caddyClient) Replace(ctx context.Context, before, next json.RawMessage) error {
+	var tag string
+	status, current, err := c.requestConfig(ctx, http.MethodGet, "/config/", nil, "", &tag)
+	if err != nil {
+		return err
+	}
+	if status != 200 || tag == "" || !reflect.DeepEqual(current, parseJSONValue(before)) {
+		return errors.New("Caddy 配置已变化或不支持条件写入，请重新核对")
+	}
+	status, _, err = c.requestConfig(ctx, http.MethodPost, "/config/", next, tag, nil)
+	if err != nil {
+		return err
+	}
+	if status == 412 {
+		return errors.New("Caddy 配置已被其他操作更改，已停止下发")
+	}
+	if status < 200 || status >= 300 {
+		return fmt.Errorf("Caddy 拒绝配置（HTTP %d）", status)
+	}
+	return nil
 }
