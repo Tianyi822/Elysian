@@ -25,6 +25,9 @@ type deploymentEngine struct {
 }
 
 func (e deploymentEngine) json(ctx context.Context, method, path string, body any) (map[string]any, error) {
+	if e.transport == nil {
+		return nil, errDockerUnavailable
+	}
 	var b []byte
 	var err error
 	if body != nil {
@@ -48,7 +51,15 @@ func (e deploymentEngine) json(ctx context.Context, method, path string, body an
 	}
 	return out, nil
 }
-func (e deploymentEngine) pull(ctx context.Context, image string) error {
+func (e deploymentEngine) pull(ctx context.Context, image string) (result error) {
+	defer func() {
+		if result != nil {
+			result = fmt.Errorf("无法准备镜像 %s：%w", image, result)
+		}
+	}()
+	if e.transport == nil {
+		return errDockerUnavailable
+	}
 	if image == "" || strings.Contains(image, ":latest") {
 		return errors.New("构建镜像必须指定精确版本")
 	}
@@ -82,6 +93,9 @@ func (e deploymentEngine) pull(ctx context.Context, image string) error {
 		return err
 	}
 	if r.Status >= 300 || failure != "" {
+		if failure == "" {
+			failure = fmt.Sprintf("HTTP %d", r.Status)
+		}
 		return fmt.Errorf("镜像拉取失败：%s", failure)
 	}
 	return nil
@@ -91,7 +105,7 @@ func (e deploymentEngine) create(ctx context.Context, image string, cmd []string
 	if tmpfs {
 		host["Tmpfs"].(map[string]string)["/run/credentials"] = "rw,noexec,nosuid,nodev,size=64k,mode=0700,uid=65532,gid=65532"
 	}
-	env = append(env, "HOME=/tmp", "NPM_CONFIG_PREFIX=/app/.elysian-tools/npm", "GOCACHE=/tmp/go-cache", "GOMODCACHE=/tmp/go-mod", "GRADLE_USER_HOME=/tmp/gradle", "MAVEN_CONFIG=/tmp/.m2")
+	env = append(env, "HOME=/tmp", "NPM_CONFIG_PREFIX=/app/.elysian-tools/npm", "GOCACHE=/tmp/go-cache", "GOMODCACHE=/tmp/go-mod", "GRADLE_USER_HOME=/tmp/gradle")
 	r, err := e.json(ctx, "POST", "/containers/create", map[string]any{"Image": image, "User": "65532:65532", "Cmd": cmd, "Env": env, "WorkingDir": "/app", "Labels": map[string]string{"elysian.managed": "true", "elysian.website.build": "true", "elysian.website.deployment-owner": e.owner}, "HostConfig": host})
 	if err != nil {
 		return "", err
@@ -286,8 +300,12 @@ func (e deploymentEngine) exec(ctx context.Context, id string, cmd []string, w i
 	if err != nil {
 		return err
 	}
-	if code, ok := out["ExitCode"].(float64); !ok || code != 0 {
-		return errors.New("容器执行步骤返回失败")
+	code, ok := out["ExitCode"].(float64)
+	if !ok || out["Running"] == true {
+		return errors.New("未确认容器执行步骤退出状态")
+	}
+	if code != 0 {
+		return stepExit(code)
 	}
 	return nil
 }
