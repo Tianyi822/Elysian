@@ -13,13 +13,19 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 		return nil
 	}
 	text := tools.Schema{Type: tools.SchemaString}
+	health := tools.Schema{Type: tools.SchemaObject, Description: "可选就绪检查。动态站默认 TCP，更新省略时继承当前版本。静态站固定核实 Caddy 路由与首页，只能追加 HTTP。HTTP 检查失败时恢复上一版本。", Required: []string{"mode"}, Properties: map[string]tools.Schema{
+		"mode":           {Type: tools.SchemaString, Enum: tools.EnumOf("tcp", "http")},
+		"path":           {Type: tools.SchemaString, Description: "站内 HTTP 路径，默认 /"},
+		"expectedStatus": {Type: tools.SchemaInteger, Description: "期望状态码 200–499，默认 200"},
+		"timeoutSeconds": {Type: tools.SchemaInteger, Description: "HTTP 检查等待 5–120 秒，默认 30"},
+	}}
 	config := tools.Schema{Type: tools.SchemaObject, Required: []string{"candidateId", "target", "command", "skipTests"}, Properties: map[string]tools.Schema{
-		"candidateId": text, "buildVersion": text, "runtimeVersion": text, "toolVersion": text, "entry": text, "artifact": text,
+		"spaFallback": {Type: tools.SchemaBoolean, Description: "仅静态站可启用单页应用的页面导航回退，默认关闭"}, "healthCheck": health, "candidateId": text, "buildVersion": text, "runtimeVersion": text, "toolVersion": text, "entry": text, "artifact": text,
 		"target": {Type: tools.SchemaString, Enum: tools.EnumOf("static", "service")}, "command": text, "skipTests": {Type: tools.SchemaBoolean},
 		"testSteps": {Type: tools.SchemaArray, Items: &text}, "buildSteps": {Type: tools.SchemaArray, Items: &text},
 	}}
-	deployment := tools.Schema{Type: tools.SchemaObject, Required: []string{"sourceId", "requestId", "name", "port", "access", "config"}, Properties: map[string]tools.Schema{
-		"sourceId": text, "projectId": text, "requestId": text, "name": text, "port": {Type: tools.SchemaInteger}, "note": text, "config": config,
+	deployment := tools.Schema{Type: tools.SchemaObject, Required: []string{"sourceId", "requestId", "name", "access", "config"}, Properties: map[string]tools.Schema{
+		"sourceId": text, "projectId": text, "requestId": text, "name": text, "port": {Type: tools.SchemaInteger, Description: "仅静态域名站点省略，其余必须指定 1–65535 的端口"}, "note": text, "config": config,
 		"access": {Type: tools.SchemaObject, Required: []string{"mode"}, Properties: map[string]tools.Schema{"mode": {Type: tools.SchemaString, Enum: tools.EnumOf("direct", "domain")}, "domain": text}},
 	}}
 	var descriptors []tools.Descriptor
@@ -61,6 +67,10 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 			effect = "write"
 		}
 		metadata := tools.Metadata{Domain: "website", Backend: "domain", Action: spec.action, Effect: effect, Exposure: "agent", ReadOnly: !spec.write, Async: spec.async, Version: "1", ResourceType: "website", ResourceKeyArgument: "id"}
+		if spec.action == "access" {
+			metadata.Version = "2"
+			properties["port"] = tools.Schema{Type: tools.SchemaInteger, Description: "静态域名站切换到直连时填写端口 1–65535"}
+		}
 		if spec.action == "tasks" {
 			metadata.Action, metadata.TaskDomain = "task_list", "website"
 		}
@@ -74,6 +84,7 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 		if spec.async {
 			metadata.TaskDomain = "website"
 			if spec.action == "deploy" {
+				metadata.Version = "3"
 				metadata.TaskRequestArgument = "/deployment/requestId"
 			} else if spec.action == "rollback" {
 				metadata.TaskRequestArgument = "requestId"

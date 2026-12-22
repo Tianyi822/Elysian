@@ -32,20 +32,22 @@ type Deps struct {
 // WebsiteSummary 是网站记录的对外投影。刻意不含 GitURL（可能内嵌访问令牌）、
 // DeployCommand 与证书引用：工具结果会进模型上下文与审计日志，秘密不进。
 type WebsiteSummary struct {
-	ID             string  `json:"id"`
-	Kind           string  `json:"kind"`
-	Name           string  `json:"name"`
-	Category       string  `json:"category"`
-	Port           int     `json:"port"`
-	AccessMode     string  `json:"accessMode"`
-	Domain         *string `json:"domain"`
-	Enabled        bool    `json:"enabled"`
-	RuntimeVersion *string `json:"runtimeVersion"`
-	ContainerName  *string `json:"containerName"`
-	ImageRef       *string `json:"imageRef"`
-	RootDir        string  `json:"rootDir"`
-	ExpiryAt       *string `json:"expiryAt"`
-	CreatedAt      string  `json:"createdAt"`
+	ID               string  `json:"id"`
+	Kind             string  `json:"kind"`
+	Name             string  `json:"name"`
+	Category         string  `json:"category"`
+	DeploymentTarget string  `json:"deploymentTarget"`
+	SPAFallback      bool    `json:"spaFallback,omitempty"`
+	Port             *int    `json:"port"`
+	AccessMode       string  `json:"accessMode"`
+	Domain           *string `json:"domain"`
+	Enabled          bool    `json:"enabled"`
+	RuntimeVersion   *string `json:"runtimeVersion"`
+	ContainerName    *string `json:"containerName"`
+	ImageRef         *string `json:"imageRef"`
+	RootDir          string  `json:"rootDir"`
+	ExpiryAt         *string `json:"expiryAt"`
+	CreatedAt        string  `json:"createdAt"`
 }
 
 // Config 是本能力自身的开关。
@@ -183,21 +185,34 @@ func (s *Service) CaddyConfig(access *kardia.Context) (CaddySummary, error) {
 }
 
 func summarize(record domainwebsites.WebsiteRecord) WebsiteSummary {
+	var port *int
+	if record.Port != 0 {
+		port = &record.Port
+	}
+	target := record.DeploymentTarget
+	if target == "" {
+		target = "service"
+		if record.Kind == domainwebsites.KindHTML {
+			target = "static"
+		}
+	}
 	return WebsiteSummary{
-		ID:             record.ID,
-		Kind:           record.Kind,
-		Name:           record.Name,
-		Category:       record.Category,
-		Port:           record.Port,
-		AccessMode:     record.AccessMode,
-		Domain:         record.Domain,
-		Enabled:        record.Enabled,
-		RuntimeVersion: record.RuntimeVersion,
-		ContainerName:  record.ContainerName,
-		ImageRef:       record.ImageRef,
-		RootDir:        record.RootDir,
-		ExpiryAt:       record.ExpiryAt,
-		CreatedAt:      record.CreatedAt,
+		DeploymentTarget: target,
+		SPAFallback:      record.CurrentRelease != nil && record.CurrentRelease.SPAFallback,
+		ID:               record.ID,
+		Kind:             record.Kind,
+		Name:             record.Name,
+		Category:         record.Category,
+		Port:             port,
+		AccessMode:       record.AccessMode,
+		Domain:           record.Domain,
+		Enabled:          record.Enabled,
+		RuntimeVersion:   record.RuntimeVersion,
+		ContainerName:    record.ContainerName,
+		ImageRef:         record.ImageRef,
+		RootDir:          record.RootDir,
+		ExpiryAt:         record.ExpiryAt,
+		CreatedAt:        record.CreatedAt,
 	}
 }
 
@@ -218,6 +233,9 @@ func (s *Service) descriptors() []tools.Descriptor {
 	}
 	for i := range descriptors {
 		descriptors[i].Metadata = tools.Metadata{Domain: "website", Action: descriptors[i].Name, Effect: "read", Exposure: "agent", ReadOnly: true, Default: true, Version: "1"}
+		if descriptors[i].Name == "website_list" {
+			descriptors[i].Metadata.Version = "2"
+		}
 	}
 	return append(descriptors, s.agentDescriptors()...)
 }

@@ -19,7 +19,7 @@ type AgentFacade struct {
 
 // NewAgentFacade 拥有与 HTTP 路由相同的服务和任务管理器。
 func NewAgentFacade(deps Deps) *AgentFacade {
-	if !deps.EngineAvailable || deps.Engine == nil || deps.Views == nil {
+	if (!deps.EngineAvailable || deps.Engine == nil || deps.Views == nil) && (deps.Cfg == nil || !deps.Cfg.HostOpsAvailable()) {
 		return nil
 	}
 	return &AgentFacade{service: newProductionService(deps), authorize: deps.AgentAuthorize}
@@ -48,6 +48,7 @@ type AgentRequest struct {
 	Limit      int              `json:"limit,omitempty"`
 	RequestID  string           `json:"requestId,omitempty"`
 	ReleaseID  string           `json:"releaseId,omitempty"`
+	Port       int              `json:"port,omitempty"`
 	Mode       string           `json:"mode,omitempty"`
 	Domain     string           `json:"domain,omitempty"`
 	Access     *accessInput     `json:"access,omitempty"`
@@ -75,6 +76,7 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 			return a.service.SetAccess(ctx, input.ID, *input.Access)
 		}
 		access, err := validateWebsiteAccessRequest(map[string]any{"mode": input.Mode, "domain": input.Domain})
+		access.Port = input.Port
 		if err != nil {
 			return nil, err
 		}
@@ -214,7 +216,9 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 		}
 		if panel {
 			if action == "cancel" {
-				m.cancelTask(task)
+				if err := m.cancelTask(task); err != nil {
+					return nil, err
+				}
 			}
 			return task, nil
 		}
@@ -232,7 +236,9 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 			page["id"], page["rawWithheld"], page["reason"] = task.ID, true, "构建自由日志可能包含源码秘密；仅返回持久化结构化状态"
 			return page, nil
 		}
-		m.cancelTask(task)
+		if err := m.cancelTask(task); err != nil {
+			return nil, err
+		}
 		return map[string]any{"id": task.ID, "requestId": task.Input.RequestID, "cancelRequested": true}, nil
 	}
 	return nil, shared.InvalidRequest("网站 Agent 能力不可用")
@@ -318,14 +324,5 @@ func (a *AgentFacade) CancelOwnedTask(ctx context.Context, id, requestID string)
 		return errors.New("网站任务身份不匹配")
 	}
 	m := a.service.deployments
-	m.mu.Lock()
-	stop := m.cancel[id]
-	m.mu.Unlock()
-	if stop != nil {
-		stop()
-	}
-	if status.State == "awaiting-config" {
-		return m.mutate(id, func(t *deploymentTask) { t.State = "cancelled"; t.Stage = "已取消" })
-	}
-	return nil
+	return m.cancelTask(deploymentTask{ID: id})
 }

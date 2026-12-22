@@ -91,7 +91,7 @@ func TestWebsiteListProjectsAwaySecrets(t *testing.T) {
 	if !ok || len(summaries) != 2 {
 		t.Fatalf("网站列表不符：%v", value)
 	}
-	if summaries[0].ID != "site-a" || summaries[0].Port != 48300 || summaries[0].AccessMode != "domain" {
+	if summaries[0].ID != "site-a" || summaries[0].Port == nil || *summaries[0].Port != 48300 || summaries[0].AccessMode != "domain" {
 		t.Fatalf("投影字段不符：%v", summaries[0])
 	}
 

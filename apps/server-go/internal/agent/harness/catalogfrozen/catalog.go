@@ -147,6 +147,19 @@ func Compatible(operation state.Operation, current tools.PublicSchema, legacyAut
 		mcp.Validate(c.Parameters, json.RawMessage(operation.ArgumentsJSON)) != nil {
 		return false
 	}
+	// 网站工具只兼容经审核的两端完整摘要。上面的旧 schema 校验阻止向旧审批注入新增参数。
+	switch c.Name {
+	case "website_deployment_submit":
+		return (c.CatalogDigest == "db88711dd953e711cd475687720c6acb11395d2329f6d58c14c1981fd1906d0a" ||
+			c.CatalogDigest == "c19fa4e2ba187bfced1ac3a4a0d9e3fd022558b4d6765dff4d35b3ca3c12a8c6") &&
+			state.DigestJSON(current) == "c7e7b52ad679fac9a0e0e6dd0432372367361e3054e575ee99ad8a99177759f3"
+	case "website_access_set":
+		return c.CatalogDigest == "3b21271e85bff2fc0634c81177a5a74631b5a9fb59a43462f8a787b9b0b34586" &&
+			state.DigestJSON(current) == "f34690391036ca8a1c65a518d13a1807e7c7a0d2f3235f87bb7fdc5be0dd2861"
+	case "website_list":
+		return c.CatalogDigest == "4de70b227bc98c75ed848a7cbdda60ff42708e1cec79663a3370b0df72454efb" &&
+			state.DigestJSON(current) == "90e2242b3fd06e3331a701b90ff9f52dd4328190bc4eca0735349bb285f83e09"
+	}
 	if entry, ok := published.history[c.Name+"\x00"+c.CatalogDigest]; ok {
 		return entry.Schema.Name == c.Name && slices.Contains(entry.AcceptedCurrent, current.Metadata.Version)
 	}
