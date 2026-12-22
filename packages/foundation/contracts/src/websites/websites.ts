@@ -1,7 +1,7 @@
 import type { WebsiteRelease, WebsiteDeploymentTarget } from './deployments.ts'
 /*
  * 网站部署域类型与词典。每个项目一个 Docker 容器：运行时使用钉死版本的
- * 官方镜像，HTML 使用固定 Nginx 镜像；站点目录 bind 挂载，直连端口发布到
+ * 官方镜像，静态产物由宿主 Caddy 托管；站点目录 bind 挂载，直连端口发布到
  * 0.0.0.0，域名模式发布到 127.0.0.1（PHP 与 .NET 不在本期范围）。
  * 反向代理由宿主 Caddy 承载：面板经 admin unix socket 以整配置原子替换
  * （POST /load）下发由登记全量生成的路由，通道状态与配置漂移在列表读取时
@@ -28,16 +28,17 @@ export const WEBSITE_PROJECT_KIND_LABELS: Record<WebsiteProjectKind, string> = {
   html: 'HTML项目',
 }
 
-export type WebsiteRunState = 'running' | 'stopped'
+export type WebsiteRunState = 'running' | 'stopped' | 'unknown'
 
 export const WEBSITE_RUN_STATES = [
   'running',
-  'stopped',
+  'stopped', 'unknown',
 ] as const satisfies readonly WebsiteRunState[]
 
 export const WEBSITE_RUN_STATE_LABELS: Record<WebsiteRunState, string> = {
   running: '运行中',
   stopped: '已停止',
+  unknown: '状态未确认',
 }
 
 export type WebsiteAccessMode = 'direct' | 'domain'
@@ -51,7 +52,7 @@ export type WebsiteCertificate = {
 }
 
 export type WebsiteAccessInput =
-  | { mode: 'direct' }
+  | { mode: 'direct'; port?: number }
   | { mode: 'domain'; domain: string; certificatePem?: string; privateKeyPem?: string }
 
 export type WebsiteCategory = 'production' | 'testing' | 'development'
@@ -160,7 +161,15 @@ export type WebsiteTraffic = {
   totalGb: number
 }
 
+export type WebsiteAccessLogPage = {
+  entries: readonly { path: string; status: number; durationMs: number }[]
+  next?: string
+}
+
 export type WebsiteProject = {
+  enabled?: boolean
+  detail?: string
+  spaFallback?: boolean
   currentRelease?: WebsiteRelease
   previousRelease?: WebsiteRelease
   buildRuntimeVersion?: string
@@ -174,13 +183,13 @@ export type WebsiteProject = {
   pid: number | null
   /** 站点容器 ID（64 位十六进制）；容器被外部删除后保留登记值如实显示。 */
   containerId: string | null
-  /** 宿主发布端口。直连绑 0.0.0.0，域名绑 127.0.0.1；HTML 容器内端口为 80。 */
-  port: number
+  /** 宿主发布端口。直连绑 0.0.0.0，域名绑 127.0.0.1；静态域名站点无独立端口。 */
+  port: number | null
   /** 运行时版本：Java/Node/Go/Python 有值，HTML 为 null。 */
   runtimeVersion: string | null
   /** 站点目录的绝对路径：真实环境为服务端解析的挂载根下路径（<mountRoot>/wwwroot/<项目名>），演示环境为固定前缀。 */
   rootDir: string
-  /** 运行状态来自容器 State.Running。 */
+  /** 运行状态来自容器或 Caddy 的实际配置。 */
   runState: WebsiteRunState
   accessMode: WebsiteAccessMode
   /** 域名访问时的主机名；直连为 null。 */
@@ -194,7 +203,7 @@ export type WebsiteProject = {
   certificate: WebsiteCertificate | null
   /** 项目分类，供「全部分类」下拉过滤。 */
   category: WebsiteCategory
-  /** 面板为站点容器配置的启动命令；HTML 使用 Nginx 默认命令。 */
+  /** 面板为站点容器配置的启动命令；静态站点为空。 */
   deployCommand: string | null
   /** Git 仓库地址；部署来源固定实际提交，人工创建项目仅保留登记。 */
   gitUrl: string | null
@@ -205,8 +214,8 @@ export type WebsiteProject = {
 /** 新建项目的输入。站点目录由服务端按挂载根下的项目名推导；新建即已停止。 */
 export type WebsiteProjectCreateInput = {
   name: string
-  /** 端口必填，1–65535。 */
-  port: number
+  /** 静态域名站点省略，其余必填，1–65535。 */
+  port?: number
   /** 运行时版本：非 HTML 类型必填；HTML 传入会被忽略。 */
   runtimeVersion?: string | null
   access: WebsiteAccessInput
@@ -242,12 +251,10 @@ export type WebsiteListReport = {
   proxy: WebsiteProxyStatus
 }
 
-/** 所有项目类型都登记宿主端口：HTML 与 Node 静态目标映射到独立 Nginx 容器的 80 端口。 */
-export function websiteProjectUsesPort(_kind: WebsiteProjectKind): boolean {
-  return true
+export function websiteProjectUsesPort(kind: WebsiteProjectKind, mode: WebsiteAccessMode = 'direct', target?: WebsiteDeploymentTarget): boolean {
+  return mode === 'direct' || (kind !== 'html' && target !== 'static')
 }
 
-/** 是否需要选择运行时版本：HTML 静态站没有。 */
 export function websiteProjectUsesRuntime(kind: WebsiteProjectKind): boolean {
   return kind !== 'html'
 }
@@ -321,11 +328,8 @@ export function isValidWebsiteDomain(domain: string): boolean {
   return labels.every((label) => WEBSITE_DOMAIN_LABEL_PATTERN.test(label))
 }
 
-/** HTML 使用固定的 Docker 官方 Nginx 镜像。 */
-export const WEBSITE_HTML_IMAGE = 'nginx:1.30.4-alpine3.24'
-
 /**
- * version 必须落在后端提供的正式版本目录内，否则返回 null；HTML 返回固定镜像。
+ * version 必须落在后端提供的正式版本目录内，否则返回 null；静态站点返回 null。
  * 建容器与删除时的镜像核对都从这里取引用，用户无法指定任意镜像。
  */
 export function websiteRuntimeImageRef(
@@ -333,7 +337,7 @@ export function websiteRuntimeImageRef(
   version: string | null,
   catalog?: WebsiteRuntimeCatalog,
 ): string | null {
-  if (kind === 'html') return WEBSITE_HTML_IMAGE
+  if (kind === 'html') return null
   if (version === null) return null
   return catalog?.[kind].find((entry) => entry.version === version)?.image ?? null
 }
@@ -341,8 +345,8 @@ export function websiteRuntimeImageRef(
 /**
  * 面板为站点容器配置的启动命令（创建时生成、固化进登记，如实反映容器 Cmd）：
  * java、node、go 与 python 需要用户填写命令；
- * HTML 使用固定 Nginx 命令。前端与 mock 共用本函数，Go 服务端保持同一规则。
+ * 静态站点无需命令。前端与 mock 共用本函数，Go 服务端保持同一规则。
  */
-export function websiteDefaultDeployCommand(kind: WebsiteProjectKind): string | null {
-  return kind === 'html' ? 'nginx -g daemon off;' : null
+export function websiteDefaultDeployCommand(_kind: WebsiteProjectKind): string | null {
+  return null
 }

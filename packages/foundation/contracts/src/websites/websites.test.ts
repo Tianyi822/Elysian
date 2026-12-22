@@ -104,7 +104,7 @@ describe('动态运行时目录', () => {
     expect(websiteRuntimeImageRef('java', '17.0.1+12', parsed.catalog)).toBe('eclipse-temurin:17.0.1_12-jre')
     expect(websiteRuntimeImageRef('node', '24.21.0', parsed.catalog)).toBe('node:24.21.0')
     expect(websiteRuntimeImageRef('node', '99.9.9', parsed.catalog)).toBeNull()
-    expect(websiteRuntimeImageRef('html', null)).toBe('nginx:1.30.4-alpine3.24')
+    expect(websiteRuntimeImageRef('html', null)).toBeNull()
     const initial = structuredClone(report)
     initial.catalog.java = [{ ...initial.catalog.java[0]!, version: '17.0.0+35', image: 'eclipse-temurin:17_35-jre' }]
     expect(websiteRuntimeImageRef('java', '17.0.0+35', parseWebsiteRuntimeCatalogReport(initial).catalog)).toBe('eclipse-temurin:17_35-jre')
@@ -134,12 +134,12 @@ describe('动态运行时目录', () => {
 })
 
 describe('websiteDefaultDeployCommand 缺省启动命令', () => {
-  it('java、node、go 与 python 必须填写命令，HTML 使用固定 Nginx 命令', () => {
+  it('java、node、go 与 python 必须填写命令，HTML 无需启动命令', () => {
     expect(websiteDefaultDeployCommand('java')).toBe(null)
     expect(websiteDefaultDeployCommand('node')).toBe(null)
     expect(websiteDefaultDeployCommand('go')).toBe(null)
     expect(websiteDefaultDeployCommand('python')).toBe(null)
-    expect(websiteDefaultDeployCommand('html')).toBe('nginx -g daemon off;')
+    expect(websiteDefaultDeployCommand('html')).toBeNull()
   })
 })
 
