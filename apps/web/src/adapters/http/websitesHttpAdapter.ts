@@ -11,7 +11,7 @@ import type {
   WebsiteRunState,
 } from '@elysian/contracts'
 import {
-  WEBSITE_CATEGORIES,
+  WEBSITE_CATEGORIES, WEBSITE_DEPLOYMENT_STATE_LABELS, websiteHealthError, type WebsiteHealthCheck,
   WEBSITE_PROJECT_KINDS,
   WEBSITE_PROXY_STATES,
   WEBSITE_RUN_STATES,
@@ -71,7 +71,9 @@ export function parseWebsiteProject(value: unknown): WebsiteProject {
   if (typeof row.name !== 'string' || typeof row.rootDir !== 'string') {
     throw new Error('网站项目响应无效')
   }
-  if (typeof row.port !== 'number' || !Number.isInteger(row.port)) {
+  if (row.port === null
+    ? row.deploymentTarget !== 'static' || row.accessMode !== 'domain'
+    : typeof row.port !== 'number' || !Number.isInteger(row.port) || row.port < 1 || row.port > 65535) {
     throw new Error('网站项目端口响应无效')
   }
   if (row.pid !== null && typeof row.pid !== 'number') {
@@ -92,6 +94,8 @@ export function parseWebsiteProject(value: unknown): WebsiteProject {
     }
     certificate = { issuer: cert.issuer, notAfter: cert.notAfter, fingerprint256: cert.fingerprint256, applied: cert.applied }
   }
+  validateReleaseCheck(row.currentRelease)
+  validateReleaseCheck(row.previousRelease)
   return {
     ...(row.currentRelease ? { currentRelease: row.currentRelease as WebsiteProject['currentRelease'] } : {}),
     ...(row.previousRelease ? { previousRelease: row.previousRelease as WebsiteProject['previousRelease'] } : {}),
@@ -102,7 +106,10 @@ export function parseWebsiteProject(value: unknown): WebsiteProject {
     name: row.name,
     pid: row.pid as number | null,
     containerId: row.containerId as string | null,
-    port: row.port,
+    port: row.port as number | null,
+    ...(typeof row.enabled === 'boolean' ? { enabled: row.enabled } : {}),
+    ...(typeof row.detail === 'string' ? { detail: row.detail } : {}),
+    ...(typeof row.spaFallback === 'boolean' ? { spaFallback: row.spaFallback } : {}),
     runtimeVersion: stringOrNull(row.runtimeVersion, '网站项目运行时版本响应无效'),
     rootDir: row.rootDir,
     runState: oneOf<WebsiteRunState>(row.runState, WEBSITE_RUN_STATES, '网站项目运行状态响应无效'),
@@ -254,6 +261,17 @@ export function createHttpWebsitesAdapter(baseUrl = '/api/websites'): WebsitesAd
       )
     },
 
+    async accessLogs(projectId, cursor) {
+      const suffix = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
+      const row = asObject(await requestJson(`${baseUrl}/${encodeURIComponent(projectId)}/access-logs${suffix}`), '访问日志响应无效')
+      if (!Array.isArray(row.entries) || (row.next !== undefined && typeof row.next !== 'string')) throw new Error('访问日志响应无效')
+      const entries = row.entries.map(item => {
+        const { path, status, durationMs } = asObject(item, '访问日志条目无效')
+        if (typeof path !== 'string' || typeof status !== 'number' || typeof durationMs !== 'number') throw new Error('访问日志条目无效')
+        return { path, status, durationMs }
+      })
+      return { entries, next: row.next as string | undefined }
+    },
     async logs(projectId) {
       return parseWebsiteLogsResponse(
         await requestJson(`${baseUrl}/${encodeURIComponent(projectId)}/logs`),
@@ -271,7 +289,16 @@ export function createHttpWebsitesAdapter(baseUrl = '/api/websites'): WebsitesAd
 function deploymentStrings(value: unknown): boolean {
   return Array.isArray(value) && value.every((entry) => typeof entry === 'string')
 }
+function validateReleaseCheck(value: unknown) {
+  if (value === undefined || value === null) return
+  const { healthCheck, spaFallback } = asObject(value, '部署版本响应无效')
+  if (spaFallback !== undefined && typeof spaFallback !== 'boolean') throw new Error('单页应用配置无效')
+  if (healthCheck === undefined) return
+  const check = asObject(healthCheck, '就绪检查响应无效')
+  if (websiteHealthError(check as WebsiteHealthCheck)) throw new Error('就绪检查响应无效')
+}
 function validateDeploymentConfig(value: unknown) {
+  validateReleaseCheck(value)
   const config = asObject(value, '部署配置响应无效')
   if (typeof config.candidateId !== 'string' || typeof config.command !== 'string' || typeof config.skipTests !== 'boolean' || !['service', 'static'].includes(String(config.target))) throw new Error('部署配置响应无效')
   for (const key of ['buildVersion', 'runtimeVersion', 'toolVersion', 'entry', 'artifact']) if (config[key] !== undefined && typeof config[key] !== 'string') throw new Error('部署配置响应无效')
@@ -293,9 +320,15 @@ export function parseDeploymentSource(value: unknown): WebsiteSource {
 }
 export function parseDeploymentTask(value: unknown): WebsiteDeploymentTask {
   const row = asObject(value, '部署任务响应无效')
-  if (typeof row.id !== 'string' || typeof row.name !== 'string' || typeof row.sourceId !== 'string' || typeof row.stage !== 'string' || typeof row.createdAt !== 'string' || typeof row.updatedAt !== 'string' || !['queued', 'building', 'awaiting-config', 'publishing', 'succeeded', 'failed', 'cancelled', 'interrupted'].includes(String(row.state)) || !['pending', 'passed', 'failed', 'absent', 'skipped'].includes(String(row.testResult))) throw new Error('部署任务响应无效')
+  if (typeof row.id !== 'string' || typeof row.name !== 'string' || typeof row.sourceId !== 'string' || typeof row.stage !== 'string' || typeof row.createdAt !== 'string' || typeof row.updatedAt !== 'string' || typeof row.state !== 'string' || !Object.hasOwn(WEBSITE_DEPLOYMENT_STATE_LABELS, row.state) || !['pending', 'passed', 'failed', 'absent', 'skipped', 'unknown'].includes(String(row.testResult))) throw new Error('部署任务响应无效')
   if (row.projectStatus !== undefined && !['present', 'deleted', 'not-created'].includes(String(row.projectStatus))) throw new Error('部署项目状态无效')
   validateDeploymentConfig(row.config)
+  validateReleaseCheck(row.release)
+  if (row.phases !== undefined && (!Array.isArray(row.phases) || row.phases.some(value => {
+    const phase = asObject(value, '部署阶段响应无效')
+    return typeof phase.name !== 'string' || typeof phase.result !== 'string' || !['passed', 'failed', 'cancelled', 'skipped', 'awaiting-config'].includes(phase.result)
+      || typeof phase.durationMs !== 'number' || !Number.isSafeInteger(phase.durationMs) || phase.durationMs < 0
+  }))) throw new Error('部署阶段响应无效')
   if (row.artifacts !== undefined && !deploymentStrings(row.artifacts)) throw new Error('部署产物响应无效')
   return row as WebsiteDeploymentTask
 }

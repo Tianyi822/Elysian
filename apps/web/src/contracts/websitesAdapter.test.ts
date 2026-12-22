@@ -64,11 +64,13 @@ describe('网站 adapter 访问配置', () => {
     const adapter = new MockWebsitesAdapter()
     expect((await adapter.list()).projects).toEqual([])
     const project = (await adapter.create('html', { name: 'docs', port: 8088, access: { mode: 'direct' } })).project
-    expect(project.containerId).toMatch(/^[0-9a-f]{64}$/)
+    expect(project.containerId).toBeNull()
     expect((await adapter.setRunning(project.id, true)).runState).toBe('running')
     const domain = (await adapter.setAccess(project.id, { mode: 'domain', domain: 'example.com', certificatePem: 'cert', privateKeyPem: 'key' })).project
     expect(domain.domain).toBe('example.com')
     expect(domain.certificate?.applied).toBe(true)
-    expect((await adapter.setAccess(project.id, { mode: 'direct' })).project.certificate).toBeNull()
+    expect(domain.port).toBeNull()
+    await expect(adapter.setAccess(project.id, { mode: 'direct' })).rejects.toThrow('直连端口')
+    expect((await adapter.setAccess(project.id, { mode: 'direct', port: 8087 })).project.certificate).toBeNull()
   })
 })

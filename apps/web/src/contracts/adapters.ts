@@ -449,6 +449,7 @@ export interface WebsitesAdapter {
   setRunning(projectId: string, running: boolean): Promise<WebsiteProject>
   /** 项目运行日志：读取项目容器日志。 */
   logs(projectId: string): Promise<readonly string[]>
+  accessLogs(projectId: string, cursor?: string): Promise<import('@elysian/contracts').WebsiteAccessLogPage>
   /**
    * 域级对账：从登记全量重新生成并下发反向代理配置，返回下发后的通道状态。
    * 覆盖「降级期间创建了域名站点、通道恢复后路由未下发」与「配置漂移」两个场景。

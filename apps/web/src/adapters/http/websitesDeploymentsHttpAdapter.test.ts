@@ -13,6 +13,18 @@ describe('部署 HTTP 契约', () => {
     expect(() => parseDeploymentTask({ ...task, artifacts: [null] })).toThrow('部署产物响应无效')
     expect(parseDeploymentTask(task).testResult).toBe('absent')
   })
+  it('读取混合状态和就绪配置，拒绝无效阶段及健康判据', async () => {
+    const configWithProbe = { ...config, healthCheck: { mode: 'http', path: '/health', expectedStatus: 204, timeoutSeconds: 15 } }
+    const item = { ...task, id: 'pending-recovery', config: configWithProbe, state: 'unknown', testResult: 'unknown', phases: [{ name: '恢复原版本', result: 'failed', durationMs: 35 }] }
+    const data = [task, item, { ...task, state: 'awaiting-config', phases: [{ name: '校验部署产物', result: 'awaiting-config', durationMs: 3 }] }, { ...task, state: 'failed' }]
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(data))))
+    try {
+      expect(await createHttpWebsitesAdapter().deployment!.list()).toEqual(data)
+    } finally { vi.unstubAllGlobals() }
+    expect(() => parseDeploymentTask({ ...item, phases: [{}] })).toThrow('部署阶段响应无效')
+    expect(() => parseDeploymentTask({ ...item, state: 'invalid' })).toThrow('部署任务响应无效')
+    expect(() => parseDeploymentTask({ ...item, config: { ...config, healthCheck: { ...configWithProbe.healthCheck, expectedStatus: 500 } } })).toThrow('就绪检查响应无效')
+  })
   it('上传使用文件正文与取消信号，来源和任务接口分开', async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(source), { status: 201 })).mockResolvedValueOnce(new Response(JSON.stringify(task), { status: 202 }))
     vi.stubGlobal('fetch', fetcher)

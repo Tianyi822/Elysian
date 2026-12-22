@@ -627,8 +627,8 @@ describe('网站域词典', () => {
     expect(contracts.WEBSITE_PROJECT_KIND_LABELS.html).toBe('HTML项目')
   })
 
-  it('运行状态是运行中与已停止两值', () => {
-    expect([...contracts.WEBSITE_RUN_STATES]).toEqual(['running', 'stopped'])
+  it('运行状态包含待核实', () => {
+    expect([...contracts.WEBSITE_RUN_STATES]).toEqual(['running', 'stopped', 'unknown'])
     expect(contracts.WEBSITE_RUN_STATE_LABELS.running).toBe('运行中')
     expect(contracts.WEBSITE_RUN_STATE_LABELS.stopped).toBe('已停止')
   })
