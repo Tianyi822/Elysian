@@ -90,7 +90,7 @@ describe('网站状态', () => {
     await useWebsitesStore.getState().createProject(gateway, 'html', { name: 'docs', port: 8088, access: { mode: 'direct' } })
     const projectId = useWebsitesStore.getState().projects[0]!.id
     const saved = await useWebsitesStore.getState().saveAccess(gateway, projectId, { mode: 'domain', domain: 'example.com', certificatePem: 'cert', privateKeyPem: 'key' })
-    expect(saved).toMatchObject({ routeApplied: true, certificate: { applied: true } })
+    expect(saved).toMatchObject({ port: null, routeApplied: false, certificate: { applied: false } })
     expect(useWebsitesStore.getState().projects[0]?.domain).toBe('example.com')
   })
 

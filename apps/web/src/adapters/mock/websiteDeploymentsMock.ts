@@ -1,3 +1,4 @@
+import { websiteSourceMatchesProject } from '@elysian/contracts'
 import type { WebsiteBuildConfig, WebsiteDeploymentTask, WebsiteSource, WebsiteProjectCandidate, WebsiteDeploymentInput } from '@elysian/contracts'
 import type { WebsiteDeploymentsAdapter } from '../../contracts/adapters'
 import { addWebsiteProject, applyWebsiteDeploymentConfig, getWebsiteProjects, setWebsiteProjectRunning } from './websitesData'
@@ -38,7 +39,8 @@ export function createMockWebsiteDeployments(): WebsiteDeploymentsAdapter {
       const project = input.projectId
         ? getWebsiteProjects().find(p => p.id === input.projectId)
         : addWebsiteProject(c.kind, { name: input.name, port: input.port, runtimeVersion: input.config.runtimeVersion, access: input.access, command: input.config.command, note: input.note }, input.config)
-      if (project && project.kind !== c.kind) throw new Error('重新部署的项目类型必须与原项目一致')
+      if (project && project.deploymentTarget !== input.config.target) throw new Error('项目部署目标已固定')
+      if (!websiteSourceMatchesProject(project, c.kind, sources.get(input.sourceId)?.mode ?? 'source')) throw new Error('重新部署的项目类型必须与原项目一致')
       if (project) {
         applyWebsiteDeploymentConfig(project.id, input.config)
         setWebsiteProjectRunning(project.id, true)

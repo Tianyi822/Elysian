@@ -52,6 +52,7 @@ export class MockWebsitesAdapter implements WebsitesAdapter {
     return setWebsiteProjectRunning(projectId, running)
   }
 
+  async accessLogs() { return { entries: [] } }
   async logs(projectId: string): Promise<readonly string[]> {
     return getWebsiteLogs(projectId)
   }
