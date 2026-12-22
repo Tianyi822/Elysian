@@ -155,16 +155,16 @@ func TestBuildConfigAndScripts(t *testing.T) {
 	if _, _, _, err := m.validateConfig(context.Background(), src, cfg); err == nil {
 		t.Fatal("未拒绝较低 JRE")
 	}
-	script, _ := buildScript(projectCandidate{Tool: "maven", Wrapper: true}, buildConfig{}, "amd64")
-	if !strings.Contains(script, "sh ./mvnw -B clean verify") || strings.Contains(script, "-DskipTests") {
+	plan := planBuild(projectCandidate{Tool: "maven", Wrapper: true}, buildConfig{}, "amd64")
+	if !strings.Contains(plan.build, "sh ./mvnw -B clean verify") || strings.Contains(plan.build, "-DskipTests") {
 		t.Fatal("Maven 默认必须 verify 测试")
 	}
-	script, _ = buildScript(projectCandidate{Tool: "gradle", Wrapper: true}, buildConfig{SkipTests: true}, "amd64")
-	if !strings.Contains(script, "clean build --no-daemon -x test") {
+	plan = planBuild(projectCandidate{Tool: "gradle", Wrapper: true}, buildConfig{SkipTests: true}, "amd64")
+	if !strings.Contains(plan.build, "clean build --no-daemon -x test") {
 		t.Fatal("未记录明确跳过")
 	}
-	script, _ = buildScript(projectCandidate{Tool: "go", Entries: []string{"cmd/api"}}, buildConfig{}, "arm64")
-	if !strings.Contains(script, "GOARCH='arm64'") || !strings.Contains(script, "go test ./...") {
+	plan = planBuild(projectCandidate{Tool: "go", Entries: []string{"cmd/api"}}, buildConfig{}, "arm64")
+	if !strings.Contains(plan.build, "GOARCH='arm64'") || !strings.Contains(plan.tests, "go test ./...") {
 		t.Fatal("Go 架构或测试错误")
 	}
 }
