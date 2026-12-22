@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import {
@@ -7,7 +7,9 @@ import {
   WEBSITE_PROJECT_KIND_LABELS,
   WEBSITE_RUN_STATE_LABELS,
 } from '@elysian/contracts'
-import type { WebsiteDeploymentTask, WebsiteProject } from '@elysian/contracts'
+import { captureAuthGeneration } from '../../utils/authGeneration'
+import { messageOf } from '../../utils/errorMessage'
+import type { WebsiteAccessLogPage, WebsiteDeploymentTask, WebsiteProject } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { DeploymentHistory, type OpenDeployment } from './WebsiteDeploymentViews'
 import { Button } from '../../components/Button'
@@ -25,9 +27,11 @@ import { formatFromMiB } from '../../utils/formatBytes'
 const RUN_STATE_TONE: Record<WebsiteProject['runState'], StatusTone> = {
   running: 'success',
   stopped: 'neutral',
+  unknown: 'warning',
 }
 
 function routeStatusLabel(project: WebsiteProject): string {
+  if (project.deploymentTarget === 'static') return project.runState === 'unknown' ? '待核实' : project.routeApplied ? '路由已下发' : '路由已停用'
   if (project.accessMode === 'direct') return 'IP＋端口直连'
   if (!project.routeApplied) return '待下发'
   return project.runState === 'stopped' ? '路由已下发，项目未运行' : '路由已下发'
@@ -102,7 +106,8 @@ export function WebsiteDetailSheet({ tasks = [], isBusy, onOpenTask, onUpdate, o
 
   if (!project) return null
 
-  const busy = isBusy?.(project.id)
+  const busy = project.runState === 'unknown' || isBusy?.(project.id)
+  const staticSite = project.deploymentTarget === 'static'
 
   return (
     <Dialog.Root
@@ -135,10 +140,11 @@ export function WebsiteDetailSheet({ tasks = [], isBusy, onOpenTask, onUpdate, o
             </Dialog.Close>
           </header>
           <div className="mt-5 space-y-4">
+            {project.detail && <p role="alert" className="text-sm text-warning wrap-anywhere">{project.detail}</p>}
             <section aria-label="运行快览">
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <Metric label="PID">{project.pid ?? '—'}</Metric>
-                <Metric label="端口">{project.port}</Metric>
+                {!staticSite && <Metric label="PID">{project.pid ?? '—'}</Metric>}
+                {project.port !== null && <Metric label="端口">{project.port}</Metric>}
                 <Metric label="今日流量">{formatTodayTraffic(project.traffic.todayMb)}</Metric>
                 <Metric label="累计流量">{project.traffic.totalGb} GB</Metric>
               </div>
@@ -152,15 +158,18 @@ export function WebsiteDetailSheet({ tasks = [], isBusy, onOpenTask, onUpdate, o
                     <span className="tabular-nums">{project.runtimeVersion}</span>
                   </Row>
                 )}
-                {project.deploymentTarget === 'static' && <Row label="运行环境">Nginx 静态站点</Row>}
+                {staticSite && <>
+                  <Row label="运行环境">宿主机 Caddy</Row>
+                  <Row label="单页应用">{project.spaFallback ? '开启' : '关闭'}</Row>
+                </>}
                 {project.buildRuntimeVersion && <Row label="构建版本">{project.buildRuntimeVersion}</Row>}
-                <Row label="容器 ID">
+                {!staticSite && <Row label="容器 ID">
                   {project.containerId ? (
                     <span className="break-all font-mono text-xs">{project.containerId}</span>
                   ) : (
                     '—'
                   )}
-                </Row>
+                </Row>}
                 <Row label="根目录">
                   <Link
                     to={`/files${project.rootDir}`}
@@ -199,7 +208,7 @@ export function WebsiteDetailSheet({ tasks = [], isBusy, onOpenTask, onUpdate, o
                     '—'
                   )}
                 </Row>
-                <Row label="域名路由">
+                <Row label={staticSite ? "站点路由" : "域名路由"}>
                   <StatusTag
                     label={routeStatusLabel(project)}
                     tone={project.routeApplied ? 'success' : 'neutral'}
@@ -208,7 +217,7 @@ export function WebsiteDetailSheet({ tasks = [], isBusy, onOpenTask, onUpdate, o
                 {project.certificate ? <Row label="证书"><span>{project.certificate.applied ? '已下发' : '待下发'} · 有效至 {project.certificate.notAfter.slice(0, 10)}{Date.parse(project.certificate.notAfter) - Date.now() < 30 * 86400_000 ? ' · 请尽快重新上传' : ''}</span></Row> : null}
               </dl>
             </Section>
-            <Section
+            {!staticSite && <Section
               title="部署命令"
               action={
                 project.deployCommand ? (
@@ -227,9 +236,10 @@ export function WebsiteDetailSheet({ tasks = [], isBusy, onOpenTask, onUpdate, o
               ) : (
                 <p className="text-sm text-fg-muted">尚未配置启动命令</p>
               )}
-            </Section>
+            </Section>}
+            {staticSite && detailTarget && <AccessLogs key={project.id} id={project.id} />}
             <Section
-              title="运行日志"
+              title={staticSite ? '运行事件' : '运行日志'}
               action={
                 <RefreshButton
                   label="刷新日志"
@@ -254,7 +264,7 @@ export function WebsiteDetailSheet({ tasks = [], isBusy, onOpenTask, onUpdate, o
                 </div>
               ) : detailLogsLoading && detailLogs === undefined ? (
                 <p role="status" className="text-sm text-fg-muted">
-                  正在加载运行日志…
+                  {staticSite ? '正在加载运行事件…' : '正在加载运行日志…'}
                 </p>
               ) : (
                 <p className="text-sm text-fg-muted">暂无日志</p>
@@ -266,10 +276,14 @@ export function WebsiteDetailSheet({ tasks = [], isBusy, onOpenTask, onUpdate, o
             {onUpdate && gateway.websites.deployment && <Section title="版本管理">
               <dl className="divide-y divide-line">
                 {project.currentRelease && <Row label="发布版本"><span className="break-all font-mono text-xs">{project.currentRelease.commit || project.currentRelease.id}</span></Row>}
+                {project.currentRelease && <Row label="就绪检查">{staticSite && 'Caddy 路由和首页内容'}{project.currentRelease.healthCheck?.mode === 'http'
+                  ? <span className="wrap-anywhere">{staticSite && " · "}HTTP {project.currentRelease.healthCheck.path} · {project.currentRelease.healthCheck.expectedStatus} · {project.currentRelease.healthCheck.timeoutSeconds} 秒</span>
+                  : !staticSite && '仅检查 TCP 端口'}</Row>}
                 {project.previousRelease && <Row label="上一版本">
                   <span className="break-all font-mono text-xs">{project.previousRelease.commit || project.previousRelease.id}</span>
                 </Row>}
               </dl>
+              <p className="mt-2 text-xs text-fg-muted">更新或回滚切换版本时可能短暂中断访问。</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button variant="outline" type="button" disabled={busy} onClick={() => onUpdate(project)}>更新版本</Button>
                 {onRollback && project.previousRelease && <Button variant="outline" type="button" disabled={busy}
@@ -281,4 +295,41 @@ export function WebsiteDetailSheet({ tasks = [], isBusy, onOpenTask, onUpdate, o
       </Dialog.Portal>
     </Dialog.Root>
   )
+}
+
+function AccessLogs({ id }: { id: string }) {
+  const { websites } = useGateway()
+  const [page, setPage] = useState<WebsiteAccessLogPage>()
+  const [error, setError] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const generation = useRef(0)
+  const load = useCallback(async (cursor?: string) => {
+    const request = ++generation.current
+    const auth = captureAuthGeneration()
+    const current = () => request === generation.current && auth === captureAuthGeneration()
+    setBusy(true)
+    setError(undefined)
+    try {
+      const data = await websites.accessLogs(id, cursor)
+      if (current()) setPage(previous => cursor && previous
+        ? { ...data, entries: [...previous.entries, ...data.entries] } : data)
+    } catch (cause) {
+      if (current()) setError(messageOf(cause, '读取访问日志失败'))
+    } finally {
+      if (current()) setBusy(false)
+    }
+  }, [websites, id])
+  useEffect(() => {
+    void load()
+    return () => { generation.current++ }
+  }, [load])
+  return <Section title="访问日志" action={<RefreshButton label="刷新访问日志" busy={busy} onPress={() => void load()} />}>
+    {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+    {page?.entries.length ? <ol aria-busy={busy} className="max-h-80 overflow-auto text-xs">
+      {page.entries.map((entry, index) => <li key={index} className="grid grid-cols-[1fr_auto_auto] gap-2 py-1 tabular-nums">
+        <code className="wrap-anywhere">{entry.path}</code><span>{entry.status}</span><span>{entry.durationMs.toFixed(2)} ms</span>
+      </li>)}
+    </ol> : !error && <p role="status" className="text-xs text-fg-muted">{busy ? '正在加载访问日志…' : '暂无访问日志'}</p>}
+    {page?.next && <Button type="button" variant="outline" disabled={busy} onClick={() => void load(page.next)}>加载更早</Button>}
+  </Section>
 }
