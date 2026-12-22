@@ -38,18 +38,33 @@ type projectCandidate struct {
 	Warnings         []string `json:"warnings"`
 	RequiredVersion  string   `json:"requiredVersion,omitempty"`
 }
+type healthCheck struct {
+	Mode           string `json:"mode"`
+	Path           string `json:"path,omitempty"`
+	ExpectedStatus int    `json:"expectedStatus,omitempty"`
+	TimeoutSeconds int    `json:"timeoutSeconds,omitempty"`
+}
+
+type deploymentPhase struct {
+	Name       string `json:"name"`
+	Result     string `json:"result"`
+	DurationMS int64  `json:"durationMs"`
+}
+
 type buildConfig struct {
-	CandidateID    string    `json:"candidateId"`
-	BuildVersion   string    `json:"buildVersion,omitempty"`
-	RuntimeVersion string    `json:"runtimeVersion,omitempty"`
-	ToolVersion    string    `json:"toolVersion,omitempty"`
-	Entry          string    `json:"entry,omitempty"`
-	Artifact       string    `json:"artifact,omitempty"`
-	Target         string    `json:"target"`
-	Command        string    `json:"command"`
-	SkipTests      bool      `json:"skipTests"`
-	TestSteps      *[]string `json:"testSteps,omitempty"`
-	BuildSteps     *[]string `json:"buildSteps,omitempty"`
+	SPAFallback    bool         `json:"spaFallback,omitempty"`
+	HealthCheck    *healthCheck `json:"healthCheck,omitempty"`
+	CandidateID    string       `json:"candidateId"`
+	BuildVersion   string       `json:"buildVersion,omitempty"`
+	RuntimeVersion string       `json:"runtimeVersion,omitempty"`
+	ToolVersion    string       `json:"toolVersion,omitempty"`
+	Entry          string       `json:"entry,omitempty"`
+	Artifact       string       `json:"artifact,omitempty"`
+	Target         string       `json:"target"`
+	Command        string       `json:"command"`
+	SkipTests      bool         `json:"skipTests"`
+	TestSteps      *[]string    `json:"testSteps,omitempty"`
+	BuildSteps     *[]string    `json:"buildSteps,omitempty"`
 }
 type deploymentInput struct {
 	SourceID  string      `json:"sourceId"`
@@ -62,24 +77,29 @@ type deploymentInput struct {
 	Config    buildConfig `json:"config"`
 }
 type releaseRecord struct {
-	ID             string `json:"id"`
-	CreatedAt      string `json:"createdAt"`
-	SourceID       string `json:"sourceId"`
-	Commit         string `json:"commit,omitempty"`
-	Directory      string `json:"directory"`
-	Target         string `json:"target"`
-	BuildImage     string `json:"buildImage,omitempty"`
-	RuntimeImage   string `json:"runtimeImage"`
-	BuildVersion   string `json:"buildVersion,omitempty"`
-	RuntimeVersion string `json:"runtimeVersion,omitempty"`
-	Command        string `json:"command"`
-	ContainerID    string `json:"containerId"`
-	ContainerName  string `json:"containerName"`
+	SPAFallback    bool         `json:"spaFallback,omitempty"`
+	HealthCheck    *healthCheck `json:"healthCheck,omitempty"`
+	ID             string       `json:"id"`
+	CreatedAt      string       `json:"createdAt"`
+	SourceID       string       `json:"sourceId"`
+	Commit         string       `json:"commit,omitempty"`
+	Directory      string       `json:"directory"`
+	Target         string       `json:"target"`
+	BuildImage     string       `json:"buildImage,omitempty"`
+	RuntimeImage   string       `json:"runtimeImage,omitempty"`
+	BuildVersion   string       `json:"buildVersion,omitempty"`
+	RuntimeVersion string       `json:"runtimeVersion,omitempty"`
+	Command        string       `json:"command,omitempty"`
+	ContainerID    string       `json:"containerId,omitempty"`
+	ContainerName  string       `json:"containerName,omitempty"`
 }
 type deploymentTask struct {
+	CreatedSiteRoot   bool                   `json:"createdSiteRoot,omitempty"`
+	CreatedReleases   bool                   `json:"createdReleases,omitempty"`
+	Phases            []deploymentPhase      `json:"phases,omitempty"`
 	RequestDigest     string                 `json:"requestDigest,omitempty"`
 	ProjectStatus     string                 `json:"projectStatus,omitempty"`
-	Port              int                    `json:"port"`
+	Port              int                    `json:"port,omitempty"`
 	PreviousRunning   bool                   `json:"previousRunning"`
 	ID                string                 `json:"id"`
 	SourceID          string                 `json:"sourceId"`
