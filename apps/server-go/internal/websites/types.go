@@ -25,6 +25,7 @@ const (
 
 	RunStateRunning = "running"
 	RunStateStopped = "stopped"
+	RunStateUnknown = "unknown"
 
 	CategoryDevelopment = "development"
 )
@@ -45,6 +46,9 @@ type websiteTraffic struct {
 
 // websiteProject 列表投影（TS WebsiteProject）。
 type websiteProject struct {
+	Enabled             bool                `json:"enabled"`
+	SPAFallback         bool                `json:"spaFallback,omitempty"`
+	Detail              string              `json:"detail,omitempty"`
 	CurrentRelease      *releaseRecord      `json:"currentRelease,omitempty"`
 	PreviousRelease     *releaseRecord      `json:"previousRelease,omitempty"`
 	BuildRuntimeVersion string              `json:"buildRuntimeVersion,omitempty"`
@@ -54,7 +58,7 @@ type websiteProject struct {
 	Name                string              `json:"name"`
 	Pid                 *int                `json:"pid"`
 	ContainerID         *string             `json:"containerId"`
-	Port                int                 `json:"port"`
+	Port                *int                `json:"port"`
 	RuntimeVersion      *string             `json:"runtimeVersion"`
 	RootDir             string              `json:"rootDir"`
 	RunState            string              `json:"runState"`

@@ -68,8 +68,8 @@ func TestJavaReleaseVersionCriteria(t *testing.T) {
 
 func TestWebsiteRuntimeImageRef(t *testing.T) {
 	html := websiteRuntimeImageRef(KindHTML, nil, nil)
-	if html == nil || *html != websiteHTMLImage {
-		t.Fatalf("HTML 应返回固定镜像")
+	if html != nil {
+		t.Fatalf("静态网站不应解析运行镜像")
 	}
 	catalog := &runtimeCatalog{Node: []catalogEntry{{Version: "24.21.0", Image: "node:24.21.0"}}}
 	if ref := websiteRuntimeImageRef(KindNode, stringPtr("24.21.0"), catalog); ref == nil || *ref != "node:24.21.0" {
@@ -84,7 +84,7 @@ func TestWebsiteRuntimeImageRef(t *testing.T) {
 }
 
 func TestWebsiteDefaultDeployCommand(t *testing.T) {
-	if command := websiteDefaultDeployCommand(KindHTML); *command != "nginx -g daemon off;" {
+	if command := websiteDefaultDeployCommand(KindHTML); command != nil {
 		t.Fatalf("HTML 缺省命令不符：%s", *command)
 	}
 	if command := websiteDefaultDeployCommand(KindPython); command != nil {

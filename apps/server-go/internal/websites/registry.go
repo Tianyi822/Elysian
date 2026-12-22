@@ -29,6 +29,7 @@ type WebsiteCertificateRef struct {
 
 // WebsiteRecord 登记行（JSON 键序即 TS 对象插入序；存量 TS 版 websites.json 直接可读）。
 type WebsiteRecord struct {
+	ProbeToken          string                 `json:"probeToken,omitempty"`
 	CurrentRelease      *releaseRecord         `json:"currentRelease,omitempty"`
 	PreviousRelease     *releaseRecord         `json:"previousRelease,omitempty"`
 	BuildRuntimeVersion string                 `json:"buildRuntimeVersion,omitempty"`

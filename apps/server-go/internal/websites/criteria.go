@@ -11,8 +11,7 @@ import (
 // 契约判据纯函数（packages/foundation/contracts/src/websites/websites.ts 的 Go 版，
 // 暂居域内；上移 internal/contract 事项登记 gaps）。错误消息是 API 契约，逐字照抄。
 
-// websiteHTMLImage HTML 使用固定的 Docker 官方 Nginx 镜像。
-const websiteHTMLImage = "nginx:1.30.4-alpine3.24"
+const websiteProbeImage = "curlimages/curl:8.23.0"
 
 // websiteProjectNameMaxLength 项目名上限（UTF-16 code unit 数）。
 const websiteProjectNameMaxLength = 64
@@ -108,11 +107,10 @@ func normalizeWebsiteJavaReleaseVersion(version string) string {
 	return strings.Join(parts, ".") + "+" + match[2]
 }
 
-// websiteRuntimeImageRef version 必须落在正式版本目录内，否则返回 nil；HTML 返回
-// 固定镜像。建容器与删除时的镜像核对都从这里取引用，用户无法指定任意镜像。
+// websiteRuntimeImageRef version 必须落在正式版本目录内，否则返回 nil。建容器与删除时的镜像核对都从这里取引用，用户无法指定任意镜像。
 func websiteRuntimeImageRef(kind string, version *string, catalog *runtimeCatalog) *string {
 	if kind == KindHTML {
-		return stringPtr(websiteHTMLImage)
+		return nil
 	}
 	if version == nil || catalog == nil {
 		return nil
@@ -129,9 +127,7 @@ func websiteRuntimeImageRef(kind string, version *string, catalog *runtimeCatalo
 // 如实反映容器 Cmd）：与前端契约保持同一规则。java/node/go/python 需要用户填写，
 // 返回 nil。
 func websiteDefaultDeployCommand(kind string) *string {
-	if kind == KindHTML {
-		return stringPtr("nginx -g daemon off;")
-	}
+
 	return nil
 }
 
