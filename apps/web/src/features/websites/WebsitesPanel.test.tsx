@@ -144,17 +144,29 @@ describe('三步构建与部署', () => {
     await user.click(screen.getByRole('button', { name: '采用建议' }))
     expect(screen.getByLabelText('启动命令 *')).not.toHaveValue('')
   })
-  it.each(['missing', 'error'] as const)('Caddy %s 时隐藏访问区域，提交固定直连', async (state) => {
+  it.each(['missing', 'error'] as const)('Caddy %s 时阻止静态站发布', async (state) => {
     const user = userEvent.setup(); const gateway = await open()
     act(() => useDependencyProbeStore.setState({ report: { docker: { state: 'ok', detail: null }, caddy: { state, detail: '通道不可用' } }, status: 'ready' }))
     const submit = vi.spyOn(gateway.websites.deployment!, 'submit')
     await prepare('html', user)
     expect(screen.queryByRole('button', { name: /访问方式：/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '添加并部署' })).toBeDisabled()
+    expect(submit).not.toHaveBeenCalled()
+  })
+  it('Docker 缺失时可以发布静态目录、配置单页应用且不请求版本目录', async () => {
+    const user = userEvent.setup()
+    const gateway = await open()
+    act(() => useDependencyProbeStore.setState({ report: { docker: { state: 'missing', detail: '不可用' }, caddy: { state: 'ok', detail: null } }, status: 'ready' }))
+    const catalog = vi.spyOn(gateway.websites, 'runtimeCatalog')
+    const submit = vi.spyOn(gateway.websites.deployment!, 'submit')
+    await prepare('html', user)
+    const spa = screen.getByRole('switch', { name: '单页应用' })
+    expect(spa).toHaveAttribute('aria-checked', 'false')
+    await user.click(spa)
     await user.click(screen.getByRole('button', { name: '添加并部署' }))
     await screen.findByText(/演示部署完成/)
-    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ access: { mode: 'direct' }, config: expect.objectContaining({ target: 'static', command: '' }) }))
-    await user.click(screen.getByRole('button', { name: '关闭弹窗' }))
-    expect(await screen.findByRole('article', { name: 'docs' })).toBeInTheDocument()
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ access: { mode: 'direct' }, config: expect.objectContaining({ target: 'static', command: '', spaFallback: true }) }))
+    expect(catalog).not.toHaveBeenCalled()
   })
   it('旧就绪报告失效后创建项目不开放域名选项', async () => {
     const user = userEvent.setup(); await open()
@@ -189,17 +201,38 @@ describe('三步构建与部署', () => {
     await user.click(screen.getByRole('button', { name: '添加并部署' }))
     expect(await screen.findByText('已明确跳过测试')).toBeInTheDocument()
   })
-  it('Node 静态目标使用 Nginx，构建版本独立显示', async () => {
+  it('Node 静态目标使用 Caddy，构建版本独立显示', async () => {
     const user = userEvent.setup(); await open(); await prepare('node', user)
     await user.click(screen.getByRole('button', { name: /部署目标：/ }))
-    await user.click(screen.getByRole('menuitemradio', { name: 'Nginx 静态站点' }))
+    await user.click(screen.getByRole('menuitemradio', { name: '静态网站 · Caddy' }))
     expect(screen.queryByLabelText('启动命令 *')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '添加并部署' }))
     await screen.findByText(/演示部署完成/)
     await user.click(screen.getByRole('button', { name: '关闭弹窗' }))
     const project = await screen.findByRole('article', { name: 'docs' })
-    expect(project).toHaveTextContent('Nginx')
+    expect(project).toHaveTextContent('Caddy')
     expect(project).toHaveTextContent('构建版本')
+  })
+  it('无 Docker 时可将预构建 HTML 更新到已有 Node 静态项目，目标保持固定', async () => {
+    const user = userEvent.setup()
+    const site = addWebsiteProject('node', { name: 'spa', port: 8011, access: { mode: 'direct' } },
+      { target: 'static', candidateId: 'node', command: '', skipTests: false })
+    const gateway = await open()
+    act(() => useDependencyProbeStore.setState({ report: { docker: { state: 'missing', detail: '不可用' }, caddy: { state: 'ok', detail: null } }, status: 'ready' }))
+    const submit = vi.spyOn(gateway.websites.deployment!, 'submit')
+    const catalog = vi.spyOn(gateway.websites, 'runtimeCatalog')
+    await user.click(await screen.findByRole('button', { name: '详情' }))
+    await user.click(screen.getByRole('button', { name: '更新版本' }))
+    await user.click(screen.getByLabelText('已构建产物（跳过测试与构建）'))
+    await user.upload(screen.getByLabelText('项目压缩包'), new File(['dist'], 'dist.zip'))
+    await user.click(screen.getByRole('button', { name: '获取并识别' }))
+    await user.click(await screen.findByRole('button', { name: /项目目录与构建工具：/ }))
+    await user.click(screen.getByRole('menuitemradio', { name: /HTML项目/ }))
+    expect(screen.getByRole('button', { name: /部署目标：/ })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '更新版本' }))
+    await screen.findByText(/演示部署完成/)
+    expect(catalog).not.toHaveBeenCalled()
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ projectId: site.id, config: expect.objectContaining({ target: 'static', candidateId: 'html' }) }))
   })
   it('公开与私有 Git 传递引用及一次性令牌', async () => {
     const user = userEvent.setup(); const gateway = await open(); const git = vi.spyOn(gateway.websites.deployment!, 'git')
@@ -303,7 +336,7 @@ describe('三步构建与部署', () => {
     const gateway = createMockGateway({ eventIntervalMs: 60_000, eventStream: 'memory' })
     const { project } = await gateway.websites.create('html', { name: 'docs', port: 8088, access: { mode: 'direct' } })
     const createdAt = '2026-10-04T07:30:00Z'
-    const previousRelease = { id: 'previous', sourceId: 'source', createdAt, directory: '/srv/docs', target: 'static' as const, runtimeImage: 'nginx', command: '', containerId: 'old-web', containerName: 'old-web' }
+    const previousRelease = { id: 'previous', sourceId: 'source', createdAt, directory: '/srv/docs', target: 'static' as const, spaFallback: false }
     vi.spyOn(gateway.websites, 'list').mockResolvedValue({ projects: [{ ...project, previousRelease }], proxy: { state: 'active', detail: null } })
     let finish!: (task: WebsiteDeploymentTask) => void
     const pending = new Promise<WebsiteDeploymentTask>(resolve => { finish = resolve })
@@ -452,6 +485,39 @@ describe('从服务端恢复部署', () => {
     expect(submit).not.toHaveBeenCalled()
   })
 
+  it('恢复未确认时只能查看详情和刷新，保留阶段耗时', async () => {
+    const user = userEvent.setup()
+    const { api, submit } = restore({ ...pending, state: 'unknown', testResult: 'unknown', error: '旧站尚未确认',
+      phases: [{ name: '恢复原版本', result: 'failed', durationMs: 456 }] })
+    await user.click(await screen.findByRole('button', { name: '查看待核实事项' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText('旧站尚未确认')).toBeInTheDocument()
+    expect(dialog.getByText(/456 ms/)).toBeInTheDocument()
+    expect(dialog.queryByRole('button', { name: /取消任务|重新配置|保存并继续/ })).not.toBeInTheDocument()
+    await user.click(dialog.getByRole('button', { name: '刷新核实结果' }))
+    expect(vi.mocked(api.list).mock.calls.length).toBeGreaterThan(1)
+    expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('HTTP 检查按需打开并阻止将 500 设为成功', async () => {
+    const user = userEvent.setup()
+    const gateway = await open()
+    const submit = vi.spyOn(gateway.websites.deployment!, 'submit')
+    await prepare('html', user)
+    expect(screen.getByText(/始终核对 Caddy/)).toBeInTheDocument()
+    await user.click(screen.getByRole('switch', { name: '追加 HTTP 检查' }))
+    const status = screen.getByLabelText(/期望状态码/)
+    expect(status).toHaveValue('200')
+    fireEvent.change(status, { target: { value: '500' } })
+    await user.click(screen.getByRole('button', { name: '添加并部署' }))
+    expect(submit).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('期望状态码')
+    fireEvent.change(status, { target: { value: '204' } })
+    fireEvent.change(screen.getByLabelText('检查路径'), { target: { value: '/health' } })
+    await user.click(screen.getByRole('button', { name: '添加并部署' }))
+    expect(submit.mock.calls[0]?.[0].config.healthCheck).toEqual({ mode: 'http', expectedStatus: 204, path: '/health', timeoutSeconds: 30 })
+  })
+
   it('等待补充配置时只恢复产物选择，继续原任务不再创建部署', async () => {
     const user = userEvent.setup()
     const task = { ...pending, state: 'awaiting-config', artifacts: ['dist', 'out'], stage: '请选择唯一部署产物' } as const
@@ -509,7 +575,7 @@ it('已有项目在原卡片显示更新，完成后同步当前详情、运行�
   expect(screen.getByRole('button', { name: '更新版本' })).toBeDisabled()
   const previousRelease = {
     id: 'release-v1', sourceId: 'old', createdAt: task.createdAt, directory: '/srv/docs', target: 'static' as const,
-    runtimeImage: 'nginx', command: '', containerId: 'old-web', containerName: 'old-web',
+    spaFallback: false,
   }
   const list = vi.spyOn(gateway.websites, 'list').mockResolvedValue({
     projects: [{ ...project, previousRelease, runState: 'running' }], proxy: { state: 'active', detail: null },
@@ -544,12 +610,12 @@ it('详情更新版本保持已登记的名称、端口和访问模式，只提�
   await user.upload(screen.getByLabelText('项目压缩包'), new File(['v2'], 'site.zip'))
   await user.click(screen.getByRole('button', { name: '获取并识别' }))
   expect(await screen.findByLabelText('项目名称 *')).toBeDisabled()
-  expect(screen.getByLabelText('端口 *')).toBeDisabled()
+  expect(screen.queryByLabelText('端口 *')).toBeNull()
   expect(screen.queryByRole('button', { name: /访问方式：/ })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '更新版本' }))
   await screen.findByText(/演示部署完成/)
   expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    projectId: project.id, name: 'site', port: 8111, access: { mode: 'domain', domain: 'site.example.org' },
+    projectId: project.id, name: 'site', port: undefined, access: { mode: 'domain', domain: 'site.example.org' },
   }))
   await user.click(screen.getByRole('button', { name: '关闭弹窗' }))
   expect(screen.getAllByRole('article')).toHaveLength(1)

@@ -8,6 +8,10 @@ import { messageOf } from '../utils/errorMessage'
 import { createRequestGuard } from './requestGuard'
 
 export function deploymentPending(task: WebsiteDeploymentTask) {
+  return deploymentCancellable(task) || task.state === 'unknown'
+}
+
+export function deploymentCancellable(task: WebsiteDeploymentTask) {
   return websiteDeploymentIsActive(task.state) || task.state === 'awaiting-config'
 }
 
@@ -18,7 +22,7 @@ function newestFirst(a: WebsiteDeploymentTask, b: WebsiteDeploymentTask) {
 function notifyTransition(previous: WebsiteDeploymentTask | undefined, task: WebsiteDeploymentTask) {
   if (!previous || !deploymentPending(previous) || previous.state === task.state || websiteDeploymentIsActive(task.state)) return
   const tone = task.state === 'succeeded' ? 'success' : task.state === 'failed' ? 'danger' : task.state === 'cancelled' ? 'info' : 'warning'
-  const result = task.state === 'succeeded' ? '部署已完成' : task.state === 'failed' ? '部署失败' : task.state === 'cancelled' ? '部署已取消' : task.state === 'awaiting-config' ? '部署需要补充配置' : '部署已中断'
+  const result = task.state === 'succeeded' ? '部署已完成' : task.state === 'failed' ? '部署失败' : task.state === 'cancelled' ? '部署已取消' : task.state === 'awaiting-config' ? '部署需要补充配置' : task.state === 'unknown' ? '清理或恢复结果未确认' : '部署已中断'
   useMessageStore.getState().notify({ tone, message: `项目 ${task.name}：${result}${task.error ? `，${task.error}` : ''}` })
 }
 
@@ -49,7 +53,7 @@ export const useWebsiteDeploymentsStore = create<DeploymentState>((set, get) => 
   },
   async cancel(gateway, id) {
     const api = gateway.websites.deployment
-    if (!api || get().cancelling.includes(id)) return
+    if (!api || get().cancelling.includes(id) || get().tasks.some(task => task.id === id && !deploymentCancellable(task))) return
     const current = reads.capture()
     set(state => ({ cancelling: [...state.cancelling, id] }))
     try {

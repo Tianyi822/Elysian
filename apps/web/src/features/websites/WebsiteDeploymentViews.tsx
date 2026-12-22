@@ -53,6 +53,7 @@ export function CancelDeployment({ task, disabled }: { task: WebsiteDeploymentTa
 }
 
 export function DeploymentStatus({ task }: { task: WebsiteDeploymentTask }) {
+  if (task.state === 'unknown') return <StatusTag tone="warning" label={WEBSITE_DEPLOYMENT_STATE_LABELS.unknown} />
   return <p role="status" className="flex items-center gap-2 text-sm font-medium wrap-anywhere">
     {websiteDeploymentIsActive(task.state) && <LoadingOrb size={14} paused={task.state === 'queued'} />}
     {deploymentTaskSummary(task)}
@@ -62,6 +63,8 @@ export function DeploymentStatus({ task }: { task: WebsiteDeploymentTask }) {
 export function DeploymentActions({ task, onOpen }: { task: WebsiteDeploymentTask; onOpen: OpenDeployment }) {
   const pending = deploymentPending(task)
   const dismiss = useWebsiteDeploymentsStore(state => state.dismiss)
+  if (task.state === 'unknown') return <Button variant="outline" type="button" className={CTL_CARD_ACTION}
+    onClick={event => { event.stopPropagation(); onOpen(task) }}>查看待核实事项</Button>
   const action = task.state === 'awaiting-config' ? '补充配置' : task.state === 'building' || !pending ? '查看日志' : '查看进度'
   return <div className="mt-auto flex flex-wrap items-center gap-2" onClick={event => event.stopPropagation()}>
     <Button variant="outline" type="button" className={CTL_CARD_ACTION} onClick={() => onOpen(task)}>{action}</Button>
@@ -86,7 +89,7 @@ export function TemporaryProjectCard({ task, onOpen }: { task: WebsiteDeployment
         <h3 className="min-w-0 flex-1 text-sm font-semibold wrap-anywhere">{task.name}</h3>
         {active ? <span className="flex items-center gap-2 text-xs text-fg-muted">
           <LoadingOrb size={14} paused={task.state === 'queued'} />{label}
-        </span> : <StatusTag tone={syncing ? 'success' : waiting ? 'warning' : 'danger'} label={label} />}
+        </span> : <StatusTag tone={syncing ? 'success' : waiting || task.state === 'unknown' ? 'warning' : 'danger'} label={label} />}
       </div>
       <div className={CTL_TILE}>
         <p className="text-xs text-fg-subtle">{active || waiting || syncing ? '当前阶段' : '停止原因'}</p>

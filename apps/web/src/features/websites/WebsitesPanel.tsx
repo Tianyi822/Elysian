@@ -1,4 +1,4 @@
-import { deploymentPending, useWebsiteDeploymentsStore } from '../../stores/websiteDeploymentsStore'
+import { deploymentCancellable, useWebsiteDeploymentsStore } from '../../stores/websiteDeploymentsStore'
 import type { WebsiteCategory, WebsiteProject, WebsiteDeploymentTask } from '@elysian/contracts'
 import { useState, useEffect } from 'react'
 import { WEBSITE_CATEGORIES, WEBSITE_CATEGORY_LABELS } from '@elysian/contracts'
@@ -56,7 +56,7 @@ function ProxyStatusBanner({
         role="status"
         className="mb-4 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-xs text-warning"
       >
-        反向代理通道不可用{detail ? `：${detail}` : ''}。站点容器照常运行；当前无法核对域名路由或证书状态。
+        反向代理通道不可用{detail ? `：${detail}` : ''}。静态站点运行状态未确认。当前无法核对域名路由或证书状态。
       </p>
     )
   }
@@ -93,7 +93,7 @@ export function WebsitesPanel() {
   const [rollbackIds, setRollbackIds] = useState<readonly string[]>([])
   useEffect(() => { void loadTasks(gateway) }, [gateway, loadTasks])
   useSilentPolling(() => loadTasks(gateway), {
-    intervalMs: 2000, enabled: tasks.some(deploymentPending), pauseOnHidden: false, scope: gateway,
+    intervalMs: 2000, enabled: tasks.some(deploymentCancellable), pauseOnHidden: false, scope: gateway,
   })
   const refreshError = useWebsitesStore(s => s.errorMessage)
   const projects = useWebsitesStore((s) => s.projects)
@@ -194,7 +194,7 @@ export function WebsitesPanel() {
         </ButtonPressFeedback>
         {refreshError ? <StaleDataBanner className="mb-3" error={refreshError} onRetry={() => void load(gateway)} /> : null}
         {taskError && <StaleDataBanner className="mb-3" error={taskError} onRetry={() => void loadTasks(gateway)} />}
-        {projects.some((project) => project.accessMode === 'domain') && (proxyStatus.state === 'unavailable' || proxyStatus.detail !== null) ? (
+        {projects.some((project) => project.deploymentTarget === 'static' || project.accessMode === 'domain') && (proxyStatus.state === 'unavailable' || proxyStatus.detail !== null) ? (
           <ProxyStatusBanner
             detail={proxyStatus.detail}
             unavailable={proxyStatus.state === 'unavailable'}
