@@ -394,7 +394,7 @@ func TestCreateOfflineStillAllowsHTMLAndRunning(t *testing.T) {
 	source.mu.Unlock()
 	html, err := f.service.Create(context.Background(), nodeDirectRequest(t, KindHTML, 8088, "docs"))
 	if err != nil {
-		t.Fatalf("离线时 HTML 项目（固定镜像）仍应创建：%v", err)
+		t.Fatalf("离线时 HTML 项目仍应创建：%v", err)
 	}
 	if html.Project.Kind != KindHTML {
 		t.Fatalf("应为 html 项目")
@@ -420,29 +420,18 @@ func TestCreateStoppedContainersAndLogs(t *testing.T) {
 	if node.Project.AccessMode != AccessModeDirect || node.Project.RunState != RunStateStopped {
 		t.Fatalf("node 应为直连已停止")
 	}
-	if len(*html.Project.ContainerID) != 64 || len(*node.Project.ContainerID) != 64 {
-		t.Fatalf("containerId 应为 64 位 hex")
+	if html.Project.ContainerID != nil || html.Project.DeployCommand != nil || html.Project.DeploymentTarget != "static" || len(*node.Project.ContainerID) != 64 {
+		t.Fatal("站点运行环境错误")
 	}
-	if html.Project.DeployCommand == nil || *html.Project.DeployCommand != "nginx -g daemon off;" {
-		t.Fatalf("html 应固化 Nginx 命令")
-	}
-	foundImage := false
-	started := false
 	for _, call := range f.docker.snapshotCalls() {
-		if call == "image:"+websiteHTMLImage {
-			foundImage = true
-		}
 		if strings.HasPrefix(call, "start:") {
-			started = true
+			t.Fatal(call)
 		}
 	}
-	if !foundImage || started {
-		t.Fatalf("应核对镜像且不启动容器：%v", f.docker.snapshotCalls())
-	}
-	if _, err := f.service.SetRunning(context.Background(), html.Project.ID, true); err != nil {
+	if _, err := f.service.SetRunning(context.Background(), node.Project.ID, true); err != nil {
 		t.Fatalf("启停失败：%v", err)
 	}
-	lines, err := f.service.Logs(context.Background(), html.Project.ID)
+	lines, err := f.service.Logs(context.Background(), node.Project.ID)
 	if err != nil || len(lines) != 1 {
 		t.Fatalf("logs 应返回行数组：%v", err)
 	}
@@ -456,8 +445,6 @@ func TestDirectProjectsHaveIndependentContainersWithoutCaddy(t *testing.T) {
 		version any
 		command any
 	}{
-		{KindHTML, nil, nil},
-		{KindHTML, nil, nil},
 		{KindJava, "17.0.1+12", "java -jar app.jar"},
 		{KindNode, "24.21.0", "node dist/server.js"},
 		{KindGo, "1.16.7", "./server"},
@@ -541,7 +528,7 @@ func TestDomainRequiresCertificateAndNormalizes(t *testing.T) {
 		"access": map[string]any{"mode": "domain", "domain": "example.com"},
 	}))
 	requireError(t, err, "证书链")
-	created, err := f.service.Create(context.Background(), domainRequest(t, KindHTML, 8080, "a", "EXAMPLE.COM", chain))
+	created, err := f.service.Create(context.Background(), domainRequest(t, KindNode, 8080, "a", "EXAMPLE.COM", chain))
 	if err != nil {
 		t.Fatalf("域名创建应成功：%v", err)
 	}
@@ -563,7 +550,7 @@ func TestDomainRequiresCertificateAndNormalizes(t *testing.T) {
 	if strings.Contains(string(listJSON), "PRIVATE KEY") {
 		t.Fatalf("列表不得含私钥痕迹")
 	}
-	_, err = f.service.Create(context.Background(), domainRequest(t, KindHTML, 8081, "b", "example.com", chain))
+	_, err = f.service.Create(context.Background(), domainRequest(t, KindNode, 8081, "b", "example.com", chain))
 	requireError(t, err, "域名已被绑定")
 }
 
@@ -615,7 +602,7 @@ func TestSameDomainReplacesCertificateOnly(t *testing.T) {
 	first := makeTestChain(t)
 	second := makeTestChain(t)
 	f := fixture(t, nil, parseTrustedRoots(t, first.RootPEM, second.RootPEM), nil, nil)
-	created, err := f.service.Create(context.Background(), domainRequest(t, KindHTML, 8088, "docs", "example.com", first))
+	created, err := f.service.Create(context.Background(), domainRequest(t, KindNode, 8088, "docs", "example.com", first))
 	if err != nil {
 		t.Fatalf("创建失败：%v", err)
 	}
@@ -685,7 +672,7 @@ func TestCreateRegistryFailureRollsBack(t *testing.T) {
 	backing := NewMemoryWebsiteRegistry()
 	f := fixture(t, &failingRegistry{backing: backing}, parseTrustedRoots(t, chain.RootPEM), nil, nil)
 	before := f.caddy.configJSON(t)
-	_, err := f.service.Create(context.Background(), domainRequest(t, KindHTML, 8088, "docs", "example.com", chain))
+	_, err := f.service.Create(context.Background(), domainRequest(t, KindNode, 8088, "docs", "example.com", chain))
 	requireError(t, err, "网站创建失败：模拟登记失败")
 	if f.caddy.configJSON(t) != before {
 		t.Fatalf("Caddy 配置应恢复原样")
@@ -740,7 +727,7 @@ func TestCreateMutexBlocksConcurrent(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, creatingErr = f.service.Create(context.Background(), nodeDirectRequest(t, KindHTML, 8088, "docs"))
+		_, creatingErr = f.service.Create(context.Background(), nodeDirectRequest(t, KindNode, 8088, "docs"))
 	}()
 	<-entered
 	if _, err := f.service.SetAccess(context.Background(), existing.Project.ID, accessInput{Mode: AccessModeDirect}); err == nil || err.Error() != "项目正在执行其他操作" {
@@ -760,14 +747,14 @@ func TestForeignConfigRejected(t *testing.T) {
 	chain := makeTestChain(t)
 	f := fixture(t, nil, parseTrustedRoots(t, chain.RootPEM), nil, nil)
 	f.caddy.setConfig(parseJSONValue(mustCaddyConfig(t, []CaddyManagedSite{{Domain: "foreign.example.com", Port: 8089}})))
-	_, err := f.service.Create(context.Background(), domainRequest(t, KindHTML, 8088, "docs", "example.com", chain))
+	_, err := f.service.Create(context.Background(), domainRequest(t, KindNode, 8088, "docs", "example.com", chain))
 	requireError(t, err, "面板外的配置")
 }
 
 func TestRemoveSerializesAndCleansRoutes(t *testing.T) {
 	chain := makeTestChain(t)
 	f := fixture(t, nil, parseTrustedRoots(t, chain.RootPEM), nil, nil)
-	created, err := f.service.Create(context.Background(), domainRequest(t, KindHTML, 8088, "docs", "example.com", chain))
+	created, err := f.service.Create(context.Background(), domainRequest(t, KindNode, 8088, "docs", "example.com", chain))
 	if err != nil {
 		t.Fatalf("创建失败：%v", err)
 	}
@@ -842,7 +829,7 @@ func TestFirewallDirectCreateOpensAfterRegistry(t *testing.T) {
 	if len(*f.portOpens) != 1 || (*f.portOpens)[0].port != 18080 || (*f.portOpens)[0].note != "Elysian 网站 direct-site" {
 		t.Fatalf("开口参数不符：%+v", *f.portOpens)
 	}
-	_, err = f.service.Create(context.Background(), domainRequest(t, KindHTML, 8088, "docs", "example.com", chain))
+	_, err = f.service.Create(context.Background(), domainRequest(t, KindNode, 8088, "docs", "example.com", chain))
 	if err != nil {
 		t.Fatalf("域名创建失败：%v", err)
 	}
@@ -855,7 +842,7 @@ func TestFirewallSwitchToDirectOpens(t *testing.T) {
 	chain := makeTestChain(t)
 	second := makeTestChain(t)
 	f := fixture(t, nil, parseTrustedRoots(t, chain.RootPEM, second.RootPEM), nil, nil)
-	created, err := f.service.Create(context.Background(), domainRequest(t, KindHTML, 8088, "docs", "example.com", chain))
+	created, err := f.service.Create(context.Background(), domainRequest(t, KindNode, 8088, "docs", "example.com", chain))
 	if err != nil {
 		t.Fatalf("创建失败：%v", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"elysian/server/internal/contract"
@@ -42,6 +43,7 @@ const noteMaxLength = 1024
 
 // accessInput 访问方式统一入口，密钥只在请求内短暂存在。
 type accessInput struct {
+	Port           int `json:"port,omitempty"`
 	Mode           string
 	Domain         string
 	CertificatePEM *string
@@ -83,6 +85,8 @@ type caddyChannel interface {
 
 // serviceDeps 编排依赖（全部可注入；装配层按真实接线构造）。
 type serviceDeps struct {
+	dockerDisabled   bool
+	probeHost        string
 	registry         Registry
 	docker           dockerOps
 	caddy            caddyChannel
@@ -104,7 +108,15 @@ func validateWebsiteAccessRequest(input any) (accessInput, error) {
 	row := object(input)
 	mode, _ := row["mode"].(string)
 	if mode == AccessModeDirect {
-		return accessInput{Mode: AccessModeDirect}, nil
+		var port int
+		if row["port"] != nil {
+			p, ok := row["port"].(float64)
+			if !ok || !isValidWebsitePort(p) {
+				return accessInput{}, shared.InvalidRequest("端口无效")
+			}
+			port = int(p)
+		}
+		return accessInput{Mode: AccessModeDirect, Port: port}, nil
 	}
 	if mode != AccessModeDomain {
 		return accessInput{}, shared.InvalidRequest("请选择访问方式")
@@ -183,7 +195,9 @@ func validateWebsiteCreateRequest(input any) (createRequest, error) {
 		return createRequest{}, shared.InvalidRequest("项目名称需为 1-64 个字符，且不能包含路径分隔符或控制字符")
 	}
 	portValue, ok := row["port"].(float64)
-	if !ok || !isValidWebsitePort(portValue) {
+	if kind == KindHTML && object(row["access"])["mode"] == "domain" {
+		portValue = 0
+	} else if !ok || !isValidWebsitePort(portValue) {
 		return createRequest{}, shared.InvalidRequest("端口需为 1-65535 的整数")
 	}
 	port := int(portValue)
@@ -207,9 +221,7 @@ func validateWebsiteCreateRequest(input any) (createRequest, error) {
 		return createRequest{}, shared.InvalidRequest("域名访问需要上传公开 CA 证书链和私钥")
 	}
 	request.Access = access
-	if kind == KindHTML {
-		request.Command = *websiteDefaultDeployCommand(KindHTML)
-	} else {
+	if kind != KindHTML {
 		command, err := trimmed(row["command"], "启动命令", 2048)
 		if err != nil {
 			return createRequest{}, err
@@ -274,30 +286,30 @@ func hostIpsOverlap(a string, b string) bool {
 	return a == b || a == "0.0.0.0" || b == "0.0.0.0"
 }
 
-// caddyManagedSites 期望路由投影：只有域名模式生成反向代理路由。
+// caddyManagedSites 投影已启用静态站与动态域名代理。
 func caddyManagedSites(rows []WebsiteRecord) []CaddyManagedSite {
-	sites := make([]CaddyManagedSite, 0, len(rows))
-	for _, row := range rows {
-		if row.AccessMode != AccessModeDomain || row.Domain == nil {
+	var sites []CaddyManagedSite
+	for _, r := range rows {
+		site := CaddyManagedSite{Domain: stringOrEmpty(r.Domain), Port: r.Port}
+		if staticSite(r) {
+			if !r.Enabled || r.CurrentRelease == nil || legacyStatic(r) {
+				continue
+			}
+			site.ID, site.Root, site.SPA, site.ProbeToken = r.ID, r.CurrentRelease.Directory, r.CurrentRelease.SPAFallback, r.ProbeToken
+		} else if r.AccessMode != AccessModeDomain || r.Domain == nil {
 			continue
 		}
-		sites = append(sites, CaddyManagedSite{Domain: *row.Domain, Port: row.Port})
+		sites = append(sites, site)
 	}
 	return sites
 }
-
-// expectedProxyHosts 期望域名集合。
 func expectedProxyHosts(rows []WebsiteRecord) map[string]struct{} {
 	hosts := map[string]struct{}{}
-	for _, row := range rows {
-		if row.AccessMode == AccessModeDomain && row.Domain != nil {
-			hosts[*row.Domain] = struct{}{}
-		}
+	for _, site := range caddyManagedSites(rows) {
+		hosts[siteKey(site)] = struct{}{}
 	}
 	return hosts
 }
-
-// ---------- 并发原语 ----------
 
 // mutexSet inProgress 集合（TS Set 等价物）。
 type mutexSet struct {
@@ -366,10 +378,13 @@ func (q *pushQueue) run(task func()) {
 
 // websiteService 编排服务实现。
 type websiteService struct {
-	deployments *deploymentManager
-	deps        serviceDeps
-	inProgress  *mutexSet
-	queue       *pushQueue
+	foreignConfig atomic.Bool
+	monitorCancel context.CancelFunc
+	monitorDone   chan struct{}
+	deployments   *deploymentManager
+	deps          serviceDeps
+	inProgress    *mutexSet
+	queue         *pushQueue
 }
 
 // NewWebsiteService 组装编排服务。certificates 为 nil 时落内存版（测试/降级）；
@@ -428,8 +443,9 @@ func parseJSONValue(raw json.RawMessage) any {
 func (s *websiteService) projectRow(ctx context.Context, row WebsiteRecord, config any) (websiteProject, error) {
 	row = syncReleaseRecord(row)
 	running := false
+	unavailable := s.deps.dockerDisabled
 	var pid *int
-	if row.ContainerID != nil {
+	if !staticSite(row) && !s.deps.dockerDisabled && row.ContainerID != nil {
 		info, err := s.deps.docker.Inspect(ctx, *row.ContainerID)
 		if err != nil {
 			var invalid *shared.InvalidRequestError
@@ -454,12 +470,12 @@ func (s *websiteService) projectRow(ctx context.Context, row WebsiteRecord, conf
 	}
 	project := websiteProject{
 		CurrentRelease: row.CurrentRelease, PreviousRelease: row.PreviousRelease, BuildRuntimeVersion: row.BuildRuntimeVersion, DeploymentTarget: row.DeploymentTarget,
-		ID:             row.ID,
-		Kind:           row.Kind,
-		Name:           row.Name,
-		Pid:            pid,
-		ContainerID:    row.ContainerID,
-		Port:           row.Port,
+		ID:          row.ID,
+		Kind:        row.Kind,
+		Name:        row.Name,
+		Pid:         pid,
+		ContainerID: row.ContainerID,
+		Port:        optionalPort(row.Port), Enabled: row.Enabled,
 		RuntimeVersion: row.RuntimeVersion,
 		RootDir:        row.RootDir,
 		RunState:       RunStateStopped,
@@ -473,13 +489,26 @@ func (s *websiteService) projectRow(ctx context.Context, row WebsiteRecord, conf
 		GitURL:         row.GitURL,
 		Traffic:        websiteTraffic{TodayMb: 0, TotalGb: 0},
 	}
-	if running {
+	if staticSite(row) {
+		staticProjection(&project, row, config)
+		if project.RunState == RunStateRunning {
+			if e := s.checkStaticPath(row); e != nil {
+				project.RunState, project.Detail = RunStateUnknown, e.Error()
+			}
+		}
+	} else if unavailable {
+		project.RunState = RunStateUnknown
+		project.Detail = errDockerUnavailable.Error()
+	} else if running {
 		project.RunState = RunStateRunning
 	}
 	if row.Certificate != nil {
 		applied := false
 		if config != nil {
 			_, applied = AppliedCertificateFingerprints(config)[row.Certificate.Fingerprint256]
+		}
+		if staticSite(row) {
+			applied = applied && project.RouteApplied
 		}
 		project.Certificate = &websiteCertificate{
 			Issuer:         row.Certificate.Issuer,
@@ -503,6 +532,10 @@ func (s *websiteService) sitesWithCertificates(ctx context.Context, rows []Websi
 	sites := caddyManagedSites(rows)
 	out := make([]CaddyManagedSite, 0, len(sites))
 	for _, site := range sites {
+		if site.Domain == "" {
+			out = append(out, site)
+			continue
+		}
 		ref := ""
 		found := false
 		for _, row := range rows {
@@ -524,43 +557,35 @@ func (s *websiteService) sitesWithCertificates(ctx context.Context, rows []Websi
 		}
 		cert := material.CertificatePEM
 		key := material.PrivateKeyPEM
-		out = append(out, CaddyManagedSite{Domain: site.Domain, Port: site.Port, CertificatePEM: &cert, PrivateKeyPEM: &key})
+		site.CertificatePEM, site.PrivateKeyPEM = &cert, &key
+		out = append(out, site)
 	}
 	return out, nil
 }
 
-// pushCaddyConfig 下发核心（站点变更与对账共用一份编排）：读当前配置 → 外部配置
-// 防护 → POST /load 整配置原子替换。通道不可用按结果返回（调用方决定跳过还是呈现）；
-// 存在面板外配置（409）或下发被拒时抛中文错误。
-func (s *websiteService) pushCaddyConfig(ctx context.Context, rows []WebsiteRecord, knownHosts map[string]struct{}) (caddyPushResult, error) {
-	if knownHosts == nil {
-		knownHosts = expectedProxyHosts(rows)
+func (s *websiteService) pushCaddyConfig(ctx context.Context, rows, before []WebsiteRecord) (caddyPushResult, error) {
+	if before == nil {
+		before = rows
 	}
-	sites, err := s.sitesWithCertificates(ctx, rows)
-	if err != nil {
-		return caddyPushResult{}, err
+	_, config, err := s.changeRoutes(ctx, before, rows)
+	if e, ok := err.(*seam.CaddyChannelError); ok && e.Unavailable {
+		return caddyPushResult{detail: caddyChannelStatus(e).Detail}, nil
 	}
-	config, err := BuildCaddyConfig(sites, s.deps.caddy.AdminListen())
-	if err != nil {
-		return caddyPushResult{}, err
-	}
-	currentRaw, cerr := s.deps.caddy.CurrentConfig(ctx)
-	if cerr != nil {
-		return caddyPushResult{applied: false, detail: caddyChannelStatus(cerr).Detail}, nil
-	}
-	current := parseJSONValue(currentRaw)
-	if HasForeignConfig(current, knownHosts, s.deps.caddy.AdminListen()) {
-		return caddyPushResult{}, shared.Conflict("宿主 Caddy 存在面板外的配置，拒绝覆盖")
-	}
-	if lerr := s.deps.caddy.Load(ctx, config); lerr != nil {
-		return caddyPushResult{}, fmt.Errorf("反向代理配置下发被拒绝：%s", lerr.Error())
-	}
-	return caddyPushResult{applied: true, config: parseJSONValue(config)}, nil
+	return caddyPushResult{applied: err == nil, config: config}, err
 }
 
 // assertPortAvailable 端口三重查重：保留端口 → 现有容器绑定（含 0.0.0.0 重叠）→
 // registry 已登记站点。
 func (s *websiteService) assertPortAvailable(ctx context.Context, port int, rows []WebsiteRecord) error {
+	return s.validatePort(ctx, port, rows, false)
+}
+func (s *websiteService) validatePort(ctx context.Context, port int, rows []WebsiteRecord, static bool) error {
+	if static && port == 0 {
+		return nil
+	}
+	if port < 1 || port > 65535 {
+		return shared.InvalidRequest("端口需为 1-65535 的整数")
+	}
 	ports := s.deps.reservedPorts
 	if len(ports) == 0 {
 		ports = panelReservedPorts
@@ -576,13 +601,13 @@ func (s *websiteService) assertPortAvailable(ctx context.Context, port int, rows
 		}
 	}
 	bindings, err := s.deps.listPortBindings(ctx)
-	if err != nil {
+	if err != nil && !static {
 		return err
 	}
 	for _, binding := range bindings {
 		if binding.Protocol != "udp" &&
 			binding.HostPort == port &&
-			hostIpsOverlap("127.0.0.1", effectiveHostIp(binding.HostIP)) {
+			(static || hostIpsOverlap("127.0.0.1", effectiveHostIp(binding.HostIP))) {
 			return shared.Conflict(fmt.Sprintf("宿主端口已被占用：%d/tcp", port))
 		}
 	}
@@ -616,7 +641,10 @@ func (s *websiteService) List(ctx context.Context) (websiteListReport, error) {
 				missing++
 			}
 		}
-		if missing > 0 {
+		if s.foreignConfig.Load() {
+			detail := "宿主 Caddy 存在面板外的配置，已暂停自动恢复，请人工核对"
+			proxy = websiteProxyStatus{State: ProxyStateActive, Detail: &detail}
+		} else if missing > 0 {
 			detail := fmt.Sprintf("%d 个站点的路由未下发", missing)
 			proxy = websiteProxyStatus{State: ProxyStateActive, Detail: &detail}
 		} else {
@@ -627,7 +655,12 @@ func (s *websiteService) List(ctx context.Context) (websiteListReport, error) {
 	for _, row := range rows {
 		project, err := s.projectRow(ctx, row, config)
 		if err != nil {
-			return websiteListReport{}, err
+			detached := copyRecord(row)
+			detached.ContainerID = nil
+			project, _ = s.projectRow(ctx, detached, config)
+			project.ContainerID = row.ContainerID
+			project.RunState = RunStateUnknown
+			project.Detail = "容器状态未确认"
 		}
 		projects = append(projects, project)
 	}
