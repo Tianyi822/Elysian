@@ -67,6 +67,10 @@ func TestWebsiteRegistryTrustContract(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tc.data), tc.mode); err != nil {
 				t.Fatal(err)
 			}
+			// 宿主可能设置了 umask 0077，显式构造待验证的实际权限。
+			if err := os.Chmod(path, tc.mode); err != nil {
+				t.Fatal(err)
+			}
 			if tc.link != nil {
 				alias := path + ".alias"
 				if err := tc.link(path, alias); err != nil {
