@@ -77,13 +77,18 @@ func newDeploymentManager(s *websiteService, e deploymentEngine, root, sourceRoo
 				t.Stage = "面板重启中断"
 				t.Error = "任务因面板重启中断，未自动重新发布"
 				if t.Pending != nil {
-					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					m.tasks[t.ID] = &t
+					ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 					if err := m.restoreInterrupted(ctx, &t); err != nil {
 						t.Error += "；恢复失败，需要处理：" + err.Error()
 					} else {
 						t.Pending, t.Previous = nil, nil
 					}
 					cancel()
+					t.AuxContainers = m.tasks[t.ID].AuxContainers
+				}
+				if t.TestResult == "pending" {
+					t.TestResult = "unknown"
 				}
 				if t.BuildContainer != "" {
 					if err := e.remove(t.BuildContainer); err != nil {
@@ -133,6 +138,14 @@ func newDeploymentManager(s *websiteService, e deploymentEngine, root, sourceRoo
 // Close 停止并等待定期清理，不更改在途部署。
 func (m *deploymentManager) Close(ctx context.Context) error {
 	m.cleanupOnce.Do(func() { close(m.cleanupStop) })
+	if m.service.monitorCancel != nil {
+		m.service.monitorCancel()
+		select {
+		case <-m.service.monitorDone:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	select {
 	case <-m.cleanupDone:
 		return nil
@@ -188,10 +201,15 @@ func (m *deploymentManager) cleanup() {
 		used := false
 		for _, t := range m.tasks {
 			if t.SourceID == id && t.State == "awaiting-config" && expiry.Before(now) {
-				t.State = "failed"
-				t.Stage = "来源保留期已到期"
-				t.Error = "临时来源保留 24 小时，请重新上传或拉取"
-				_ = writeDeploymentJSON(m.ledger().Path(t.ID), t)
+				expired := *t
+				expired.State = "failed"
+				expired.Stage = "来源保留期已到期"
+				expired.Error = "临时来源保留 24 小时，请重新上传或拉取"
+				expired.UpdatedAt = now.UTC().Format(time.RFC3339)
+				if err := m.publishTaskLocked(t.ID, &expired); err != nil {
+					used = true
+					continue
+				}
 				_ = os.RemoveAll(filepath.Join(m.sourceRoot, t.ID+"-output"))
 			}
 			if t.SourceID == id && activeDeployment(t.State) {
@@ -204,6 +222,7 @@ func (m *deploymentManager) cleanup() {
 		}
 	}
 	for id, t := range m.tasks {
+		m.releaseStagedCertificate(t)
 		deadline, _ := taskstore.RetentionDeadline(t.CreatedAt)
 		if !activeDeployment(t.State) && t.State != "awaiting-config" && deadline.Before(now) {
 			delete(m.tasks, id)
@@ -286,6 +305,9 @@ func validateGitURL(raw, ref, token string) error {
 	return nil
 }
 func (m *deploymentManager) git(raw, ref, token, mode string) (sourceRecord, error) {
+	if m.service.deps.dockerDisabled {
+		return sourceRecord{}, errDockerUnavailable
+	}
 	if err := validateGitURL(raw, ref, token); err != nil {
 		return sourceRecord{}, err
 	}
@@ -350,8 +372,9 @@ func (m *deploymentManager) prepareGit(ctx context.Context, id, raw, ref, token 
 		ref = "HEAD"
 	}
 	script := "set -eu; git -c core.hooksPath=/dev/null init /app; cd /app; git remote add origin " + shellQuote(raw) + "; git -c core.hooksPath=/dev/null fetch --no-tags --depth=1 origin " + shellQuote(ref) + "; git -c core.hooksPath=/dev/null checkout --detach FETCH_HEAD; git rev-parse HEAD > .elysian-commit; rm -rf .git"
+	diag := &diagnostics{}
 	if err == nil {
-		err = m.engine.exec(ctx, container, []string{"sh", "-c", script}, io.Discard)
+		err = m.engine.exec(ctx, container, []string{"sh", "-c", script}, diag)
 	}
 	if err == nil {
 		err = m.engine.export(ctx, container, "/app", m.sourceDir(id))
@@ -375,7 +398,7 @@ func (m *deploymentManager) prepareGit(ctx context.Context, id, raw, ref, token 
 	}
 	if err != nil {
 		s.State = "failed"
-		s.Error = "Git 获取失败，请检查 HTTPS 地址、引用、认证与网络"
+		s.Error = diag.explain("git", false, err).Error()
 		_ = os.RemoveAll(m.sourceDir(id))
 	} else {
 		r, e := analyzeSource(m.sourceDir(id), s.Mode)
@@ -492,11 +515,36 @@ func (m *deploymentManager) reportTasks(ctx context.Context, tasks []deploymentT
 		task := &tasks[i]
 		if task.ProjectID != "" && present[task.ProjectID] {
 			task.ProjectStatus = "present"
+		} else if task.State == "unknown" {
+			task.ProjectStatus = "not-created"
 		} else if task.ProjectID != "" && (task.Release != nil || task.Previous != nil || task.Input.ProjectID != "" || task.State == "succeeded") {
 			task.ProjectStatus = "deleted"
 		} else {
 			task.ProjectStatus = "not-created"
 		}
+		*task = deploymentResponse(*task)
 	}
 	return tasks, nil
+}
+
+// 仅首次部署独占暂存证书。结果尚未核实时保留证书供恢复，不清理已有项目引用。
+func (m *deploymentManager) releaseStagedCertificate(t *deploymentTask) {
+	if t.StagedCertificate == nil || t.Input.ProjectID != "" || t.Release != nil || unsettledDeployment(*t) || (t.State != "failed" && t.State != "cancelled" && t.State != "interrupted") {
+		return
+	}
+	ctx := context.Background()
+	rows, err := m.service.deps.registry.List(ctx)
+	if err != nil {
+		return
+	}
+	for _, row := range rows {
+		if row.Certificate != nil && row.Certificate.Ref == t.StagedCertificate.Ref {
+			return
+		}
+	}
+	if m.service.deps.certificates.Remove(ctx, t.StagedCertificate.Ref) == nil {
+		cleared := *t
+		cleared.StagedCertificate = nil
+		_ = m.publishTaskLocked(t.ID, &cleared)
+	}
 }

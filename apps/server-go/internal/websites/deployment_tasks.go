@@ -9,8 +9,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
-
 	"time"
 
 	"elysian/server/internal/shared"
@@ -41,6 +41,12 @@ func (m *deploymentManager) submit(ctx context.Context, in deploymentInput) (dep
 			return copy, nil
 		}
 	}
+	for _, t := range m.tasks {
+		if conflictsWithDeployment(t, in.ProjectID, in.Name) {
+			m.mu.Unlock()
+			return deploymentTask{}, shared.Conflict("项目已有未结束的部署任务")
+		}
+	}
 	m.mu.Unlock()
 	src, err := m.getSource(in.SourceID)
 	if err != nil {
@@ -59,20 +65,42 @@ func (m *deploymentManager) submit(ctx context.Context, in deploymentInput) (dep
 			in.Config.ToolVersion = map[string]string{"maven": "3.9.11", "gradle": "8.14.3", "pnpm": "10.17.1", "yarn": "1.22.22", "bun": "1.2.22", "uv": "0.8.22", "poetry": "2.2.1"}[c.Tool]
 		}
 	}
-	if !isValidWebsiteProjectName(in.Name) || in.Port < 1 || in.Port > 65535 {
+	if m.service.deps.dockerDisabled && (build != "" || runtime != "") {
+		return deploymentTask{}, errDockerUnavailable
+	}
+	if in.Config.Target == "static" {
+		in.Config.Command = ""
+		in.Config.RuntimeVersion = ""
+	}
+	if !isValidWebsiteProjectName(in.Name) || (in.ProjectID == "" && !(in.Config.Target == "static" && in.Access.Mode == "domain") && (in.Port < 1 || in.Port > 65535)) {
 		return deploymentTask{}, shared.InvalidRequest("项目名称或端口无效")
 	}
 	if in.Access.Mode != "direct" && in.Access.Mode != "domain" {
 		return deploymentTask{}, shared.InvalidRequest("访问方式无效")
 	}
 	var certificate *WebsiteCertificateRef
+	accepted := false
+	defer func() {
+		if !accepted && in.ProjectID == "" && certificate != nil {
+			_ = m.service.deps.certificates.Remove(context.WithoutCancel(ctx), certificate.Ref)
+		}
+	}()
 	if in.ProjectID != "" {
 		row, err := m.service.record(ctx, in.ProjectID)
 		if err != nil {
 			return deploymentTask{}, err
 		}
+		if err = checkTarget(row, in.Config.Target); err != nil {
+			return deploymentTask{}, err
+		}
+		if !acceptsSource(row, c, src.Mode) {
+			return deploymentTask{}, shared.InvalidRequest("重新部署的项目类型必须与原项目一致")
+		}
 		if row.Name != in.Name || row.Port != in.Port {
 			return deploymentTask{}, shared.InvalidRequest("重新部署保持项目名称与端口，请通过访问设置修改配置")
+		}
+		if in.Config.Target == "service" && in.Config.HealthCheck == nil && row.CurrentRelease != nil {
+			in.Config.HealthCheck = row.CurrentRelease.HealthCheck
 		}
 		in.Access = accessInput{Mode: row.AccessMode}
 		if row.Domain != nil {
@@ -80,6 +108,13 @@ func (m *deploymentManager) submit(ctx context.Context, in deploymentInput) (dep
 		}
 		certificate = row.Certificate
 	} else if in.Access.Mode == "domain" {
+		if !isValidWebsiteDomain(in.Access.Domain) {
+			return deploymentTask{}, shared.InvalidRequest("域名无效")
+		}
+		in.Access.Domain = strings.ToLower(strings.TrimSpace(in.Access.Domain))
+		if in.Config.Target == "static" {
+			in.Port = 0
+		}
 		if in.Access.CertificatePEM == nil || in.Access.PrivateKeyPEM == nil {
 			return deploymentTask{}, shared.InvalidRequest("域名访问需要公开 CA 证书链与私钥")
 		}
@@ -88,7 +123,7 @@ func (m *deploymentManager) submit(ctx context.Context, in deploymentInput) (dep
 		if err != nil {
 			return deploymentTask{}, err
 		}
-		if _, err = m.service.deps.caddy.CurrentConfig(ctx); err != nil {
+		if _, err := m.service.deps.caddy.CurrentConfig(ctx); err != nil {
 			return deploymentTask{}, err
 		}
 		ref, err := m.service.deps.certificates.Save(ctx, material)
@@ -103,7 +138,7 @@ func (m *deploymentManager) submit(ctx context.Context, in deploymentInput) (dep
 	id := newDeploymentID()
 	now := time.Now().UTC().Format(time.RFC3339)
 	t := deploymentTask{RequestDigest: requestDigest, Port: in.Port, ID: id, SourceID: src.ID, ProjectID: in.ProjectID, Name: in.Name, State: "queued", Stage: "等待构建资源", CreatedAt: now, UpdatedAt: now, Config: in.Config, BuildImage: build, RuntimeImage: runtime, TestResult: "pending", Input: in, StagedCertificate: certificate}
-	if src.Mode == "artifact" || in.Config.SkipTests {
+	if src.Mode == "artifact" || in.Config.SkipTests || (in.Config.TestSteps != nil && len(*in.Config.TestSteps) == 0) {
 		t.TestResult = "skipped"
 	} else if len(c.TestSteps) == 0 && in.Config.TestSteps == nil {
 		t.TestResult = "absent"
@@ -117,24 +152,27 @@ func (m *deploymentManager) submit(ctx context.Context, in deploymentInput) (dep
 			}
 			return *existing, nil
 		}
-		if (activeDeployment(existing.State) || existing.State == "awaiting-config") && ((in.ProjectID != "" && existing.ProjectID == in.ProjectID) || (in.ProjectID == "" && existing.Name == in.Name)) {
+		if conflictsWithDeployment(existing, in.ProjectID, in.Name) {
 			return deploymentTask{}, shared.Conflict("项目已有部署任务")
 		}
 	}
 	if err = m.publishTaskLocked(id, &t); err != nil {
 		return deploymentTask{}, err
 	}
+	accepted = true
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel[id] = cancel
-	go m.execute(ctx, id)
+	go m.execute(ctx, id, false)
 	return t, nil
 }
-func (m *deploymentManager) execute(parent context.Context, id string) {
-	defer func() { m.mu.Lock(); delete(m.cancel, id); m.mu.Unlock() }()
+func (m *deploymentManager) execute(parent context.Context, id string, resume bool) {
+	var finish func(*deploymentTask)
+	defer func() { m.finishExecution(id, finish, parent.Err() != nil) }()
 	select {
 	case m.workers <- struct{}{}:
 	case <-parent.Done():
-		_ = m.mutate(id, func(t *deploymentTask) { t.State = "cancelled"; t.Stage = "已取消" })
+		m.fail(id, parent.Err(), true)
+		_ = os.RemoveAll(filepath.Join(m.sourceRoot, id+"-output"))
 		return
 	}
 	defer func() { <-m.workers }()
@@ -164,19 +202,30 @@ func (m *deploymentManager) execute(parent context.Context, id string) {
 		return
 	}
 	workspace := filepath.Join(m.sourceRoot, id+"-output")
+	keepWorkspace := false
 	defer func() {
-		latest, _ := m.getTask(id)
-		if latest.State != "awaiting-config" {
+		if !keepWorkspace {
 			_ = os.RemoveAll(workspace)
 		}
 	}()
 	if !exists(filepath.Join(workspace, ".ready")) {
+		if resume {
+			m.fail(id, errors.New("已构建工作区丢失，请重新部署"), false)
+			return
+		}
 		if src.Mode == "artifact" || c.Kind == KindHTML {
 			err = copyDeploymentTree(ctx, filepath.Join(m.sourceDir(src.ID), c.Directory), filepath.Join(workspace, "app"))
 			m.log(id, "已构建产物或静态目录：跳过测试与构建")
+			if err == nil {
+				err = m.mutate(id, func(t *deploymentTask) {
+					for _, name := range []string{"安装依赖", "测试", "构建"} {
+						t.Phases = append(t.Phases, deploymentPhase{Name: name, Result: "skipped"})
+					}
+				})
+			}
 		} else {
 			_ = m.mutate(id, func(t *deploymentTask) { t.State = "building"; t.Stage = "准备精确版本构建镜像" })
-			if err = m.engine.pull(ctx, t.BuildImage); err == nil {
+			if err = m.timed(id, "准备构建镜像", func() error { return m.engine.pull(ctx, t.BuildImage) }); err == nil {
 				arch := "amd64"
 				info, e := m.engine.json(ctx, "GET", "/info", nil)
 				if e != nil {
@@ -191,13 +240,15 @@ func (m *deploymentManager) execute(parent context.Context, id string) {
 						err = errors.New("部署机器架构暂不支持：" + a)
 					}
 				}
-				script, _ := buildScript(c, t.Config, arch)
+				plan := planBuild(c, t.Config, arch)
 				if err == nil {
 					var container string
-					container, err = m.engine.create(ctx, t.BuildImage, []string{"sh", "-c", script}, nil, false)
+					container, err = m.engine.create(ctx, t.BuildImage, []string{"sleep", strconv.Itoa(int(m.engine.limits.Timeout/time.Second) + 60)}, nil, false)
 					if err == nil {
-						_ = m.mutate(id, func(t *deploymentTask) { t.BuildContainer = container; t.Stage = "安装依赖、测试与构建" })
-						err = m.engine.put(ctx, container, filepath.Join(m.sourceDir(src.ID), c.Directory))
+						err = m.mutate(id, func(t *deploymentTask) { t.BuildContainer = container; t.Stage = "安装依赖、测试与构建" })
+						if err == nil {
+							err = m.engine.put(ctx, container, filepath.Join(m.sourceDir(src.ID), c.Directory))
+						}
 						if err == nil {
 							err = m.stageTool(ctx, c, container, id, t.Config)
 						}
@@ -206,7 +257,7 @@ func (m *deploymentManager) execute(parent context.Context, id string) {
 							if e != nil {
 								err = e
 							} else {
-								err = m.engine.run(ctx, container, f)
+								err = m.runBuild(ctx, id, container, c, plan, f)
 								_ = f.Close()
 							}
 						}
@@ -231,22 +282,46 @@ func (m *deploymentManager) execute(parent context.Context, id string) {
 	}
 	_ = m.mutate(id, func(t *deploymentTask) {
 		if t.TestResult == "pending" {
-			t.TestResult = "passed"
+			t.TestResult = "unknown"
 		}
+		t.Stage = "校验部署产物"
 	})
-	_, pattern := buildScript(c, t.Config, "amd64")
+	pattern := planBuild(c, t.Config, "amd64").artifact
+	if t.Config.Target == "static" && t.Config.Artifact == "" && src.Mode == "artifact" {
+		pattern = "."
+	}
 	app := filepath.Join(workspace, "app")
-	artifacts, err := findDeploymentArtifacts(app, pattern, t.Config.Target, c)
+	selection := time.Now()
+	artifacts, err := findDeploymentArtifacts(app, pattern, t.Config.Target, t.Config.Artifact == "")
 	if err != nil {
 		m.fail(id, err, false)
 		return
 	}
+	phase := deploymentPhase{Name: "校验部署产物", Result: "passed", DurationMS: time.Since(selection).Milliseconds()}
 	if len(artifacts) != 1 {
-		_ = m.mutate(id, func(t *deploymentTask) {
+		phase.Result = "awaiting-config"
+		phase.Name = "校验部署产物（匹配 " + strconv.Itoa(len(artifacts)) + " 项）"
+	}
+	if err = m.mutate(id, func(t *deploymentTask) { t.Phases = append(t.Phases, phase) }); err != nil {
+		m.fail(id, err, false)
+		return
+	}
+	if len(artifacts) != 1 {
+		keepWorkspace = true
+		finish = func(t *deploymentTask) {
 			t.State = "awaiting-config"
 			t.Stage = "请选择唯一部署产物"
+			if len(artifacts) == 0 {
+				t.Stage = "未找到有效产物，请填写工作区内的产物路径"
+				if t.Config.Target == "static" {
+					t.Stage = "未找到有效静态目录，请确认目录内包含 index.html"
+					if t.Config.Artifact != "" {
+						t.Stage = "未找到指定的部署目录 " + t.Config.Artifact + "，或该目录缺少 index.html。请更正路径后继续部署"
+					}
+				}
+			}
 			t.Artifacts = artifacts
-		})
+		}
 		return
 	}
 	suggestion, err := suggestArtifactCommand(app, artifacts[0], c, t.Config)
@@ -255,19 +330,16 @@ func (m *deploymentManager) execute(parent context.Context, id string) {
 		return
 	}
 	if t.Config.Target == "service" && (t.Config.Command == "" || (c.Kind == KindJava && c.SuggestedCommand == "" && t.Config.Artifact == "")) {
-		_ = m.mutate(id, func(t *deploymentTask) {
+		keepWorkspace = true
+		finish = func(t *deploymentTask) {
 			t.State = "awaiting-config"
 			t.Stage = "确认产物与启动命令"
 			t.Artifacts = artifacts
 			t.SuggestedCommand = suggestion
-		})
+		}
 		return
 	}
-	if err = m.engine.pull(ctx, t.RuntimeImage); err != nil {
-		m.fail(id, err, ctx.Err() == context.Canceled)
-		return
-	}
-	if err = m.engine.pull(ctx, websiteHTMLImage); err != nil {
+	if err = m.prepareImages(ctx, id, t.RuntimeImage); err != nil {
 		m.fail(id, err, ctx.Err() == context.Canceled)
 		return
 	}
@@ -276,11 +348,11 @@ func (m *deploymentManager) execute(parent context.Context, id string) {
 		m.fail(id, err, ctx.Err() == context.Canceled)
 		return
 	}
-	_ = m.mutate(id, func(t *deploymentTask) { t.State = "succeeded"; t.Stage = "部署成功，端口已就绪" })
-	m.log(id, "部署成功")
+
+	finish = finishSuccessfulRelease
 }
 func (m *deploymentManager) exportBuild(ctx context.Context, container, dest string) error {
-	// 在隔离容器内把依赖链接展开为普通文件；宿主解包仍拒绝所有链接与特殊文件。
+	// 宿主解包始终拒绝链接与特殊文件。
 	tmp, err := os.MkdirTemp(m.sourceRoot, "export-*")
 	if err != nil {
 		return err
@@ -312,13 +384,31 @@ func (m *deploymentManager) fail(id string, err error, cancelled bool) {
 		}
 		t.Error = err.Error()
 		t.Stage = "部署停止"
+		if t.State == "cancelled" {
+			t.Stage, t.Error = "已取消", ""
+		}
+		if t.State == "unknown" {
+			t.Stage = "清理或恢复结果未确认"
+		}
 		if t.TestResult == "pending" {
-			t.TestResult = "failed"
+			t.TestResult = "unknown"
 		}
 	})
 	m.log(id, "任务停止："+err.Error())
 }
-func findDeploymentArtifacts(root, pattern, target string, c projectCandidate) ([]string, error) {
+func validateArtifactPattern(pattern string) error {
+	if _, err := archivePath("/app", pattern); err != nil || strings.TrimSpace(pattern) != pattern {
+		return errors.New("产物必须是工作区内的相对路径")
+	}
+	for _, part := range strings.Split(pattern, "/") {
+		if _, err := filepath.Match(part, ""); err != nil || part == ".." {
+			return errors.New("产物路径模式无效")
+		}
+	}
+	return nil
+}
+
+func findDeploymentArtifacts(root, pattern, target string, automatic bool) ([]string, error) {
 	if pattern == "" {
 		if target == "static" {
 			pattern = "*"
@@ -326,12 +416,21 @@ func findDeploymentArtifacts(root, pattern, target string, c projectCandidate) (
 			pattern = "."
 		}
 	}
-	if _, err := archivePath(root, pattern); err != nil {
+	if err := validateArtifactPattern(pattern); err != nil {
 		return nil, err
 	}
 	matches, err := filepath.Glob(filepath.Join(root, pattern))
 	if err != nil {
 		return nil, errors.New("产物路径模式无效")
+	}
+	// HTML / 静态成品默认根目录与子目录同时参与选择。Node 源码的
+	// 根 index.html 通常是构建输入，只有用户明确选择 "." 才可发布。
+	if automatic && target == "static" && pattern == "." {
+		children, e := filepath.Glob(filepath.Join(root, "*"))
+		if e != nil {
+			return nil, e
+		}
+		matches = append(matches, children...)
 	}
 	out := []string{}
 	for _, p := range matches {
@@ -349,13 +448,6 @@ func findDeploymentArtifacts(root, pattern, target string, c projectCandidate) (
 			continue
 		}
 		out = append(out, filepath.ToSlash(rel))
-	}
-	if len(out) == 0 && target == "static" {
-		for _, dir := range []string{"dist", "build", "out", "."} {
-			if exists(filepath.Join(root, dir, "index.html")) {
-				out = append(out, dir)
-			}
-		}
 	}
 	return out, nil
 }
