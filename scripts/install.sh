@@ -988,6 +988,16 @@ install_platform_deps() {
   fi
   commit_platform_transaction || die "提交平台依赖配置事务失败。"
   record_caddy_cleanup_baseline
+  # 日志根只允许 root 创建或替换站点目录，Caddy 在站点目录内写入和轮转。
+  local site_logs=/var/log/elysian-websites
+  if [ -L "$site_logs" ] || { [ -e "$site_logs" ] && { [ ! -d "$site_logs" ] || [ "$(stat -c '%u' "$site_logs")" != 0 ]; }; }; then
+    die "静态站点日志目录归属不明，请核实 $site_logs"
+  fi
+  if getent group caddy >/dev/null 2>&1; then
+    install -d -o root -g caddy -m 0710 "$site_logs" || die "无法创建静态站点日志目录"
+  else
+    warn "未检测到本机 caddy 组，请为外部 Caddy 配置 $site_logs 的访问权限。"
+  fi
 }
 
 # ---------- 工具链（缺则官方渠道安装；已有且满足版本则复用） ----------
