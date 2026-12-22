@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -30,14 +31,14 @@ import (
  */
 
 // unavailableMsg 整片不可用的固定文案（非 Docker 模式与容器闸门不满足同文案）。
-const unavailableMsg = "真实网站管理仅在 Docker 环境可用"
+const unavailableMsg = "网站管理服务不可用"
 
 // Deps 网站片的依赖注入。前七个字段是 go-plan §3.8 冻结的跨域形状；其余为域内
 // 可注入项（测试用；nil/空落生产实现）。
 type Deps struct {
 	AgentFacade    *AgentFacade
 	AgentAuthorize func(context.Context) error
-	// EngineAvailable 容器片就绪事实（docker.Stack.Ready）：false 时整片 503。
+	// EngineAvailable 容器片就绪事实（docker.Stack.Ready）：仅动态服务、构建及 Git 获取依赖它。
 	EngineAvailable bool
 	// Engine Engine API 传输器（HTTP-over-unix，/v1.41 由传输层拼接）。
 	Engine seam.DockerTransport
@@ -90,8 +91,7 @@ type websiteServiceInterface interface {
 	ReconcileProxy(ctx context.Context) (websiteProxyStatus, error)
 }
 
-// NewRouter 复用装配层创建的网站服务和部署管理器。引擎不可用时
-// NewAgentFacade 不创建服务，所有路径直接返回 503。
+// NewRouter 复用装配层创建的网站服务和部署管理器。宿主操作可用时静态站不依赖 Docker。
 func NewRouter(deps Deps) chi.Router {
 	r := chi.NewRouter()
 	if deps.AgentFacade == nil || deps.AgentFacade.service == nil {
@@ -144,11 +144,18 @@ func newProductionService(deps Deps) *websiteService {
 	}
 	docker := deps.Docker
 	if docker == nil {
-		docker = NewWebsiteDocker(deps.Engine, deps.Views.ListImages)
+		if deps.Views == nil {
+			docker = NewWebsiteDocker(deps.Engine, nil)
+		} else {
+			docker = NewWebsiteDocker(deps.Engine, deps.Views.ListImages)
+		}
 	}
 	portBindings := deps.PortBindings
 	if portBindings == nil {
 		portBindings = func(ctx context.Context) ([]contract.PortBindingView, error) {
+			if deps.Views == nil {
+				return nil, errDockerUnavailable
+			}
 			containers, err := deps.Views.ListContainers(ctx)
 			if err != nil {
 				return nil, err
@@ -174,14 +181,22 @@ func newProductionService(deps Deps) *websiteService {
 			return FetchWebsiteRuntimeCatalog(ctx, nil, now().UTC().Format("2006-01-02"))
 		}, now, NewFileRuntimeCatalogCache(cachePath), catalogCacheTTL)
 	}
+	reserved := panelReservedPorts
+	if deps.Views != nil {
+		reserved = deps.Views.Policy().ReservedPorts
+	} else if deps.Cfg != nil {
+		p := deps.Cfg.PanelPorts()
+		reserved = []int{22, p.FrontendPort, p.BackendPort}
+	}
 	service := NewWebsiteService(serviceDeps{
+		probeHost: os.Getenv("ELYSIAN_CADDY_PROBE_HOST"), dockerDisabled: !deps.EngineAvailable || deps.Views == nil,
 		registry:         registry,
 		docker:           docker,
 		caddy:            caddy,
 		certificates:     certificates,
 		trustedRoots:     deps.TrustedRoots,
 		mountRoot:        mountRoot,
-		reservedPorts:    deps.Views.Policy().ReservedPorts,
+		reservedPorts:    reserved,
 		runtimeCatalog:   catalog,
 		listPortBindings: portBindings,
 		selfContainerID:  deps.SelfID,
@@ -190,6 +205,7 @@ func newProductionService(deps Deps) *websiteService {
 		},
 	})
 	service.deployments = productionDeploymentManager(service, deploymentEngine{transport: deps.Engine})
+	service.startCaddyMonitor()
 	return service
 }
 
@@ -215,6 +231,7 @@ func mountService(r chi.Router, service websiteServiceInterface, deployments *de
 	r.Use(middleware.EndpointErrorHandler)
 	if deployments != nil {
 		mountDeploymentRoutes(r, deployments)
+		r.Get("/{id}/access-logs", deployments.service.serveAccessLogs)
 	}
 
 	r.Get("/", func(w http.ResponseWriter, req *http.Request) {

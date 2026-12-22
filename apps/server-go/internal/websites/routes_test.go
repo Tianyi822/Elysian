@@ -40,7 +40,7 @@ func (s *fakeService) Create(_ context.Context, input createRequest) (mutateResu
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.createInput = &input
-	return mutateResult{Project: websiteProject{ID: "p", Kind: input.Kind, Name: input.Name, Port: input.Port}}, nil
+	return mutateResult{Project: websiteProject{ID: "p", Kind: input.Kind, Name: input.Name, Port: optionalPort(input.Port)}}, nil
 }
 
 func (s *fakeService) Update(context.Context, string, updateRequest) (websiteProject, error) {
@@ -123,7 +123,7 @@ func TestRouterUnavailableAlways503(t *testing.T) {
 		if recorder.Code != http.StatusServiceUnavailable {
 			t.Fatalf("%s %s 应整片 503，得到 %d", item.method, item.path, recorder.Code)
 		}
-		if got := errorOf(recorder); got != "真实网站管理仅在 Docker 环境可用" {
+		if got := errorOf(recorder); got != "网站管理服务不可用" {
 			t.Fatalf("503 文案不符：%s", got)
 		}
 	}
@@ -174,8 +174,8 @@ func TestRouterCreateDefaultsHTMLCommand(t *testing.T) {
 	if input == nil || input.Access.Mode != AccessModeDirect {
 		t.Fatalf("应解析访问模式")
 	}
-	if input.Command != "nginx -g daemon off;" {
-		t.Fatalf("HTML 应落缺省命令，得到 %q", input.Command)
+	if input.Command != "" {
+		t.Fatalf("静态站点应无启动命令，得到 %q", input.Command)
 	}
 }
 

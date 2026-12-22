@@ -254,7 +254,7 @@ func Test容器门禁域非容器环境整片503文案(t *testing.T) {
 		{"/api/terminals/ws", "真实终端仅在 Docker 容器内可用"},
 		{"/api/terminals/nowhere", "真实终端仅在 Docker 容器内可用"},
 		{"/api/databases", "真实数据库仅在 Docker 环境可用"},
-		{"/api/websites", "真实网站管理仅在 Docker 环境可用"},
+		{"/api/websites", "网站管理服务不可用"},
 	}
 	for _, item := range expects {
 		rec := httptest.NewRecorder()

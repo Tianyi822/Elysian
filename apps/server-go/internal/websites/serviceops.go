@@ -23,20 +23,20 @@ import (
 // 下发队列内做查重、证书、目录、容器与 Caddy 编排；失败回滚容器与证书，站点目录
 // 保留（空目录无害）；登记落账后直连模式才做端口自动开放（失败不回滚）。
 func (s *websiteService) Create(ctx context.Context, input createRequest) (mutateResult, error) {
-	// 先核对动态目录，再进入任何站点目录、证书或 Docker 写操作。HTML 项目用固定
-	// 镜像，不查目录（离线时 HTML 创建不受影响）。
-	var imageRef *string
-	if input.Kind == KindHTML {
-		imageRef = stringPtr(websiteHTMLImage)
-	} else {
+	var imageRef string
+	if input.Kind != KindHTML {
+		if s.deps.dockerDisabled {
+			return mutateResult{}, errDockerUnavailable
+		}
 		report, err := s.deps.runtimeCatalog.Get(ctx)
 		if err != nil {
 			return mutateResult{}, err
 		}
-		imageRef = websiteRuntimeImageRef(input.Kind, input.RuntimeVersion, &report.Catalog)
-	}
-	if imageRef == nil {
-		return mutateResult{}, shared.InvalidRequest("运行时版本不在正式可选目录内，请刷新版本目录")
+		ref := websiteRuntimeImageRef(input.Kind, input.RuntimeVersion, &report.Catalog)
+		if ref == nil {
+			return mutateResult{}, shared.InvalidRequest("运行时版本不在正式可选目录内，请刷新版本目录")
+		}
+		imageRef = *ref
 	}
 	// 全局串行化全部创建：名称（跨类型全局唯一）与域名的查重都是跨 await 的
 	// check-then-act，按 kind+name 分键会让并发同名/同域创建双双通过查重。
@@ -44,13 +44,16 @@ func (s *websiteService) Create(ctx context.Context, input createRequest) (mutat
 		return mutateResult{}, shared.Conflict("网站项目正在创建，请稍后再试")
 	}
 	defer s.inProgress.remove(createMutexKey)
+	if s.deployments.blocked("", input.Name) {
+		return mutateResult{}, shared.Conflict("项目已有未结束的部署任务")
+	}
 
 	// 下发队列内的多步编排不随发起方请求取消（TS Promise 语义：执行到完成）。
 	opCtx := context.WithoutCancel(ctx)
 	var result mutateResult
 	var runErr error
 	s.queue.run(func() {
-		result, runErr = s.createQueued(opCtx, input, *imageRef)
+		result, runErr = s.createQueued(opCtx, input, imageRef)
 	})
 	return result, runErr
 }
@@ -77,7 +80,7 @@ func (s *websiteService) createQueued(ctx context.Context, input createRequest, 
 			}
 		}
 	}
-	if err := s.assertPortAvailable(ctx, input.Port, rows); err != nil {
+	if err := s.validatePort(ctx, input.Port, rows, input.Kind == KindHTML); err != nil {
 		return mutateResult{}, err
 	}
 
@@ -105,6 +108,20 @@ func (s *websiteService) createQueued(ctx context.Context, input createRequest, 
 			_ = s.deps.certificates.Remove(ctx, certificate.Ref)
 		}
 		return mutateResult{}, err
+	}
+	if input.Kind == KindHTML {
+		row := WebsiteRecord{ID: projectID, Name: input.Name, Kind: KindHTML, DeploymentTarget: "static", Port: input.Port, RootDir: rootDir, Certificate: certificate, AccessMode: input.Access.Mode, Note: input.Note, GitURL: input.GitURL, Category: CategoryDevelopment, CreatedAt: isoNowUTC()}
+		if domain != "" {
+			row.Domain = stringPtr(domain)
+			row.Port = 0
+		}
+		if err = s.deps.registry.Put(ctx, row); err != nil {
+			if certificate != nil {
+				_ = s.deps.certificates.Remove(ctx, certificate.Ref)
+			}
+			return mutateResult{}, err
+		}
+		return s.staticResult(ctx, row, false)
 	}
 	if err := s.deps.docker.EnsureImage(ctx, imageRef); err != nil {
 		if certificate != nil {
@@ -176,7 +193,7 @@ func (s *websiteService) createQueued(ctx context.Context, input createRequest, 
 		reason := runErr.Error()
 		rollbackFailure := false
 		if caddyLoaded && len(previousRaw) > 0 && parseJSONValue(previousRaw) != nil {
-			if lerr := s.deps.caddy.Load(ctx, previousRaw); lerr != nil {
+			if lerr := s.replaceConfig(ctx, appliedConfig, previousRaw); lerr != nil {
 				rollbackFailure = true
 			}
 		}
@@ -217,6 +234,9 @@ func (s *websiteService) Update(ctx context.Context, id string, input updateRequ
 		return websiteProject{}, shared.Conflict("项目正在执行其他操作")
 	}
 	defer s.inProgress.remove(id)
+	if s.deployments.blocked(id, "") {
+		return websiteProject{}, shared.Conflict("项目已有未结束的部署任务")
+	}
 
 	row, err := s.record(ctx, id)
 	if err != nil {
@@ -235,7 +255,7 @@ func (s *websiteService) Update(ctx context.Context, id string, input updateRequ
 	commandChanged := input.Command != nil && !deployCommandEquals(input.Command.value, row.DeployCommand)
 	if commandChanged {
 		if runtimeRecordKind(row) == KindHTML {
-			return websiteProject{}, shared.InvalidRequest("HTML 项目使用固定 Nginx 启动命令")
+			return websiteProject{}, shared.InvalidRequest("静态网站不使用启动命令")
 		}
 		if _, err := WebsiteContainerCmd(row.Kind, input.Command.value); err != nil {
 			return websiteProject{}, err
@@ -339,6 +359,9 @@ func (s *websiteService) SetAccess(ctx context.Context, id string, access access
 		s.inProgress.remove(createMutexKey)
 	}()
 
+	if s.deployments.blocked(id, "") {
+		return mutateResult{}, shared.Conflict("项目已有未结束的部署任务")
+	}
 	opCtx := context.WithoutCancel(ctx)
 	var result mutateResult
 	var runErr error
@@ -374,6 +397,12 @@ func (s *websiteService) setAccessQueued(ctx context.Context, id string, access 
 				return mutateResult{}, shared.Conflict(fmt.Sprintf("域名已被绑定：%s", domain))
 			}
 		}
+	}
+	if err = s.assertRecordContainer(ctx, *row); err != nil {
+		return mutateResult{}, err
+	}
+	if !staticSite(*row) && access.Port != 0 && access.Port != row.Port {
+		return mutateResult{}, shared.InvalidRequest("动态服务不可修改端口")
 	}
 	var certificate *WebsiteCertificateRef
 	stagedRef := ""
@@ -412,6 +441,20 @@ func (s *websiteService) setAccessQueued(ctx context.Context, id string, access 
 		updated.Domain = stringPtr(domain)
 	}
 	updated.Certificate = certificate
+	if staticSite(*row) {
+		updated.Port = 0
+		if domain == "" {
+			updated.Port = access.Port
+			if updated.Port == 0 {
+				updated.Port = row.Port
+			}
+		}
+		result, e := s.changeStaticAccess(ctx, *row, updated)
+		if e != nil && stagedRef != "" && !errors.Is(e, errStaticUncertain) {
+			_ = s.deps.certificates.Remove(ctx, stagedRef)
+		}
+		return result, e
+	}
 	// 无变化短路：模式未变、域名未变、未 staged 新证书 → 直接返回现有投影。
 	rowHasDomain := row.Domain != nil
 	sameDomain := (rowHasDomain && *row.Domain == domain) || (!rowHasDomain && domain == "")
@@ -521,7 +564,7 @@ func (s *websiteService) setAccessQueued(ctx context.Context, id string, access 
 			}
 		}
 		if caddyLoaded && len(previousRaw) > 0 {
-			if err := s.deps.caddy.Load(ctx, previousRaw); err != nil {
+			if err := s.replaceConfig(ctx, nextConfig, previousRaw); err != nil {
 				failures = append(failures, "Caddy 配置")
 			}
 		}
@@ -583,10 +626,17 @@ func (s *websiteService) containerLifecycle(ctx context.Context, id, expectedCon
 		return project, false, shared.Conflict("项目正在执行其他操作")
 	}
 	defer s.inProgress.remove(id)
+	if s.deployments.blocked(id, "") {
+		return project, false, shared.Conflict("项目已有未结束的部署任务")
+	}
 
 	row, err := s.record(ctx, id)
 	if err != nil {
 		return project, false, err
+	}
+	if staticSite(row) && expectedContainerID == "" {
+		s.queue.run(func() { project, err = s.staticPower(context.WithoutCancel(ctx), row, action == "start") })
+		return project, true, err
 	}
 	if row.ContainerID == nil {
 		return project, false, shared.Conflict("站点没有容器")
@@ -620,6 +670,12 @@ func (s *websiteService) Logs(ctx context.Context, id string) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
+	if staticSite(row) {
+		return s.staticEvents(id)
+	}
+	if s.deps.dockerDisabled {
+		return nil, errDockerUnavailable
+	}
 	if row.ContainerID == nil {
 		return nil, shared.Conflict("站点没有容器")
 	}
@@ -647,6 +703,9 @@ func (s *websiteService) Remove(ctx context.Context, id string) error {
 		s.inProgress.remove(createMutexKey)
 	}()
 
+	if s.deployments.blocked(id, "") {
+		return shared.Conflict("项目已有未结束的部署任务")
+	}
 	opCtx := context.WithoutCancel(ctx)
 	var runErr error
 	s.queue.run(func() {
@@ -666,6 +725,9 @@ func (s *websiteService) removeQueued(ctx context.Context, id string) error {
 		if !errors.As(err, &missing) || missing.Status != 404 {
 			return err
 		}
+	}
+	if staticSite(row) {
+		return s.removeStatic(ctx, row)
 	}
 	if row.ContainerID != nil {
 		if err := s.deps.docker.Stop(ctx, *row.ContainerID); err != nil {
@@ -688,7 +750,7 @@ func (s *websiteService) removeQueued(ctx context.Context, id string) error {
 				remaining = append(remaining, item)
 			}
 		}
-		if _, err := s.pushCaddyConfig(ctx, remaining, expectedProxyHosts(rows)); err != nil {
+		if _, err := s.pushCaddyConfig(ctx, remaining, rows); err != nil {
 			caddyFailure = fmt.Sprintf("反向代理配置回收失败：%s；站点资源已删除，配置残留将在下次下发时回收", err.Error())
 		}
 	}
@@ -735,8 +797,7 @@ func (s *websiteService) removeQueued(ctx context.Context, id string) error {
 }
 
 // ReconcileProxy 域级对账：走同一条下发队列从 registry 全量重新生成并下发，返回
-// 下发后的代理状态。下发未应用（通道不可用）→ unavailable；复核读取失败不推翻
-// 下发事实（/load 2xx 即整配置生效）→ active + null。
+// 下发后的代理状态。下发由完整配置回读确认，通道不可用时返回 unavailable。
 func (s *websiteService) ReconcileProxy(ctx context.Context) (websiteProxyStatus, error) {
 	opCtx := context.WithoutCancel(ctx)
 	var pushed caddyPushResult
@@ -747,6 +808,10 @@ func (s *websiteService) ReconcileProxy(ctx context.Context) (websiteProxyStatus
 			pushErr = err
 			return
 		}
+		if s.deployments.hasPendingSwitch() {
+			pushErr = shared.Conflict("版本切换或恢复尚未确认，请稍后再核对路由")
+			return
+		}
 		pushed, pushErr = s.pushCaddyConfig(opCtx, rows, nil)
 	})
 	if pushErr != nil {
@@ -755,7 +820,7 @@ func (s *websiteService) ReconcileProxy(ctx context.Context) (websiteProxyStatus
 	if !pushed.applied {
 		return websiteProxyStatus{State: ProxyStateUnavailable, Detail: pushed.detail}, nil
 	}
-	// /load 已成功（2xx 即整配置生效）；复核读取失败（登记或通道）不推翻下发事实。
+	// 此处再次统计路由，与写入时的完整配置回读相互独立。
 	rows, err := s.deps.registry.List(opCtx)
 	if err != nil {
 		return websiteProxyStatus{State: ProxyStateActive, Detail: nil}, nil
