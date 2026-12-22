@@ -10,6 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 COMPOSE_FILE="$REPO_ROOT/apps/server-go/docker-compose.go-dev.yml"
 PROJECT=elysian-go-compat
+export ELYSIAN_CADDY_LOG_ROOT=elysian_go_caddy_test_logs
 export ELYSIAN_GO_STATE_VOLUME=elysian-go-compat_elysian_go_state
 
 cd "$REPO_ROOT"
