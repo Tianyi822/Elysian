@@ -1,23 +1,25 @@
 import { useState } from 'react'
-import { isValidWebsiteDomain, type WebsiteAccessInput, type WebsiteProject } from '@elysian/contracts'
+import { isValidWebsitePort, isValidWebsiteDomain, type WebsiteAccessInput, type WebsiteProject } from '@elysian/contracts'
 import { Input } from '../../components/easyui/Form'
 import { SelectDropdown } from '../../components/SelectDropdown'
 import { accessConfigEntryVisible, useDependencyProbeStore } from '../../stores/dependencyProbeStore'
 import { useWebsitesStore } from '../../stores/websitesStore'
 
 /** 文件仅留在本次表单，保存时读取同一次选择的证书与私钥。 */
-export function useWebsiteAccess(project?: WebsiteProject) {
-  const ready = useDependencyProbeStore(s => accessConfigEntryVisible(s.report, s.status))
+export function useWebsiteAccess(project?: WebsiteProject, staticSite = project?.deploymentTarget === 'static') {
+  const ready = useDependencyProbeStore(s => staticSite ? s.status === 'ready' && s.report?.caddy.state === 'ok' : accessConfigEntryVisible(s.report, s.status))
   const proxy = useWebsitesStore(s => s.proxyStatus)
   const available = ready && proxy.state === 'active'
+  const [port, setPort] = useState('')
+  const editPort = staticSite && !!project && project.accessMode === 'domain'
   const [mode, setMode] = useState(project?.accessMode ?? 'direct')
   const [domain, setDomain] = useState(project?.domain ?? '')
   const [fileVersion, setFileVersion] = useState(0)
   const [certificate, setCertificate] = useState<File>()
   const [privateKey, setPrivateKey] = useState<File>()
   const normalized = domain.trim().toLowerCase()
-  const invalid = mode === 'domain' && !isValidWebsiteDomain(normalized)
-  const blocked = !available && (mode === 'domain' || project?.accessMode === 'domain')
+  const invalid = mode === 'domain' ? !isValidWebsiteDomain(normalized) : editPort && !isValidWebsitePort(Number(port))
+  const blocked = !available && (staticSite || mode === 'domain' || project?.accessMode === 'domain')
   const changed = mode !== project?.accessMode || (mode === 'domain' &&
     (normalized !== project?.domain || !!certificate || !!privateKey))
 
@@ -28,8 +30,11 @@ export function useWebsiteAccess(project?: WebsiteProject) {
   }
 
   async function read(): Promise<WebsiteAccessInput> {
-    if (blocked) throw new Error('域名路由需要 Caddy 回收或下发，请重新检测后保存。')
-    if (mode === 'direct') return { mode }
+    if (blocked) throw new Error('站点路由需要 Caddy 回收或下发，请重新检测后保存。')
+    if (mode === 'direct') {
+      if (invalid) throw new Error('请填写有效的直连端口')
+      return editPort ? { mode, port: Number(port) } : { mode }
+    }
     if (invalid) throw new Error('域名无效，请填写 www.example.com 形式')
     if (!certificate && !privateKey && project?.certificate) return { mode, domain: normalized }
     if (!certificate || !privateKey) throw new Error('请同时上传公开 CA 证书链和私钥')
@@ -40,7 +45,7 @@ export function useWebsiteAccess(project?: WebsiteProject) {
   }
 
   return {
-    available, blocked, invalid, changed, mode, setMode, domain, setDomain, normalized,
+    available, blocked, invalid, changed, editPort, port, setPort, mode, setMode, domain, setDomain, normalized,
     fileVersion, setCertificate, setPrivateKey, resetFiles, read,
   }
 }
@@ -64,6 +69,11 @@ export function WebsiteAccessFields({ access, project, disabled, onEdit }: {
           onEdit?.()
         }
       }} fullWidth disabled={disabled} />
+      {mode === 'direct' && access.editPort && <label className="block space-y-1 text-xs text-fg-muted">
+        <span>直连端口 *</span>
+        <Input inputMode="numeric" value={access.port} placeholder="1–65535" disabled={disabled}
+          onChange={event => { access.setPort(event.target.value.replace(/\D/g, '')); onEdit?.() }} />
+      </label>}
       {mode === 'domain' && <>
         <label className="block space-y-1 text-xs text-fg-muted">
           <span>访问域名 *</span>
@@ -85,7 +95,7 @@ export function WebsiteAccessFields({ access, project, disabled, onEdit }: {
           </label>
         </div>
       </>}
-      {access.blocked && <p className="text-xs text-warning">域名路由需要 Caddy 回收或下发，通道恢复后可保存。</p>}
+      {access.blocked && <p className="text-xs text-warning">站点路由需要 Caddy 回收或下发，通道恢复后可保存。</p>}
     </div>
   )
 }

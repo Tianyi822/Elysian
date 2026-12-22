@@ -194,7 +194,7 @@ describe('网站页依赖入口', () => {
   })
 })
 
-it('项目设置绑定当前卡片，两个页签分别保存，切换访问方式会提示停机', async () => {
+it('项目设置绑定当前卡片，两个页签分别保存，静态站切换路由并选择端口', async () => {
   const user = userEvent.setup()
   const gateway = createMockGateway({ eventStream: 'memory' })
   const project = addWebsiteProject('html', { name: 'docs', port: 8088, access: { mode: 'direct' } })
@@ -210,7 +210,7 @@ it('项目设置绑定当前卡片，两个页签分别保存，切换访问方�
   expect(dialog.queryByText('portal')).not.toBeInTheDocument()
   await user.click(dialog.getByRole('button', { name: /访问方式：/ }))
   await user.click(screen.getByRole('menuitemradio', { name: /域名访问/ }))
-  expect(dialog.getByText(/切换访问方式需要重建容器/)).toBeInTheDocument()
+  expect(dialog.getByText(/保存后将切换 Caddy 路由/)).toBeInTheDocument()
   const saveAccess = dialog.getByRole('button', { name: '保存访问配置' })
   const domain = dialog.getByLabelText('访问域名 *')
   await user.type(domain, 'docs')
@@ -236,7 +236,9 @@ it('项目设置绑定当前卡片，两个页签分别保存，切换访问方�
   await user.click(dialog.getByRole('button', { name: '访问设置' }))
   await user.click(dialog.getByRole('button', { name: /访问方式：/ }))
   await user.click(screen.getByRole('menuitemradio', { name: /端口直连/ }))
+  expect(dialog.getByRole('button', { name: '保存访问配置' })).toBeDisabled()
+  await user.type(dialog.getByLabelText('直连端口 *'), '8087')
   await user.click(dialog.getByRole('button', { name: '保存访问配置' }))
-  expect(access).toHaveBeenLastCalledWith(project.id, { mode: 'direct' })
+  expect(access).toHaveBeenLastCalledWith(project.id, { mode: 'direct', port: 8087 })
   expect(save).toHaveBeenCalledTimes(1)
 })

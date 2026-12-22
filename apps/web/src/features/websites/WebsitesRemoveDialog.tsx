@@ -29,7 +29,7 @@ export function WebsitesRemoveDialog() {
       <div className="flex flex-col gap-2 px-4 py-4">
         <p className="text-sm font-medium text-fg">{title}</p>
         <p className="text-xs text-fg-muted">
-          将停止并删除站点容器、删除站点目录 {removeTarget.rootDir}（含其中全部文件）、移除登记并回收反向代理配置，不可恢复。
+          {removeTarget.deploymentTarget === 'static' ? '将撤销 Caddy 路由、删除访问日志和站点目录' : '将停止并删除站点容器、删除站点目录'} {removeTarget.rootDir}（含其中全部文件）、移除登记并回收反向代理配置，不可恢复。
         </p>
       </div>
     </ConfirmDialog>

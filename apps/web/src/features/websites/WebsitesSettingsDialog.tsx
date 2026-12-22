@@ -130,14 +130,14 @@ export function WebsitesSettingsDialog({ project }: { project: WebsiteProject })
               </div>
               <WebsiteAccessFields access={access} project={project} disabled={busy} onEdit={clearFeedback} />
               {project.certificate && <p>当前证书有效至 {project.certificate.notAfter.slice(0, 10)}</p>}
-              {access.mode !== project.accessMode && <p className="text-warning">切换访问方式需要重建容器，运行中的项目会短暂停机。</p>}
+              {access.mode !== project.accessMode && <p className="text-warning">{service ? '切换访问方式需要重建容器，运行中的项目会短暂停机。' : '保存后将切换 Caddy 路由，原访问地址将失效。'}</p>}
               <div className="space-y-1 rounded-lg border border-line p-3 wrap-anywhere">
                 <p>当前访问状态 · {statusLabel(project)}</p>
                 {access.mode === 'direct' ? <>
-                  <p className="text-fg">http://服务器IP:{project.port} → {project.name} 容器</p>
-                  <p>宿主端口 {project.port} 将绑定所有网卡，并在防火墙中开放。请核对公网 IP 和端口可达性。</p>
+                  <p className="text-fg">http://服务器IP:{project.port ?? access.port} → {project.name} {service ? '容器' : '静态目录'}</p>
+                  <p>宿主端口 {project.port ?? access.port} 将绑定所有网卡，并在防火墙中开放。请核对公网 IP 和端口可达性。</p>
                 </> : <>
-                  <p className="text-fg">https://{access.normalized || '域名'} → Caddy → {project.name} 容器</p>
+                  <p className="text-fg">https://{access.normalized || '域名'} → Caddy → {project.name} {service ? '容器' : '静态目录（无独立端口）'}</p>
                   <p>请核对公网 IP、DNS 指向和宿主 Caddy 的 80/443 端口。</p>
                 </>}
               </div>
