@@ -49,16 +49,16 @@ func newFakeTransport() *fakeTransport {
 				"Id":   testContainerID,
 				"Name": "/" + testSiteContainerName,
 				"Config": map[string]any{
-					"Image": websiteHTMLImage,
+					"Image": "node:24.21.0",
 					"Labels": map[string]any{
 						"elysian.managed":         "true",
 						"elysian.website":         "true",
 						"elysian.website.project": "p",
-						"elysian.website.kind":    "html",
-						"elysian.website.version": "html",
+						"elysian.website.kind":    "node",
+						"elysian.website.version": "24.21.0",
 					},
 				},
-				"Mounts": []any{map[string]any{"Type": "bind", "Source": "/srv/wwwroot/site", "Destination": siteHTMLTarget}},
+				"Mounts": []any{map[string]any{"Type": "bind", "Source": "/srv/wwwroot/site", "Destination": siteAppTarget}},
 				"State":  map[string]any{"Running": false},
 			}
 			data, _ := marshalJSONCompact(inspect)
@@ -111,13 +111,13 @@ func TestDockerCreateDirectBinds(t *testing.T) {
 	}
 }
 
-func TestDockerCreateDomainHTML(t *testing.T) {
+func TestDockerCreateDomainNode(t *testing.T) {
 	transport := newFakeTransport()
 	docker := newTestDocker(transport)
 	_, err := docker.Create(context.Background(), containerCreateInput{
-		ImageRef: websiteHTMLImage, Kind: KindHTML, Version: "html", ProjectID: "p", Port: 8088,
+		ImageRef: "node:24.21.0", Kind: KindNode, Version: "24.21.0", ProjectID: "p", Port: 8088,
 		BindSource: "/srv/wwwroot/site", ContainerName: testSiteContainerName, AccessMode: AccessModeDomain,
-		Command: nil,
+		Command: stringPtr("node index.js"),
 	})
 	if err != nil {
 		t.Fatalf("创建应成功：%v", err)
@@ -135,19 +135,19 @@ func TestDockerCreateDomainHTML(t *testing.T) {
 	if err := json.Unmarshal(transport.calls[0].Body, &body); err != nil {
 		t.Fatalf("创建体应为 JSON：%v", err)
 	}
-	binding := body.HostConfig.PortBindings["80/tcp"]
+	binding := body.HostConfig.PortBindings["8088/tcp"]
 	if len(binding) != 1 || binding[0].HostIp != "127.0.0.1" || binding[0].HostPort != "8088" {
 		t.Fatalf("域名模式应回环绑 127.0.0.1，宿主端口 8088，得到 %+v", binding)
 	}
-	if len(body.HostConfig.Binds) != 1 || body.HostConfig.Binds[0] != "/srv/wwwroot/site:/usr/share/nginx/html:ro" {
-		t.Fatalf("HTML 应只读挂载站点目录，得到 %v", body.HostConfig.Binds)
+	if len(body.HostConfig.Binds) != 1 || body.HostConfig.Binds[0] != "/srv/wwwroot/site:/app" {
+		t.Fatalf("服务应挂载站点目录，得到 %v", body.HostConfig.Binds)
 	}
-	if len(body.Cmd) != 3 || body.Cmd[0] != "nginx" || body.Cmd[2] != "daemon off;" {
-		t.Fatalf("HTML 应用固定 Nginx 命令，得到 %v", body.Cmd)
+	if len(body.Cmd) != 2 || body.Cmd[0] != "node" {
+		t.Fatalf("动态服务应使用设置的命令，得到 %v", body.Cmd)
 	}
 	result, err := docker.RemoveManaged(context.Background(), containerIdentity{
 		ContainerID: testContainerID, ContainerName: testSiteContainerName, ProjectID: "p",
-		Kind: KindHTML, Version: "html", ImageRef: websiteHTMLImage, RootDir: "/srv/wwwroot/site",
+		Kind: KindNode, Version: "24.21.0", ImageRef: "node:24.21.0", RootDir: "/srv/wwwroot/site",
 	})
 	if err != nil || result != "removed" {
 		t.Fatalf("五重核对应通过并删除，得到 %s %v", result, err)
@@ -243,9 +243,9 @@ func TestDockerRemoveManagedSelfProtection(t *testing.T) {
 		ContainerID:     testContainerID,
 		ContainerName:   testSiteContainerName,
 		ProjectID:       "p",
-		Kind:            KindHTML,
-		Version:         "html",
-		ImageRef:        websiteHTMLImage,
+		Kind:            KindNode,
+		Version:         "24.21.0",
+		ImageRef:        "node:24.21.0",
 		RootDir:         "/srv/wwwroot/site",
 		SelfContainerID: testContainerID,
 	})

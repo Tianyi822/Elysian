@@ -33,7 +33,6 @@ const (
 	logTailLines         = "200"
 	logMaxBytes          = 1024 * 1024
 	siteAppTarget        = "/app"
-	siteHTMLTarget       = "/usr/share/nginx/html"
 )
 
 var (
@@ -110,7 +109,7 @@ func isValidSiteContainerName(name string) bool {
 // shell 风格切词（支持单/双引号与反斜杠转义，单引号内不转义），不经 shell。
 func WebsiteContainerCmd(kind string, command *string) ([]string, error) {
 	if kind == KindHTML {
-		return []string{"nginx", "-g", "daemon off;"}, nil
+		return nil, shared.InvalidRequest("静态网站由 Caddy 托管")
 	}
 	if command == nil || strings.TrimSpace(*command) == "" {
 		return nil, shared.InvalidRequest("请填写容器启动命令")
@@ -372,8 +371,7 @@ type engineRestartPolicy struct {
 	Name string `json:"Name"`
 }
 
-// Create 建站点容器：HTML 容器内端口 80、bind 目标 /usr/share/nginx/html（只读 :ro），
-// 其余容器内端口 = 宿主端口、bind 目标 /app；直连绑 0.0.0.0、域名绑 127.0.0.1。
+// Create 仅创建动态服务容器。
 func (d *websiteDocker) Create(ctx context.Context, input containerCreateInput) (string, error) {
 	if !isValidSiteContainerName(input.ContainerName) {
 		return "", shared.InvalidRequest("容器名称无效")
@@ -386,12 +384,6 @@ func (d *websiteDocker) Create(ctx context.Context, input containerCreateInput) 
 	}
 	containerPort := input.Port
 	bindTarget := siteAppTarget
-	bindMode := ""
-	if input.Kind == KindHTML {
-		containerPort = 80
-		bindTarget = siteHTMLTarget
-		bindMode = ":ro"
-	}
 	portKey := fmt.Sprintf("%d/tcp", containerPort)
 	hostIP := "127.0.0.1"
 	if input.AccessMode == AccessModeDirect {
@@ -417,7 +409,7 @@ func (d *websiteDocker) Create(ctx context.Context, input containerCreateInput) 
 			"elysian.website.version": input.Version,
 		},
 		HostConfig: engineHostConfig{
-			Binds:         []string{input.BindSource + ":" + bindTarget + bindMode},
+			Binds:         []string{input.BindSource + ":" + bindTarget},
 			PortBindings:  map[string][]enginePortBinding{portKey: {{HostIp: hostIP, HostPort: fmt.Sprintf("%d", input.Port)}}},
 			RestartPolicy: engineRestartPolicy{Name: contract.RestartPolicyUnlessStopped},
 		},
@@ -544,7 +536,7 @@ func (d *websiteDocker) RemoveManaged(ctx context.Context, identity containerIde
 	mounts, _ := info["Mounts"].([]any)
 	bindTarget := siteAppTarget
 	if identity.Kind == KindHTML {
-		bindTarget = siteHTMLTarget
+		return "", shared.Conflict("旧静态容器需要手动核实")
 	}
 	bindMounted := false
 	for _, mount := range mounts {
