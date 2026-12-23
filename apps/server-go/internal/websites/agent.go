@@ -200,6 +200,11 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 			source.Error = "来源准备未成功，请在网站页查看详情"
 		}
 		return source, nil
+	case "sources":
+		if m == nil {
+			break
+		}
+		return m.agentSources(), nil
 	case "deploy":
 		if m == nil || input.Deployment == nil {
 			break
@@ -285,6 +290,51 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 		return map[string]any{"id": task.ID, "requestId": task.Input.RequestID, "cancelRequested": true}, nil
 	}
 	return nil, shared.InvalidRequest("网站 Agent 能力不可用")
+}
+
+// agentSource 是已准备来源的列表投影。来源地址、引用与获取容器不进入模型上下文。
+type agentSource struct {
+	ID         string `json:"id"`
+	Type       string `json:"type"`
+	Mode       string `json:"mode"`
+	State      string `json:"state"`
+	Name       string `json:"name"`
+	Candidates int    `json:"candidates"`
+	CreatedAt  string `json:"createdAt"`
+	ExpiresAt  string `json:"expiresAt"`
+	Error      string `json:"error,omitempty"`
+}
+
+// agentSources 列出仍在保留期内的来源，最近的在前。
+func (m *deploymentManager) agentSources() []agentSource {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	out := make([]agentSource, 0, len(m.sources))
+	for _, source := range m.sources {
+		expiry, err := time.Parse(time.RFC3339, source.ExpiresAt)
+		if err != nil || !expiry.After(now) {
+			continue
+		}
+		item := agentSource{ID: source.ID, Type: source.Type, Mode: source.Mode, State: source.State, Name: source.Name, CreatedAt: source.CreatedAt, ExpiresAt: source.ExpiresAt}
+		if source.Report != nil {
+			item.Candidates = len(source.Report.Candidates)
+		}
+		if source.Error != "" {
+			item.Error = "来源准备未成功，请在网站页查看详情"
+		}
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt == out[j].CreatedAt {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].CreatedAt > out[j].CreatedAt
+	})
+	if len(out) > 100 {
+		out = out[:100]
+	}
+	return out
 }
 
 func agentReleaseID(release *releaseRecord) string {
