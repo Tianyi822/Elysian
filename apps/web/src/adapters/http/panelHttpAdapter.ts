@@ -1,4 +1,4 @@
-import type { PanelCommit, PanelInfo, PanelPorts, PanelTask, PanelTaskReport, PanelUpdate, PanelUpdatePreflight } from '@elysian/contracts'
+import type { PanelInfo, PanelPorts, PanelRelease, PanelTask, PanelTaskReport, PanelUpdate, PanelUpdatePreflight } from '@elysian/contracts'
 import { validatePanelPorts } from '@elysian/contracts'
 import type { PanelAdapter } from '../../contracts/adapters'
 import { fetchWithSession, reportUnauthorized } from './unauthorized'
@@ -65,12 +65,12 @@ export function parsePanelPreflight(value: unknown): PanelUpdatePreflight {
   return row as PanelUpdatePreflight
 }
 /** 更新日志：后端直接回一个数组，因此不走 object() 的单对象校验。 */
-export function parsePanelCommits(value: unknown): PanelCommit[] {
+export function parsePanelReleases(value: unknown): PanelRelease[] {
   if (!Array.isArray(value)) throw new Error('更新日志响应无效')
   return value.map((item) => {
-    const { sha, message, time } = object(item)
-    if (typeof sha !== 'string' || typeof message !== 'string' || typeof time !== 'string') throw new Error('更新日志响应无效')
-    return { sha, message, time }
+    const { tag, notes, time } = object(item)
+    if (typeof tag !== 'string' || typeof notes !== 'string' || typeof time !== 'string') throw new Error('更新日志响应无效')
+    return { tag, notes, time }
   })
 }
 /** 网络层失败（连不上、30 秒中止、响应体损坏）的标记：调用方据此区分「断连」与「HTTP 错误响应」。 */
@@ -109,7 +109,7 @@ export function createHttpPanelAdapter(base = '/api/panel'): PanelAdapter {
       if (row.available && (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(row.targetCommit)) || (channel === 'release' && row.releaseTag === ''))) throw new Error('更新目标响应无效')
       return row as PanelUpdate
     },
-    commits: async (channel, source) => parsePanelCommits(await request(`${base}/commits?channel=${channel}&source=${source}`)),
+    releases: async (source) => parsePanelReleases(await request(`${base}/releases?source=${source}`)),
     retryCLIRegistration: async (id) => parsePanelTask(await request(`${base}/tasks/${encodeURIComponent(id)}/cli-registration/retry`, 'POST', {})),
     retryDownload: async (id) => parsePanelTask(await request(`${base}/tasks/${encodeURIComponent(id)}/download/retry`, 'POST', {})),
     ports: async (value, requestId) => parsePanelTask(await request(`${base}/ports`, 'PUT', { ...value, requestId })),

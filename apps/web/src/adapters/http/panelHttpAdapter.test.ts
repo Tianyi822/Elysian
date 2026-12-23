@@ -108,16 +108,20 @@ describe('面板维护 HTTP 契约', () => {
     const update = { ...target, repository: 'Tianyi822/Elysian', branch: channel === 'commit' ? 'main' : '', currentCommit: 'a'.repeat(40), message: '更新说明', available: true }
     const fetch = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(update)))
-      .mockResolvedValueOnce(new Response('[]'))
+      .mockResolvedValueOnce(new Response(JSON.stringify([{ tag: 'v1.2.0', notes: '- 更新说明', time: '2026-10-04T08:00:00Z' }])))
       .mockResolvedValueOnce(new Response(JSON.stringify({ ...task, kind: 'update', ...target, updateChannel: channel }), { status: 202 }))
     vi.stubGlobal('fetch', fetch)
     const adapter = createHttpPanelAdapter()
     expect(await adapter.checkUpdate(channel, 'github')).toEqual(update)
-    await adapter.commits(channel, 'github')
+    await expect(adapter.releases('github')).resolves.toEqual([{ tag: 'v1.2.0', notes: '- 更新说明', time: '2026-10-04T08:00:00Z' }])
     await adapter.update(target, 'stable-request')
     expect(fetch.mock.calls[0]?.[0]).toBe(`/api/panel/update?channel=${channel}&source=github`)
-    expect(fetch.mock.calls[1]?.[0]).toBe(`/api/panel/commits?channel=${channel}&source=github`)
+    expect(fetch.mock.calls[1]?.[0]).toBe('/api/panel/releases?source=github')
     expect(fetch.mock.calls[2]?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ ...target, requestId: 'stable-request' }) })
+  })
+  it('更新日志响应拒绝缺少字段的发行版记录', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify([{ tag: 'v1.0.0', notes: '说明' }]))))
+    await expect(createHttpPanelAdapter().releases('github')).rejects.toThrow('更新日志响应无效')
   })
   it('拒绝其他策略的检查结果，避免发版选择执行默认分支', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ channel: 'commit', source: 'github', releaseTag: '', repository: 'Tianyi822/Elysian', branch: 'main', currentCommit: 'a'.repeat(40), targetCommit: 'b'.repeat(40), message: '更新', available: true }))))

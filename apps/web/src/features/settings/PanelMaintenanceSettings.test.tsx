@@ -231,7 +231,7 @@ describe('端口与更新设置', () => {
     g.panel.checkUpdate = vi.fn((_channel, source) => source === 'github'
       ? new Promise<PanelUpdate>(resolve => { pendingGithub.push(resolve) })
       : Promise.resolve({ ...releaseUpdate, source, releaseTag: 'v1.3.0', targetCommit: 'e'.repeat(40) }))
-    g.panel.commits = vi.fn(async () => [])
+    g.panel.releases = vi.fn(async () => [])
     renderApp('/settings?tab=maintenance', { gateway: g })
     const user = userEvent.setup()
     await waitFor(() => expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled())
@@ -242,7 +242,7 @@ describe('端口与更新设置', () => {
     expect(screen.queryByText('可更新至 v1.2.0')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: '打开 Gitee 仓库' })).toHaveAttribute('href', 'https://gitee.com/Chentyit/Elysian')
     await user.click(screen.getByRole('button', { name: '更新日志' }))
-    await waitFor(() => expect(g.panel.commits).toHaveBeenCalledWith('release', 'gitee'))
+    await waitFor(() => expect(g.panel.releases).toHaveBeenCalledWith('gitee'))
     await user.click(within(await screen.findByRole('dialog', { name: '更新日志' })).getByRole('button', { name: '关闭更新日志' }))
     // 已确认可用更新后切换来源才重新检查；旧一批检查的迟到回执不能覆盖新结果。
     await user.click(screen.getByRole('button', { name: 'GitHub' }))
@@ -411,7 +411,7 @@ describe('端口与更新设置', () => {
   it('最新发版按标签检查、展示并提交，更新日志使用相同策略', async () => {
     const g = gateway()
     g.panel.checkUpdate = vi.fn(async (_channel, selectedSource) => ({ ...releaseUpdate, source: selectedSource }))
-    g.panel.commits = vi.fn(async () => [])
+    g.panel.releases = vi.fn(async () => [])
     g.panel.update = vi.fn(async () => ({ ...task, kind: 'update' as const, newPorts: ports, targetCommit: releaseUpdate.targetCommit, updateChannel: 'release' as const, releaseTag: releaseUpdate.releaseTag }))
     renderApp('/settings?tab=maintenance', { gateway: g })
     const user = userEvent.setup()
@@ -427,8 +427,8 @@ describe('端口与更新设置', () => {
     expect(g.panel.checkUpdate).toHaveBeenCalledWith('release', 'github')
     await user.click(screen.getByRole('button', { name: '更新日志' }))
     const dialog = await screen.findByRole('dialog', { name: '更新日志' })
-    expect(g.panel.commits).toHaveBeenCalledWith('release', 'github')
-    expect(dialog).toHaveTextContent('GitHub · 正式发版对应的提交记录')
+    expect(g.panel.releases).toHaveBeenCalledWith('github')
+    expect(dialog).toHaveTextContent('GitHub · 正式发版记录')
     await user.click(within(dialog).getByRole('button', { name: '关闭更新日志' }))
     await user.click(screen.getByRole('button', { name: '更新并重启' }))
     await waitFor(() => expect(g.panel.update).toHaveBeenCalledWith({ channel: 'release', source: 'github', releaseTag: 'v1.2.0', targetCommit: releaseUpdate.targetCommit }, expect.any(String)))
@@ -555,27 +555,32 @@ describe('端口与更新设置', () => {
       expect(disconnect).toHaveBeenCalled()
     } finally { height.mockRestore(); globalThis.ResizeObserver = originalObserver }
   })
-  it('更新日志窗口列出上游提交并只标注命中当前提交的那一条', async () => {
+  it('更新日志窗口按版本标签列出上游发版并只标注当前版本', async () => {
     const g = gateway()
-    g.panel.commits = vi.fn(async () => [
-      { sha: info.commit, message: '防火墙按运行模式保护实际入口', time: '2026-10-03T12:00:00Z' },
-      { sha: 'e'.repeat(40), message: '部署任务标注项目状态', time: '2026-10-02T12:00:00Z' },
+    g.panel.info = async () => ({ ...info, releaseTag: 'v1.2.0' })
+    g.panel.releases = vi.fn(async () => [
+      { tag: 'v1.2.0', notes: '- 防火墙按运行模式保护实际入口\n- 完善设备状态', time: '2026-10-03T12:00:00Z' },
+      { tag: 'v1.1.0', notes: '- 部署任务标注项目状态', time: '2026-10-02T12:00:00Z' },
     ])
     renderApp('/settings?tab=maintenance', { gateway: g })
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: '更新日志' }))
     const dialog = await screen.findByRole('dialog', { name: '更新日志' })
-    expect(within(dialog).getByText('防火墙按运行模式保护实际入口')).toBeInTheDocument()
-    expect(within(dialog).getByText('部署任务标注项目状态')).toBeInTheDocument()
+    expect(within(dialog).getByText('v1.2.0')).toBeInTheDocument()
+    expect(within(dialog).getByText(/防火墙按运行模式保护实际入口/)).toBeInTheDocument()
+    expect(within(dialog).getByText('v1.1.0')).toBeInTheDocument()
+    expect(within(dialog).getByText('- 部署任务标注项目状态')).toBeInTheDocument()
     expect(within(dialog).getAllByText('当前版本')).toHaveLength(1)
+    const current = within(dialog).getByText('v1.2.0').closest('li')!
+    expect(within(current).getByText('当前版本')).toBeInTheDocument()
     expect(within(dialog).queryByText(info.commit.slice(0, 7))).not.toBeInTheDocument()
     expect(within(dialog).getByText('2026-10-03 20:00 北京时间')).toHaveAttribute('datetime', '2026-10-03T12:00:00Z')
     expect(within(dialog).getByRole('region', { name: '更新日志内容' })).toHaveClass('scroll-area-viewport')
   })
   it('更新日志读取失败把原因留在窗口内，重试再次拉取', async () => {
     const g = gateway()
-    const commits = vi.fn().mockRejectedValueOnce(new Error('GitHub 不可达，请检查网络或 API 限额')).mockResolvedValueOnce([])
-    g.panel.commits = commits
+    const releases = vi.fn().mockRejectedValueOnce(new Error('GitHub 不可达，请检查网络或 API 限额')).mockResolvedValueOnce([])
+    g.panel.releases = releases
     renderApp('/settings?tab=maintenance', { gateway: g })
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: '更新日志' }))
@@ -583,12 +588,12 @@ describe('端口与更新设置', () => {
     expect(await within(dialog).findByRole('region', { name: '更新日志读取失败' })).toHaveTextContent('GitHub 不可达，请检查网络或 API 限额')
     expect(useMessageStore.getState().messages).toContainEqual(expect.objectContaining({ tone: 'danger', message: '更新日志读取失败：GitHub 不可达，请检查网络或 API 限额' }))
     await user.click(within(dialog).getByRole('button', { name: '重试' }))
-    expect(await within(dialog).findByText('没有可展示的提交')).toBeInTheDocument()
-    expect(commits).toHaveBeenCalledTimes(2)
+    expect(await within(dialog).findByText('没有可展示的版本')).toBeInTheDocument()
+    expect(releases).toHaveBeenCalledTimes(2)
   })
   it('更新日志窗口打开时不显示关闭提示，右上角按钮与 Escape 都能关闭', async () => {
     const g = gateway()
-    g.panel.commits = vi.fn(async () => [])
+    g.panel.releases = vi.fn(async () => [])
     renderApp('/settings?tab=maintenance', { gateway: g })
     const user = userEvent.setup()
     const changelog = await screen.findByRole('button', { name: '更新日志' })

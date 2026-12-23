@@ -336,7 +336,7 @@ export function PanelMaintenanceSettings() {
         <Button variant={hasAvailableUpdate || failedDownloadTask ? 'outline' : 'primary'} type="button" className={BUTTON} disabled={unavailable || checkingAny} isLoading={checking} loadingText="正在检查…" onClick={() => void check()}>
           检查更新
         </Button>
-        <PanelChangelogDialog source={source} channel={channel} currentCommit={info?.commit ?? ''}>
+        <PanelChangelogDialog source={source} currentReleaseTag={info?.releaseTag ?? ''}>
           <Button variant="outline" type="button" className={BUTTON} disabled={!info?.available} title={info && !info.available ? info.reason : undefined}>
             更新日志
           </Button>

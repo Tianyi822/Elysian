@@ -1,7 +1,7 @@
 import type { AgentMCPCatalogProjection, AgentCapabilityRevocationQuery, AgentCapabilityRevocationPage, AgentMCPServer, AgentMCPServerInput, AgentUpdateMCPServerInput, AgentSkill, AgentSkillFilePreview, AgentSkillImportInput, AgentSkillImportTask, RuntimePage } from '@elysian/contracts'
 import type { ResourceSamplePoint, TimeRange } from './resourceMetrics'
 import type {
-  PanelCommit,
+  PanelRelease,
   PanelInfo,
   PanelPorts,
   PanelTask,
@@ -638,8 +638,8 @@ export interface PanelAdapter {
  preflightUpdate(target: PanelUpdateTarget): Promise<import('@elysian/contracts').PanelUpdatePreflight>
  info(signal?: AbortSignal): Promise<PanelInfo>
  checkUpdate(channel: PanelUpdateChannel, source: PanelUpdateSource): Promise<PanelUpdate>
- /** 更新日志：列所选更新来源最近的提交，只读上游，不改动面板状态。 */
- commits(channel: PanelUpdateChannel, source: PanelUpdateSource): Promise<PanelCommit[]>
+ /** 更新日志：列所选更新来源的正式版本与发版说明，只读上游与本地缓存，不改动面板状态。 */
+ releases(source: PanelUpdateSource): Promise<PanelRelease[]>
  ports(value: PanelPorts, requestId: string): Promise<PanelTask>
  restart(requestId: string): Promise<PanelTask>
  update(target: PanelUpdateTarget, requestId: string): Promise<PanelTask>
