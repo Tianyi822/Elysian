@@ -1,3 +1,4 @@
+import { LazyMotion, domAnimation } from 'framer-motion'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -9,7 +10,7 @@ import { SystemLoadBadge } from './SystemLoadBadge'
 const load = { m1: 0.42, m5: 0.18, m15: 0.07 }
 
 function renderBadge(memory: PlatformMemoryView, { hasLoad = true, navigation = false } = {}) {
-  render(<Tooltip.Provider><SystemLoadBadge memory={memory} load={hasLoad ? load : undefined} navigation={navigation} /></Tooltip.Provider>)
+  render(<LazyMotion features={domAnimation}><Tooltip.Provider><SystemLoadBadge memory={memory} load={hasLoad ? load : undefined} navigation={navigation} /></Tooltip.Provider></LazyMotion>)
   return screen.getByRole('button', { name: '系统负载' })
 }
 

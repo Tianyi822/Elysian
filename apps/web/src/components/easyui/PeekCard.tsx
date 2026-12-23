@@ -6,7 +6,7 @@
  * Adaptations are recorded in ./upstream.json.
  */
 import * as Popover from '@radix-ui/react-popover'
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'framer-motion'
+import { AnimatePresence, m as motion, useIsPresent, useReducedMotion } from 'framer-motion'
 import { useContext, type ComponentProps, type ReactNode } from 'react'
 import { ButtonPressFeedback } from '../Button'
 import { motionTransitions } from './motion-tokens'

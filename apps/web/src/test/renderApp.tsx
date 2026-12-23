@@ -1,3 +1,4 @@
+import { LazyMotion, domAnimation } from 'framer-motion'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { render } from '@testing-library/react'
 import { RouterProvider } from 'react-router'
@@ -29,7 +30,9 @@ export function renderApp(path = '/', options: { gateway?: ElysianGateway } = {}
     <RoutedThemeProvider router={router}>
       <Tooltip.Provider delayDuration={0}>
         <GatewayProvider gateway={gateway}>
-          <RouterProvider router={router} />
+          <LazyMotion features={domAnimation}>
+            <RouterProvider router={router} />
+          </LazyMotion>
         </GatewayProvider>
       </Tooltip.Provider>
     </RoutedThemeProvider>,

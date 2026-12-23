@@ -7,7 +7,7 @@
 'use client';
 
 import React, { forwardRef, useEffect, useState } from 'react';
-import { motion, useReducedMotion, type HTMLMotionProps } from 'framer-motion';
+import { m as motion, useReducedMotion, type HTMLMotionProps } from 'framer-motion';
 import { cn } from './utils';
 import { motionTransitions } from './motion-tokens';
 
