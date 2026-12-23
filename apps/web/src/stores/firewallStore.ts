@@ -108,8 +108,8 @@ function notify(message: string, tone: 'success' | 'danger' = 'success'): void {
 }
 
 async function readFirewall(gateway: ElysianGateway) {
-  const [toggles, rules, ipRules, forwards] = await Promise.all([
-    gateway.firewall.toggles(), gateway.firewall.list(), gateway.firewall.listIpRules(), gateway.firewall.listForwards(),
+  const [{ toggles, rules }, ipRules, forwards] = await Promise.all([
+    gateway.firewall.overview(), gateway.firewall.listIpRules(), gateway.firewall.listForwards(),
   ])
   return { toggles, rules, ipRules, forwards }
 }
@@ -566,3 +566,4 @@ export const useFirewallStore = create<FirewallState>((set, get, store) => {
   },
 })
 })
+

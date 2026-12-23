@@ -260,7 +260,10 @@ export type DockerFirewallInventory = {
   guard: { state: typeof DOCKER_FIREWALL_GUARD_STATES[number]; kernelVerified: boolean }
 }
 
+export type FirewallOverview = { toggles: FirewallToggles; rules: readonly FirewallRule[] }
+
 export interface FirewallAdapter {
+  overview(): Promise<FirewallOverview>
   list(): Promise<readonly FirewallRule[]>
   dockerPorts(): Promise<DockerFirewallInventory>
   toggles(): Promise<FirewallToggles>

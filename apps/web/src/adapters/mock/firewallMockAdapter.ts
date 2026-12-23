@@ -46,6 +46,11 @@ export class MockFirewallAdapter implements FirewallAdapter {
     return { inventory: 'ready', ports, guard: { state: 'unsupported', kernelVerified: false } }
   }
 
+  async overview() {
+    const [rules, toggles] = await Promise.all([this.list(), this.toggles()])
+    return { rules, toggles }
+  }
+
   async list(): Promise<readonly FirewallRule[]> {
     return getFirewallRules()
   }

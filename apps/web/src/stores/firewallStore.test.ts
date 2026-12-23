@@ -34,6 +34,10 @@ function gatewayWith(overrides: Partial<ElysianGateway['firewall']> = {}): Elysi
   return {
     session: { login: async () => {}, logout: async () => {} },
     firewall: {
+      async overview(this: ElysianGateway['firewall']) {
+        const [toggles, rules] = await Promise.all([this.toggles(), this.list()])
+        return { toggles, rules }
+      },
       toggles: async () => ({ ...TOGGLES }),
       list: async () => [],
       listIpRules: async () => [],

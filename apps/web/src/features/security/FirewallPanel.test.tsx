@@ -27,6 +27,10 @@ function sessionGateway(overrides: Partial<ElysianGateway['firewall']> = {}): El
     ...base,
     // 适配器方法在原型上，展开会丢；显式委托再叠加覆盖项。
     firewall: {
+      async overview(this: ElysianGateway['firewall']) {
+        const [toggles, rules] = await Promise.all([this.toggles(), this.list()])
+        return { toggles, rules }
+      },
       dockerPorts: async () => ({ inventory: 'ready', ports: [], guard: { state: 'unsupported', kernelVerified: false } }),
       list: () => firewall.list(),
       toggles: () => firewall.toggles(),

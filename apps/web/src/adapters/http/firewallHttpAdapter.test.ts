@@ -81,6 +81,14 @@ describe('parseFirewallOverviewResponse', () => {
     rules: [RULE],
   }
 
+  it('完整快照只发一次请求', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(valid))
+    try {
+      expect(await createHttpFirewallAdapter().overview()).toEqual(valid)
+      expect(fetch).toHaveBeenCalledTimes(1)
+    } finally { fetch.mockRestore() }
+  })
+
   it('接受开关（含默认策略）与规则数组', () => {
     const overview = parseFirewallOverviewResponse(valid)
     expect(overview.toggles).toEqual({

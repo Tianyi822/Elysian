@@ -6,6 +6,7 @@ import type {
   FirewallIpRule,
   FirewallPortSync,
   FirewallRule,
+  FirewallOverview,
   FirewallRuleInput,
   FirewallScanConfig,
   FirewallScanProtection,
@@ -26,11 +27,6 @@ import type { FirewallAdapter } from '../../contracts/adapters'
  * dev/preview 的 Node 中间件，这里只做 JSON 形状校验与中文错误翻译，
  * 风格与 resourceHistoryAdapter 一致。
  */
-
-type FirewallOverview = {
-  toggles: FirewallToggles
-  rules: readonly FirewallRule[]
-}
 
 function asObject(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object') {
@@ -253,19 +249,15 @@ function ruleInputBody(input: FirewallRuleInput): string {
 
 /** Docker 运行时的防火墙 adapter：全部动作落到 /api/security/firewall/*。 */
 export function createHttpFirewallAdapter(baseUrl = '/api/security/firewall'): FirewallAdapter {
+  const overview = async () => parseFirewallOverviewResponse(await requestJson(baseUrl))
   return {
+    overview,
     async dockerPorts() {
       return parseDockerFirewallInventory(await requestJson(`${baseUrl}/docker-ports`))
     },
 
-    async list() {
-      const overview = parseFirewallOverviewResponse(await requestJson(baseUrl))
-      return overview.rules
-    },
-
-    async toggles() {
-      return parseFirewallOverviewResponse(await requestJson(baseUrl)).toggles
-    },
+    list: async () => (await overview()).rules,
+    toggles: async () => (await overview()).toggles,
 
     async setToggles(toggles) {
       return parseTogglesResponse(
