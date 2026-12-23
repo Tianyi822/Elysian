@@ -11,7 +11,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -101,13 +103,51 @@ func TestStaticManagedSubset(t *testing.T) {
 	}
 }
 
-func TestStaticLifecycleReal(t *testing.T) {
+func staticLifecycleService(t *testing.T) (*websiteService, testChain) {
+	t.Helper()
 	if os.Getenv("ELYSIAN_TEST_CADDY_SOCKET") == "" {
 		t.Skip("需隔离 Caddy")
 	}
 	chain := makeTestChain(t)
-	ctx := t.Context()
 	s := NewWebsiteService(serviceDeps{registry: NewFileWebsiteRegistry(filepath.Join(t.TempDir(), "sites.json")), caddy: integrationCaddy(t), dockerDisabled: true, docker: NewWebsiteDocker(nil, nil), mountRoot: caddyTestRoot(t), certificates: NewMemoryWebsiteCertificateStore(), trustedRoots: parseTrustedRoots(t, chain.RootPEM), listPortBindings: func(context.Context) ([]contract.PortBindingView, error) { return nil, errDockerUnavailable }})
+	return s, chain
+}
+
+func waitStaticTask(t *testing.T, m *deploymentManager, task deploymentTask, err error) deploymentTask {
+	t.Helper()
+	deadline := time.Now().Add(16 * time.Second)
+	for err == nil && activeDeployment(task.State) && task.State != "unknown" && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		task, err = m.getTask(task.ID)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task
+}
+
+func staticUpload(t *testing.T, m *deploymentManager, version string) sourceRecord {
+	t.Helper()
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for path, body := range map[string]string{"site/index.html": version, "site/health": "ok"} {
+		w, e := z.Create(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		_, _ = io.WriteString(w, body)
+	}
+	_ = z.Close()
+	src, e := m.archive(t.Context(), "site.zip", "artifact", &b)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return src
+}
+
+func TestStaticLifecycleReal(t *testing.T) {
+	s, chain := staticLifecycleService(t)
+	ctx := t.Context()
 	root, sources, logs := t.TempDir(), t.TempDir(), t.TempDir()
 	start := func() *deploymentManager {
 		s.deployments = newDeploymentManager(s, deploymentEngine{limits: defaultDeploymentLimits()}, root, sources, logs)
@@ -127,32 +167,11 @@ func TestStaticLifecycleReal(t *testing.T) {
 	}()
 	wait := func(task deploymentTask, err error) deploymentTask {
 		t.Helper()
-		deadline := time.Now().Add(16 * time.Second)
-		for err == nil && activeDeployment(task.State) && task.State != "unknown" && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-			task, err = m.getTask(task.ID)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		return task
+		return waitStaticTask(t, m, task, err)
 	}
 	submit := func(version, artifact string, check *healthCheck) deploymentTask {
 		t.Helper()
-		var b bytes.Buffer
-		z := zip.NewWriter(&b)
-		for path, body := range map[string]string{"site/index.html": version, "site/health": "ok"} {
-			w, e := z.Create(path)
-			if e != nil {
-				t.Fatal(e)
-			}
-			_, _ = io.WriteString(w, body)
-		}
-		_ = z.Close()
-		src, e := m.archive(ctx, "site.zip", "artifact", &b)
-		if e != nil {
-			t.Fatal(e)
-		}
+		src := staticUpload(t, m, version)
 		in := deploymentInput{SourceID: src.ID, RequestID: newDeploymentID(), ProjectID: project, Name: "site", Access: accessInput{Mode: "domain", Domain: "example.com"}, Config: buildConfig{Target: "static", Artifact: artifact, CandidateID: src.Report.Candidates[0].ID, HealthCheck: check}}
 		if project == "" {
 			in.Access.CertificatePEM = &chain.CertificatePEM
@@ -294,4 +313,119 @@ func TestStaticLifecycleReal(t *testing.T) {
 			t.Fatal("残留", p, e)
 		}
 	}
+}
+
+// 两个站点共用一份真实 Caddy 配置。只拦截一次候选 POST，后续恢复仍走 Unix socket 和 If-Match。
+func TestStaticRecoveryReal(t *testing.T) {
+	s, chain := staticLifecycleService(t)
+	ctx := t.Context()
+	caddy := s.deps.caddy
+	client := caddy.(caddyChannelAdapter).admin.(*caddyClient)
+	var reject atomic.Bool
+	client.requestFunc = func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodPost && req.URL.Path == "/config/" && reject.Swap(false) {
+			return jsonResponse(500, ""), nil
+		}
+		return client.client.Do(req)
+	}
+	m := newDeploymentManager(s, deploymentEngine{limits: defaultDeploymentLimits()}, t.TempDir(), t.TempDir(), t.TempDir())
+	s.deployments = m
+	t.Cleanup(func() { _ = m.Close(context.Background()) })
+	deploy := func(r WebsiteRecord, version string) deploymentTask {
+		t.Helper()
+		src := staticUpload(t, m, version)
+		in := deploymentInput{
+			RequestID: newDeploymentID(), SourceID: src.ID, ProjectID: r.ID, Name: r.Name, Port: r.Port,
+			Access: accessInput{Mode: r.AccessMode}, Config: buildConfig{Target: "static", Artifact: ".", CandidateID: src.Report.Candidates[0].ID},
+		}
+		if r.ID == "" && r.Domain != nil {
+			in.Access.Domain = *r.Domain
+			in.Access.CertificatePEM = &chain.CertificatePEM
+			in.Access.PrivateKeyPEM = &chain.PrivateKeyPEM
+		}
+		task, err := m.submit(ctx, in)
+		return waitStaticTask(t, m, task, err)
+	}
+	sites := []WebsiteRecord{
+		{Name: "direct", Port: 18351, AccessMode: AccessModeDirect},
+		{Name: "domain", AccessMode: AccessModeDomain, Domain: stringPtr("example.com")},
+	}
+	record := func(task deploymentTask) WebsiteRecord {
+		t.Helper()
+		row, err := s.record(ctx, task.ProjectID)
+		if err != nil || task.State != "succeeded" || row.CurrentRelease == nil || row.CurrentRelease.ID != task.ID {
+			t.Fatal(err, task.State, task.Error)
+		}
+		return row
+	}
+	for i, site := range sites {
+		sites[i] = record(deploy(site, site.Name+"-v1"))
+		id := sites[i].ID
+		t.Cleanup(func() {
+			if err := s.Remove(context.Background(), id); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	drop := func(site WebsiteRecord) {
+		t.Helper()
+		raw, e := caddy.CurrentConfig(ctx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		partial := parseJSONValue(raw)
+		servers := caddyServers(partial)
+		if site.Domain == nil {
+			delete(servers, "elysian_"+site.ID)
+		} else {
+			for _, name := range []string{caddyServerName, caddyRedirectServer} {
+				object(servers[name])["routes"] = []any{}
+			}
+		}
+		data, err := marshalJSONCompact(partial)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.replaceConfig(ctx, parseJSONValue(raw), data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verify := func() {
+		t.Helper()
+		for _, site := range sites {
+			row, err := s.record(ctx, site.ID)
+			if err != nil || !reflect.DeepEqual(row, site) {
+				t.Fatal("登记已改变", err)
+			}
+			if err = s.verifyStatic(ctx, row); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for i, site := range sites {
+		drop(sites[1-i])
+		if err := s.verifyStatic(ctx, site); err != nil {
+			t.Fatal(err)
+		}
+		reject.Store(true)
+		task := deploy(site, site.Name+"-v2")
+		if reject.Load() || task.State != "failed" || !strings.Contains(task.Error, "HTTP 500") ||
+			task.Pending != nil || task.Previous != nil || s.foreignConfig.Load() || m.hasPendingSwitch() {
+			t.Fatal(site.Name, task.State, task.Error)
+		}
+		if _, err := os.Stat(filepath.Join(site.RootDir, ".releases", task.ID)); !os.IsNotExist(err) {
+			t.Fatal("失败候选仍然存在", err)
+		}
+		verify()
+		sites[i] = record(deploy(site, site.Name+"-v2"))
+		verify()
+	}
+	drop(sites[0])
+	if _, err := s.ReconcileProxy(ctx); err != nil {
+		t.Fatal(err)
+	}
+	verify()
+	drop(sites[1])
+	s.startCaddyMonitor()
+	verify()
 }
