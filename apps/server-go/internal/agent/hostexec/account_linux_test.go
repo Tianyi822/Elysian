@@ -46,14 +46,14 @@ func TestHostAccountLifecycle(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, "dev/null"), nil, 0666); err != nil {
 			t.Fatal(err)
 		}
-		exe, err := os.ReadFile(os.Args[0])
-		if err != nil {
-			t.Fatal(err)
+		// 空测试根没有动态加载器和 libc。只为 chroot 内的进程按发布配置静态编译。
+		exe := filepath.Join(root, "test")
+		build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", exe, ".")
+		build.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("编译隔离账号测试程序失败：%v\n%s", err, out)
 		}
-		if err = os.WriteFile(filepath.Join(root, "test"), exe, 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err = os.Link(filepath.Join(root, "test"), filepath.Join(root, "usr/sbin/useradd")); err != nil {
+		if err := os.Link(exe, filepath.Join(root, "usr/sbin/useradd")); err != nil {
 			t.Fatal(err)
 		}
 		cmd := exec.Command("/test", "-test.run=^TestHostAccountLifecycle$")
