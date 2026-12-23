@@ -139,8 +139,24 @@ func (s *websiteService) ownedSubset(ctx context.Context, current any, expected 
 	return reflect.DeepEqual(current, expected)
 }
 
-// 仅替换确切的旧投影或安装基线。比较完整配置，防止同名路由与额外日志被覆盖。
+// ownedSubset 会裁剪投影中的路由。每次从原文独立解码，不能改动待下发的完整配置。
+func (s *websiteService) matchesManagedRoutes(ctx context.Context, current any, raw json.RawMessage, rows []WebsiteRecord) bool {
+	expected := parseJSONValue(raw)
+	return reflect.DeepEqual(current, expected) || s.ownedSubset(ctx, current, expected, rows)
+}
+
+type routeChange uint8
+
+const (
+	updateRoutes routeChange = iota
+	restoreRoutes
+)
+
 func (s *websiteService) changeRoutes(ctx context.Context, before, after []WebsiteRecord) (json.RawMessage, any, error) {
+	return s.reconcileRoutes(ctx, before, after, updateRoutes)
+}
+
+func (s *websiteService) reconcileRoutes(ctx context.Context, before, after []WebsiteRecord, mode routeChange) (json.RawMessage, any, error) {
 	raw, ce := s.deps.caddy.CurrentConfig(ctx)
 	if ce != nil {
 		return nil, nil, ce
@@ -163,7 +179,14 @@ func (s *websiteService) changeRoutes(ctx context.Context, before, after []Websi
 		return nil, nil, err
 	}
 	empty, _ := BuildCaddyConfig(nil, s.deps.caddy.AdminListen())
-	if !reflect.DeepEqual(current, parseJSONValue(old)) && !reflect.DeepEqual(current, parseJSONValue(empty)) && !trustedBaseline(current, s.deps.caddy.AdminListen()) && !s.ownedSubset(ctx, current, parseJSONValue(old), before) {
+	owned := s.matchesManagedRoutes(ctx, current, old, before) ||
+		reflect.DeepEqual(current, parseJSONValue(empty)) || trustedBaseline(current, s.deps.caddy.AdminListen())
+	// 候选写入失败或重启时，Caddy 可能仍是缺少部分路由的原配置。
+	// 仅恢复时允许按恢复目标再次核对整份配置，不能逐条混用两个版本。
+	if !owned && mode == restoreRoutes {
+		owned = s.matchesManagedRoutes(ctx, current, next, after)
+	}
+	if !owned {
 		s.foreignConfig.Store(true)
 		return nil, nil, shared.Conflict("宿主 Caddy 存在面板外的配置，拒绝覆盖")
 	}

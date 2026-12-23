@@ -120,14 +120,22 @@ func (s *websiteService) restoreSite(ctx context.Context, prev *WebsiteRecord, n
 	if err != nil {
 		return err
 	}
-	for _, row := range rows {
-		if row.ID == next.ID && !reflect.DeepEqual(row, next) && (prev == nil || !reflect.DeepEqual(row, *prev)) {
-			return errors.New("站点登记已发生其他变化，无法自动恢复")
+	var registered *WebsiteRecord
+	for i := range rows {
+		if rows[i].ID == next.ID {
+			if registered != nil {
+				return errors.New("站点登记重复，无法自动恢复")
+			}
+			registered = &rows[i]
 		}
 	}
-	before := projectRows(rows, next.ID, &next)
-	after := projectRows(rows, next.ID, prev)
-	if _, _, err = s.changeRoutes(ctx, before, after); err != nil {
+	// 首次发布允许尚无登记。已有站点的登记若被删除，不得用检查点重新创建。
+	if !reflect.DeepEqual(registered, prev) && !reflect.DeepEqual(registered, &next) {
+		return errors.New("站点登记已发生其他变化，无法自动恢复")
+	}
+	candidate := projectRows(rows, next.ID, &next)
+	original := projectRows(rows, next.ID, prev)
+	if _, _, err = s.reconcileRoutes(ctx, candidate, original, restoreRoutes); err != nil {
 		return err
 	}
 	if prev == nil {
