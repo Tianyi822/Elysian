@@ -581,7 +581,7 @@ var DomainBoundaries = map[string]string{
 	"logs":         "平台日志读取",
 	"platform":     "面板进程内存、本机内存/CPU 使用率/负载/磁盘挂载采样、Docker 与 Caddy 依赖状态",
 	"panel":        "面板自身信息与上游更新检查",
-	"website":      "网站项目的登记、运行时版本、来源分析、部署与启停",
+	"website":      "网站项目的登记与运行状态、运行时版本、网站页已准备来源的列表与分析、部署与续跑、启停、访问切换、回滚、删除和日志；不提供来源获取与证书配置，来源须先在网站页上传或拉取",
 	"web":          "公网 URL 的 HTML、纯文本、Markdown 与 JSON 读取；正文有界截断，不执行 JavaScript、不登录、不访问内网、不读取 PDF、不提供搜索引擎",
 	"skill-load":   "已选技能的资料加载",
 	"mcp-tool":     "已接入 MCP 工具的搜索与调用",

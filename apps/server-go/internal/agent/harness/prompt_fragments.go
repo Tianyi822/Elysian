@@ -53,6 +53,9 @@ var agentPromptFragments = []promptFragment{
 	{id: "database-image-pull", when: ordinaryChatDiscovery,
 		requires: []promptCapability{{name: "docker_image_pull", source: "builtin"}, {name: "database_instances"}},
 		text:     "\n建逻辑库遇到 pull-image-first 时，按回执给出的精确版本镜像提议拉取。仅在拉取确认成功后重新调用 database_instances，并按最新决策继续部署。仅建实例时，缺镜像则经审批拉取明确的官方版本，成功后继续实例创建。版本、资源档位或网络范围仍有待用户决定时，使用既有澄清流程。"},
+	// 新片段追加在末尾，既有会话的稳定请求前缀不变。
+	{id: "website-deployment", requires: []promptCapability{{name: "website_deployment_submit", source: "builtin"}, {name: "website_list", source: "builtin"}, {name: "website_sources_list", source: "builtin"}, {name: "website_source_get", source: "builtin"}, {name: "website_deployment_resume", source: "builtin"}},
+		text: "\n部署网站前先用 website_list 核对已有项目与运行状态。来源只使用网站页已上传或拉取的结果：按精确名搜索 website_sources_list 从 ready 来源取得 sourceId，再用 website_source_get 读取识别报告；Agent 不获取新来源，证书与私钥也只由管理员在网站页配置。新项目仅直连访问，需要域名时先由管理员配好证书再切换。部署是异步写操作，提交后由 Harness 核实结果。状态为 awaiting-config 时表示构建已完成、站点尚未变更：用回执里的候选产物与建议命令向用户确认产物路径（动态服务还需入口与启动命令），再按精确名搜索 website_deployment_resume 续跑同一任务，使用原回执的 target 作为 id、任务 id 作为 taskId，并沿用原 requestId，不要重新提交部署。"},
 }
 
 func (f promptFragment) applies(a *agentExecution) bool {
