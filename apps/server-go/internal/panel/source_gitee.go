@@ -84,12 +84,12 @@ func (s GiteeSource) endpoint(path string) string {
 }
 
 type giteeRelease struct {
-	ID         int64     `json:"id"`
-	Tag        string    `json:"tag_name"`
-	Name       string    `json:"name"`
-	Body       string    `json:"body"`
-	Prerelease *bool     `json:"prerelease"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID         int64      `json:"id"`
+	Tag        string     `json:"tag_name"`
+	Name       string     `json:"name"`
+	Body       string     `json:"body"`
+	Prerelease *bool      `json:"prerelease"`
+	CreatedAt  *time.Time `json:"created_at"`
 }
 
 func (s GiteeSource) release(ctx context.Context, tag string) (giteeRelease, error) {
@@ -291,7 +291,12 @@ func (s GiteeSource) Releases(ctx context.Context, limit int) ([]ReleaseLog, err
 			if release.Prerelease == nil || *release.Prerelease || !strings.HasPrefix(release.Tag, "v") || len(release.Tag) > 1024 {
 				continue
 			}
-			result = append(result, ReleaseLog{Tag: release.Tag, Notes: release.Body, Time: release.CreatedAt})
+			var published *time.Time
+			if release.CreatedAt != nil && !release.CreatedAt.IsZero() {
+				value := release.CreatedAt.UTC()
+				published = &value
+			}
+			result = append(result, ReleaseLog{Tag: release.Tag, Notes: release.Body, Time: published})
 			if len(result) == limit {
 				return result, nil
 			}

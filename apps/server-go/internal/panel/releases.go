@@ -6,11 +6,15 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"elysian/server/internal/config"
 )
 
-const releaseCacheLimit = 30
+const (
+	releaseDisplayLimit = 30
+	releaseCacheLimit   = 100
+)
 
 type releaseCache struct {
 	Version  int          `json:"version"`
@@ -23,6 +27,14 @@ func releaseLimit(limit int) int {
 		return releaseCacheLimit
 	}
 	return limit
+}
+
+func normalizedReleaseTime(value *time.Time) *time.Time {
+	if value == nil || value.IsZero() {
+		return nil
+	}
+	utc := value.UTC()
+	return &utc
 }
 
 func (s Store) readReleaseCache(source UpdateSource) []ReleaseLog {
@@ -40,6 +52,9 @@ func (s Store) readReleaseCache(source UpdateSource) []ReleaseLog {
 			return nil
 		}
 		seen[row.Tag] = true
+	}
+	for i := range cache.Releases {
+		cache.Releases[i].Time = normalizedReleaseTime(cache.Releases[i].Time)
 	}
 	return cache.Releases
 }
@@ -72,8 +87,16 @@ func mergeReleases(cached, upstream []ReleaseLog, limit int) []ReleaseLog {
 		rows = append(rows, row)
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
-		if !rows[i].Time.Equal(rows[j].Time) {
-			return rows[i].Time.After(rows[j].Time)
+		left, right := normalizedReleaseTime(rows[i].Time), normalizedReleaseTime(rows[j].Time)
+		if left == nil || right == nil {
+			if left != nil {
+				return true
+			}
+			if right != nil {
+				return false
+			}
+		} else if !left.Equal(*right) {
+			return left.After(*right)
 		}
 		return rows[i].Tag > rows[j].Tag
 	})
@@ -88,14 +111,22 @@ func sameReleases(a, b []ReleaseLog) bool {
 		return false
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		if a[i].Tag != b[i].Tag || a[i].Notes != b[i].Notes {
+			return false
+		}
+		left, right := normalizedReleaseTime(a[i].Time), normalizedReleaseTime(b[i].Time)
+		if left == nil || right == nil {
+			if left != nil || right != nil {
+				return false
+			}
+		} else if !left.Equal(*right) {
 			return false
 		}
 	}
 	return true
 }
 
-// ReleasesFrom 返回正式发版记录。已有版本沿用本地缓存，新版本从上游补充，缓存最多保留 30 条。
+// ReleasesFrom 返回正式发版记录。已有版本沿用本地缓存，新版本从上游补充，缓存最多保留 100 条。
 func (m Manager) ReleasesFrom(ctx context.Context, source UpdateSource, limit int) ([]ReleaseLog, error) {
 	source = normalizeSource(source)
 	selected, err := selectSource(m.Source, source, m.Sources)

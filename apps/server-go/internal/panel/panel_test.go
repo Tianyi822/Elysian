@@ -388,7 +388,7 @@ func TestGitHubReleasesListsFormalVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(releases) != 1 || releases[0].Tag != "v1.2.0" || releases[0].Notes != "- 修复问题\n- 新增能力" || releases[0].Time.Year() != 2026 || releases[0].Time.Month() != time.October {
+	if len(releases) != 1 || releases[0].Tag != "v1.2.0" || releases[0].Notes != "- 修复问题\n- 新增能力" || releases[0].Time == nil || releases[0].Time.Year() != 2026 || releases[0].Time.Month() != time.October {
 		t.Fatalf("发行版列表解析失败：%+v", releases)
 	}
 }

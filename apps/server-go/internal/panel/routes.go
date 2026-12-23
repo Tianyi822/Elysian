@@ -433,7 +433,7 @@ func (m Manager) Router() chi.Router {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		releases, err := seam.PanelAction(ctx, "panel_update_history", map[string]any{"source": string(source), "limit": releaseCacheLimit}, func() ([]ReleaseLog, error) { return m.ReleasesFrom(ctx, source, releaseCacheLimit) })
+		releases, err := seam.PanelAction(ctx, "panel_update_history", map[string]any{"source": string(source), "limit": releaseDisplayLimit}, func() ([]ReleaseLog, error) { return m.ReleasesFrom(ctx, source, releaseDisplayLimit) })
 		if err != nil {
 			shared.SendError(w, 502, err.Error())
 			return

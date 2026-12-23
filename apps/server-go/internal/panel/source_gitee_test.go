@@ -106,7 +106,7 @@ func TestGiteePinnedDownloadAndReleaseSelection(t *testing.T) {
 		}
 	}
 	releases, err := source.Releases(context.Background(), 30)
-	if err != nil || len(releases) != 2 || releases[0].Tag != "v1.3.0" || releases[1].Tag != "v1.2.0" || releases[1].Notes != "- 正式说明" || releases[1].Time.Day() != 4 {
+	if err != nil || len(releases) != 2 || releases[0].Tag != "v1.3.0" || releases[1].Tag != "v1.2.0" || releases[1].Notes != "- 正式说明" || releases[1].Time == nil || releases[1].Time.Day() != 4 {
 		t.Fatalf("Gitee 发行版列表解析错误：%+v %v", releases, err)
 	}
 	if err := source.Download(context.Background(), sha, filepath.Join(t.TempDir(), "bundle")); err != nil {

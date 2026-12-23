@@ -32,7 +32,8 @@ func (s *releasesTestSource) Releases(_ context.Context, limit int) ([]ReleaseLo
 func (s *releasesTestSource) Download(context.Context, string, string) error { return nil }
 
 func releaseFixture(tag, notes string, day int) ReleaseLog {
-	return ReleaseLog{Tag: tag, Notes: notes, Time: time.Date(2026, 10, day, 8, 0, 0, 0, time.UTC)}
+	value := time.Date(2026, 10, day, 8, 0, 0, 0, time.UTC)
+	return ReleaseLog{Tag: tag, Notes: notes, Time: &value}
 }
 
 func TestReleasesCachePreservesExistingTagsAndAddsNewOnes(t *testing.T) {
@@ -65,10 +66,11 @@ func TestReleasesCachePreservesExistingTagsAndAddsNewOnes(t *testing.T) {
 
 func TestReleasesCacheIsBoundedToThirtyNewestEntries(t *testing.T) {
 	store := Store{Root: t.TempDir()}
-	rows := make([]ReleaseLog, 0, 35)
+	rows := make([]ReleaseLog, 0, 120)
 	base := time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)
-	for i := 0; i < 35; i++ {
-		rows = append(rows, ReleaseLog{Tag: "v0.0." + string(rune('a'+i)), Notes: "说明", Time: base.Add(time.Duration(i) * time.Hour)})
+	for i := 0; i < 120; i++ {
+		value := base.Add(time.Duration(i) * time.Hour)
+		rows = append(rows, ReleaseLog{Tag: "v0.0." + string(rune('a'+i)), Notes: "说明", Time: &value})
 	}
 	source := &releasesTestSource{releases: rows}
 	manager := Manager{Store: store, Source: source}
@@ -76,8 +78,8 @@ func TestReleasesCacheIsBoundedToThirtyNewestEntries(t *testing.T) {
 	if err != nil || len(got) != releaseCacheLimit {
 		t.Fatalf("缓存上限未生效：len=%d %v", len(got), err)
 	}
-	if got[0].Tag != rows[34].Tag || got[29].Tag != rows[5].Tag {
-		t.Fatalf("未保留最新 30 条：first=%s last=%s", got[0].Tag, got[29].Tag)
+	if got[0].Tag != rows[119].Tag || got[99].Tag != rows[20].Tag {
+		t.Fatalf("未保留最新 100 条：first=%s last=%s", got[0].Tag, got[34].Tag)
 	}
 	cached := store.readReleaseCache(SourceGitHub)
 	if len(cached) != releaseCacheLimit {
@@ -126,7 +128,7 @@ func TestReleasesRouteReturnsFormalReleaseListAndRejectsInvalidSource(t *testing
 		t.Fatalf("读取发行版失败：%d %s", response.Code, response.Body.String())
 	}
 	var rows []ReleaseLog
-	if err := json.NewDecoder(response.Body).Decode(&rows); err != nil || len(rows) != 1 || rows[0].Tag != "v1.2.0" || rows[0].Notes != "- 更新说明" || rows[0].Time.Day() != 4 {
+	if err := json.NewDecoder(response.Body).Decode(&rows); err != nil || len(rows) != 1 || rows[0].Tag != "v1.2.0" || rows[0].Notes != "- 更新说明" || rows[0].Time == nil || rows[0].Time.Day() != 4 {
 		t.Fatalf("发行版响应错误：%+v %v", rows, err)
 	}
 }

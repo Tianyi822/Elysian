@@ -117,28 +117,30 @@ func (s GitHubSource) Releases(ctx context.Context, limit int) ([]ReleaseLog, er
 	if limit < 1 || limit > 100 {
 		limit = 30
 	}
-	r, err := s.get(ctx, s.api()+"/repos/"+panelRepository+"/releases?per_page=100")
-	if err != nil {
-		return nil, err
-	}
-	defer r.Body.Close()
-	var result []githubRelease
-	if err = json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&result); err != nil {
-		return nil, fmt.Errorf("GitHub 发布列表无效")
-	}
 	releases := make([]ReleaseLog, 0, limit)
-	for _, item := range result {
-		if !item.formal() {
-			continue
+	for page := 1; page <= 100 && len(releases) < limit; page++ {
+		result, err := s.listReleases(ctx, page)
+		if err != nil {
+			return nil, err
 		}
-		published := time.Time{}
-		if item.PublishedAt != nil {
-			published = *item.PublishedAt
-		} else if item.CreatedAt != nil {
-			published = *item.CreatedAt
+		for _, item := range result {
+			if !item.formal() {
+				continue
+			}
+			var published *time.Time
+			if item.PublishedAt != nil && !item.PublishedAt.IsZero() {
+				value := item.PublishedAt.UTC()
+				published = &value
+			} else if item.CreatedAt != nil && !item.CreatedAt.IsZero() {
+				value := item.CreatedAt.UTC()
+				published = &value
+			}
+			releases = append(releases, ReleaseLog{Tag: item.Tag, Notes: item.Body, Time: published})
+			if len(releases) == limit {
+				break
+			}
 		}
-		releases = append(releases, ReleaseLog{Tag: item.Tag, Notes: item.Body, Time: published})
-		if len(releases) == limit {
+		if len(result) < 100 {
 			break
 		}
 	}
@@ -190,7 +192,12 @@ func (s GitHubSource) listReleases(ctx context.Context, page int) ([]githubRelea
 	}
 	defer r.Body.Close()
 	var releases []githubRelease
-	if err = json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&releases); err != nil || releases == nil {
+	const maxReleasePageBytes = 16 << 20
+	data, readErr := io.ReadAll(io.LimitReader(r.Body, maxReleasePageBytes+1))
+	if readErr != nil || len(data) > maxReleasePageBytes {
+		return nil, errors.New("GitHub 发布列表超过读取上限")
+	}
+	if err = json.Unmarshal(data, &releases); err != nil || releases == nil {
 		return nil, errors.New("GitHub 发布列表无效")
 	}
 	return releases, nil
