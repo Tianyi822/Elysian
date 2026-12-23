@@ -69,8 +69,9 @@ export function parsePanelReleases(value: unknown): PanelRelease[] {
   if (!Array.isArray(value)) throw new Error('更新日志响应无效')
   return value.map((item) => {
     const { tag, notes, time } = object(item)
-    if (typeof tag !== 'string' || typeof notes !== 'string' || typeof time !== 'string') throw new Error('更新日志响应无效')
-    return { tag, notes, time }
+    if (typeof tag !== 'string' || typeof notes !== 'string' || time !== undefined && time !== null && typeof time !== 'string') throw new Error('更新日志响应无效')
+    const validTime = typeof time === 'string' && Number.isFinite(Date.parse(time)) ? time : undefined
+    return { tag, notes, ...(validTime ? { time: validTime } : {}) }
   })
 }
 /** 网络层失败（连不上、30 秒中止、响应体损坏）的标记：调用方据此区分「断连」与「HTTP 错误响应」。 */

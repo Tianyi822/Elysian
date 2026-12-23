@@ -297,7 +297,11 @@ func runUpgrade(opts upgradeOptions, stdin *os.File, stdout, stderr io.Writer, d
 func upgradeReleaseNotes(releases []client.PanelRelease, targetTag string) string {
 	for _, release := range releases {
 		if release.Tag == targetTag {
-			return release.Tag + "  " + release.Time + "\n" + termui.Safe(release.Notes) + "\n\n"
+			header := release.Tag
+			if _, err := time.Parse(time.RFC3339Nano, release.Time); err == nil {
+				header += "  " + release.Time
+			}
+			return header + "\n" + termui.Safe(release.Notes) + "\n\n"
 		}
 	}
 	return "暂无更新说明"

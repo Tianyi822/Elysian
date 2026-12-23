@@ -53,7 +53,7 @@ export type PanelUpdatePreflight = {
 export type PanelUpdateTarget = Pick<PanelUpdate, 'channel' | 'targetCommit' | 'releaseTag'> & { source?: PanelHistoricalUpdateSource; resourcePlan?: PanelResourcePlan }
 export type PanelTaskReport = { task: PanelTask; logs: string; nextOffset: number; hasMore?: boolean }
 /** 所选发布平台的一条正式发版记录，从新到旧排列，供面板的更新日志窗口呈现。 */
-export type PanelRelease = { tag: string; notes: string; time: string }
+export type PanelRelease = { tag: string; notes: string; time?: string }
 export function panelTaskIsActive(task: PanelTask): boolean { return task.state === 'queued' || task.state === 'running' }
 export function validatePanelPorts(ports: PanelPorts): string | null {
   if (![ports.frontendPort, ports.backendPort].every((port) => Number.isInteger(port) && port >= 1 && port <= 65535)) return '端口必须是 1–65535 的整数'

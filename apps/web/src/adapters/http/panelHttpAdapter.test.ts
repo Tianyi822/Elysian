@@ -119,9 +119,9 @@ describe('面板维护 HTTP 契约', () => {
     expect(fetch.mock.calls[1]?.[0]).toBe('/api/panel/releases?source=github')
     expect(fetch.mock.calls[2]?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ ...target, requestId: 'stable-request' }) })
   })
-  it('更新日志响应拒绝缺少字段的发行版记录', async () => {
+  it('更新日志响应允许缺失或无效的发布时间', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify([{ tag: 'v1.0.0', notes: '说明' }]))))
-    await expect(createHttpPanelAdapter().releases('github')).rejects.toThrow('更新日志响应无效')
+    await expect(createHttpPanelAdapter().releases('github')).resolves.toEqual([{ tag: 'v1.0.0', notes: '说明' }])
   })
   it('拒绝其他策略的检查结果，避免发版选择执行默认分支', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ channel: 'commit', source: 'github', releaseTag: '', repository: 'Tianyi822/Elysian', branch: 'main', currentCommit: 'a'.repeat(40), targetCommit: 'b'.repeat(40), message: '更新', available: true }))))
