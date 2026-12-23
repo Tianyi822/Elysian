@@ -357,7 +357,7 @@ describe('三步构建与部署', () => {
     expect(screen.queryByRole('log', { name: '部署日志' })).not.toBeInTheDocument()
   })
 
-  it('后台每两秒继续回读部署日志，读完终态尾部才停止', async () => {
+  it('后台暂停日志，恢复后从已确认偏移补齐终态尾部', async () => {
     const user = userEvent.setup()
     const gateway = await open()
     await prepare('html', user)
@@ -373,6 +373,11 @@ describe('三步构建与部署', () => {
       await advance(0)
       const log = screen.getByRole('log', { name: '部署日志' })
       expect(screen.getByText(/演示部署完成/)).toBeInTheDocument()
+      await advance(6000)
+      expect(logs).not.toHaveBeenCalled()
+      visibility.mockReturnValue('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      await advance(0)
       expect(log).toHaveTextContent('已开始部署')
       const id = logs.mock.calls[0]![0]
       expect(logs).toHaveBeenCalledExactlyOnceWith(id, 0)

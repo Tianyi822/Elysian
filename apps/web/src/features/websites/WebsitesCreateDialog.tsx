@@ -145,19 +145,16 @@ export function WebsitesCreateDialog({ project, existingTask, retry, history, on
   useSilentPolling(async signal => {
     if (!taskId || !api || !currentSession()) return false
     try {
-      const previous = useWebsiteDeploymentsStore.getState().tasks.find(row => row.id === taskId)
-      const [latest, batch] = await Promise.all([api.task(taskId), api.logs(taskId, offset.current)])
+      const batch = await api.logs(taskId, offset.current)
       if (signal.aborted || !currentSession()) return false
-      const store = useWebsiteDeploymentsStore.getState()
-      if (previous === store.tasks.find(row => row.id === taskId)) store.put(latest, gateway)
       setLogError(undefined)
       if (batch.next > offset.current) { setLogs((text) => (text + batch.lines.join('')).slice(-128_000)); offset.current = batch.next }
-      return deploymentCancellable(latest) || batch.next < batch.total
+      return (!!task && deploymentCancellable(task)) || batch.next < batch.total
     } catch (e) {
       if (!currentSession()) return false
       if (!signal.aborted) setLogError(errorOf(e))
     }
-  }, { intervalMs: 2000, enabled: step === 3 && !!taskId && !!api && !retrying, immediate: true, pauseOnHidden: false, scope: taskReadScope })
+  }, { intervalMs: 2000, enabled: step === 3 && !!taskId && !!api && !retrying, immediate: true, abortOnHidden: true, scope: taskReadScope })
 
   const patch = (values: Partial<WebsiteBuildConfig>) => setConfig((old) => ({ ...old, ...values }))
   const patchHealth = (change: Partial<{ path: string; expectedStatus: number; timeoutSeconds: number }>) => {
@@ -259,7 +256,12 @@ export function WebsitesCreateDialog({ project, existingTask, retry, history, on
       if (!currentSession()) return
       setSubmitted(started)
       setConfig(started.config)
-      useWebsiteDeploymentsStore.getState().put(started, gateway)
+      const deployments = useWebsiteDeploymentsStore.getState()
+      deployments.put(started, gateway)
+      // 提交后只核实一次，后续状态由面板的共享列表推进。
+      if (deploymentCancellable(started)) void deployments.verify(gateway, started.id).catch(() => {
+        // 详情暂不可读时继续按列表回读，绝不重投。
+      })
       setStep(3)
       access.resetFiles()
       useMessageStore.getState().notify({ tone: 'info', message: task ? '部署任务已继续' : `已提交项目 ${started.name} 的部署任务` })

@@ -152,3 +152,27 @@ it('旧清单不得丢失刚提交的任务，也不会让已完成的任务重�
   expect(useWebsiteDeploymentsStore.getState().tasks).toEqual([finished])
   expect(useMessageStore.getState().messages).toHaveLength(1)
 })
+
+it('同一任务补读合并，清单复用未变化行，过期详情不覆盖新的构建阶段', async () => {
+  const gateway = createMockGateway({ eventStream: 'memory' })
+  const api = gateway.websites.deployment!
+  const store = useWebsiteDeploymentsStore.getState()
+  const late = deferred<WebsiteDeploymentTask>()
+  const detail = vi.spyOn(api, 'task').mockReturnValue(late.promise)
+  const list = vi.spyOn(api, 'list').mockResolvedValue([{ ...task }])
+  store.put(task)
+  const original = useWebsiteDeploymentsStore.getState().tasks
+  await store.load(gateway)
+  expect(useWebsiteDeploymentsStore.getState().tasks).toBe(original)
+  list.mockResolvedValue([])
+  await store.load(gateway)
+  const verify = store.verify(gateway, task.id)
+  expect(detail).toHaveBeenCalledTimes(1)
+  const newer = { ...task, state: 'publishing', updatedAt: '2026-10-04T07:30:02Z' } as const
+  store.put(newer)
+  late.resolve(task)
+  await verify
+  list.mockResolvedValue([task])
+  await store.load(gateway)
+  expect(useWebsiteDeploymentsStore.getState().tasks[0]).toBe(newer)
+})

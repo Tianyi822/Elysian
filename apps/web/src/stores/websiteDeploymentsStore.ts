@@ -26,12 +26,19 @@ function notifyTransition(previous: WebsiteDeploymentTask | undefined, task: Web
   useMessageStore.getState().notify({ tone, message: `项目 ${task.name}：${result}${task.error ? `，${task.error}` : ''}` })
 }
 
+function keepTask(previous: WebsiteDeploymentTask, incoming: WebsiteDeploymentTask) {
+  return (!deploymentPending(previous) && deploymentPending(incoming))
+    || Date.parse(previous.updatedAt) > Date.parse(incoming.updatedAt)
+    || (previous.updatedAt === incoming.updatedAt && JSON.stringify(previous) === JSON.stringify(incoming))
+}
+
 type DeploymentState = {
   tasks: readonly WebsiteDeploymentTask[]
   status: 'idle' | 'loading' | 'ready' | 'error'
   errorMessage?: string
   clearDisplay(): void
   load(gateway: ElysianGateway): Promise<void>
+  verify(gateway: ElysianGateway, id: string): Promise<void>
   put(task: WebsiteDeploymentTask, gateway?: ElysianGateway): void
   dismissed: readonly string[]
   dismiss(id: string): void
@@ -41,11 +48,15 @@ type DeploymentState = {
 
 const initialDisplay = { tasks: [], dismissed: [], cancelling: [], status: 'idle', errorMessage: undefined } as const
 const reads = createRequestGuard()
+const details = new Map<string, {
+  gateway: ElysianGateway; current: () => boolean; previous?: WebsiteDeploymentTask; promise: Promise<void>
+}>()
 
 export const useWebsiteDeploymentsStore = create<DeploymentState>((set, get) => ({
   ...initialDisplay,
   clearDisplay() {
     reads.invalidate()
+    details.clear()
     set(initialDisplay)
   },
   dismiss(id) {
@@ -67,9 +78,24 @@ export const useWebsiteDeploymentsStore = create<DeploymentState>((set, get) => 
       if (current()) set(state => ({ cancelling: state.cancelling.filter(value => value !== id) }))
     }
   },
+  verify(gateway, id) {
+    const api = gateway.websites.deployment
+    if (!api) return Promise.resolve()
+    const previous = get().tasks.find(row => row.id === id)
+    const pending = details.get(id)
+    if (pending?.gateway === gateway && pending.previous === previous && pending.current()) return pending.promise
+    const current = reads.capture()
+    const promise = api.task(id).then(task => {
+      if (current() && task.id === id && get().tasks.find(row => row.id === id) === previous) get().put(task, gateway)
+    }).finally(() => {
+      if (details.get(id)?.promise === promise) details.delete(id)
+    })
+    details.set(id, { gateway, previous, current, promise })
+    return promise
+  },
   put(task, gateway) {
     const previous = get().tasks.find(row => row.id === task.id)
-    if (previous && !deploymentPending(previous) && deploymentPending(task)) return
+    if (previous && keepTask(previous, task)) return
     notifyTransition(previous, task)
     set(state => ({ tasks: [task, ...state.tasks.filter(row => row.id !== task.id)].sort(newestFirst) }))
     if (gateway && !deploymentPending(task) && (!previous || deploymentPending(previous))) {
@@ -88,9 +114,11 @@ export const useWebsiteDeploymentsStore = create<DeploymentState>((set, get) => 
       // 读取期间可能提交了新任务、补充配置或收到弹窗回执。只合并未变更的行。
       const merged = new Map(rows.map(task => [task.id, task]))
       const latest = new Map(get().tasks.map(task => [task.id, task]))
+      const missing: string[] = []
       for (const task of latest.values()) {
         const row = merged.get(task.id)
-        if (before.get(task.id) !== task || (row && !deploymentPending(task) && deploymentPending(row))) {
+        if (!row && deploymentCancellable(task) && before.get(task.id) === task) missing.push(task.id)
+        if (before.get(task.id) !== task || (!row && deploymentCancellable(task)) || (row && keepTask(task, row))) {
           merged.set(task.id, task)
         }
       }
@@ -106,12 +134,22 @@ export const useWebsiteDeploymentsStore = create<DeploymentState>((set, get) => 
         notifyTransition(previous, task)
         if (deploymentPending(previous) && !deploymentPending(task)) finished.push(task)
       }
-      set({ tasks, status: 'ready', errorMessage: undefined })
+      const existing = get().tasks
+      const unchanged = existing.length === tasks.length && tasks.every((task, i) => existing[i] === task)
+      set({ tasks: unchanged ? existing : tasks, status: 'ready', errorMessage: undefined })
+      for (const id of missing) void get().verify(gateway, id).catch(() => {
+        if (current()) set({ errorMessage: '部署任务未出现在清单中，暂时无法核实进度' })
+      })
       if (finished.length) {
         useWebsitesStore.getState().refreshAfterDeployment(gateway, finished.flatMap(task => task.projectId ? [task.projectId] : []))
       }
     } catch (error) {
-      if (current()) set({ status: 'error', errorMessage: messageOf(error, '部署任务加载失败') })
+      if (!current()) return
+      set({ status: 'error', errorMessage: messageOf(error, '部署任务加载失败') })
+      for (const task of get().tasks.filter(deploymentCancellable)) {
+        void get().verify(gateway, task.id).catch(() => { /* 保留列表错误，下一轮重新核实。 */ })
+      }
     }
   },
 }))
+
