@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { codeLanguageLabel, highlightCode } from './codeHighlight'
+import { codeLanguageLabel } from './codeLanguage'
+import { highlightCode } from './codeHighlight'
 
 describe('代码语言着色', () => {
   it.each([

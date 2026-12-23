@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -33,11 +33,11 @@ describe('回复 Markdown', () => {
     expect(container.querySelector('pre code')).toHaveTextContent('<script>示例</script>')
   })
 
-  it('按声明语言着色并展示语言名称，行内代码不显示工具栏', () => {
+  it('按声明语言着色并展示语言名称，行内代码不显示工具栏', async () => {
     const { container } = render(markdown('运行 `const port = 48100`。\n\n```TS\nconst port: number = 48100\n```\n\n```json\n{"ready": true}\n```'))
     expect(screen.getByText('TypeScript')).toBeInTheDocument()
     expect(screen.getByText('JSON')).toBeInTheDocument()
-    expect(container.querySelector('pre code.language-ts .hljs-keyword')).toHaveTextContent('const')
+    await waitFor(() => expect(container.querySelector('pre code.language-ts .hljs-keyword')).toHaveTextContent('const'))
     expect(container.querySelector('pre code.language-json .hljs-attr')).toHaveTextContent('"ready"')
     expect(container.querySelector('p code')?.children).toHaveLength(0)
     expect(screen.getAllByRole('button', { name: '复制代码' })).toHaveLength(2)
@@ -76,7 +76,7 @@ describe('回复 Markdown', () => {
     expect(useMessageStore.getState().messages).toEqual([])
   })
 
-  it('流式未闭合围栏增量更新不重新挂载，后续文字不重复着色已完成代码', () => {
+  it('流式未闭合围栏增量更新不重新挂载，后续文字不重复着色已完成代码', async () => {
     const highlight = vi.spyOn(codeHighlight, 'highlightCode')
     const view = render(markdown('```ts\nconst port'))
     const pre = view.container.querySelector('pre')!
@@ -84,7 +84,7 @@ describe('回复 Markdown', () => {
     view.rerender(markdown('```ts\nconst port = 48100\n```'))
     expect(view.container.querySelector('pre')).toBe(pre)
     expect(pre.scrollLeft).toBe(40)
-    expect(pre.querySelector('.hljs-number')).toHaveTextContent('48100')
+    await waitFor(() => expect(pre.querySelector('.hljs-number')).toHaveTextContent('48100'))
     const calls = highlight.mock.calls.length
     view.rerender(markdown('```ts\nconst port = 48100\n```\n\n接下来检查容器。'))
     expect(highlight).toHaveBeenCalledTimes(calls)

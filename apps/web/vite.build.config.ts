@@ -29,14 +29,6 @@ export default defineConfig({
         if (log.code === 'EVAL' && log.id?.includes('jquery.terminal')) return
         defaultHandler(level, log)
       },
-      output: {
-        // 聊天/Wiki 的语法高亮独立为异步块，登录页不下载。
-        advancedChunks: {
-          groups: [
-            { name: 'highlight', test: /node_modules[\\/](?:highlight\.js|lowlight)[\\/]/ },
-          ],
-        },
-      },
     },
   },
   define: {
