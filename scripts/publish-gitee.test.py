@@ -4,6 +4,7 @@ import base64
 import importlib.util
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 import urllib.parse
@@ -112,14 +113,34 @@ class PublishTest(unittest.TestCase):
         self.assertTrue(list(snapshot)[-1].endswith('release-index.json'))
 
     def test_release_notes_include_tag_annotation_and_installation_links(self):
-        with patch.object(publish, 'tag_notes', return_value='v1.0.0 版本说明\n\n- 修复发布说明读取'):
+        with patch.object(publish, 'tag_notes', return_value=('readable', 'v1.0.0 版本说明\n\n- 修复发布说明读取')):
             notes = publish.release_notes('v1.0.0', COMMIT)
         self.assertTrue(notes.startswith('v1.0.0 版本说明\n\n- 修复发布说明读取\n\nLinux amd64 / arm64 预编译安装包。'))
         self.assertIn('elysian-linux-amd64.tar.gz', notes)
         self.assertIn('elysian-linux-arm64.tar.gz.sha256', notes)
-        with patch.object(publish, 'tag_notes', return_value=''):
+        with patch.object(publish, 'tag_notes', return_value=('lightweight', '')):
             fallback = publish.release_notes('v1.0.0', COMMIT)
         self.assertTrue(fallback.startswith('Linux amd64 / arm64 预编译安装包。'))
+        with patch.object(publish, 'tag_notes', return_value=('unknown', '')):
+            retained = publish.release_notes('v1.0.0', COMMIT, '人工保留的说明')
+        self.assertTrue(retained.startswith('人工保留的说明\n\nLinux amd64 / arm64 预编译安装包。'))
+
+    def test_tag_notes_distinguishes_annotated_lightweight_missing_and_special_text(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            subprocess.run(['git', '-C', str(repo), 'config', 'user.name', 'Fixture'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'config', 'user.email', 'fixture@example.invalid'], check=True)
+            (repo / 'file.txt').write_text('fixture', encoding='utf-8')
+            subprocess.run(['git', '-C', str(repo), 'add', 'file.txt'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'commit', '-qm', 'fixture'], check=True)
+            message = '# 版本 v1.0.0\n\n- 中文说明含 `$HOME`、反引号 `code` 和 [链接](https://example.invalid)\n'
+            (repo / 'notes.md').write_text(message, encoding='utf-8')
+            subprocess.run(['git', '-C', str(repo), 'tag', '-a', 'v1.0.0', '--cleanup=verbatim', '-F', 'notes.md'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'tag', 'v1.0.1'], check=True)
+            self.assertEqual(publish.tag_notes('v1.0.0', repo), ('readable', message.strip()))
+            self.assertEqual(publish.tag_notes('v1.0.1', repo), ('lightweight', ''))
+            self.assertEqual(publish.tag_notes('v9.9.9', repo), ('unknown', ''))
 
     def test_transport_keeps_credentials_in_body_and_uploads_multipart(self):
         requests = []

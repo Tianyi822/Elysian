@@ -152,26 +152,39 @@ def validate_archive(file, arch, commit):
         download.verify_archive(file, Path(temporary), arch, commit, time.monotonic() + 600)
 
 
-def tag_notes(tag):
-    """读取附注标签的发布说明；轻量标签或非仓库环境返回空字符串。"""
+def tag_notes(tag, repo=None):
+    """返回可读说明、已确认轻量标签或无法确认三种状态。"""
     try:
-        kind = subprocess.run(['git', 'cat-file', '-t', f'refs/tags/{tag}'],
-                              capture_output=True, text=True, timeout=10, check=False)
-        if kind.returncode != 0 or kind.stdout.strip() != 'tag':
-            return ''
-        result = subprocess.run(['git', 'for-each-ref', f'refs/tags/{tag}', '--format=%(contents)'],
-                                capture_output=True, text=True, timeout=10, check=False)
-        return result.stdout.strip() if result.returncode == 0 else ''
+        options = {'capture_output': True, 'text': True, 'timeout': 10, 'check': False}
+        if repo is not None:
+            options['cwd'] = repo
+        kind = subprocess.run(['git', 'cat-file', '-t', f'refs/tags/{tag}'], **options)
+        if kind.returncode != 0:
+            return 'unknown', ''
+        object_kind = kind.stdout.strip()
+        if object_kind == 'commit':
+            return 'lightweight', ''
+        if object_kind != 'tag':
+            return 'unknown', ''
+        result = subprocess.run(['git', 'for-each-ref', f'refs/tags/{tag}', '--format=%(contents)'], **options)
+        return ('readable', result.stdout.strip()) if result.returncode == 0 else ('unknown', '')
     except (OSError, subprocess.SubprocessError):
-        return ''
+        return 'unknown', ''
 
 
-def release_notes(tag, commit):
+def release_notes(tag, commit, existing_body=''):
     base = f'https://gitee.com/{REPO}/releases/download/{urllib.parse.quote(tag, safe="")}/'
     links = '\n'.join(f'- [{arch} 安装包]({base}elysian-linux-{arch}.tar.gz) · [SHA256]({base}elysian-linux-{arch}.tar.gz.sha256)' for arch in ['amd64', 'arm64'])
     footer = f'Linux amd64 / arm64 预编译安装包。提交：{commit}'
-    notes = tag_notes(tag)
-    return f'{notes}\n\n{footer}\n\n{links}' if notes else f'{footer}\n\n{links}'
+    state, notes = tag_notes(tag)
+    if state == 'unknown':
+        notes = existing_body.strip()
+    parts = [notes] if notes else []
+    if footer not in notes:
+        parts.append(footer)
+    if links not in notes:
+        parts.append(links)
+    return '\n\n'.join(parts)
 
 
 def verify_release(release, commit, publisher, destination):
@@ -251,7 +264,7 @@ def publish(output, commit, tag, publisher):
             publisher.upload(release, marker)
     with tempfile.TemporaryDirectory(prefix='elysian-gitee-readback-') as temporary:
         verify_release(release, commit, publisher, Path(temporary))
-    publisher.update_notes(release, release_notes(tag, commit))
+    publisher.update_notes(release, release_notes(tag, commit, release.get('body', '')))
     print(f'Gitee 发布已核验：{tag} / {commit}')
 
 

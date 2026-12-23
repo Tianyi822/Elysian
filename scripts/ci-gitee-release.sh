@@ -9,9 +9,8 @@ commit="$(git rev-parse HEAD)"
 tag="${GITEE_BRANCH#refs/tags/}"
 [[ "$commit" =~ ^[a-f0-9]{40}$ ]] && [ "$commit" = "$GITEE_COMMIT" ] || { echo '源码与触发提交不符' >&2; exit 1; }
 [[ "$tag" == v* ]] && git check-ref-format "refs/tags/$tag" || { echo '仅允许 v* 标签发布' >&2; exit 1; }
-if ! git rev-parse --verify "refs/tags/$tag^{commit}" >/dev/null 2>&1; then
-  git fetch --no-tags https://gitee.com/Chentyit/Elysian.git "refs/tags/$tag:refs/tags/$tag"
-fi
+git fetch --force --no-tags https://gitee.com/Chentyit/Elysian.git "+refs/tags/$tag:refs/tags/$tag"
+[ "$(git cat-file -t "refs/tags/$tag")" = tag ] || { echo '正式发版必须使用可读取的 annotated tag' >&2; exit 1; }
 [ "$(git rev-parse "refs/tags/$tag^{commit}")" = "$commit" ] || { echo '发版标签与完整提交不符' >&2; exit 1; }
 source_dir="$PWD"
 tools_dir="$(mktemp -d /tmp/elysian-ci-tools.XXXXXX)"
