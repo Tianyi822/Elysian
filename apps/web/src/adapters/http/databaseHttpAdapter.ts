@@ -1,5 +1,6 @@
 import { withRequestDeadline } from './requestDeadline'
-import type { DatabaseContainerInstance, DatabaseInstance } from '@elysian/contracts'
+import * as parse from './databaseResponses'
+import type { DatabaseInstance } from '@elysian/contracts'
 import type { DatabaseAdapter, DatabaseCreateInput, DatabaseCreateResult } from '../../contracts/adapters'
 import { captureAuthGeneration } from '../../utils/authGeneration'
 import { fetchWithSession, reportUnauthorized, reportUnauthorizedStatus } from './unauthorized'
@@ -13,31 +14,49 @@ export function sqliteDownloadName(disposition: string | null, fallbackId: strin
   return match?.[1]?.trim() || `${fallbackId}.sqlite`
 }
 
-function request<T>(path: string, init?: RequestInit, base = BASE, timeout?: number): Promise<T> {
-  return withRequestDeadline(init, (bounded) => readJson<T>(base + path, bounded), timeout)
+function request<T>(path: string, decode: (value: unknown) => T, init?: RequestInit, base = BASE, timeout?: number): Promise<T> {
+  const write = !!init?.method && init.method !== 'GET' && !path.endsWith('/reveal')
+  return withRequestDeadline(init, async bounded => {
+    const response = await fetchWithSession(base + path, {
+      ...bounded, headers: { ...(bounded.body ? { 'Content-Type': 'application/json' } : {}), ...bounded.headers },
+      cache: 'no-store',
+    })
+    if (reportUnauthorized(response)) throw new Error('登录状态已失效，请重新登录')
+    if (!response.ok) {
+      const body: unknown = await response.json().catch(() => null)
+      const detail = body && typeof body === 'object' && 'error' in body && typeof body.error === 'string' ? body.error : undefined
+      throw new Error(detail || `数据库请求失败（${response.status}）`)
+    }
+    try {
+      // SQLite 删除清理完成后返回 200 空主体，只有该核对入口接受这种回执。
+      const raw = await response.text()
+      const body: unknown = response.status === 204 || (raw === '' && response.status === 200 && path.startsWith('/sqlite/') && path.endsWith('/reconcile'))
+        ? undefined : JSON.parse(raw)
+      return decode(body)
+    } catch (error) {
+      if (write) throw uncertain()
+      if (error instanceof SyntaxError) throw new Error('数据库响应格式无效')
+      throw error
+    }
+  }, timeout)
 }
 
-async function readJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetchWithSession(path, {
-    ...init,
-    headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers },
-    cache: 'no-store',
-  })
-  if (response.status === 204) return undefined as T
-  const body = await response.json() as T & { error?: string }
-  if (!response.ok) {
-    if (reportUnauthorized(response)) throw new Error('登录状态已失效，请重新登录')
-    throw new Error(body.error ?? `数据库请求失败（${response.status}）`)
-  }
-  return body
+function uncertain() { return new Error('数据库回执无效，操作结果尚未确认，请刷新核实后再决定是否重试') }
+function matching<T extends { id: string }>(row: T, id: string) {
+  if (row.id !== id) throw uncertain()
+  return row
+}
+
+function acknowledge(body: unknown) {
+  if (body !== undefined && parse.object(body).ok !== true) throw uncertain()
 }
 
 export function createHttpDatabaseAdapter(): DatabaseAdapter {
   return {
-    list: () => request<DatabaseContainerInstance[]>('/'),
-    listSqlite: () => request<DatabaseInstance[]>('/sqlite'),
+    list: () => request('/', body => parse.rows(body, parse.container)),
+    listSqlite: () => request('/sqlite', body => parse.rows(body, parse.sqlite)),
     async sqliteFileCount(signal) {
-      const body = await request<{ count?: unknown }>('/sqlite/file-count', { signal })
+      const body = await request('/sqlite/file-count', parse.object, { signal })
       const count = body?.count
       if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
         throw new Error('SQLite 文件数响应格式无效')
@@ -46,7 +65,7 @@ export function createHttpDatabaseAdapter(): DatabaseAdapter {
     },
     async create(input: DatabaseCreateInput, onProgress): Promise<DatabaseCreateResult> {
       if (input.kind === 'file') {
-        if (input.origin === 'created') return { instance: await request<DatabaseInstance>('/sqlite', { method: 'POST', body: JSON.stringify({ name: input.name }) }), firewallPort: null }
+        if (input.origin === 'created') return { instance: await request('/sqlite', parse.sqlite, { method: 'POST', body: JSON.stringify({ name: input.name }) }), firewallPort: null }
         if (!input.file) throw new Error('请选择实际 SQLite 文件')
         const instance = await new Promise<DatabaseInstance>((resolve, reject) => {
           const xhr = new XMLHttpRequest()
@@ -56,51 +75,60 @@ export function createHttpDatabaseAdapter(): DatabaseAdapter {
           xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress?.(Math.round(event.loaded / event.total * 100)) }
           xhr.onerror = () => reject(new Error('SQLite 文件上传失败'))
           xhr.onload = () => {
-            let body: DatabaseInstance & { error?: string }
-            try { body = JSON.parse(xhr.responseText) as typeof body } catch { reject(new Error('SQLite 上传响应无效')); return }
-            if (xhr.status < 200 || xhr.status >= 300) {
-              // 会话过期：按状态号上报（XHR 拿不到 Response 对象），错误不透传 HTTP 401。
-              if (reportUnauthorizedStatus(xhr.status, generation)) reject(new Error('登录状态已失效，请重新登录'))
-              else reject(new Error(body.error ?? 'SQLite 文件上传失败'))
+            if (reportUnauthorizedStatus(xhr.status, generation)) {
+              reject(new Error('登录状态已失效，请重新登录'))
+              return
             }
-            else resolve(body)
+            const success = xhr.status >= 200 && xhr.status < 300
+            try {
+              const body: unknown = JSON.parse(xhr.responseText)
+              if (success) resolve(parse.sqlite(body))
+              else {
+                const detail = parse.object(body).error
+                reject(new Error(typeof detail === 'string' ? detail : 'SQLite 文件上传失败'))
+              }
+            } catch { reject(success ? uncertain() : new Error('SQLite 文件上传失败')) }
           }
           xhr.send(input.file)
         })
         return { instance, firewallPort: null }
       }
       if (!input.versionTag || !input.imageId) throw new Error('请选择数据库镜像版本')
-      const body = await request<{ instance: DatabaseContainerInstance; firewallPort: unknown }>('/database-instances', { method: 'POST', body: JSON.stringify({
+      return request('/database-instances', value => {
+        const body = parse.object(value)
+        const instance = parse.container(body.instance)
+        if (instance.engine !== input.engine) throw uncertain()
+        return { instance, firewallPort: parseFirewallPortSync(body.firewallPort ?? null) }
+      }, { method: 'POST', body: JSON.stringify({
         engine: input.engine, versionTag: input.versionTag, containerName: input.containerName, imageId: input.imageId,
         accessScope: input.accessScope, hostPort: input.hostPort, confirmPublic: input.confirmPublic,
       }) }, '/api/docker', 30 * 60_000)
-      return { instance: body.instance, firewallPort: parseFirewallPortSync(body.firewallPort ?? null) }
     },
     async removeSqlite(id) {
-      await request(`/sqlite/${encodeURIComponent(id)}`, { method: 'DELETE', body: JSON.stringify({ confirm: 'DELETE_SQLITE_FILE' }) })
+      await request(`/sqlite/${encodeURIComponent(id)}`, acknowledge, { method: 'DELETE', body: JSON.stringify({ confirm: 'DELETE_SQLITE_FILE' }) })
     },
-    adopt: (id, credentials) => request<DatabaseContainerInstance>(`/${encodeURIComponent(id)}/adopt`, { method: 'POST', body: JSON.stringify(credentials) }),
+    adopt: (id, credentials) => request(`/${encodeURIComponent(id)}/adopt`, value => matching(parse.container(value), id), { method: 'POST', body: JSON.stringify(credentials) }),
     async releaseAdoption(id) {
-      await request(`/${encodeURIComponent(id)}/adoption`, { method: 'DELETE' })
+      await request(`/${encodeURIComponent(id)}/adoption`, acknowledge, { method: 'DELETE' })
     },
     async removeContainer(id, volumeName) {
-      await request(`/containers/${encodeURIComponent(id)}/database-data`, { method: 'DELETE', body: JSON.stringify({ confirm: 'DELETE_CONTAINER_AND_DATA', volumeName }) }, '/api/docker')
+      await request(`/containers/${encodeURIComponent(id)}/database-data`, acknowledge, { method: 'DELETE', body: JSON.stringify({ confirm: 'DELETE_CONTAINER_AND_DATA', volumeName }) }, '/api/docker')
     },
-    createLogical: (id, input) => request(`/${encodeURIComponent(id)}/logical-databases`, { method: 'POST', body: JSON.stringify(input) }, BASE, 120_000),
-    removeLogical: (id, logicalId) => request<void>(`/${encodeURIComponent(id)}/logical-databases/${encodeURIComponent(logicalId)}`, { method: 'DELETE', body: JSON.stringify({ confirm: 'DELETE_LOGICAL_DATABASE' }) }, BASE, 120_000),
-    resetPassword: (id, logicalId) => request<void>(`/${encodeURIComponent(id)}/${logicalId ? `logical-databases/${encodeURIComponent(logicalId)}` : 'admin'}/password-reset`, { method: 'POST' }, BASE, 120_000),
-    listLogicalTasks: (id, requestId, signal) => request(`/${encodeURIComponent(id)}/logical-database-tasks${requestId ? `?${new URLSearchParams({ requestId })}` : ''}`, { signal }),
-    reconcileLogical: (id, taskId) => request(`/${encodeURIComponent(id)}/logical-database-tasks/${encodeURIComponent(taskId)}/reconcile`, { method: 'POST' }, BASE, 120_000),
+    createLogical: (id, input) => request(`/${encodeURIComponent(id)}/logical-databases`, value => parse.logicalTask(value, id, undefined, input.requestId), { method: 'POST', body: JSON.stringify(input) }, BASE, 120_000),
+    removeLogical: (id, logicalId) => request(`/${encodeURIComponent(id)}/logical-databases/${encodeURIComponent(logicalId)}`, acknowledge, { method: 'DELETE', body: JSON.stringify({ confirm: 'DELETE_LOGICAL_DATABASE' }) }, BASE, 120_000),
+    resetPassword: (id, logicalId) => request(`/${encodeURIComponent(id)}/${logicalId ? `logical-databases/${encodeURIComponent(logicalId)}` : 'admin'}/password-reset`, acknowledge, { method: 'POST' }, BASE, 120_000),
+    listLogicalTasks: (id, requestId, signal) => request(`/${encodeURIComponent(id)}/logical-database-tasks${requestId ? `?${new URLSearchParams({ requestId })}` : ''}`, value => parse.rows(value, row => parse.logicalTask(row, id, undefined, requestId)), { signal }),
+    reconcileLogical: (id, taskId) => request(`/${encodeURIComponent(id)}/logical-database-tasks/${encodeURIComponent(taskId)}/reconcile`, value => parse.logicalTask(value, id, taskId), { method: 'POST' }, BASE, 120_000),
     reveal: (id, target) => {
       const query = target
         ? `?${new URLSearchParams({ database: target.database, username: target.username }).toString()}`
         : ''
-      return request(`/${encodeURIComponent(id)}/reveal${query}`, { method: 'POST' })
+      return request(`/${encodeURIComponent(id)}/reveal${query}`, parse.credentials, { method: 'POST' })
     },
-    reconcile: (id) => request(`/${encodeURIComponent(id)}/reconcile`, { method: 'POST' }),
-    reconcileSqlite: (id) => request(`/sqlite/${encodeURIComponent(id)}/reconcile`, { method: 'POST' }),
-    async forget(id) { await request(`/${encodeURIComponent(id)}/registration`, { method: 'DELETE' }) },
-    async forgetSqlite(id) { await request(`/sqlite/${encodeURIComponent(id)}/registration`, { method: 'DELETE' }) },
+    reconcile: (id) => request(`/${encodeURIComponent(id)}/reconcile`, value => matching(parse.container(value), id), { method: 'POST' }),
+    reconcileSqlite: (id) => request(`/sqlite/${encodeURIComponent(id)}/reconcile`, value => value === undefined ? undefined : matching(parse.sqlite(value), id), { method: 'POST' }),
+    async forget(id) { await request(`/${encodeURIComponent(id)}/registration`, acknowledge, { method: 'DELETE' }) },
+    async forgetSqlite(id) { await request(`/sqlite/${encodeURIComponent(id)}/registration`, acknowledge, { method: 'DELETE' }) },
     /**
      * 下载一致性 SQLite 快照。用 fetch 取 blob 触发下载而不是 `<a href>` 导航：
      * 导航下载够不到 401 拦截，会话过期时会把错误 JSON 当文件保存；演示文件很小，

@@ -44,10 +44,11 @@ function stubFetch(handler: (url: string, init?: RequestInit) => Response): { re
   return { requests }
 }
 
+const containerRow = { id: 'ctr-1', engine: 'MariaDB', name: 'db', version: '10.11', status: 'running', image: 'mariadb:10.11', containerId: 'ctr-1', ports: [], networks: [], credentialsVerified: false, needsAttention: false, updatedAt: '2026-09-12T08:00:00.000Z' }
+const sqliteRow = { id: 'sqlite-1', engine: 'SQLite', name: 'notes', version: '3.46', status: 'running', updatedAt: '2026-09-12T08:00:00.000Z' }
+
 describe('createHttpDatabaseAdapter 端点形状', () => {
   it('list 走容器行端点，listSqlite 走 /sqlite，两路显式分流', async () => {
-    const containerRow = { id: 'ctr-1', engine: 'MariaDB', name: 'db', version: '10.11', status: 'running', image: 'mariadb:10.11', containerId: 'ctr-1', ports: [], networks: [], credentialsVerified: false, needsAttention: false, updatedAt: '2026-09-12T08:00:00.000Z' }
-    const sqliteRow = { id: 'sqlite-1', engine: 'SQLite', name: 'notes', version: '3.46', status: 'running', updatedAt: '2026-09-12T08:00:00.000Z' }
     const { requests } = stubFetch((url) => jsonResponse(url.endsWith('/sqlite') ? [sqliteRow] : [containerRow]))
     const adapter = createHttpDatabaseAdapter()
 
@@ -65,11 +66,23 @@ describe('createHttpDatabaseAdapter 端点形状', () => {
     { name: 'removeSqlite 带确认短语', invoke: (a: ReturnType<typeof createHttpDatabaseAdapter>) => a.removeSqlite('sqlite-1'), path: '/api/databases/sqlite/sqlite-1', method: 'DELETE' },
     { name: 'removeContainer 带确认短语', invoke: (a: ReturnType<typeof createHttpDatabaseAdapter>) => a.removeContainer('ctr-1', 'volume-1'), path: '/api/docker/containers/ctr-1/database-data', method: 'DELETE' },
   ])('$name 请求正确的端点', async ({ invoke, path, method }) => {
-    const { requests } = stubFetch(() => jsonResponse(method === 'POST' ? {} : { ok: true }))
+    const { requests } = stubFetch(() => jsonResponse(path.endsWith('/reveal') ? { username: 'root', password: 'test' }
+      : method !== 'POST' ? { ok: true } : path.includes('/sqlite/') ? sqliteRow : containerRow))
     await invoke(createHttpDatabaseAdapter())
     expect(requests).toHaveLength(1)
     expect(requests[0]!.url).toBe(path)
     expect(requests[0]!.init?.method).toBe(method)
+  })
+
+  it('SQLite 删除核对允许 200 空主体，其余空回执及目标错配不能误报成功', async () => {
+    const db = createHttpDatabaseAdapter()
+    stubFetch(() => new Response(null, { status: 200 }))
+    await expect(db.reconcileSqlite('sqlite-1')).resolves.toBeUndefined()
+    await expect(db.reconcile('ctr-1')).rejects.toThrow('操作结果尚未确认')
+    stubFetch(() => jsonResponse(containerRow))
+    await expect(db.reconcile('ctr-other')).rejects.toThrow('操作结果尚未确认')
+    stubFetch(() => new Response(null, { status: 204 }))
+    await expect(db.removeContainer('ctr-1', 'volume')).resolves.toBeUndefined()
   })
 
   it('removeSqlite 与 removeContainer 的确认短语按目标类型区分', async () => {
@@ -95,7 +108,7 @@ describe('createHttpDatabaseAdapter 端点形状', () => {
   })
 
   it('创建容器只提交新建容器的目标字段，不携带逻辑库或账号', async () => {
-    const { requests } = stubFetch(() => jsonResponse({ instance: {}, firewallPort: null }))
+    const { requests } = stubFetch(() => jsonResponse({ instance: { ...containerRow, engine: 'MySQL' }, firewallPort: null }))
     await createHttpDatabaseAdapter().create({
       kind: 'container', engine: 'MySQL', versionTag: '8.4', containerName: 'elysian-mysql',
       imageId: 'sha256:abc', accessScope: 'any-host', hostPort: 43306, confirmPublic: true,
@@ -227,4 +240,24 @@ describe('sqliteDownloadName', () => {
       'sqlite-demo.sqlite',
     )
   })
+})
+
+it('拒绝无效嵌套结构、跨实例任务和无效凭据，未确认写操作不重投', async () => {
+  const { requests } = stubFetch(url => jsonResponse(
+    url.endsWith('/reveal') ? { username: 'root', password: 123 }
+      : url.endsWith('/logical-database-tasks') ? [{ id: 'task', instanceId: 'other', database: 'db', requestId: 'request', state: 'running', updatedAt: '' }]
+      : url.endsWith('/adopt') ? { ...containerRow, status: 'invalid' }
+      : [{ ...containerRow, ports: [{ containerPort: '3306', protocol: 'tcp' }] }]))
+  const db = createHttpDatabaseAdapter()
+  await expect(db.list()).rejects.toThrow('响应格式无效')
+  await expect(db.listLogicalTasks('ctr-1')).rejects.toThrow('响应格式无效')
+  await expect(db.reveal('ctr-1')).rejects.toThrow('响应格式无效')
+  await expect(db.adopt('ctr-1', { username: 'root', password: 'test' })).rejects.toThrow('操作结果尚未确认')
+  expect(requests).toHaveLength(4)
+})
+
+it('建库回执必须属于同一请求', async () => {
+  stubFetch(() => jsonResponse({ id: 'task-1', instanceId: 'ctr-1', database: 'db', requestId: 'old', state: 'running', updatedAt: '' }))
+  await expect(createHttpDatabaseAdapter().createLogical('ctr-1', { database: 'db', requestId: 'new' }))
+    .rejects.toThrow('操作结果尚未确认')
 })

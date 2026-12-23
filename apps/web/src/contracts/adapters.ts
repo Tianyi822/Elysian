@@ -349,8 +349,8 @@ export interface DatabaseAdapter {
   releaseAdoption(containerId: string): Promise<void>
   /** 纯 Docker 事实核对容器行（容器存在、运行中、镜像匹配、专属卷挂载）；通过后清除 needs-attention。 */
   reconcile(containerId: string): Promise<DatabaseContainerInstance>
-  /** 核对 SQLite 文件行。 */
-  reconcileSqlite(fileId: string): Promise<DatabaseInstance>
+  /** 核对 SQLite 文件行，已完成删除清理时没有文件回执。 */
+  reconcileSqlite(fileId: string): Promise<DatabaseInstance | undefined>
   /** 仅容器已不存在时清整组登记（不删容器与卷）；容器仍在时服务端拒绝。 */
   forget(containerId: string): Promise<void>
   /** 清理 SQLite 待处理登记。 */
