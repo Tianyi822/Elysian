@@ -98,7 +98,7 @@ func TestAgentWebsitePendingRecoveryNeverReportsTerminal(t *testing.T) {
 	m := newDeploymentManager(f.service, deploymentEngine{limits: defaultDeploymentLimits()}, t.TempDir(), t.TempDir(), t.TempDir())
 	t.Cleanup(func() { _ = m.Close(context.Background()) })
 	f.service.deployments = m
-	for _, state := range []string{"succeeded", "failed", "cancelled", "interrupted"} {
+	for _, state := range []string{"succeeded", "failed", "cancelled", "interrupted", "awaiting-config"} {
 		task := deploymentTask{ID: newDeploymentID(), State: state, Pending: &WebsiteRecord{ID: "unconfirmed"}}
 		m.tasks[task.ID] = &task
 		status, err := (&AgentFacade{service: f.service}).InspectTask(context.Background(), task.ID)
