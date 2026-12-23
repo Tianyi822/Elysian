@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -53,6 +54,18 @@ type AgentRequest struct {
 	Domain     string           `json:"domain,omitempty"`
 	Access     *accessInput     `json:"access,omitempty"`
 	Deployment *deploymentInput `json:"deployment,omitempty"`
+	Action     string           `json:"action,omitempty"`
+	Config     *buildConfig     `json:"config,omitempty"`
+}
+
+// AgentPreflightError 仅标记域已确认在派发前拒绝的输入，存储和未知执行错误原样返回。
+type AgentPreflightError struct{ *shared.InvalidRequestError }
+
+func agentPreflight(err error) error {
+	if invalid, ok := err.(*shared.InvalidRequestError); ok && invalid.Status >= 400 && invalid.Status < 500 {
+		return &AgentPreflightError{invalid}
+	}
+	return err
 }
 
 // Call 只接受有类型的领域操作，并返回脱敏后的投影。
@@ -226,7 +239,7 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 			return nil, shared.InvalidRequest("任务不属于该网站项目")
 		}
 		if action == "task" {
-			return agentTask(task), nil
+			return agentTaskDetail(task), nil
 		}
 		if action == "task_logs" {
 			page, err := shared.AgentLogPage([]any{map[string]any{"timestamp": task.CreatedAt, "stream": "status", "state": "queued"}, map[string]any{"timestamp": task.UpdatedAt, "stream": "status", "state": task.State, "testResult": task.TestResult}}, input.Cursor, input.Limit)
@@ -251,8 +264,133 @@ func agentReleaseID(release *releaseRecord) string {
 	return release.ID
 }
 
-func agentTask(task deploymentTask) any {
-	return map[string]any{"id": task.ID, "requestId": task.Input.RequestID, "projectId": task.ProjectID, "target": agentTaskTarget(task), "sourceId": task.SourceID, "state": task.State, "stage": task.Stage, "createdAt": task.CreatedAt, "updatedAt": task.UpdatedAt, "testResult": task.TestResult}
+// WebsiteAgentView 是网站登记面向 Agent 的投影：在登记事实之上补实时运行状态与
+// 版本标识。来源地址、启动命令与证书引用不进入模型上下文。
+type WebsiteAgentView struct {
+	ID               string  `json:"id"`
+	Kind             string  `json:"kind"`
+	Name             string  `json:"name"`
+	Category         string  `json:"category"`
+	DeploymentTarget string  `json:"deploymentTarget"`
+	SPAFallback      bool    `json:"spaFallback,omitempty"`
+	Port             *int    `json:"port"`
+	AccessMode       string  `json:"accessMode"`
+	Domain           *string `json:"domain"`
+	Enabled          bool    `json:"enabled"`
+	RunState         string  `json:"runState"`
+	RuntimeVersion   *string `json:"runtimeVersion"`
+	ContainerName    *string `json:"containerName"`
+	ContainerID      *string `json:"containerId"`
+	ImageRef         *string `json:"imageRef"`
+	RootDir          string  `json:"rootDir"`
+	CurrentRelease   string  `json:"currentRelease"`
+	PreviousRelease  string  `json:"previousRelease"`
+	ExpiryAt         *string `json:"expiryAt"`
+	CreatedAt        string  `json:"createdAt"`
+}
+
+// AgentSummary 仅投影登记字段。实时状态由持有服务的调用方补充。
+func AgentSummary(row WebsiteRecord) WebsiteAgentView {
+	target := row.DeploymentTarget
+	if target == "" {
+		target = "service"
+		if row.Kind == KindHTML {
+			target = "static"
+		}
+	}
+	return WebsiteAgentView{
+		DeploymentTarget: target, SPAFallback: row.CurrentRelease != nil && row.CurrentRelease.SPAFallback,
+		ID: row.ID, Kind: row.Kind, Name: row.Name, Category: row.Category,
+		Port: optionalPort(row.Port), AccessMode: row.AccessMode, Domain: row.Domain, Enabled: row.Enabled,
+		RunState: RunStateUnknown, RuntimeVersion: row.RuntimeVersion,
+		ContainerName: row.ContainerName, ContainerID: row.ContainerID, ImageRef: row.ImageRef,
+		RootDir: row.RootDir, CurrentRelease: agentReleaseID(row.CurrentRelease), PreviousRelease: agentReleaseID(row.PreviousRelease),
+		ExpiryAt: row.ExpiryAt, CreatedAt: row.CreatedAt,
+	}
+}
+
+// Summaries 按网站页的口径核对容器与 Caddy 状态，仅查询列表上限内的项目。
+func (a *AgentFacade) Summaries(ctx context.Context, limit int) ([]WebsiteAgentView, error) {
+	if err := a.Authorize(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := a.service.deps.registry.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if limit > 0 && len(rows) > limit {
+		rows = rows[:limit]
+	}
+	projects, err := a.service.projectRows(ctx, rows, a.service.currentConfigOrNull(ctx))
+	if err != nil {
+		return nil, err
+	}
+	views := make([]WebsiteAgentView, len(rows))
+	for i, row := range rows {
+		views[i] = AgentSummary(row)
+		views[i].RunState = projects[i].RunState
+	}
+	return views, nil
+}
+
+// 任务账本还保存引擎响应、网络错误和文件路径。仅提取面板生成的诊断，外部正文留在网站页。
+var agentDiagnostic = regexp.MustCompile(`^(?:(?:安装依赖|测试|构建|导出产物)失败：)?(?:` +
+	`(?:Maven 依赖仓库访问失败：|构建工具分发包获取失败：)?容器执行(?:步骤)?失败(?:，退出码 [0-9]+)?|` +
+	`Docker 操作失败（[0-9]+）|无法传入构建工作区（HTTP [0-9]+）|(?:创建|启动|停止|删除)站点容器失败|` +
+	`HTTP 就绪检查，期望 [0-9]+，最后响应 (?:[0-9]+|无响应)，耗时 [0-9]+ ms，检查未通过|内部端口 [0-9]+ 未就绪|` +
+	`Caddy 就绪检查失败（[0-9]+ ms）|Caddy 拒绝配置（HTTP [0-9]+）|宿主端口(?:为面板保留|由反向代理保留|已被占用|已被站点占用)：[0-9]+(?:/tcp)?` +
+	`)`)
+
+func agentTaskError(message string) string {
+	message, _, _ = strings.Cut(message, "\n")
+	if reason := agentDiagnostic.FindString(message); reason != "" {
+		return reason
+	}
+	switch message {
+	case "", "项目正在执行其他操作", "已构建工作区丢失，请重新部署", "项目名称已存在", "域名已被使用",
+		"站点容器身份核对失败", "站点容器挂载身份核对失败", "发布目录不可信", "发布版本目录已存在",
+		"产物路径模式无效", "JAR 产物损坏", "构建产物的 Java 字节码版本高于所选 JRE，请调整运行版本后重新部署",
+		"静态目录包含链接或已丢失", "静态版本缺少 index.html", "静态目录包含链接或特殊文件", "静态目录不可信",
+		"请核实 Caddy 对站点目录的遍历权限", "首页内容与候选 index.html 不一致", "域名路由下发未确认",
+		"Caddy 配置回读不一致", "宿主 Caddy 存在面板外的配置，拒绝覆盖", "Caddy 配置已被其他操作更改，已停止下发",
+		"任务因面板重启中断，未自动重新发布", "临时来源保留 24 小时，请重新上传或拉取":
+		return message
+	}
+	for _, reason := range []string{"镜像拉取失败", "无法准备镜像", "静态目录含敏感文件或构建工作区", "Maven 依赖仓库访问失败", "构建工具分发包获取失败", "构建容器清理结果未确认", "静态路由或版本恢复未确认", "恢复结果未确认", "安装依赖失败", "测试失败", "构建失败", "导出产物失败"} {
+		if strings.Contains(message, reason) {
+			return reason
+		}
+	}
+	if strings.Contains(message, context.DeadlineExceeded.Error()) {
+		return "部署操作超时"
+	}
+	return "部署操作失败，请结合阶段结果和网站页详情核实"
+}
+
+func agentTask(task deploymentTask) map[string]any {
+	return map[string]any{"id": task.ID, "requestId": task.Input.RequestID, "projectId": task.ProjectID, "target": agentTaskTarget(task), "sourceId": task.SourceID, "state": task.State, "stage": task.Stage, "createdAt": task.CreatedAt, "updatedAt": task.UpdatedAt, "testResult": task.TestResult, "error": agentTaskError(task.Error)}
+}
+
+// agentTaskDetail 在列表投影之上补充排障与续跑所需的受控事实。入口可用于续跑，启动命令不回传。
+func agentTaskDetail(task deploymentTask) map[string]any {
+	value := agentTask(task)
+	value["phases"] = task.Phases
+	// 匹配结果可能覆盖整个工作区。给身份、阶段和纠正证据留出回执空间。
+	artifacts := task.Artifacts
+	size := 0
+	for i, path := range artifacts {
+		encoded, _ := json.Marshal(path)
+		size += len(encoded) + 1
+		if size > 64<<10 {
+			value["artifactCount"], value["artifactsTruncated"] = len(artifacts), true
+			artifacts = artifacts[:i]
+			break
+		}
+	}
+	value["artifacts"] = artifacts
+	value["suggestedCommand"] = task.SuggestedCommand
+	value["config"] = map[string]any{"target": task.Config.Target, "candidateId": task.Config.CandidateID, "artifact": task.Config.Artifact, "entry": task.Config.Entry}
+	return value
 }
 
 func agentTaskTarget(task deploymentTask) string {
@@ -268,6 +406,7 @@ type AgentTaskStatus struct {
 	Terminal, Failed bool
 	Value            any
 	Error            string
+	Code             string
 }
 
 func (a *AgentFacade) InspectTask(ctx context.Context, id string) (AgentTaskStatus, error) {
@@ -281,12 +420,20 @@ func (a *AgentFacade) InspectTask(ctx context.Context, id string) (AgentTaskStat
 	if err != nil {
 		return AgentTaskStatus{}, err
 	}
-	terminal := !unsettledDeployment(task) && (task.State == "succeeded" || task.State == "failed" || task.State == "cancelled" || task.State == "interrupted")
-	message := ""
-	if terminal && task.State != "succeeded" {
-		message = "网站任务未成功完成，请在网站页查看详情"
+	// 等待补充配置没有在途执行：交还控制权，由续跑或取消收尾；其余终态须先确认清理完毕。
+	terminal := !unsettledDeployment(task) && (task.State == "awaiting-config" || task.State == "succeeded" || task.State == "failed" || task.State == "cancelled" || task.State == "interrupted")
+	message, code := "", ""
+	if terminal && task.State == "awaiting-config" {
+		code = "website-task-awaiting-config"
+		message = "网站部署等待补充配置：" + task.Stage
+	} else if terminal && task.State != "succeeded" {
+		// 原因取面板自写的任务文案；自由构建日志另有归属，不进入模型上下文。
+		message = "网站任务未成功完成：" + agentTaskError(task.Error)
+		if task.Error == "" {
+			message = "网站任务未成功完成：" + task.Stage
+		}
 	}
-	return AgentTaskStatus{State: task.State, RequestID: task.Input.RequestID, Stage: task.Stage, UpdatedAt: task.UpdatedAt, Terminal: terminal, Failed: terminal && task.State != "succeeded", Value: agentTask(task), Error: message}, nil
+	return AgentTaskStatus{State: task.State, RequestID: task.Input.RequestID, Stage: task.Stage, UpdatedAt: task.UpdatedAt, Terminal: terminal, Failed: terminal && task.State != "succeeded", Value: agentTaskDetail(task), Error: message, Code: code}, nil
 }
 
 func (a *AgentFacade) LookupTask(ctx context.Context, requestID string) (string, error) {

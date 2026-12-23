@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"elysian/server/internal/agent/tools"
@@ -18,7 +19,7 @@ func TestWebsiteTaskStatusPreservesActiveStagesAndEndEvidence(t *testing.T) {
 		want             tools.TaskOutcome
 	}{
 		{"queued", false, false, tools.TaskRunning}, {"building", false, false, tools.TaskRunning},
-		{"publishing", false, false, tools.TaskRunning}, {"awaiting-config", false, false, tools.TaskRunning},
+		{"publishing", false, false, tools.TaskRunning}, {"awaiting-config", true, true, tools.TaskFailed},
 		{"succeeded", true, false, tools.TaskSucceeded}, {"failed", true, true, tools.TaskFailed},
 		{"unknown", false, false, tools.TaskUnknown}, {"failed", false, false, tools.TaskUnknown},
 		{"interrupted", false, false, tools.TaskUnknown}, {"cancelled", false, false, tools.TaskUnknown},
@@ -31,6 +32,20 @@ func TestWebsiteTaskStatusPreservesActiveStagesAndEndEvidence(t *testing.T) {
 			}
 			assertTaskStatusProgress(t, got)
 		})
+	}
+}
+
+// 等待补充配置不是部署失败：构建已完成、站点未变更、可续跑同一任务。
+func TestWebsiteAwaitingConfigSettlesWithResumeEvidence(t *testing.T) {
+	got := websiteTaskStatus(websites.AgentTaskStatus{State: "awaiting-config", Terminal: true, Failed: true, Code: "website-task-awaiting-config", Stage: "请选择唯一部署产物", Error: "网站部署等待补充配置：请选择唯一部署产物", Value: "website-receipt"})
+	if got.EffectiveOutcome() != tools.TaskFailed || !got.Terminal || !got.Failed || got.Progress != nil || got.Value != "website-receipt" {
+		t.Fatalf("等待补充配置应按失败终态结清：%+v", got)
+	}
+	if got.ErrorCode != "website-task-awaiting-config" || got.Error == "" {
+		t.Fatalf("结清回执缺少专用原因：%+v", got)
+	}
+	if e := got.Evidence; e == nil || e.Execution != "finished" || e.Changes != "none" || e.Recovery != "correct" || e.Stage != "awaiting-config" || !strings.Contains(e.Suggestion, "website_deployment_resume") {
+		t.Fatalf("等待补充配置应带可纠正证据并指向续跑：%+v", e)
 	}
 }
 

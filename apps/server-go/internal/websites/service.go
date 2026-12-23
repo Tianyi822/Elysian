@@ -651,20 +651,32 @@ func (s *websiteService) List(ctx context.Context) (websiteListReport, error) {
 			proxy = websiteProxyStatus{State: ProxyStateActive, Detail: nil}
 		}
 	}
+	projects, err := s.projectRows(ctx, rows, config)
+	if err != nil {
+		return websiteListReport{}, err
+	}
+	return websiteListReport{Projects: projects, Proxy: proxy}, nil
+}
+
+// projectRows 逐行投影；单行容器状态读取失败时降级为未确认，不让整表失败。
+func (s *websiteService) projectRows(ctx context.Context, rows []WebsiteRecord, config any) ([]websiteProject, error) {
 	projects := make([]websiteProject, 0, len(rows))
 	for _, row := range rows {
 		project, err := s.projectRow(ctx, row, config)
 		if err != nil {
 			detached := copyRecord(row)
 			detached.ContainerID = nil
-			project, _ = s.projectRow(ctx, detached, config)
+			project, err = s.projectRow(ctx, detached, config)
+			if err != nil {
+				return nil, err
+			}
 			project.ContainerID = row.ContainerID
 			project.RunState = RunStateUnknown
 			project.Detail = "容器状态未确认"
 		}
 		projects = append(projects, project)
 	}
-	return websiteListReport{Projects: projects, Proxy: proxy}, nil
+	return projects, nil
 }
 
 // RuntimeCatalog 版本目录透传。

@@ -41,9 +41,18 @@ func normalizedTaskStatus(outcome tools.TaskOutcome, state string, value any, co
 }
 
 func websiteTaskStatus(status websites.AgentTaskStatus) tools.TaskStatus {
-	running := status.State == "queued" || status.State == "building" || status.State == "publishing" || status.State == "awaiting-config"
+	running := status.State == "queued" || status.State == "building" || status.State == "publishing"
 	outcome := taskOutcome(status.Terminal, status.Failed, running)
-	return normalizedTaskStatus(outcome, status.State, status.Value, "website-task-"+string(outcome), status.Error, agentTaskProgress(status.State, status.Terminal, status.Stage, status.UpdatedAt, "正在执行网站任务"))
+	code := status.Code
+	if code == "" {
+		code = "website-task-" + string(outcome)
+	}
+	result := normalizedTaskStatus(outcome, status.State, status.Value, code, status.Error, agentTaskProgress(status.State, status.Terminal, status.Stage, status.UpdatedAt, "正在执行网站任务"))
+	if outcome == tools.TaskFailed && status.State == "awaiting-config" {
+		// 构建已完成、站点未变更：按失败终态结清把控制权交还模型，由续跑同一任务收尾。
+		result.Evidence = &tools.ExecutionEvidence{Execution: "finished", Changes: "none", Recovery: "correct", Stage: "awaiting-config", Suggestion: "向用户确认部署产物路径（动态服务还需入口与启动命令）后，用 website_deployment_resume 续跑同一任务；不要重新提交部署"}
+	}
+	return result
 }
 
 func agentTaskReconciler(inspect func(context.Context, tools.TaskReference) (tools.TaskStatus, error), containers *docker.AgentFacade, provisioning *database.AgentFacade) func(context.Context, tools.TaskReconciliation) error {
