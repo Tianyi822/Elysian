@@ -19,16 +19,25 @@ publish_formal() {
     echo '正式标签与安装包提交不一致' >&2
     return 1
   }
-  local work state published name arch archive checksum hash size index_tmp
+  local work state published name arch archive checksum hash size index_tmp tag_message notes_file
   work="$(mktemp -d "${TMPDIR:-/tmp}/elysian-github-release.XXXXXXXX")"
   # EXIT 在函数返回后运行，因此现在捕获目录路径。
   trap "rm -rf -- $(printf '%q' "$work")" EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   mkdir "$work/remote" "$work/check"
+  notes_file="$work/release-notes.md"
+  tag_message=""
+  if [ "$(git cat-file -t "refs/tags/$version_tag" 2>/dev/null || true)" = tag ]; then
+    tag_message="$(git for-each-ref "refs/tags/$version_tag" --format='%(contents)' 2>/dev/null || true)"
+  fi
+  {
+    if [ -n "$tag_message" ]; then printf '%s\n\n' "$tag_message"; fi
+    printf 'Linux amd64 / arm64 预编译安装包。提交：%s\n' "$commit"
+  } >"$notes_file"
   if ! state="$(gh release view "$version_tag" --json isDraft,isPrerelease,tagName,assets 2>/dev/null)"; then
     gh release create "$version_tag" --verify-tag --target "$commit" --title "$version_tag" \
-      --notes "Linux amd64 / arm64 预编译安装包。提交：$commit" --draft --latest=false
+      --notes-file "$notes_file" --draft --latest=false
     state="$(gh release view "$version_tag" --json isDraft,isPrerelease,tagName,assets)"
   fi
   jq -e --arg tag "$version_tag" '
@@ -38,6 +47,9 @@ publish_formal() {
       all($names[]; test("^(elysian-linux-(amd64|arm64)\\.tar\\.gz(\\.sha256)?|release-index\\.json)$")))
   ' <<<"$state" >/dev/null
   published="$(jq '.isDraft | not' <<<"$state")"
+  if [ "$published" = false ]; then
+    gh release edit "$version_tag" --notes-file "$notes_file"
+  fi
   jq -n --arg commit "$commit" \
     '{schema:"elysian-release-index/v1",repository:"Tianyi822/Elysian",commit:$commit,os:"linux",artifacts:{}}' >"$work/release-index.json"
   for arch in amd64 arm64; do

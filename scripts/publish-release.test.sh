@@ -73,13 +73,19 @@ git() {
   case "$1" in
     check-ref-format) [ "$2" = refs/tags/v2-go ] ;;
     rev-parse) printf '%s\n' "$FORMAL_COMMIT" ;;
+    cat-file) [ "$2" = -t ] && [ "$3" = refs/tags/v2-go ] && printf 'tag\n' ;;
+    for-each-ref) [ "$2" = refs/tags/v2-go ] && printf 'v2-go 版本说明\n\n- 修复发布说明读取\n' ;;
     *) return 1 ;;
   esac
 }
 gh() {
   [ "$1" = release ] && [ "$3" = v2-go ] || return 1
   printf '%s\n' "$2 ${4:-}" >>"$FORMAL_FIXTURE/calls"
-  local remote="$FORMAL_FIXTURE/remote" state="$FORMAL_FIXTURE/state"
+  local remote="$FORMAL_FIXTURE/remote" state="$FORMAL_FIXTURE/state" prev="" arg
+  for arg in "$@"; do
+    if [ "$prev" = --notes-file ]; then cp "$arg" "$FORMAL_FIXTURE/notes.md"; fi
+    prev="$arg"
+  done
   case "$2" in
     view)
       [ -f "$state" ] || return 1
@@ -92,7 +98,7 @@ gh() {
       [ "$name" != "$FORMAL_FAIL_NAME" ] && [ ! -e "$remote/$name" ] || return 1
       cp "$4" "$remote/$name" ;;
     download) cp "$remote/$5" "$7/$5" ;;
-    edit) printf false >"$state" ;;
+    edit) case "$*" in *--draft=false*) printf false >"$state" ;; esac ;;
     *) return 1 ;;
   esac
 }
@@ -105,6 +111,9 @@ FORMAL_FAIL_NAME=
 bash scripts/publish-release.sh --formal-only "$FORMAL_FIXTURE/local" "$commit" v2-go >/dev/null
 [ "$(cat "$FORMAL_FIXTURE/state")" = false ]
 [ "$(grep -c '^upload /.*amd64.tar.gz$' "$FORMAL_FIXTURE/calls")" = 1 ]
+grep -Fq 'v2-go 版本说明' "$FORMAL_FIXTURE/notes.md"
+grep -Fq -- '- 修复发布说明读取' "$FORMAL_FIXTURE/notes.md"
+grep -Fq "Linux amd64 / arm64 预编译安装包。提交：$commit" "$FORMAL_FIXTURE/notes.md"
 jq -e --arg commit "$commit" '.commit == $commit and (.artifacts | keys == ["amd64","arm64"])' \
   "$FORMAL_FIXTURE/remote/release-index.json" >/dev/null
 before="$(grep -c '^upload ' "$FORMAL_FIXTURE/calls")"

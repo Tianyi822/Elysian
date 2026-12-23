@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import urllib.error
@@ -151,10 +152,26 @@ def validate_archive(file, arch, commit):
         download.verify_archive(file, Path(temporary), arch, commit, time.monotonic() + 600)
 
 
+def tag_notes(tag):
+    """读取附注标签的发布说明；轻量标签或非仓库环境返回空字符串。"""
+    try:
+        kind = subprocess.run(['git', 'cat-file', '-t', f'refs/tags/{tag}'],
+                              capture_output=True, text=True, timeout=10, check=False)
+        if kind.returncode != 0 or kind.stdout.strip() != 'tag':
+            return ''
+        result = subprocess.run(['git', 'for-each-ref', f'refs/tags/{tag}', '--format=%(contents)'],
+                                capture_output=True, text=True, timeout=10, check=False)
+        return result.stdout.strip() if result.returncode == 0 else ''
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
 def release_notes(tag, commit):
     base = f'https://gitee.com/{REPO}/releases/download/{urllib.parse.quote(tag, safe="")}/'
     links = '\n'.join(f'- [{arch} 安装包]({base}elysian-linux-{arch}.tar.gz) · [SHA256]({base}elysian-linux-{arch}.tar.gz.sha256)' for arch in ['amd64', 'arm64'])
-    return f'Linux amd64 / arm64 预编译安装包。提交：{commit}\n\n{links}'
+    footer = f'Linux amd64 / arm64 预编译安装包。提交：{commit}'
+    notes = tag_notes(tag)
+    return f'{notes}\n\n{footer}\n\n{links}' if notes else f'{footer}\n\n{links}'
 
 
 def verify_release(release, commit, publisher, destination):
@@ -204,7 +221,8 @@ def publish(output, commit, tag, publisher):
             if name + '.sha256' not in existing_assets:
                 needed += 1024
         publisher.quota(needed)
-        release = publisher.release(tag, commit, False, f'Linux amd64 / arm64 预编译安装包。提交：{commit}。release-index.json 上传完成后才可安装。')
+        notes = release_notes(tag, commit)
+        release = publisher.release(tag, commit, False, notes)
         assets = publisher.attachments(release)
         index = dict(schema=download.INDEX_SCHEMA, repository=download.REPO, commit=commit, os='linux', artifacts={})
         with tempfile.TemporaryDirectory(prefix='elysian-gitee-publish-') as temporary:

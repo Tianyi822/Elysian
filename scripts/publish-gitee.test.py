@@ -111,6 +111,16 @@ class PublishTest(unittest.TestCase):
         self.assertIs(self.publisher.releases['v1.0.0']['prerelease'], False)
         self.assertTrue(list(snapshot)[-1].endswith('release-index.json'))
 
+    def test_release_notes_include_tag_annotation_and_installation_links(self):
+        with patch.object(publish, 'tag_notes', return_value='v1.0.0 版本说明\n\n- 修复发布说明读取'):
+            notes = publish.release_notes('v1.0.0', COMMIT)
+        self.assertTrue(notes.startswith('v1.0.0 版本说明\n\n- 修复发布说明读取\n\nLinux amd64 / arm64 预编译安装包。'))
+        self.assertIn('elysian-linux-amd64.tar.gz', notes)
+        self.assertIn('elysian-linux-arm64.tar.gz.sha256', notes)
+        with patch.object(publish, 'tag_notes', return_value=''):
+            fallback = publish.release_notes('v1.0.0', COMMIT)
+        self.assertTrue(fallback.startswith('Linux amd64 / arm64 预编译安装包。'))
+
     def test_transport_keeps_credentials_in_body_and_uploads_multipart(self):
         requests = []
         class Opener:
