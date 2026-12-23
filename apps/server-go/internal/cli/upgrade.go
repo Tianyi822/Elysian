@@ -24,7 +24,7 @@ import (
 type maintenanceAPI interface {
 	PanelInfo(context.Context) (client.PanelInfo, error)
 	CheckPanelUpdate(context.Context, string, string) (client.PanelUpdate, error)
-	PanelCommits(context.Context, string, string) ([]client.PanelCommit, error)
+	PanelReleases(context.Context, string) ([]client.PanelRelease, error)
 	SubmitPanelUpdate(context.Context, client.PanelUpdateInput) (client.PanelTask, error)
 	PanelTaskByRequest(context.Context, string) (*client.PanelTask, error)
 	PanelTaskReport(context.Context, string, int64) (client.PanelTaskReport, error)
@@ -260,18 +260,11 @@ func runUpgrade(opts upgradeOptions, stdin *os.File, stdout, stderr io.Writer, d
 		}
 		if !opts.Yes {
 			choice, code := chooseUpgrade(stdin, stdout, "确认更新", summary, []string{"取消更新", "更新并重启"}, func(ctx context.Context) (string, error) {
-				commits, err := api.PanelCommits(ctx, opts.Source, opts.Channel)
+				releases, err := api.PanelReleases(ctx, opts.Source)
 				if err != nil {
 					return "", err
 				}
-				var text string
-				for _, c := range commits {
-					text += c.SHA + "  " + c.Time + "\n" + termui.Safe(c.Message) + "\n\n"
-				}
-				if text == "" {
-					text = "暂无更新说明"
-				}
-				return text, nil
+				return upgradeReleaseNotes(releases, update.ReleaseTag), nil
 			})
 			if code != 0 {
 				return code
@@ -299,6 +292,15 @@ func runUpgrade(opts upgradeOptions, stdin *os.File, stdout, stderr io.Writer, d
 		fmt.Fprintln(stderr, termui.Safe(err.Error()))
 	}
 	return code
+}
+
+func upgradeReleaseNotes(releases []client.PanelRelease, targetTag string) string {
+	for _, release := range releases {
+		if release.Tag == targetTag {
+			return release.Tag + "  " + release.Time + "\n" + termui.Safe(release.Notes) + "\n\n"
+		}
+	}
+	return "暂无更新说明"
 }
 
 type upgradeRuntime struct {

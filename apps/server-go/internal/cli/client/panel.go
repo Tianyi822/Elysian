@@ -102,10 +102,10 @@ type PanelTaskReport struct {
 	HasMore    bool      `json:"hasMore"`
 }
 
-type PanelCommit struct {
-	SHA     string `json:"sha"`
-	Message string `json:"message"`
-	Time    string `json:"time"`
+type PanelRelease struct {
+	Tag   string `json:"tag"`
+	Notes string `json:"notes"`
+	Time  string `json:"time"`
 }
 
 func (c *Client) PanelInfo(ctx context.Context) (out PanelInfo, err error) {
@@ -116,8 +116,8 @@ func (c *Client) CheckPanelUpdate(ctx context.Context, source, channel string) (
 	_, err = c.do(ctx, "GET", "/api/panel/update", map[string]string{"source": source, "channel": channel}, nil, &out, "")
 	return
 }
-func (c *Client) PanelCommits(ctx context.Context, source, channel string) (out []PanelCommit, err error) {
-	_, err = c.do(ctx, "GET", "/api/panel/commits", map[string]string{"source": source, "channel": channel}, nil, &out, "")
+func (c *Client) PanelReleases(ctx context.Context, source string) (out []PanelRelease, err error) {
+	_, err = c.do(ctx, "GET", "/api/panel/releases", map[string]string{"source": source}, nil, &out, "")
 	return
 }
 func (c *Client) SubmitPanelUpdate(ctx context.Context, input PanelUpdateInput) (out PanelTask, err error) {

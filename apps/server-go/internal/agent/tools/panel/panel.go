@@ -126,15 +126,14 @@ func (s *Service) CheckUpdate(access *kardia.Context, channel, source string) (d
 	return s.deps.Manager.CheckFrom(tools.Lifetime(access), picked, domainpanel.UpdateSource(source))
 }
 
-// History 返回所选策略下的上游提交列表，limit<=0 时取配置缺省值。
-func (s *Service) History(access *kardia.Context, channel, source string, limit int) ([]domainpanel.CommitLog, error) {
+// History 返回所选来源的正式发版记录，limit<=0 时取配置缺省值。
+func (s *Service) History(access *kardia.Context, channel, source string, limit int) ([]domainpanel.ReleaseLog, error) {
 	if s.deps.Authorize != nil {
 		if err := s.deps.Authorize(tools.Lifetime(access)); err != nil {
 			return nil, err
 		}
 	}
-	picked, err := s.channel(channel)
-	if err != nil {
+	if _, err := s.channel(channel); err != nil {
 		return nil, err
 	}
 	if limit <= 0 {
@@ -143,7 +142,7 @@ func (s *Service) History(access *kardia.Context, channel, source string, limit 
 	if limit > 100 {
 		return nil, errors.New("更新历史最多读取 100 条")
 	}
-	return s.deps.Manager.HistoryFrom(tools.Lifetime(access), picked, domainpanel.UpdateSource(source), limit)
+	return s.deps.Manager.ReleasesFrom(tools.Lifetime(access), domainpanel.UpdateSource(source), limit)
 }
 
 func (s *Service) channel(channel string) (domainpanel.UpdateChannel, error) {
@@ -209,12 +208,12 @@ func (s *Service) handleHistory(access *kardia.Context, args tools.Arguments) (a
 	channel, _ := tools.StringArg(args, "channel")
 	limit, _ := tools.IntArg(args, "limit")
 	source, _ := tools.StringArg(args, "source")
-	logs, err := s.History(access, channel, source, limit)
+	releases, err := s.History(access, channel, source, limit)
 	if err != nil {
 		return nil, err
 	}
-	if logs == nil {
-		logs = []domainpanel.CommitLog{}
+	if releases == nil {
+		releases = []domainpanel.ReleaseLog{}
 	}
-	return logs, nil
+	return releases, nil
 }

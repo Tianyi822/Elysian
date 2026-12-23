@@ -28,7 +28,7 @@ func (*fakeMaintenance) PanelInfo(context.Context) (client.PanelInfo, error) {
 func (*fakeMaintenance) CheckPanelUpdate(context.Context, string, string) (client.PanelUpdate, error) {
 	return client.PanelUpdate{}, nil
 }
-func (*fakeMaintenance) PanelCommits(context.Context, string, string) ([]client.PanelCommit, error) {
+func (*fakeMaintenance) PanelReleases(context.Context, string) ([]client.PanelRelease, error) {
 	return nil, nil
 }
 func (f *fakeMaintenance) SubmitPanelUpdate(_ context.Context, in client.PanelUpdateInput) (client.PanelTask, error) {
@@ -87,6 +87,20 @@ func upgradeFixture(t *testing.T, f *fakeMaintenance) (upgradeRuntime, upgradeSt
 	return r, state
 }
 func discardUpgrade(upgradeProgress) {}
+
+func TestUpgradeReleaseNotesUseMatchingTagAndNotes(t *testing.T) {
+	releases := []client.PanelRelease{
+		{Tag: "v1.3.0", Notes: "- 新版本", Time: "2026-10-05T08:00:00Z"},
+		{Tag: "v1.2.0", Notes: "- 修复问题\n- 优化流程", Time: "2026-10-04T08:00:00Z"},
+	}
+	text := upgradeReleaseNotes(releases, "v1.2.0")
+	if text != "v1.2.0  2026-10-04T08:00:00Z\n- 修复问题\n- 优化流程\n\n" {
+		t.Fatalf("版本说明不匹配：%q", text)
+	}
+	if fallback := upgradeReleaseNotes(releases, "v9.9.9"); fallback != "暂无更新说明" {
+		t.Fatalf("缺失版本回退错误：%q", fallback)
+	}
+}
 
 func TestUpgradeSavedBeforeSubmitAndClearedOnlyAfterVerified(t *testing.T) {
 	f := &fakeMaintenance{}

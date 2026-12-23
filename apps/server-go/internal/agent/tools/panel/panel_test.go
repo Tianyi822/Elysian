@@ -49,7 +49,7 @@ func (f *fakeHost) VerifyRules(context.Context, config.PanelNetwork) error { ret
 // fakeSource 是 panel.Source 的替身：返回固定的上游事实并记录请求参数。
 type fakeSource struct {
 	update      domainpanel.Update
-	commits     []domainpanel.CommitLog
+	releases    []domainpanel.ReleaseLog
 	err         error
 	gotChannel  domainpanel.UpdateChannel
 	gotLimit    int
@@ -64,13 +64,12 @@ func (f *fakeSource) Check(_ context.Context, channel domainpanel.UpdateChannel)
 	return f.update, nil
 }
 
-func (f *fakeSource) History(_ context.Context, channel domainpanel.UpdateChannel, limit int) ([]domainpanel.CommitLog, error) {
-	f.gotChannel = channel
+func (f *fakeSource) Releases(_ context.Context, limit int) ([]domainpanel.ReleaseLog, error) {
 	f.gotLimit = limit
 	if f.err != nil {
 		return nil, f.err
 	}
-	return f.commits, nil
+	return f.releases, nil
 }
 
 func (f *fakeSource) Download(context.Context, string, string) error { return f.downloadErr }
@@ -185,9 +184,13 @@ func TestUpdateCheckRejectsUnknownChannel(t *testing.T) {
 }
 
 func TestUpdateHistoryUsesConfiguredAndGivenLimit(t *testing.T) {
-	source := &fakeSource{commits: []domainpanel.CommitLog{
-		{SHA: "aaa", Message: "feat: 新增能力封装层", Time: time.Unix(0, 0).UTC()},
-		{SHA: "bbb", Message: "fix: 修正端口校验", Time: time.Unix(0, 0).UTC()},
+	source := &fakeSource{releases: []domainpanel.ReleaseLog{
+		{Tag: "v1.6.0", Notes: "- 第七项", Time: time.Unix(6, 0).UTC()},
+		{Tag: "v1.5.0", Notes: "- 第六项", Time: time.Unix(5, 0).UTC()},
+		{Tag: "v1.4.0", Notes: "- 第五项", Time: time.Unix(4, 0).UTC()},
+		{Tag: "v1.3.0", Notes: "- 第四项", Time: time.Unix(3, 0).UTC()},
+		{Tag: "v1.2.0", Notes: "- 新增能力封装层", Time: time.Unix(2, 0).UTC()},
+		{Tag: "v1.1.0", Notes: "- 修正端口校验", Time: time.Unix(1, 0).UTC()},
 	}}
 	root, registry := install(t, Deps{Manager: manager(t, &fakeHost{}, source)}, Config{HistoryLimit: 5})
 
@@ -195,18 +198,19 @@ func TestUpdateHistoryUsesConfiguredAndGivenLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("执行失败：%v", err)
 	}
-	if logs, ok := value.([]domainpanel.CommitLog); !ok || len(logs) != 2 {
-		t.Fatalf("提交列表不符：%v", value)
+	if releases, ok := value.([]domainpanel.ReleaseLog); !ok || len(releases) != 5 || releases[0].Tag != "v1.6.0" || releases[1].Tag != "v1.5.0" || releases[0].Notes != "- 第七项" {
+		t.Fatalf("发行版列表不符：%v", value)
 	}
-	if source.gotLimit != 5 {
-		t.Fatalf("应使用配置的缺省条数，实际 %d", source.gotLimit)
+	if source.gotLimit != 30 {
+		t.Fatalf("应拉取缓存上限条数，实际 %d", source.gotLimit)
 	}
 
-	if _, err := registry.Execute(root, "panel_update_history", tools.Arguments{"channel": "commit", "limit": 1}); err != nil {
+	value, err = registry.Execute(root, "panel_update_history", tools.Arguments{"channel": "commit", "limit": 1})
+	if err != nil {
 		t.Fatalf("执行失败：%v", err)
 	}
-	if source.gotLimit != 1 {
-		t.Fatalf("应使用参数给出的条数，实际 %d", source.gotLimit)
+	if releases, ok := value.([]domainpanel.ReleaseLog); !ok || len(releases) != 1 || releases[0].Tag != "v1.6.0" {
+		t.Fatalf("参数限制未生效：%v", value)
 	}
 }
 
