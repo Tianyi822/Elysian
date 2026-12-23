@@ -53,16 +53,16 @@ func TestUpdateRoutesAcceptBothExplicitSources(t *testing.T) {
 	}
 	source := &channelSource{}
 	manager := Manager{Store: worker.Store, Host: host, Source: source, Sources: map[UpdateSource]Source{SourceGitee: source}, Ports: original.OldPorts, Enabled: true}
-	for _, endpoint := range []string{"/update", "/commits"} {
+	for _, endpoint := range []struct{ path, query string }{{"/update", "channel=commit&source="}, {"/releases", "source="}} {
 		for _, choice := range []string{"", "auto", "github", "gitee", "invalid"} {
 			response := httptest.NewRecorder()
-			manager.Router().ServeHTTP(response, httptest.NewRequest("GET", endpoint+"?channel=commit&source="+choice, nil))
+			manager.Router().ServeHTTP(response, httptest.NewRequest("GET", endpoint.path+"?"+endpoint.query+choice, nil))
 			expected := 200
 			if choice == "invalid" {
 				expected = 400
 			}
 			if response.Code != expected {
-				t.Fatalf("%s source=%s: %d %s", endpoint, choice, response.Code, response.Body.String())
+				t.Fatalf("%s source=%s: %d %s", endpoint.path, choice, response.Code, response.Body.String())
 			}
 		}
 	}
@@ -76,7 +76,7 @@ func TestUpdateRoutesAcceptBothExplicitSources(t *testing.T) {
 			t.Fatalf("%s: %d %s", endpoint, response.Code, response.Body.String())
 		}
 	}
-	if len(source.checked) != 4 || len(source.history) != 4 || host.dispatched != 0 {
+	if len(source.checked) != 4 || source.releases != 4 || host.dispatched != 0 {
 		t.Fatalf("禁用来源触发了上游调用或派发：%+v", source)
 	}
 }
@@ -156,21 +156,28 @@ func TestDefaultSourceFailureDoesNotFallBack(t *testing.T) {
 func TestPanelUpdateRoutesDispatchSelectedSource(t *testing.T) {
 	_, _, host := setupWorker(t, "update")
 	m := Manager{Host: host, Enabled: true}
-	for _, item := range []struct{ path, tool string }{{"/update", "panel_update_check"}, {"/commits", "panel_update_history"}} {
+	for _, item := range []struct{ path, tool string }{{"/update", "panel_update_check"}, {"/releases", "panel_update_history"}} {
 		for _, choice := range []string{"github", "gitee"} {
 			called := false
 			ctx := seam.WithPanelTools(t.Context(), func(ctx context.Context, name string, args map[string]any) (any, error) {
 				called = true
-				if name != item.tool || args["source"] != choice || args["channel"] != "commit" {
+				if name != item.tool || args["source"] != choice {
+					t.Fatalf("%s %+v", name, args)
+				}
+				if name == "panel_update_check" && args["channel"] != "commit" {
 					t.Fatalf("%s %+v", name, args)
 				}
 				if name == "panel_update_check" {
 					return Update{}, nil
 				}
-				return []CommitLog{}, nil
+				return []ReleaseLog{}, nil
 			})
 			res := httptest.NewRecorder()
-			m.Router().ServeHTTP(res, httptest.NewRequestWithContext(ctx, "GET", item.path+"?channel=commit&source="+choice, nil))
+			query := "?source=" + choice
+			if item.tool == "panel_update_check" {
+				query += "&channel=commit"
+			}
+			m.Router().ServeHTTP(res, httptest.NewRequestWithContext(ctx, "GET", item.path+query, nil))
 			if res.Code != 200 || !called {
 				t.Fatal(item, choice, res.Code, res.Body.String())
 			}

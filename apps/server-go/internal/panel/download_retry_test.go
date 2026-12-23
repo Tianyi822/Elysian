@@ -17,7 +17,7 @@ type retryTestSource struct {
 }
 
 func (s *retryTestSource) Check(context.Context, UpdateChannel) (Update, error) { return Update{}, nil }
-func (s *retryTestSource) History(context.Context, UpdateChannel, int) ([]CommitLog, error) {
+func (s *retryTestSource) Releases(context.Context, int) ([]ReleaseLog, error) {
 	return nil, nil
 }
 func (s *retryTestSource) Download(_ context.Context, _, dir string) error {

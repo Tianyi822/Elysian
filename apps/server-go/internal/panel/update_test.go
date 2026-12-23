@@ -19,11 +19,10 @@ import (
 	"elysian/server/internal/shared"
 )
 
-func TestReleaseResolvesTagAndPinsDownloadAndHistory(t *testing.T) {
+func TestReleaseResolvesTagAndPinsDownload(t *testing.T) {
 	for _, annotated := range []bool{false, true} {
 		t.Run(map[bool]string{false: "轻量标签", true: "附注标签"}[annotated], func(t *testing.T) {
 			sha, tagSHA := strings.Repeat("d", 40), strings.Repeat("e", 40)
-			historyRef := ""
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("User-Agent") != "Elysian-panel-updater" || r.Header.Get("Accept") != "application/vnd.github+json" {
 					t.Error("缺少 GitHub 请求头")
@@ -42,9 +41,6 @@ func TestReleaseResolvesTagAndPinsDownloadAndHistory(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"type": "commit", "sha": sha}})
 				case "/repos/" + panelRepository + "/releases/tags/build-" + sha:
 					writeTestGitHubLegacyAsset(w, sha)
-				case "/repos/" + panelRepository + "/commits":
-					historyRef = r.URL.Query().Get("sha")
-					_, _ = w.Write([]byte(`[]`))
 				default:
 					t.Errorf("发版策略请求了错误来源：%s", r.URL.String())
 					http.NotFound(w, r)
@@ -55,12 +51,6 @@ func TestReleaseResolvesTagAndPinsDownloadAndHistory(t *testing.T) {
 			result, err := source.Check(context.Background(), ChannelRelease)
 			if err != nil || result.Channel != ChannelRelease || result.ReleaseTag != "v1.2.0" || result.TargetCommit != sha || result.Branch != "" || !result.Available {
 				t.Fatalf("未锁定发版提交：%+v %v", result, err)
-			}
-			if _, err := source.History(context.Background(), ChannelRelease, 50); err != nil {
-				t.Fatal(err)
-			}
-			if historyRef != sha {
-				t.Fatalf("日志未锁定提交：%s", historyRef)
 			}
 		})
 	}
@@ -109,9 +99,9 @@ func TestReleaseEmptyAndUpstreamErrorsNeverFallBackToBranch(t *testing.T) {
 				if err != nil || result.Available || result.TargetCommit != "" || result.Message != "上游仓库暂无正式发版" {
 					t.Fatalf("空状态错误：%+v %v", result, err)
 				}
-				rows, err := source.History(context.Background(), ChannelRelease, 50)
+				rows, err := source.Releases(context.Background(), 50)
 				if err != nil || len(rows) != 0 {
-					t.Fatalf("无发版时日志未返回空列表：%v %v", rows, err)
+					t.Fatalf("无发版时未返回空列表：%v %v", rows, err)
 				}
 			}
 		})
@@ -166,7 +156,7 @@ func writeTestGitHubLegacyAsset(w http.ResponseWriter, sha string) {
 type channelSource struct {
 	fakeSource
 	checked    []UpdateChannel
-	history    []UpdateChannel
+	releases   int
 	downloaded string
 }
 
@@ -180,9 +170,9 @@ func (s *channelSource) Check(_ context.Context, channel UpdateChannel) (Update,
 	}
 	return result, nil
 }
-func (s *channelSource) History(_ context.Context, channel UpdateChannel, _ int) ([]CommitLog, error) {
-	s.history = append(s.history, channel)
-	return []CommitLog{}, nil
+func (s *channelSource) Releases(_ context.Context, _ int) ([]ReleaseLog, error) {
+	s.releases++
+	return []ReleaseLog{}, nil
 }
 func (s *channelSource) Download(ctx context.Context, sha, dir string) error {
 	s.downloaded = sha
@@ -245,23 +235,22 @@ func TestUpdateRoutesSelectAndValidateChannel(t *testing.T) {
 	worker, original, host := setupWorker(t, "update")
 	source := &channelSource{}
 	manager := Manager{Store: worker.Store, Host: host, Source: source, Ports: original.OldPorts, Enabled: true}
-	for _, endpoint := range []string{"/update", "/commits"} {
-		for _, channel := range []string{"", "commit", "release", "invalid"} {
-			response := httptest.NewRecorder()
-			manager.Router().ServeHTTP(response, httptest.NewRequest("GET", endpoint+"?channel="+channel, nil))
-			expected := 200
-			if channel == "invalid" {
-				expected = 400
-			}
-			if response.Code != expected {
-				t.Fatalf("%s %s: %d %s", endpoint, channel, response.Code, response.Body.String())
-			}
+	for _, channel := range []string{"", "commit", "release", "invalid"} {
+		response := httptest.NewRecorder()
+		manager.Router().ServeHTTP(response, httptest.NewRequest("GET", "/update?channel="+channel, nil))
+		expected := 200
+		if channel == "invalid" {
+			expected = 400
+		}
+		if response.Code != expected {
+			t.Fatalf("/update %s: %d %s", channel, response.Code, response.Body.String())
 		}
 	}
-	for _, channels := range [][]UpdateChannel{source.checked, source.history} {
-		if len(channels) != 3 || channels[0] != ChannelRelease || channels[1] != ChannelCommit || channels[2] != ChannelRelease {
-			t.Fatalf("路由策略传递错误：%v", channels)
-		}
+	if len(source.checked) != 3 || source.checked[0] != ChannelRelease || source.checked[1] != ChannelCommit || source.checked[2] != ChannelRelease {
+		t.Fatalf("路由策略传递错误：%v", source.checked)
+	}
+	if _, err := manager.ReleasesFrom(context.Background(), SourceGitHub, 30); err != nil || source.releases != 1 {
+		t.Fatalf("发行版读取未经过当前来源：%v %d", err, source.releases)
 	}
 }
 

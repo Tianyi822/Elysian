@@ -80,12 +80,11 @@ func giteeFixture(t *testing.T, change func(*releaseIndex, map[string]releaseAss
 			if r.URL.Query().Get("direction") != "desc" {
 				t.Error("Gitee 默认升序，必须指定 desc")
 			}
-			json.NewEncoder(w).Encode([]any{map[string]any{"id": 3, "tag_name": "v1.3.0", "prerelease": false}, map[string]any{"id": 1, "tag_name": "build-" + sha, "prerelease": true}, map[string]any{"id": 2, "tag_name": "v1.2.0", "name": "正式版", "prerelease": false}})
-		case strings.HasSuffix(r.URL.Path, "/commits"):
-			if r.URL.Query().Get("sha") != sha {
-				t.Error("history did not use pinned SHA")
-			}
-			w.Write([]byte(`[]`))
+			json.NewEncoder(w).Encode([]any{
+				map[string]any{"id": 3, "tag_name": "v1.3.0", "prerelease": false, "body": "待完成", "created_at": "2026-10-05T08:00:00Z"},
+				map[string]any{"id": 1, "tag_name": "build-" + sha, "prerelease": true, "body": "预览", "created_at": "2026-10-06T08:00:00Z"},
+				map[string]any{"id": 2, "tag_name": "v1.2.0", "name": "正式版", "prerelease": false, "body": "- 正式说明", "created_at": "2026-10-04T08:00:00Z"},
+			})
 		default:
 			http.NotFound(w, r)
 		}
@@ -105,9 +104,10 @@ func TestGiteePinnedDownloadAndReleaseSelection(t *testing.T) {
 		if channel == ChannelRelease && update.ReleaseTag != "v1.2.0" {
 			t.Fatal("preview selected as formal release")
 		}
-		if _, err := source.History(context.Background(), channel, 30); err != nil {
-			t.Fatal(err)
-		}
+	}
+	releases, err := source.Releases(context.Background(), 30)
+	if err != nil || len(releases) != 2 || releases[0].Tag != "v1.3.0" || releases[1].Tag != "v1.2.0" || releases[1].Notes != "- 正式说明" || releases[1].Time.Day() != 4 {
+		t.Fatalf("Gitee 发行版列表解析错误：%+v %v", releases, err)
 	}
 	if err := source.Download(context.Background(), sha, filepath.Join(t.TempDir(), "bundle")); err != nil {
 		t.Fatal(err)

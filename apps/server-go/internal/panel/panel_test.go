@@ -116,7 +116,7 @@ func (h *fakeHost) VerifyRules(_ context.Context, p config.PanelNetwork) error {
 type fakeSource struct{ fail bool }
 
 func (s fakeSource) Check(context.Context, UpdateChannel) (Update, error) { return Update{}, nil }
-func (s fakeSource) History(context.Context, UpdateChannel, int) ([]CommitLog, error) {
+func (s fakeSource) Releases(context.Context, int) ([]ReleaseLog, error) {
 	return nil, nil
 }
 func (s fakeSource) Download(_ context.Context, _, dir string) error {
@@ -370,38 +370,26 @@ func TestGitHubLegacyCommitChannelFollowsFormalRelease(t *testing.T) {
 		t.Fatalf("旧检查未锁定正式发版：%+v %v", u, err)
 	}
 }
-func TestGitHubHistoryListsDefaultBranchCommits(t *testing.T) {
-	sha := strings.Repeat("c", 40)
-	var gotSha, gotLimit string
+func TestGitHubReleasesListsFormalVersions(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/repos/" + panelRepository + "/releases/latest":
-			_, _ = w.Write([]byte(`{"tag_name":"v1","draft":false,"prerelease":false}`))
-		case "/repos/" + panelRepository + "/git/ref/tags/v1":
-			_, _ = w.Write([]byte(`{"object":{"type":"commit","sha":"` + sha + `"}}`))
-		case "/repos/" + panelRepository + "/releases/tags/build-" + sha:
-			writeTestGitHubLegacyAsset(w, sha)
-		case "/repos/" + panelRepository + "/commits":
-			gotSha, gotLimit = r.URL.Query().Get("sha"), r.URL.Query().Get("per_page")
-			_, _ = w.Write([]byte(`[{"sha":"` + sha + `","commit":{"message":"标题\n正文不展示","author":{"date":"2026-10-04T08:00:00Z"}}}]`))
-		default:
-			t.Errorf("更新了预期之外的路径 %s", r.URL.Path)
+		if r.URL.Path != "/repos/"+panelRepository+"/releases" || r.URL.Query().Get("per_page") != "100" {
+			t.Errorf("更新了预期之外的路径 %s?%s", r.URL.Path, r.URL.RawQuery)
 		}
+		_, _ = w.Write([]byte(`[
+			{"tag_name":"v1.2.0","name":"正式版","body":"- 修复问题\n- 新增能力","draft":false,"prerelease":false,"published_at":"2026-10-04T08:00:00Z","created_at":"2026-10-04T07:00:00Z"},
+			{"tag_name":"v1.3.0-rc1","body":"预发布","draft":false,"prerelease":true,"published_at":"2026-10-05T08:00:00Z"},
+			{"tag_name":"v1.1.0","body":"草稿","draft":true,"prerelease":false,"created_at":"2026-10-01T08:00:00Z"},
+			{"tag_name":"build-` + strings.Repeat("a", 40) + `","body":"预览","draft":false,"prerelease":false,"created_at":"2026-10-06T08:00:00Z"}
+		]`))
 	}))
 	defer srv.Close()
 	s := GitHubSource{Client: srv.Client(), API: srv.URL}
-	commits, err := s.History(context.Background(), ChannelCommit, 50)
+	releases, err := s.Releases(context.Background(), 30)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotSha != sha || gotLimit != "50" {
-		t.Fatalf("提交列表未按最新已发布构建与上限拉取：sha=%q per_page=%q", gotSha, gotLimit)
-	}
-	if len(commits) != 1 || commits[0].SHA != sha || commits[0].Message != "标题" {
-		t.Fatalf("提交列表解析失败：%+v", commits)
-	}
-	if commits[0].Time.Year() != 2026 {
-		t.Fatalf("提交时间未解析：%+v", commits[0])
+	if len(releases) != 1 || releases[0].Tag != "v1.2.0" || releases[0].Notes != "- 修复问题\n- 新增能力" || releases[0].Time.Year() != 2026 || releases[0].Time.Month() != time.October {
+		t.Fatalf("发行版列表解析失败：%+v", releases)
 	}
 }
 func TestHealthCorsIsLimitedToOldOriginAndTask(t *testing.T) {
