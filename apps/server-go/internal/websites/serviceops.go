@@ -635,6 +635,10 @@ func (s *websiteService) containerLifecycle(ctx context.Context, id, expectedCon
 		return project, false, err
 	}
 	if staticSite(row) && expectedContainerID == "" {
+		// 静态站由 Caddy 直接提供文件，没有可重启的进程；按「非启动」处理会停掉站点。
+		if action == "restart" {
+			return project, false, shared.InvalidRequest("静态站点没有运行进程，不支持重启；可先停止再启动")
+		}
 		s.queue.run(func() { project, err = s.staticPower(context.WithoutCancel(ctx), row, action == "start") })
 		return project, true, err
 	}

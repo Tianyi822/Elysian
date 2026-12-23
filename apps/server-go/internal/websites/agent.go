@@ -166,6 +166,19 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 			return nil, err
 		}
 		return map[string]any{"id": project.ID, "runState": project.RunState}, nil
+	case "power":
+		// 按项目 ID 启停：静态站没有容器，容器 ID 入口的 docker_container_power 触达不到。
+		if input.Action != "start" && input.Action != "stop" && input.Action != "restart" {
+			return nil, shared.InvalidRequest("网站动作无效")
+		}
+		project, dispatched, err := a.service.containerLifecycle(ctx, input.ID, "", input.Action)
+		if err != nil && !dispatched {
+			return nil, agentPreflight(err)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"id": project.ID, "runState": project.RunState, "enabled": project.Enabled}, nil
 	case "remove":
 		if err := a.service.Remove(ctx, input.ID); err != nil {
 			return nil, err
