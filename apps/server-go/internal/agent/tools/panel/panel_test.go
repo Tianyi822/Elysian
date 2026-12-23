@@ -3,6 +3,7 @@ package panel
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -103,6 +104,7 @@ func manager(t *testing.T, host domainpanel.Host, source domainpanel.Source) dom
 		Store:      domainpanel.Store{Root: t.TempDir()},
 		Host:       host,
 		Source:     source,
+		Sources:    map[domainpanel.UpdateSource]domainpanel.Source{domainpanel.SourceGitHub: source, domainpanel.SourceGitee: source},
 		Ports:      config.DefaultPanelNetwork(),
 		Enabled:    true,
 		Executable: "/usr/local/bin/elysian",
@@ -184,13 +186,14 @@ func TestUpdateCheckRejectsUnknownChannel(t *testing.T) {
 }
 
 func TestUpdateHistoryUsesConfiguredAndGivenLimit(t *testing.T) {
+	releaseTime := func(seconds int64) *time.Time { value := time.Unix(seconds, 0).UTC(); return &value }
 	source := &fakeSource{releases: []domainpanel.ReleaseLog{
-		{Tag: "v1.6.0", Notes: "- 第七项", Time: time.Unix(6, 0).UTC()},
-		{Tag: "v1.5.0", Notes: "- 第六项", Time: time.Unix(5, 0).UTC()},
-		{Tag: "v1.4.0", Notes: "- 第五项", Time: time.Unix(4, 0).UTC()},
-		{Tag: "v1.3.0", Notes: "- 第四项", Time: time.Unix(3, 0).UTC()},
-		{Tag: "v1.2.0", Notes: "- 新增能力封装层", Time: time.Unix(2, 0).UTC()},
-		{Tag: "v1.1.0", Notes: "- 修正端口校验", Time: time.Unix(1, 0).UTC()},
+		{Tag: "v1.6.0", Notes: "- 第七项", Time: releaseTime(6)},
+		{Tag: "v1.5.0", Notes: "- 第六项", Time: releaseTime(5)},
+		{Tag: "v1.4.0", Notes: "- 第五项", Time: releaseTime(4)},
+		{Tag: "v1.3.0", Notes: "- 第四项", Time: releaseTime(3)},
+		{Tag: "v1.2.0", Notes: "- 新增能力封装层", Time: releaseTime(2)},
+		{Tag: "v1.1.0", Notes: "- 修正端口校验", Time: releaseTime(1)},
 	}}
 	root, registry := install(t, Deps{Manager: manager(t, &fakeHost{}, source)}, Config{HistoryLimit: 5})
 
@@ -201,7 +204,7 @@ func TestUpdateHistoryUsesConfiguredAndGivenLimit(t *testing.T) {
 	if releases, ok := value.([]domainpanel.ReleaseLog); !ok || len(releases) != 5 || releases[0].Tag != "v1.6.0" || releases[1].Tag != "v1.5.0" || releases[0].Notes != "- 第七项" {
 		t.Fatalf("发行版列表不符：%v", value)
 	}
-	if source.gotLimit != 30 {
+	if source.gotLimit != 100 {
 		t.Fatalf("应拉取缓存上限条数，实际 %d", source.gotLimit)
 	}
 
@@ -211,6 +214,32 @@ func TestUpdateHistoryUsesConfiguredAndGivenLimit(t *testing.T) {
 	}
 	if releases, ok := value.([]domainpanel.ReleaseLog); !ok || len(releases) != 1 || releases[0].Tag != "v1.6.0" {
 		t.Fatalf("参数限制未生效：%v", value)
+	}
+}
+
+func TestHistoryToolDeclaresSourceAndSupportsOneHundredRows(t *testing.T) {
+	rows := make([]domainpanel.ReleaseLog, 100)
+	for i := range rows {
+		rows[i] = domainpanel.ReleaseLog{Tag: "v1.0." + fmt.Sprint(i), Notes: "说明"}
+	}
+	source := &fakeSource{releases: rows}
+	root, registry := install(t, Deps{Manager: manager(t, &fakeHost{}, source)}, Config{})
+	var descriptor tools.Descriptor
+	for _, candidate := range registry.Schemas() {
+		if candidate.Name == "panel_update_history" {
+			descriptor = tools.Descriptor{Name: candidate.Name, Description: candidate.Description, Metadata: candidate.Metadata}
+			break
+		}
+	}
+	if descriptor.Name == "" || descriptor.Metadata.Version != "2" || !strings.Contains(descriptor.Description, "正式版本") {
+		t.Fatalf("历史工具描述或版本不符：%+v", descriptor)
+	}
+	value, err := registry.Execute(root, "panel_update_history", tools.Arguments{"channel": "release", "source": "gitee", "limit": 100})
+	if err != nil {
+		t.Fatalf("指定来源读取失败：%v", err)
+	}
+	if got := value.([]domainpanel.ReleaseLog); len(got) != 100 || source.gotLimit != 100 {
+		t.Fatalf("100 条历史未返回完整：count=%d sourceLimit=%d", len(got), source.gotLimit)
 	}
 }
 

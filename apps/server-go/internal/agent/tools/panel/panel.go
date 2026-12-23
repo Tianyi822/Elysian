@@ -176,13 +176,14 @@ func (s *Service) descriptors() []tools.Descriptor {
 		},
 		{
 			Name:        "panel_update_history",
-			Description: fmt.Sprintf("列出所选策略下的上游提交标题，缺省 %d 条", s.cfg.HistoryLimit),
+			Description: fmt.Sprintf("列出所选发行版来源的正式版本、发布说明与发布时间，缺省 %d 条，最多 100 条", s.cfg.HistoryLimit),
 			Parameters: tools.Schema{
 				Type:     tools.SchemaObject,
 				Required: []string{"channel"},
 				Properties: map[string]tools.Schema{
 					"channel": {Type: tools.SchemaString, Enum: tools.EnumOf(Channels...), Description: "更新策略"},
 					"limit":   {Type: tools.SchemaInteger, Description: "条数上限，缺省用配置值"},
+					"source":  {Type: tools.SchemaString, Enum: tools.EnumOf(string(domainpanel.SourceGitHub), string(domainpanel.SourceGitee)), Description: "发行版来源，缺省 GitHub"},
 				},
 			},
 			Handler: s.handleHistory,
@@ -190,6 +191,9 @@ func (s *Service) descriptors() []tools.Descriptor {
 	}
 	for i := range descriptors {
 		descriptors[i].Metadata = tools.Metadata{Domain: "panel", Action: descriptors[i].Name, Effect: "read", Exposure: "agent", ReadOnly: true, Default: true, Version: "1"}
+		if descriptors[i].Name == "panel_update_history" {
+			descriptors[i].Metadata.Version = "2"
+		}
 	}
 	return descriptors
 }

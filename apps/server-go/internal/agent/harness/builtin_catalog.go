@@ -2,9 +2,12 @@ package harness
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 
 	"elysian/server/internal/agent/harness/catalogfrozen"
 	hstate "elysian/server/internal/agent/harness/state"
+	"elysian/server/internal/agent/mcp"
 	"elysian/server/internal/agent/tools"
 )
 
@@ -67,7 +70,48 @@ func matchesBuiltinCatalog(snapshot CapabilitySnapshot, o Operation, current too
 	if digest == "" || digest == hstate.DigestJSON(current) {
 		return !enforced || catalogfrozen.MatchesCurrent(o, current)
 	}
+	if compatibleLegacyPanelHistory(o, current) {
+		return true
+	}
 	return catalogfrozen.Compatible(o, current, snapshot.AuthorizationMode != AuthorizationOnDemand)
+}
+
+// compatibleLegacyPanelHistory preserves the exact v1 history descriptor and
+// argument validation for Runs created before the source parameter was added.
+func compatibleLegacyPanelHistory(operation Operation, current tools.PublicSchema) bool {
+	if current.Name != "panel_update_history" || current.Metadata.Version != "2" || current.Metadata.ReadOnly != true {
+		return false
+	}
+	legacy := tools.PublicSchema{
+		Name:        "panel_update_history",
+		Description: fmt.Sprintf("列出所选策略下的上游提交标题，缺省 %d 条", 20),
+		Parameters: tools.Schema{
+			Type:     tools.SchemaObject,
+			Required: []string{"channel"},
+			Properties: map[string]tools.Schema{
+				"channel": {Type: tools.SchemaString, Enum: tools.EnumOf("commit", "release"), Description: "更新策略"},
+				"limit":   {Type: tools.SchemaInteger, Description: "条数上限，缺省用配置值"},
+			},
+		}.JSONSchema(),
+		Metadata: tools.Metadata{Domain: "panel", Action: "panel_update_history", Effect: "read", Exposure: "agent", ReadOnly: true, Default: true, Version: "1"},
+	}
+	if operation.Capability.CatalogDigest != hstate.DigestJSON(legacy) ||
+		legacyOperationDigest(operation) != operation.Capability.CatalogDigest ||
+		operation.Capability.Metadata != legacy.Metadata || operation.Capability.Description != legacy.Description {
+		return false
+	}
+	if err := mcp.Validate(operation.Capability.Parameters, json.RawMessage(operation.ArgumentsJSON)); err != nil {
+		return false
+	}
+	return true
+}
+
+func legacyOperationDigest(operation Operation) string {
+	frozen := tools.PublicSchema{Name: operation.Capability.Name, Description: operation.Capability.Description, Metadata: operation.Capability.Metadata}
+	if json.Unmarshal(operation.Capability.Parameters, &frozen.Parameters) != nil || frozen.Parameters == nil {
+		return ""
+	}
+	return hstate.DigestJSON(frozen)
 }
 
 func (m *Manager) bindBuiltinDescriptor(ctx context.Context, name string, matches func(tools.PublicSchema) bool) context.Context {
