@@ -15,8 +15,7 @@ import { MockSshAdapter } from './sshMockAdapter'
 import { MockUserAdapter } from './usersMockAdapter'
 import { MockWebsitesAdapter } from './websitesMockAdapter'
 import { createResilientEventsAdapter } from '../sse/eventsAdapter'
-import { sharedSubscription } from '../sse/sharedSubscription'
-import type { ElysianEvent, EventStreamStatus } from '@elysian/contracts'
+import { attachDockerContainerWatch } from '../sse/containerWatch'
 import { createContainerEventsLayer } from './containerEvents'
 import { createHttpLogsAdapter } from '../http/logsHttpAdapter'
 import { MockTerminalAdapter } from './terminalAdapter'
@@ -40,7 +39,7 @@ import { demoAgentRuntimeInfo } from './agent/agentRuntimeMock'
 import { createHttpAgentRuntimeAdapter } from '../http/agent/agentRuntimeAdapter'
 import { createHttpAgentConversationAdapter, createUnavailableAgentConversationAdapter } from '../http/agent/agentConversationHttpAdapter'
 import { createAgentHttpClient } from '../http/agent/agentShared'
-import type { ContainerAdapter, ContainerLiveStatus, EventsAdapter, TerminalAdapter } from '../../contracts/adapters'
+import type { TerminalAdapter } from '../../contracts/adapters'
 
 const bytesPerGiB = 1024 ** 3
 
@@ -164,42 +163,3 @@ export function createGateway(
 
 /** 向后兼容的别名，仍被测试文件等引用（逐步迁移到 createGateway）。 */
 export { createGateway as createMockGateway }
-
-/**
- * Docker 容器列表走 HTTP 时，容器事件来自 watchLive 而非 mock 采样层；
- * 容器连接状态与全局事件流状态分别回报。
- */
-function attachDockerContainerWatch(
-  underlying: EventsAdapter,
-  containers: ContainerAdapter,
-  enabled: boolean,
-): EventsAdapter {
-  if (!enabled) return underlying
-  type SharedEvent = { type: 'event'; value: ElysianEvent }
-    | { type: 'status'; value: EventStreamStatus }
-    | { type: 'container-status'; value: ContainerLiveStatus }
-  return {
-    subscribe(handlers) {
-      return sharedSubscription<SharedEvent>('elysian.global-events.v1', emit => {
-        const unsubscribeEvents = underlying.subscribe({
-          onEvent: value => emit({ type: 'event', value }),
-          onStatus: value => emit({ type: 'status', value }),
-        })
-        const unsubscribeWatch = containers.watchLive({
-          onEvent: value => emit({ type: 'event', value }),
-          onStatus: value => emit({ type: 'container-status', value }),
-        })
-        return () => { unsubscribeEvents(); unsubscribeWatch() }
-      }, message => {
-        if (message.type === 'event') handlers.onEvent(message.value)
-        else if (message.type === 'status') handlers.onStatus(message.value)
-        else handlers.onContainerStatus?.(message.value)
-      }, message => {
-        if (message.type !== 'event') return message.type
-        if (message.value.name === 'resource/sample' || message.value.name === 'container/sample') {
-          return message.value.name
-        }
-      })
-    },
-  }
-}
