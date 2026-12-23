@@ -206,10 +206,10 @@ export function AgentChatPage() {
         </div>
         <Button variant="outline" type="button" className="chat-new" disabled={chat.sending} onClick={newConversation}><Plus size={14} aria-hidden /><span>新会话</span></Button>
       </header>
-      <ChatMessageList api={api} chat={chat} approvalRunId={approvalRunId} approvals={approvals} model={model} history={history} following={following}
+      <ChatMessageList api={api} approvalRunId={approvalRunId} approvals={approvals} model={model} history={history} following={following}
         followContent={followContent} liveRunId={liveRunId} waitingForMessage={waitingForMessage} waitingInput={waitingInput}
         busy={busy} restoring={restoring} finalizing={finalizing} stopping={stopping}
-        editor={{ ...ime, editInput, dragFiles, dropFiles, pasteFiles, canResend, resend }} />
+        editor={session?.editing ? { ...ime, editInput, dragFiles, dropFiles, pasteFiles, canResend, resend } : undefined} />
       <ChatComposer api={api} chat={chat} approvals={needsApproval ? approvals : undefined} input={input} model={model} models={models} status={status}
         reasoningLevels={reasoningLevels} reasoningLevel={reasoningLevel} readError={readError} retryReadLabel={retryReadLabel}
         retryReads={retryReads} liveRunId={liveRunId} waitingInput={waitingInput} stopping={stopping} finalizing={finalizing}

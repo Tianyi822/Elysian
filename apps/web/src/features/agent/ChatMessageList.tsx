@@ -1,10 +1,11 @@
-import { Fragment, type ClipboardEvent, type DragEvent, type RefObject } from 'react'
+import { Fragment, memo, useMemo, type ClipboardEvent, type DragEvent, type RefObject } from 'react'
 import { ButtonPressFeedback } from '../../components/Button'
 import { IconButton } from '../../components/IconButton'
 import { Bot, Image as ImageIcon, Pencil, X } from '../../components/icons'
 import type { useImeEnterGuard } from '../../components/useImeEnterGuard'
 import type { AgentConversationAdapter } from '../../contracts/agentChat'
-import { chatRunFailure, type useAgentChatStore } from '../../stores/agentChatStore'
+import { useShallow } from 'zustand/react/shallow'
+import { chatRunFailure, useAgentChatStore } from '../../stores/agentChatStore'
 import { ChatMessageAttachments } from './ChatMessageAttachments'
 import { ChatEditorFrame, ChatSendButton } from './ChatEffects'
 import { ChatMessageCopy } from './ChatMessageCopy'
@@ -18,9 +19,6 @@ type Props = {
   api: AgentConversationAdapter
   approvalRunId: string
   approvals: Pick<ChatApprovalState, 'handoffs' | 'recheck' | 'retry'>
-  chat: Pick<ReturnType<typeof useAgentChatStore.getState>,
-    'session' | 'messages' | 'outgoingMessage' | 'syncErrorMessage' | 'restoringAttachments' | 'run' | 'timelines' |
-    'liveOutput' | 'sending' | 'cancelEdit' | 'setEditText' | 'editMessage' | 'reasoning' | 'refresh'>
   model?: ChatModelOption
   history: RefObject<HTMLDivElement | null>
   following: RefObject<boolean>
@@ -32,7 +30,7 @@ type Props = {
   restoring: boolean
   finalizing: boolean
   stopping: boolean
-  editor: ReturnType<typeof useImeEnterGuard> & {
+  editor?: ReturnType<typeof useImeEnterGuard> & {
     editInput: RefObject<HTMLTextAreaElement | null>
     dragFiles: (event: DragEvent<HTMLElement>) => void
     dropFiles: (event: DragEvent<HTMLElement>, editing?: boolean) => void
@@ -42,10 +40,24 @@ type Props = {
   }
 }
 
-export function ChatMessageList({ api, chat, approvalRunId, approvals, model, history, following, followContent, liveRunId,
+export const ChatMessageList = memo(function ChatMessageList({ api, approvalRunId, approvals, model, history, following, followContent, liveRunId,
   waitingForMessage, waitingInput, busy, restoring, finalizing, stopping, editor }: Props) {
-  const { guardProps, isImeKey, editInput, dragFiles, dropFiles, pasteFiles, canResend, resend } = editor
-  const session = chat.session
+  const chat = useAgentChatStore(useShallow(state => ({
+    messages: state.messages, outgoingMessage: state.outgoingMessage, syncErrorMessage: state.syncErrorMessage,
+    restoringAttachments: state.restoringAttachments, run: state.run, timelines: state.timelines, liveOutput: state.liveOutput,
+    sending: state.sending, cancelEdit: state.cancelEdit, setEditText: state.setEditText, editMessage: state.editMessage,
+    reasoning: state.reasoning, refresh: state.refresh,
+  })))
+  const session = useAgentChatStore(useShallow(({ session }) => session && ({
+    remote: session.remote, messages: session.messages, editing: session.editing, pending: session.pending,
+  })))
+  const answers = useMemo(() => {
+    const result = new Map<string, (typeof chat.messages)[number]>()
+    for (const item of chat.messages) {
+      if (item.role === 'assistant' && item.origin !== 'runtime' && !result.has(item.runId)) result.set(item.runId, item)
+    }
+    return result
+  }, [chat.messages])
   const lastUserMessage = chat.messages.filter(message => message.role === 'user').at(-1)
   return <ButtonPressFeedback value={false}><div ref={history} className="chat-history hover-scrollbar" onScroll={event => {
     const element = event.currentTarget
@@ -63,7 +75,7 @@ export function ChatMessageList({ api, chat, approvalRunId, approvals, model, hi
       </>}
     </div> : <div className="chat-messages" role="log" aria-label="会话消息">
       {chat.messages.filter(message => message.role === 'user').map((message, index, users) => {
-        const answer = chat.messages.find(item => item.runId === message.runId && item.role === 'assistant' && item.origin !== 'runtime')
+        const answer = answers.get(message.runId)
         const active = liveRunId === message.runId
         const run = chat.run?.id === message.runId ? chat.run : null
         const runStatus = run?.status ?? message.runStatus
@@ -84,20 +96,20 @@ export function ChatMessageList({ api, chat, approvalRunId, approvals, model, hi
         return <Fragment key={message.id}>
           {switchText && <ChatSwitchNotice text={switchText} />}
           <article className="chat-message" aria-label="你的消息">
-            {editing ? <ChatEditorFrame inline><form className="chat-message-editor panel-surface" aria-label="编辑最后一条消息" {...guardProps} onSubmit={event => { event.preventDefault(); if (!isImeKey()) resend() }} onDragOver={dragFiles} onDrop={event => dropFiles(event, true)}
+            {editing && editor ? <ChatEditorFrame inline><form className="chat-message-editor panel-surface" aria-label="编辑最后一条消息" {...editor.guardProps} onSubmit={event => { event.preventDefault(); if (!editor.isImeKey()) editor.resend() }} onDragOver={editor.dragFiles} onDrop={event => editor.dropFiles(event, true)}
               onKeyDown={event => {
-                if (event.key === 'Escape' && !isImeKey(event)) {
+                if (event.key === 'Escape' && !editor.isImeKey(event)) {
                   event.preventDefault()
                   event.stopPropagation()
                   chat.cancelEdit()
                 }
               }}>
               <label htmlFor="agent-edit-message" className="sr-only">编辑消息内容</label>
-              <textarea id="agent-edit-message" ref={editInput} value={session.editing!.text} rows={4} className="chat-textarea hover-scrollbar"
+              <textarea id="agent-edit-message" ref={editor.editInput} value={session.editing!.text} rows={4} className="chat-textarea hover-scrollbar"
                 disabled={chat.sending || !!session.pending} onChange={event => chat.setEditText(event.target.value)}
-                onPaste={event => pasteFiles(event, true)}
+                onPaste={event => editor.pasteFiles(event, true)}
                 onKeyDown={event => {
-                  if (event.key === 'Enter' && !event.shiftKey && !isImeKey(event)) { event.preventDefault(); resend() }
+                  if (event.key === 'Enter' && !event.shiftKey && !editor.isImeKey(event)) { event.preventDefault(); editor.resend() }
                 }} />
               {!!session.editing!.attachments?.length && (() => {
                 const editing = session.editing!
@@ -111,7 +123,7 @@ export function ChatMessageList({ api, chat, approvalRunId, approvals, model, hi
               })()}
               <div className="chat-edit-actions">
                 <IconButton label="取消编辑" disabled={chat.sending || !!session.pending} onPress={chat.cancelEdit}><X size={18} aria-hidden /></IconButton>
-                <ChatSendButton label={session.pending ? '重试发送' : '发送'} disabled={!canResend} onPress={resend} />
+                <ChatSendButton label={session.pending ? '重试发送' : '发送'} disabled={!editor.canResend} onPress={editor.resend} />
               </div>
             </form></ChatEditorFrame> : <>
               <div className="chat-message-body">
@@ -144,4 +156,4 @@ export function ChatMessageList({ api, chat, approvalRunId, approvals, model, hi
       {waitingForMessage && <ChatResponse content="" reasoning="" active onProgress={followContent} />}
     </div>}
   </div></ButtonPressFeedback>
-}
+})
