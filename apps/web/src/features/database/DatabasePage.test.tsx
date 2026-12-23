@@ -9,6 +9,7 @@ import { useDatabaseStore } from '../../stores/databaseStore'
 import { useMessageStore } from '../../stores/messageStore'
 import { useSessionStore } from '../../stores/sessionStore'
 import { advancePoll } from '../../test/agentTestUtils'
+import { createTaskReader } from './DatabaseLogicalTasks'
 import { renderApp } from '../../test/renderApp'
 
 /**
@@ -288,16 +289,13 @@ describe('数据库页面', () => {
       const card = screen.getByRole('article', { name: 'MariaDB 数据库 inventory · mariadb-primary' })
       const refresh = screen.getByRole('button', { name: '刷新' })
       expect(list).toHaveBeenCalledTimes(1)
-      expect(listSqlite).toHaveBeenCalledTimes(1)
+      expect(listSqlite).not.toHaveBeenCalled()
       await advance(14_999)
       expect(list).toHaveBeenCalledTimes(1)
 
       const rows = await list.mock.results[0]!.value
-      const files = await listSqlite.mock.results[0]!.value
       let finish!: (value: typeof rows) => void
-      let finishSqlite!: (value: typeof files) => void
       list.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
-      listSqlite.mockReturnValueOnce(new Promise(resolve => { finishSqlite = resolve }))
       await advance(1)
       expect(list).toHaveBeenCalledTimes(2)
       expect(refresh).toBeEnabled()
@@ -305,19 +303,18 @@ describe('数据库页面', () => {
       fireEvent.click(refresh)
       expect(refresh).toBeDisabled()
       expect(list).toHaveBeenCalledTimes(2)
-      expect(listSqlite).toHaveBeenCalledTimes(2)
+      expect(listSqlite).not.toHaveBeenCalled()
       await act(async () => { finish(rows) })
       expect(refresh).toBeEnabled()
-      await act(async () => { finishSqlite(files) })
 
       setHidden(true)
       await advance(30_000)
       expect(list).toHaveBeenCalledTimes(2)
-      expect(listSqlite).toHaveBeenCalledTimes(2)
+      expect(listSqlite).not.toHaveBeenCalled()
       setHidden(false)
       await advance(0)
       expect(list).toHaveBeenCalledTimes(3)
-      expect(listSqlite).toHaveBeenCalledTimes(3)
+      expect(listSqlite).not.toHaveBeenCalled()
 
       list.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
       fireEvent.click(refresh)
@@ -491,7 +488,7 @@ describe('数据库页面', () => {
     expect(await screen.findByRole('dialog', { name: 'mariadb-primary' })).toBeInTheDocument()
   })
 
-  it('容器读取失败时可切换到 SQLite，切回重试后恢复容器卡片', async () => {
+  it('容器读取失败时可切换到 SQLite，切回自动补读后恢复容器卡片', async () => {
     const user = userEvent.setup()
     let failed = true
     const { gateway } = pageGateway({
@@ -510,7 +507,6 @@ describe('数据库页面', () => {
     expect(alert).not.toBeInTheDocument()
     failed = false
     await user.click(within(screen.getByRole('group', { name: '数据库类型' })).getByRole('button', { name: 'MariaDB' }))
-    await user.click(within(screen.getByRole('region', { name: '数据库数据加载失败' })).getByRole('button', { name: '重试' }))
     expect(await screen.findByRole('article', { name: 'MariaDB 数据库 inventory · mariadb-primary' })).toBeInTheDocument()
   })
 
@@ -690,7 +686,7 @@ describe('数据库页面', () => {
     await user.click(refresh)
     expect(refresh).toBeDisabled()
     expect(notes).toBeInTheDocument()
-    expect(list).toHaveBeenCalledTimes(1)
+    expect(list).not.toHaveBeenCalled()
     expect(listSqlite).toHaveBeenCalledTimes(2)
 
     await act(async () => { finish(rows) })
@@ -784,4 +780,28 @@ describe('数据库页面', () => {
       message: '已复制文件路径',
     })
   })
+})
+
+it('实例任务最多四路并发，跳过已取消的排队项，并在读取失败后交还名额', async () => {
+  const read = createTaskReader()
+  const signal = new AbortController().signal
+  const cancelled = new AbortController()
+  const skipped = vi.fn()
+  const next = vi.fn(async () => 'next')
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const running = Array.from({ length: 4 }, (_, i) => read(signal, async () => {
+    await gate
+    if (i === 0) throw new Error('读取失败')
+  }))
+  const aborted = read(cancelled.signal, skipped)
+  const queued = read(signal, next)
+  cancelled.abort()
+  await expect(aborted).rejects.toMatchObject({ name: 'AbortError' })
+  expect(next).not.toHaveBeenCalled()
+  release()
+  const results = await Promise.allSettled(running)
+  expect(results[0]?.status).toBe('rejected')
+  await expect(queued).resolves.toBe('next')
+  expect(skipped).not.toHaveBeenCalled()
 })

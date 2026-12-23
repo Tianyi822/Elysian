@@ -9,7 +9,36 @@ import { useDatabaseStore } from '../../stores/databaseStore'
 import { captureAuthGeneration } from '../../utils/authGeneration'
 import { messageOf } from '../../utils/errorMessage'
 
-export function DatabaseLogicalTasks({ instance, revision }: { instance: DatabaseContainerInstance; revision: number }) {
+/** 同一页共用四个读取名额，卸载或切换后排队中的旧读取不再派发。 */
+export function createTaskReader() {
+  const waiting = new Set<() => void>()
+  let active = 0
+  return async function read<T>(signal: AbortSignal, load: () => Promise<T>): Promise<T> {
+    signal.throwIfAborted()
+    if (active >= 4) {
+      await new Promise<void>((resolve, reject) => {
+        const cancel = () => { waiting.delete(start); reject(signal.reason) }
+        const start = () => {
+          waiting.delete(start)
+          signal.removeEventListener('abort', cancel)
+          resolve()
+        }
+        waiting.add(start)
+        signal.addEventListener('abort', cancel, { once: true })
+      })
+    } else active++
+    try {
+      signal.throwIfAborted()
+      return await load()
+    } finally {
+      const next = waiting.values().next().value
+      if (next) next()
+      else active--
+    }
+  }
+}
+
+export function DatabaseLogicalTasks({ instance, revision, read }: { instance: DatabaseContainerInstance; revision: number; read: ReturnType<typeof createTaskReader> }) {
   const gateway = useGateway()
   const [tasks, setTasks] = useState<readonly DatabaseLogicalTask[]>([])
   const [busy, setBusy] = useState<string>()
@@ -17,7 +46,7 @@ export function DatabaseLogicalTasks({ instance, revision }: { instance: Databas
   const previous = useRef<readonly DatabaseLogicalTask[]>([])
   const { degraded } = useSilentPolling(async signal => {
     const auth = captureAuthGeneration()
-    const rows = await gateway.databases.listLogicalTasks(instance.id, undefined, signal)
+    const rows = await read(signal, () => gateway.databases.listLogicalTasks(instance.id, undefined, signal))
     if (signal.aborted || auth !== captureAuthGeneration()) return false
     if (rows.some(row => row.state !== 'running' && previous.current.some(old => old.id === row.id && old.state === 'running'))) {
       void useDatabaseStore.getState().refreshAfterMutation(gateway, 'container')
@@ -25,7 +54,7 @@ export function DatabaseLogicalTasks({ instance, revision }: { instance: Databas
     previous.current = rows
     setTasks(rows)
     return rows.some(row => row.state === 'running')
-  }, { scope: revision, immediate: true, intervalMs: 2000 })
+  }, { scope: revision, immediate: true, abortOnHidden: true, intervalMs: 2000 })
 
   const reconcile = async (task: DatabaseLogicalTask) => {
     const auth = captureAuthGeneration()

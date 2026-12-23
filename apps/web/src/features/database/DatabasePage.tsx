@@ -16,7 +16,7 @@ import { DatabaseContainerEmptyState } from './DatabaseContainerEmptyState'
 import { DatabaseCreateDialog } from './DatabaseCreateDialog'
 import { DatabaseEngineSwitch } from './DatabaseEngineSwitch'
 import { DatabaseLogicalCreateDialog } from './DatabaseLogicalCreateDialog'
-import { DatabaseLogicalTasks } from './DatabaseLogicalTasks'
+import { createTaskReader, DatabaseLogicalTasks } from './DatabaseLogicalTasks'
 import { projectDatabaseCards } from './projectDatabaseCard'
 import { SqliteFileCard } from './SqliteFileCard'
 import { RealDatabaseCreateDialog } from './RealDatabaseCreateDialog'
@@ -43,6 +43,7 @@ export function DatabasePage() {
   const removeSqliteFile = useDatabaseStore((state) => state.removeSqliteFile)
   const check = useDependencyProbeStore((state) => state.check)
   const [logicalEngine, setLogicalEngine] = useState<'MySQL' | 'MariaDB'>()
+  const [readTasks] = useState(createTaskReader)
   const [taskRevision, setTaskRevision] = useState(0)
 
   useEffect(() => {
@@ -56,11 +57,11 @@ export function DatabasePage() {
     }, { replace: true })
   }, [requestedEngine, setQuery])
   useEffect(() => {
-    void load(gateway, { silent: true })
+    void load(gateway, { silent: true, kind })
     // 依赖检测幂等：切页重挂不重探，报告由探测层消费。
     void check(gateway)
-  }, [gateway, load, check])
-  useSilentPolling(() => load(gateway, { silent: true }), { intervalMs: 15_000 })
+  }, [gateway, load, check, kind])
+  useSilentPolling(() => load(gateway, { silent: true, kind }), { intervalMs: 15_000, scope: kind })
 
   const filtered = databases.filter((row) => row.engine === engine)
   const cards = projectDatabaseCards(filtered)
@@ -91,7 +92,7 @@ export function DatabasePage() {
       <section aria-label={sqlite ? 'SQLite 文件' : sql ? '数据库' : '数据库实例'}
         className={`hover-scrollbar min-h-0 flex-1 overflow-y-auto px-4 md:px-6 ${empty ? 'flex flex-col' : 'pb-6'}`}>
         {status === 'ready' && errorMessage ? <StaleDataBanner className="mb-3" error={errorMessage} onRetry={refresh} /> : null}
-        {status === 'ready' && !sqlite && filtered.filter(row => row.source).map(row => <DatabaseLogicalTasks key={row.id} instance={row} revision={taskRevision} />)}
+        {status === 'ready' && !sqlite && filtered.filter(row => row.source).map(row => <DatabaseLogicalTasks read={readTasks} key={row.id} instance={row} revision={taskRevision} />)}
         {status === 'error' ? (
           <ErrorState title={sqlite ? 'SQLite 文件加载失败' : '数据库数据加载失败'} description={errorMessage} onRetry={refresh} />
         ) : status !== 'ready' ? (
