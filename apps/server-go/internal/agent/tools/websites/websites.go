@@ -29,26 +29,8 @@ type Deps struct {
 	Caddy seam.CaddyAdmin
 }
 
-// WebsiteSummary 是网站记录的对外投影。刻意不含 GitURL（可能内嵌访问令牌）、
-// DeployCommand 与证书引用：工具结果会进模型上下文与审计日志，秘密不进。
-type WebsiteSummary struct {
-	ID               string  `json:"id"`
-	Kind             string  `json:"kind"`
-	Name             string  `json:"name"`
-	Category         string  `json:"category"`
-	DeploymentTarget string  `json:"deploymentTarget"`
-	SPAFallback      bool    `json:"spaFallback,omitempty"`
-	Port             *int    `json:"port"`
-	AccessMode       string  `json:"accessMode"`
-	Domain           *string `json:"domain"`
-	Enabled          bool    `json:"enabled"`
-	RuntimeVersion   *string `json:"runtimeVersion"`
-	ContainerName    *string `json:"containerName"`
-	ImageRef         *string `json:"imageRef"`
-	RootDir          string  `json:"rootDir"`
-	ExpiryAt         *string `json:"expiryAt"`
-	CreatedAt        string  `json:"createdAt"`
-}
+// WebsiteSummary 只包含网站域允许进入模型上下文的字段。
+type WebsiteSummary = domainwebsites.WebsiteAgentView
 
 // Config 是本能力自身的开关。
 type Config struct {
@@ -98,7 +80,7 @@ func New(c *kardia.Context, deps Deps, cfg Config) (*Service, error) {
 		return nil, err
 	}
 	service.Service = base
-	if err := tools.RegisterAll(c, service.descriptors()...); err != nil {
+	if err := tools.RegisterAll(c, service.descriptors(deps.Facade != nil)...); err != nil {
 		return nil, errors.Join(err, service.Close(context.Background()))
 	}
 	return service, nil
@@ -118,21 +100,19 @@ func From(c *kardia.Context) (*Service, error) {
 // List 返回网站投影列表，按 ListLimit 截断。
 func (s *Service) List(access *kardia.Context) ([]WebsiteSummary, error) {
 	if s.deps.Facade != nil {
-		if err := s.deps.Facade.Authorize(tools.Lifetime(access)); err != nil {
-			return nil, err
-		}
+		return s.deps.Facade.Summaries(tools.Lifetime(access), s.cfg.ListLimit)
 	}
+	limit := s.cfg.ListLimit
 	records, err := s.deps.Sites.List(tools.Lifetime(access))
 	if err != nil {
 		return nil, err
 	}
-	limit := s.cfg.ListLimit
 	summaries := make([]WebsiteSummary, 0, len(records))
 	for _, record := range records {
 		if limit > 0 && len(summaries) >= limit {
 			break
 		}
-		summaries = append(summaries, summarize(record))
+		summaries = append(summaries, domainwebsites.AgentSummary(record))
 	}
 	return summaries, nil
 }
@@ -184,39 +164,17 @@ func (s *Service) CaddyConfig(access *kardia.Context) (CaddySummary, error) {
 	return result, nil
 }
 
-func summarize(record domainwebsites.WebsiteRecord) WebsiteSummary {
-	var port *int
-	if record.Port != 0 {
-		port = &record.Port
+// AgentSchemas 与完整网站插件使用同一组描述符，只公开定义，不装配服务或派发处理器。
+func AgentSchemas() []tools.PublicSchema {
+	descriptors := (&Service{}).descriptors(true)
+	schemas := make([]tools.PublicSchema, 0, len(descriptors))
+	for _, d := range descriptors {
+		schemas = append(schemas, d.Public())
 	}
-	target := record.DeploymentTarget
-	if target == "" {
-		target = "service"
-		if record.Kind == domainwebsites.KindHTML {
-			target = "static"
-		}
-	}
-	return WebsiteSummary{
-		DeploymentTarget: target,
-		SPAFallback:      record.CurrentRelease != nil && record.CurrentRelease.SPAFallback,
-		ID:               record.ID,
-		Kind:             record.Kind,
-		Name:             record.Name,
-		Category:         record.Category,
-		Port:             port,
-		AccessMode:       record.AccessMode,
-		Domain:           record.Domain,
-		Enabled:          record.Enabled,
-		RuntimeVersion:   record.RuntimeVersion,
-		ContainerName:    record.ContainerName,
-		ImageRef:         record.ImageRef,
-		RootDir:          record.RootDir,
-		ExpiryAt:         record.ExpiryAt,
-		CreatedAt:        record.CreatedAt,
-	}
+	return schemas
 }
 
-func (s *Service) descriptors() []tools.Descriptor {
+func (s *Service) descriptors(includeAgent bool) []tools.Descriptor {
 	descriptors := []tools.Descriptor{
 		{
 			Name:        "website_list",
@@ -237,7 +195,10 @@ func (s *Service) descriptors() []tools.Descriptor {
 			descriptors[i].Metadata.Version = "2"
 		}
 	}
-	return append(descriptors, s.agentDescriptors()...)
+	if includeAgent {
+		descriptors = append(descriptors, s.agentDescriptors()...)
+	}
+	return descriptors
 }
 
 func (s *Service) handleList(access *kardia.Context, _ tools.Arguments) (any, error) {

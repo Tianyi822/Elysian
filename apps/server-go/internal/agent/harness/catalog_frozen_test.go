@@ -28,6 +28,7 @@ import (
 	filetools "elysian/server/internal/agent/tools/files"
 	hosttools "elysian/server/internal/agent/tools/hostexec"
 	platformtools "elysian/server/internal/agent/tools/platform"
+	websitetools "elysian/server/internal/agent/tools/websites"
 	domaindb "elysian/server/internal/database"
 	domainfiles "elysian/server/internal/files"
 	"elysian/server/internal/platform"
@@ -61,7 +62,8 @@ func catalogTestBridgeSchemas(t *testing.T) []tools.PublicSchema {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = bridge.Close(context.Background()) })
-	return append(docker.Schemas(), bridge.Schemas()...)
+	schemas := append(docker.Schemas(), bridge.Schemas()...)
+	return append(schemas, websitetools.AgentSchemas()...)
 }
 
 func governedBridgeSchemas(t *testing.T) map[string]tools.PublicSchema {

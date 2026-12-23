@@ -154,8 +154,16 @@ func Compatible(operation state.Operation, current tools.PublicSchema, legacyAut
 			c.CatalogDigest == "c19fa4e2ba187bfced1ac3a4a0d9e3fd022558b4d6765dff4d35b3ca3c12a8c6") &&
 			state.DigestJSON(current) == "c7e7b52ad679fac9a0e0e6dd0432372367361e3054e575ee99ad8a99177759f3"
 	case "website_access_set":
-		return c.CatalogDigest == "3b21271e85bff2fc0634c81177a5a74631b5a9fb59a43462f8a787b9b0b34586" &&
-			state.DigestJSON(current) == "f34690391036ca8a1c65a518d13a1807e7c7a0d2f3235f87bb7fdc5be0dd2861"
+		// v1、v2 的审批都要求直连显式传空域名；v3 起直连可省略，旧审批的原始参数仍按冻结 schema 校验。
+		return (c.CatalogDigest == "3b21271e85bff2fc0634c81177a5a74631b5a9fb59a43462f8a787b9b0b34586" ||
+			c.CatalogDigest == "f34690391036ca8a1c65a518d13a1807e7c7a0d2f3235f87bb7fdc5be0dd2861") &&
+			state.DigestJSON(current) == "a80ee916191a3b0c35d43b0d5a2152b0033891e2f51d20705b565438eb3d4d9a"
+	case "website_deployments_list":
+		return c.CatalogDigest == "5d803d88a5734c175c34a24a8e83f8b46d2f8dd098af2c0c000096de1dcca30a" &&
+			state.DigestJSON(current) == "9244e19d50d024a8cfdebfffb2c3939957f0c354a0ab1f8fccd3c4538bf4eedf"
+	case "website_logs":
+		return c.CatalogDigest == "4819fbc80d448b5c0a0b3ac427e050d326131a48740569c91146de5bfa5916e3" &&
+			state.DigestJSON(current) == "719f2e4282aeee66cf2f047d87395d21ef38a98c40c9affffeeb8b93dd638835"
 	case "website_list":
 		return c.CatalogDigest == "4de70b227bc98c75ed848a7cbdda60ff42708e1cec79663a3370b0df72454efb" &&
 			state.DigestJSON(current) == "90e2242b3fd06e3331a701b90ff9f52dd4328190bc4eca0735349bb285f83e09"
