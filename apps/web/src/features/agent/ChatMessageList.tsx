@@ -127,7 +127,7 @@ export function ChatMessageList({ api, chat, approvalRunId, approvals, model, hi
             </>}
           </article>
           {timeline ? <ChatTimeline key={message.runId} timeline={timeline} answer={answer} handoffs={handoffs} showPlan={message.runId !== session?.remote?.runId}
-            approvalActions={active ? { recheck: approvals.recheck, retry: id => void approvals.retry(id, () => void chat.refresh(api)) } : undefined}
+            approvalActions={active ? { recheck: approvals.recheck, retry: id => void approvals.retry(id, () => void chat.refresh(api, undefined, [])) } : undefined}
             active={active && !finalizing && !waitingInput} stopped={stopped} stopping={active && stopping} api={api} onProgress={followContent} />
             : <ChatResponse key={message.runId} content={(chat.timelines[message.runId] || chat.syncErrorMessage ? answer?.content : undefined) ?? live?.content ?? ''} reasoning={chat.reasoning[message.runId] ?? ''}
               active={active && !finalizing} stopped={stopped} stopping={active && stopping} copyable={!!answer} quarantined={answer?.quarantined} onProgress={followContent} />}

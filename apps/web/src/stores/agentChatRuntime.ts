@@ -53,6 +53,16 @@ const failureMessage = (error: unknown) => messageOf(error, '会话请求失败'
 
 export function createAgentChatRuntime({ get, set, current, update, reportInput, captureLifetime, acceptRun, onMessagesUpdated, onSessionMissing }: RuntimeContext) {
   let remoteVersion = 0
+  type Refresh = {
+    api: AgentConversationAdapter
+    localId: string
+    remoteId: string
+    signal?: AbortSignal
+    promise: Promise<void>
+    followUp?: Set<string>
+    followSignal?: AbortSignal
+  }
+  let pending: Refresh | undefined
   const completedReasoning = new Set<string>()
 
   const removeReplacedMessage = (messages: readonly AgentMessage[], messageId: string) => {
@@ -83,7 +93,7 @@ export function createAgentChatRuntime({ get, set, current, update, reportInput,
         if (valid()) { remoteVersion += 1; set({ run: stopped }) }
       } catch (error) { if (valid()) reportInput(failureMessage(error)) }
       finally {
-        if (valid()) { await get().refresh(api); if (valid()) set({ stopping: false }) }
+        if (valid()) { await get().refresh(api, undefined, []); if (valid()) set({ stopping: false }) }
       }
     },
     async watchOutput(api, runId, signal) {
@@ -107,95 +117,135 @@ export function createAgentChatRuntime({ get, set, current, update, reportInput,
         if (valid()) set({ syncErrorMessage: '实时连接暂时中断，正在重新连接；已接收的内容已保留。' })
       }
     },
-    async refresh(api, signal, refreshRunIds) {
+    refresh(api, signal, refreshRunIds) {
       const session = current()
-      if (!session.remote) return
-      const lifetime = captureLifetime()
-      const version = ++remoteVersion
-      const valid = () => lifetime() && !signal?.aborted && get().session?.id === session.id && version === remoteVersion
-      set({ refreshing: true })
-      let sessionMissing = false
-      try {
-        let remote = await api.getSession(session.remote.sessionId, signal).catch(error => {
-          sessionMissing = error instanceof AgentHttpError && error.status === 404
-          throw error
-        })
-        let taskId: string | undefined
-        let latestRun: AgentChatRun | undefined
-        let cursor = ''
-        for (;;) {
-          const page = await api.listTasks(remote.id, cursor, signal)
-          if (!valid()) return
-          taskId = page.items.find(task => task.kind === 'agent')?.id
-          if (taskId || !page.hasMore) break
-          if (page.nextCursor === cursor) throw new Error('会话任务分页未前进，请重新读取')
-          cursor = page.nextCursor
+      if (!session.remote || signal?.aborted) return Promise.resolve()
+      const localId = session.id, remoteId = session.remote.sessionId
+      if (pending?.api === api && pending.localId === localId && pending.remoteId === remoteId && !pending.signal?.aborted) {
+        // 指定回读（含空数组）要求读到操作后的事实。普通轮询只等待现有读取。
+        if (refreshRunIds) {
+          if (!pending.followUp) pending.followSignal = signal
+          else if (!signal) pending.followSignal = undefined
+          pending.followUp ??= new Set()
+          for (const id of refreshRunIds) pending.followUp.add(id)
         }
-        if (taskId) {
-          const task = await api.getTask(taskId, signal)
-          if (!valid()) return
-          if (task.kind !== 'agent' || task.sessionId !== remote.id) throw new Error('会话任务归属不一致，请重新读取')
-          latestRun = task.latestRun
-        }
-        if (!valid()) return
-        // 工作流的活动运行只用于显示忙碌，不成为聊天任务的续轮指针。
-        update({ remote: { sessionId: remote.id, taskId, runId: latestRun?.id } })
-        const runId = remote.activeRunId ?? latestRun?.id
-        // 先读运行，再读消息；终态回执后的最终答复一定被读取。
-        let run = runId ? latestRun?.id === runId ? latestRun : await api.getRun(runId, signal) : null
-        if (!valid()) return
-        if (remote.activeRunId && run && !isChatRunActive(run)) remote = await api.getSession(remote.id, signal)
-        if (!valid()) return
-        // 独立于分页消息与工具历史来确认可用性。
-        if (run?.status === 'succeeded' && run.id === get().run?.id && !remote.activeRunId && !remote.activeWorkflowId) {
-          set({ remoteSession: remote, confirmedReplyId: run.id })
-        }
-        let messages = [...get().messages]
-        let after = messages.at(-1)?.seq ?? '0'
-        for (;;) {
-          const page = await api.messages(remote.id, after, signal)
-          if (!valid()) return
-          for (const message of page.items) {
-            if (message.replacesMessageId) messages = removeReplacedMessage(messages, message.replacesMessageId)
-            messages.push(message)
+        return pending.promise
+      }
+      const read: Refresh = { api, localId, remoteId, signal, promise: Promise.resolve() }
+      pending = read
+      read.promise = (async () => {
+        let targets = refreshRunIds
+        try {
+          while (pending === read && !read.signal?.aborted) {
+            await refreshOnce(api, read.signal, targets)
+            if (!read.followUp || current().id !== localId || current().remote?.sessionId !== remoteId) break
+            targets = [...read.followUp]
+            read.signal = read.followSignal
+            read.followUp = undefined
           }
-          after = page.nextCursor
-          if (!page.hasMore) break
+        } finally {
+          if (pending === read) pending = undefined
         }
-        if (!valid()) return
-        if (run) messages = messages.map(message => message.runId === run.id ? { ...message, runStatus: run.status } : message)
-        setMessages(messages)
-        set({ remoteSession: remote, run, syncErrorMessage: undefined })
-        // 从历史新打开的会话，以服务端模型初始化本地偏好。
-        if (!current().modelId) update({ modelId: remote.modelProfileId })
-        if (latestRun) acceptRun(latestRun)
-        if (run) set({ run })
-        // 只有成功读过终态的旧轮才跳过；生成中快照仍需补齐，以服务端快照替换而非累加。
-        const runIds = [...new Set([...messages.map(message => message.runId), ...(run ? [run.id] : [])])]
-        for (const id of runIds) {
-          if (id !== run?.id && !refreshRunIds?.includes(id) && !get().timelines[id]?.blockingRecovery?.length && completedReasoning.has(id)) continue
-          if (id === run?.id && isChatRunActive(run) && get().liveOutput?.runId === id) continue
-          const before = get().timelines[id]
-          const timeline = await api.timeline(id, signal)
-          if (!valid()) return
-          // 读取期间若有 SSE 到达，以更新的流式快照为准；终态稍后重新回读确认。
-          if (get().timelines[id] !== before || (before?.done && !timeline.done)) continue
-          if (timeline.done) completedReasoning.add(id)
-          const text = timeline.entries.flatMap(entry => entry.kind === 'reasoning' ? [entry.text] : []).join('\n\n')
-          set(state => ({ reasoning: { ...state.reasoning, [id]: text }, timelines: { ...state.timelines, [id]: timeline } }))
-        }
-      } catch (error) {
-        if (valid()) {
-          if (sessionMissing) await onSessionMissing(api, session.remote.sessionId)
-          else set({ syncErrorMessage: failureMessage(error) })
-        }
-      } finally { if (valid()) set({ refreshing: false }) }
+      })()
+      return read.promise
     },
+  }
+
+  async function refreshOnce(api: AgentConversationAdapter, signal?: AbortSignal, refreshRunIds?: readonly string[]) {
+    const session = current()
+    if (!session.remote) return
+    const lifetime = captureLifetime()
+    const version = ++remoteVersion
+    const valid = () => lifetime() && !signal?.aborted && get().session?.id === session.id && version === remoteVersion
+    set({ refreshing: true })
+    let sessionMissing = false
+    try {
+      let remote = await api.getSession(session.remote.sessionId, signal).catch(error => {
+        sessionMissing = error instanceof AgentHttpError && error.status === 404
+        throw error
+      })
+      let taskId: string | undefined
+      let latestRun: AgentChatRun | undefined
+      let cursor = ''
+      for (;;) {
+        const page = await api.listTasks(remote.id, cursor, signal)
+        if (!valid()) return
+        taskId = page.items.find(task => task.kind === 'agent')?.id
+        if (taskId || !page.hasMore) break
+        if (page.nextCursor === cursor) throw new Error('会话任务分页未前进，请重新读取')
+        cursor = page.nextCursor
+      }
+      if (taskId) {
+        const task = await api.getTask(taskId, signal)
+        if (!valid()) return
+        if (task.kind !== 'agent' || task.sessionId !== remote.id) throw new Error('会话任务归属不一致，请重新读取')
+        latestRun = task.latestRun
+      }
+      if (!valid()) return
+      // 工作流的活动运行只用于显示忙碌，不成为聊天任务的续轮指针。
+      update({ remote: { sessionId: remote.id, taskId, runId: latestRun?.id } })
+      const runId = remote.activeRunId ?? latestRun?.id
+      // 先读运行，再读消息；终态回执后的最终答复一定被读取。
+      let run = runId ? latestRun?.id === runId ? latestRun : await api.getRun(runId, signal) : null
+      if (!valid()) return
+      if (remote.activeRunId && run && !isChatRunActive(run)) remote = await api.getSession(remote.id, signal)
+      if (!valid()) return
+      // 独立于分页消息与工具历史来确认可用性。
+      if (run?.status === 'succeeded' && run.id === get().run?.id && !remote.activeRunId && !remote.activeWorkflowId) {
+        set({ remoteSession: remote, confirmedReplyId: run.id })
+      }
+      let messages = [...get().messages]
+      let after = messages.at(-1)?.seq ?? '0'
+      for (;;) {
+        const page = await api.messages(remote.id, after, signal)
+        if (!valid()) return
+        for (const message of page.items) {
+          if (message.replacesMessageId) messages = removeReplacedMessage(messages, message.replacesMessageId)
+          messages.push(message)
+        }
+        after = page.nextCursor
+        if (!page.hasMore) break
+      }
+      if (!valid()) return
+      if (run) messages = messages.map(message => message.runId === run.id ? { ...message, runStatus: run.status } : message)
+      setMessages(messages)
+      set({ remoteSession: remote, run, syncErrorMessage: undefined })
+      // 从历史新打开的会话，以服务端模型初始化本地偏好。
+      if (!current().modelId) update({ modelId: remote.modelProfileId })
+      if (latestRun) acceptRun(latestRun)
+      if (run) set({ run })
+      // 只有成功读过终态的旧轮才跳过；生成中快照仍需补齐，以服务端快照替换而非累加。
+      const runIds = [...new Set([...messages.map(message => message.runId), ...(run ? [run.id] : [])])]
+      const readTimeline = async (id: string) => {
+        if (id !== run?.id && !refreshRunIds?.includes(id) && !get().timelines[id]?.blockingRecovery?.length && completedReasoning.has(id)) return
+        if (id === run?.id && isChatRunActive(run) && get().liveOutput?.runId === id && !refreshRunIds?.includes(id)) return
+        const before = get().timelines[id]
+        const timeline = await api.timeline(id, signal)
+        if (!valid()) return
+        // 读取期间若有 SSE 到达，以更新的流式快照为准；终态稍后重新回读确认。
+        if (get().timelines[id] !== before || (before?.done && !timeline.done)) return
+        if (timeline.done) completedReasoning.add(id)
+        const text = timeline.entries.flatMap(entry => entry.kind === 'reasoning' ? [entry.text] : []).join('\n\n')
+        set(state => ({ reasoning: { ...state.reasoning, [id]: text }, timelines: { ...state.timelines, [id]: timeline } }))
+      }
+      for (let i = 0; i < runIds.length && valid(); i += 3) {
+        const results = await Promise.allSettled(runIds.slice(i, i + 3).map(readTimeline))
+        const failure = results.find(result => result.status === 'rejected')
+        if (failure) throw failure.reason
+      }
+    } catch (error) {
+      if (valid()) {
+        if (sessionMissing) await onSessionMissing(api, session.remote.sessionId)
+        else set({ syncErrorMessage: failureMessage(error) })
+      }
+    } finally {
+      if (lifetime() && version === remoteVersion && get().session?.id === session.id) set({ refreshing: false })
+    }
   }
   return {
     actions,
     setMessages,
-    invalidateReads() { remoteVersion += 1 },
+    invalidateReads() { remoteVersion += 1; pending = undefined },
     clearTimelineCache() { completedReasoning.clear() },
   }
 }

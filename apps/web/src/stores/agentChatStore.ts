@@ -320,7 +320,7 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
             reportInput(failureMessage(error))
           }
         } finally {
-          if (valid()) { set({ sending: false }); await get().refresh(api) }
+          if (valid()) { set({ sending: false }); await get().refresh(api, undefined, []) }
         }
       },
       editMessage(messageId) {

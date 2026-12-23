@@ -2131,3 +2131,43 @@ it('预算停止不播报为危险故障，用户仍可发送新要求', async (
   expect(backend.api.continueTask.mock.lastCall?.[1]).not.toHaveProperty('continueFromRunId')
   expect(backend.api.continueTask.mock.lastCall?.[1].content).toBe('先帮我核实容器是否启动')
 })
+
+it('普通刷新合并，操作后的多个强制核实再合并补做一轮', async () => {
+  const store = localMemory().makeStore()
+  const backend = chatTestApi()
+  await store.getState().ensureSession()
+  store.getState().setDraft('测试')
+  await store.getState().send(backend.api, chatTestModel)
+  const wait = deferred<AgentSession>()
+  backend.api.getSession.mockClear().mockReturnValueOnce(wait.promise)
+  const { refresh } = store.getState()
+  const read = refresh(backend.api)
+  expect(refresh(backend.api)).toBe(read)
+  const follow = refresh(backend.api, undefined, [])
+  const another = refresh(backend.api, undefined, ['run-1'])
+  expect(backend.api.getSession).toHaveBeenCalledOnce()
+  wait.resolve(backend.session)
+  await Promise.all([read, follow, another])
+  expect(backend.api.getSession).toHaveBeenCalledTimes(2)
+})
+
+it('历史时间线每批最多读取三轮，切换会话后停止派发后续批次', async () => {
+  const store = localMemory().makeStore()
+  const backend = chatTestApi()
+  for (let i = 0; i < 7; i++) {
+    await backend.api.createTask(backend.session.id, { requestId: String(i), content: '问题' + i })
+  }
+  const gate = deferred<void>()
+  const read = backend.api.timeline.getMockImplementation()!
+  backend.api.timeline.mockImplementation(async (id, signal) => {
+    await gate.promise
+    return read(id, signal)
+  })
+  const opening = store.getState().selectSession(backend.api, backend.session.id)
+  await vi.waitFor(() => expect(backend.api.timeline).toHaveBeenCalledTimes(3))
+  await store.getState().newSession()
+  gate.resolve()
+  await opening
+  expect(backend.api.timeline).toHaveBeenCalledTimes(3)
+  expect(store.getState().timelines).toEqual({})
+})

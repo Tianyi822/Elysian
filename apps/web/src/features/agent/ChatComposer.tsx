@@ -101,7 +101,7 @@ export function ChatComposer({ api, chat, approvals, input, model, models, statu
 
     <ChatPlan key={`${session?.id}:${session?.remote?.runId}`} plan={usageTimeline?.plan ?? (run?.id === session?.remote?.runId ? run?.plan : undefined)}
       budgetStopped={!!(usageTimeline?.budgetStop ?? run?.budgetStop)} status={usageTimeline?.status ?? run?.status ?? 'queued'} stopping={stopping} onProgress={followContent} />
-    {showApprovals ? <ChatApprovals key={run?.id} state={approvals} onChanged={() => void chat.refresh(api)} onCancel={() => void chat.stop(api)} /> : inputRequest ? <ChatUserInput key={`${session?.id}:${inputRequest.id}`} request={inputRequest} answers={inputDraft?.answers ?? {}}
+    {showApprovals ? <ChatApprovals key={run?.id} state={approvals} onChanged={() => void chat.refresh(api, undefined, [])} onCancel={() => void chat.stop(api)} /> : inputRequest ? <ChatUserInput key={`${session?.id}:${inputRequest.id}`} request={inputRequest} answers={inputDraft?.answers ?? {}}
       submitting={chat.sending || stopping} pending={!!inputDraft?.pending}
       onAnswer={(questionId, answer) => chat.setUserInputAnswer(inputRequest, questionId, answer)}
       onSubmit={() => void chat.answerUserInput(api, inputRequest)} onCancel={() => void chat.stop(api)} /> :
