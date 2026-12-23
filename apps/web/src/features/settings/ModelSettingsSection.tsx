@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useEffect } from 'react'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { AgentUnavailableState } from './AgentUnavailableState'
@@ -11,16 +12,20 @@ import { Button } from '../../components/Button'
 /** 仅模型设置依赖 Agent 内核；其他设置页签不受内核不可用影响。 */
 export function ModelSettingsSection({ active }: { active: boolean }) {
   const gateway = useGateway()
-  const runtime = useAgentRuntimeStore()
-  const settings = useModelSettingsStore()
+  const runtime = useAgentRuntimeStore(useShallow(({ status, errorMessage, unavailableReason, load, info }) => ({
+    status, errorMessage, unavailableReason, load, available: info?.available,
+    reason: info?.reason, worker: info?.worker, storage: info?.storage,
+  })))
+  const settings = useModelSettingsStore(useShallow(({ status, errorMessage, refreshing, load }) =>
+    ({ status, errorMessage, refreshing, load })))
   useEffect(() => { void runtime.load(gateway) }, [gateway, runtime.load])
   useEffect(() => {
-    if (runtime.status === 'ready' && runtime.info?.available) void settings.load(gateway, { silent: true })
-  }, [gateway, runtime.status, runtime.info?.available, settings.load])
+    if (runtime.status === 'ready' && runtime.available) void settings.load(gateway, { silent: true })
+  }, [gateway, runtime.status, runtime.available, settings.load])
   const { degraded } = useSilentPolling((signal) => runtime.load(gateway, { silent: true, signal, throwOnError: true }), { intervalMs: 15_000, enabled: active })
   if (runtime.status === 'idle' || runtime.status === 'loading') return <LoadingState />
   if (runtime.status === 'error') return <ErrorState notify={false} title="模型运行时读取失败" description={runtime.errorMessage} onRetry={() => void runtime.load(gateway)} />
-  if (!runtime.info?.available || runtime.unavailableReason) return <AgentUnavailableState reason={runtime.unavailableReason ?? runtime.info?.reason} worker={runtime.info?.worker} storage={runtime.info?.storage} />
+  if (!runtime.available || runtime.unavailableReason) return <AgentUnavailableState reason={runtime.unavailableReason ?? runtime.reason} worker={runtime.worker} storage={runtime.storage} />
   return <div className="flex flex-col gap-3">
     <div className="relative rounded-xl" aria-busy={settings.refreshing}>
       {settings.status === 'idle' || settings.status === 'loading' ? <LoadingState label="正在读取模型配置…" /> : null}

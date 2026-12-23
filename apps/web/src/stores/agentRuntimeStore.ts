@@ -39,8 +39,11 @@ export const useAgentRuntimeStore = create<AgentRuntimeState>((set, get) => {
       try {
         const info = await gateway.agentRuntime.runtime(options?.signal)
         if (!isCurrent() || options?.signal?.aborted) return
+        const previous = get()
+        const unchanged = JSON.stringify(previous.info) === JSON.stringify(info)
+        if (unchanged && previous.status === 'ready' && !previous.errorMessage && !previous.unavailableReason) return
         set({
-          status: 'ready', info, errorMessage: undefined,
+          status: 'ready', info: unchanged ? previous.info : info, errorMessage: undefined,
           ...(observedUnavailableVersion === unavailableVersion ? { unavailableReason: undefined } : {}),
         })
       } catch (error) {
@@ -63,3 +66,4 @@ export const useAgentRuntimeStore = create<AgentRuntimeState>((set, get) => {
     },
   }
 })
+

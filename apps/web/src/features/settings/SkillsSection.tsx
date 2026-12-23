@@ -64,7 +64,7 @@ export function SkillsSection({ active }: { active: boolean }) {
   const [pendingImport, setPendingImport] = useState(false)
   const [recordsOpen, setRecordsOpen] = useState(false)
   useEffect(() => { void state.loadSkills(gateway, { silent: true }); void state.loadImports(gateway, { silent: true }) }, [gateway, state.loadSkills, state.loadImports])
-  const { degraded } = useSilentPolling(signal => state.pollImports(gateway, signal), { intervalMs: 3000, enabled: importsActive })
+  const { degraded } = useSilentPolling(signal => state.pollImports(gateway, signal), { intervalMs: 3000, enabled: active && importsActive })
   const startImport = (target: AgentSkill | 'new') => { if (!pendingImport && (target !== 'new' || importTarget !== 'new')) setImportTarget(target); setImportOpen(true) }
   const rows = state.skills.filter(skill => [skill.manifest.name, skill.manifest.description, sourceText(skill.source)].some(value => value.toLowerCase().includes(search.trim().toLowerCase())))
   const running = state.runningImports
