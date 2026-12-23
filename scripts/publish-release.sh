@@ -34,6 +34,12 @@ publish_formal() {
   {
     if [ -n "$tag_message" ]; then printf '%s\n\n' "$tag_message"; fi
     printf 'Linux amd64 / arm64 预编译安装包。提交：%s\n' "$commit"
+    printf '\n'
+    for arch in amd64 arm64; do
+      name="elysian-linux-$arch.tar.gz"
+      base="https://github.com/Tianyi822/Elysian/releases/download/$version_tag"
+      printf '%s\n' "- [$arch 安装包]($base/$name) · [SHA256]($base/$name.sha256)"
+    done
   } >"$notes_file"
   if ! state="$(gh release view "$version_tag" --json isDraft,isPrerelease,tagName,assets 2>/dev/null)"; then
     gh release create "$version_tag" --verify-tag --target "$commit" --title "$version_tag" \

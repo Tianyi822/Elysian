@@ -114,6 +114,8 @@ bash scripts/publish-release.sh --formal-only "$FORMAL_FIXTURE/local" "$commit" 
 grep -Fq 'v2-go 版本说明' "$FORMAL_FIXTURE/notes.md"
 grep -Fq -- '- 修复发布说明读取' "$FORMAL_FIXTURE/notes.md"
 grep -Fq "Linux amd64 / arm64 预编译安装包。提交：$commit" "$FORMAL_FIXTURE/notes.md"
+grep -Fq -- '- [amd64 安装包](https://github.com/Tianyi822/Elysian/releases/download/v2-go/elysian-linux-amd64.tar.gz) · [SHA256](https://github.com/Tianyi822/Elysian/releases/download/v2-go/elysian-linux-amd64.tar.gz.sha256)' "$FORMAL_FIXTURE/notes.md"
+grep -Fq -- '- [arm64 安装包](https://github.com/Tianyi822/Elysian/releases/download/v2-go/elysian-linux-arm64.tar.gz) · [SHA256](https://github.com/Tianyi822/Elysian/releases/download/v2-go/elysian-linux-arm64.tar.gz.sha256)' "$FORMAL_FIXTURE/notes.md"
 jq -e --arg commit "$commit" '.commit == $commit and (.artifacts | keys == ["amd64","arm64"])' \
   "$FORMAL_FIXTURE/remote/release-index.json" >/dev/null
 before="$(grep -c '^upload ' "$FORMAL_FIXTURE/calls")"
