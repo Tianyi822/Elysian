@@ -261,11 +261,26 @@ func testHostApproval(t *testing.T, scenario string) {
 			args, _ := json.Marshal(map[string]string{"command": "echo hello > " + path})
 			return model.Response{FinishReason: "tool_calls", ToolCalls: []model.ToolCall{{ID: "host", Name: "host_exec", Arguments: args}}}, nil
 		}
+		if scenario == "target-changed" {
+			text := allRequestText(r)
+			if !strings.Contains(text, "host-exec-rejected") || !strings.Contains(text, "终端计划已变化") {
+				t.Errorf("模型未收到计划变化的拒绝回执：%s", text)
+			}
+			return finalReply("目标已变化，本次未写入。继续操作需要重新审批。"), nil
+		}
 		return finalReply("done"), nil
 	}, func(d *Deps) {
 		d.Tools, d.Catalog = bridge, &Extensions{}
 		d.Now = func() time.Time { return time.Now().Add(time.Duration(elapsed.Load())) }
 		d.StopHostProcesses = func(id string) { stopped.Store(id) }
+		if scenario == "storage-failed" {
+			fixtureDeps(d).beforeWrite = func(op string) error {
+				if op == "approval-decision" {
+					return errors.New("approval storage fault")
+				}
+				return nil
+			}
+		}
 		d.Approver = func(context.Context) *hostexec.Approval {
 			if scenario == "no-user" {
 				return nil
@@ -321,14 +336,6 @@ func testHostApproval(t *testing.T, scenario string) {
 			t.Fatal(err)
 		}
 	case "storage-failed", "no-user":
-		if scenario == "storage-failed" {
-			fixture(m).beforeWrite = func(op string) error {
-				if op == "approval-decision" {
-					return errors.New("approval storage fault")
-				}
-				return nil
-			}
-		}
 		if _, err := m.Decide(t.Context(), approval.ID, "approved"); err == nil {
 			t.Fatal("accepted invalid approval")
 		}
@@ -339,13 +346,43 @@ func testHostApproval(t *testing.T, scenario string) {
 	}
 	agentHTTPJSON[Approval](t, router, "POST", "/approvals/"+approval.ID+"/decision", map[string]string{"decision": "approved"}, 200)
 	done := runtimeFinished(t, m, run.ID)
-	if scenario != "approve" {
+	if scenario == "target-changed" {
+		if data, err := os.ReadFile(path); err != nil || string(data) != "new target" {
+			t.Fatalf("目标被改写：%q %v", data, err)
+		}
+		// 旧计划必须在执行前被拒绝，模型仍可收到回执并正常结束对话。
+		if done.Status != StateSucceeded || count.Load() != 2 {
+			t.Fatalf("拒绝后未交回模型：status=%s err=%+v calls=%d", done.Status, done.Error, count.Load())
+		}
+		calls, err := m.Calls(t.Context(), run.ID, "", 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		matched := 0
+		for _, call := range calls.Items {
+			if call.Tool != "host_exec" {
+				continue
+			}
+			matched++
+			if call.Error == nil || call.Error.Code != "host-exec-rejected" {
+				t.Fatalf("旧计划未被拒绝：%+v", call)
+			}
+			e := call.Error.Evidence
+			if e == nil || e.Stage != "host-preflight" || e.Execution != "not-started" || e.Changes != "none" || e.Recovery != "correct" {
+				t.Fatalf("旧计划拒绝证据异常：%+v", e)
+			}
+		}
+		if matched != 1 {
+			t.Fatalf("预期仅一次宿主调用，实际 %d 次", matched)
+		}
+		return
+	}
+	if scenario == "login-changed" {
 		if done.Status == StateSucceeded {
 			t.Fatal("stale approval succeeded")
 		}
-		data, err := os.ReadFile(path)
-		if scenario == "target-changed" && string(data) != "new target" || scenario == "login-changed" && !os.IsNotExist(err) {
-			t.Fatalf("target changed: %q %v", data, err)
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("changed after login expired", err)
 		}
 		return
 	}
