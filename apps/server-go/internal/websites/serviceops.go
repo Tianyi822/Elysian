@@ -670,8 +670,13 @@ func (s *websiteService) Logs(ctx context.Context, id string) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
+	return s.projectLogs(ctx, row)
+}
+
+// 读取和投影使用同一份登记，避免两次读取之间站点类型变化。
+func (s *websiteService) projectLogs(ctx context.Context, row WebsiteRecord) ([]string, error) {
 	if staticSite(row) {
-		return s.staticEvents(id)
+		return s.staticEvents(row.ID)
 	}
 	if s.deps.dockerDisabled {
 		return nil, errDockerUnavailable

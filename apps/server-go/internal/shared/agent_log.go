@@ -3,7 +3,7 @@ package shared
 import "strconv"
 
 // AgentLogPage 对已脱敏的结构化事实分页，绝不返回自由输出。
-func AgentLogPage(entries []any, cursor string, limit int) (map[string]any, error) {
+func AgentLogPage[T any](entries []T, cursor string, limit int) (map[string]any, error) {
 	offset := 0
 	if cursor != "" {
 		parsed, err := strconv.Atoi(cursor)

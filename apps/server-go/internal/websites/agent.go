@@ -110,17 +110,28 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 			return nil, err
 		}
 		return agentTask(task), nil
-	case "logs":
+	case "logs", "logs_summary":
 		project, err := a.service.record(ctx, input.ID)
 		if err != nil {
 			return nil, err
 		}
-		lines, err := a.service.Logs(ctx, input.ID)
+		lines, err := a.service.projectLogs(ctx, project)
 		if seam.PanelScope(ctx) != "" {
 			return lines, err
 		}
 		if err != nil {
 			return nil, err
+		}
+		if staticSite(project) && action == "logs" {
+			// 静态站没有应用输出：运行事件是面板自写文案，原文返回。
+			page, err := shared.AgentLogPage(lines, input.Cursor, input.Limit)
+			if err != nil {
+				return nil, err
+			}
+			page["events"] = page["entries"]
+			delete(page, "entries")
+			page["id"], page["currentRelease"], page["previousRelease"] = project.ID, agentReleaseID(project.CurrentRelease), agentReleaseID(project.PreviousRelease)
+			return page, nil
 		}
 		counts := map[string]int{"error": 0, "warning": 0, "other": 0}
 		for _, line := range lines {
@@ -140,6 +151,12 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 		}
 		page["id"], page["rawWithheld"], page["currentRelease"], page["previousRelease"] = project.ID, true, agentReleaseID(project.CurrentRelease), agentReleaseID(project.PreviousRelease)
 		return page, nil
+	case "access_logs":
+		page, err := a.service.accessLogs(ctx, input.ID, input.Cursor)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"id": input.ID, "entries": page.Entries, "next": page.Next}, nil
 	case "start", "stop":
 		project, err := a.service.SetRunning(ctx, input.ID, action == "start")
 		if seam.PanelScope(ctx) != "" {
