@@ -2,8 +2,7 @@ import { lazy } from 'react'
 
 /**
  * 路由级代码分割的唯一 importer 出口。lazy 组件与登录后的 idle 预取共用同一
- * Promise，避免重复请求同一块。登录页、NotFound 与顶栏页签件保持静态（见 router），
- * 不在此列：它们要么在会话闸门两跳内必须零额外请求，要么在外壳 Outlet 之外渲染。
+ * Promise，避免重复请求同一块。登录页、NotFound 保持静态，顶栏页签随 AppShell 同步装配。
  */
 export const importers = {
   shell: () => import('./layout/AppShell'),

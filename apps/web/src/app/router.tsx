@@ -1,12 +1,8 @@
 import { Suspense } from 'react'
 import { createBrowserRouter, createMemoryRouter, Navigate, useSearchParams } from 'react-router'
 import type { RouteObject } from 'react-router'
-import type { ComponentType } from 'react'
-import { ContainerViewSwitch } from '../features/container/ContainerViewSwitch'
+import type { headerAccessories } from './headerAccessories'
 import { LoginPage } from '../features/auth/LoginPage'
-import { LogsTabSwitch } from '../features/logs/LogsTabSwitch'
-import { SecurityTabSwitch } from '../features/security/SecurityTabSwitch'
-import { SettingsTabSwitch } from '../features/settings/SettingsTabSwitch'
 import {
   AgentChatPage,
   AppShell,
@@ -27,7 +23,7 @@ import { RequireSession } from './RequireSession'
 
 /** 路由级外壳插槽：页面经 handle 向顶栏贡献控件与标题行为，外壳不硬编码具体页面。 */
 export type RouteHandle = {
-  headerAccessory?: ComponentType
+  headerAccessory?: keyof typeof headerAccessories
   /** 页头的局部布局与控件样式。 */
   headerClassName?: string
   /** 页面自带页签式标题时置 true：顶栏不再渲染可视标题，页签占据标题位。 */
@@ -84,7 +80,7 @@ export const routes: RouteObject[] = [
       {
         path: 'security',
         handle: {
-          headerAccessory: SecurityTabSwitch,
+          headerAccessory: 'security',
           headerClassName: 'aligned-header',
           hideHeaderTitle: true,
         } satisfies RouteHandle,
@@ -97,7 +93,7 @@ export const routes: RouteObject[] = [
       {
         path: 'docker',
         handle: {
-          headerAccessory: ContainerViewSwitch,
+          headerAccessory: 'docker',
           headerClassName: 'aligned-header',
           hideHeaderTitle: true,
         } satisfies RouteHandle,
@@ -128,7 +124,7 @@ export const routes: RouteObject[] = [
       {
         path: 'logs',
         handle: {
-          headerAccessory: LogsTabSwitch,
+          headerAccessory: 'logs',
           headerClassName: 'aligned-header',
           hideHeaderTitle: true,
         } satisfies RouteHandle,
@@ -173,7 +169,7 @@ export const routes: RouteObject[] = [
       },
       {
         path: 'settings',
-        handle: { headerAccessory: SettingsTabSwitch, headerClassName: 'aligned-header', hideHeaderTitle: true } satisfies RouteHandle,
+        handle: { headerAccessory: 'settings', headerClassName: 'aligned-header', hideHeaderTitle: true } satisfies RouteHandle,
         element: (
           <RequireArea area="settings" title="设置">
             <SettingsPage />

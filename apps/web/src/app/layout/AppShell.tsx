@@ -9,6 +9,7 @@ import { PanelUpdateMonitor } from './PanelUpdateMonitor'
 import { useEventStreamStore } from '../../stores/eventStreamStore'
 import { useContainersStore } from '../../stores/containersStore'
 import { NAV_ITEMS } from '../navigation'
+import { headerAccessories } from '../headerAccessories'
 import type { RouteHandle } from '../router'
 import {
   HeaderAccessoryWidthContext,
@@ -95,9 +96,10 @@ export function AppShell() {
       item.end ? location.pathname === item.to : location.pathname.startsWith(item.to),
     )?.label ?? '仪表盘'
 
-  const HeaderAccessory = matches
+  const accessory = matches
     .map((match) => (match.handle as RouteHandle | undefined)?.headerAccessory)
     .find((accessory) => accessory !== undefined)
+  const HeaderAccessory = accessory && headerAccessories[accessory]
   const headerClassName = matches
     .map((match) => (match.handle as RouteHandle | undefined)?.headerClassName)
     .find((className) => className !== undefined)
