@@ -16,6 +16,7 @@ const STREAMED_EVENT_NAMES = EVENT_NAMES.filter((name) => EVENT_MODES[name] === 
 export type EventSourceLike = {
   addEventListener(type: string, listener: (event: MessageEvent<string>) => void): void
   close(): void
+  readonly readyState?: number
   onopen: ((event: Event) => void) | null
   onerror: ((event: Event) => void) | null
 }
@@ -156,6 +157,73 @@ export function createResilientEventsAdapter(options: {
         // 监听器随事件源一起失效，不需要逐个摘除。
         source.close()
         unsubscribeFallback?.()
+      }
+    },
+  }
+}
+
+/** 正式环境只接收真实指标。原生 EventSource 负责重连，永久关闭或无有效采样才重建。 */
+export function createResourceEventsAdapter(factory = defaultEventSourceFactory()): EventsAdapter {
+  return {
+    subscribe(handlers) {
+      let source: EventSourceLike | undefined
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let stopped = false
+      let delay = 3000
+      let live = false
+
+      function pause() {
+        if (stopped) return
+        live = false
+        handlers.onStatus('degraded')
+      }
+      function retry() {
+        if (stopped) return
+        clearTimeout(timer)
+        source?.close()
+        source = undefined
+        pause()
+        if (stopped) return
+        timer = setTimeout(connect, delay)
+        delay = Math.min(30000, delay * 2)
+      }
+      function connect() {
+        if (stopped) return
+        if (!factory) return retry()
+        try { source = factory('/api/events') } catch { return retry() }
+        const current = source
+        timer = setTimeout(() => {
+          if (source !== current) return
+          pause()
+          timer = setTimeout(retry, 12000)
+        }, 3000)
+        current.onerror = () => {
+          if (current !== source) return
+          if (current.readyState === 2) retry()
+          else pause()
+        }
+        current.addEventListener('resource/sample', message => {
+          if (source !== current) return
+          const event = parseElysianEvent(message.data)
+          if (event?.name !== 'resource/sample' || !Number.isFinite(Date.parse(event.at))) return
+          const p = event.payload
+          if (!p || ![p.cpu, p.memory, p.networkIo, p.networkRx, p.networkTx, p.diskIo, p.diskRead,
+            p.diskWrite, p.load?.m1, p.load?.m5, p.load?.m15].every(Number.isFinite)) return
+          clearTimeout(timer)
+          timer = setTimeout(retry, 15000)
+          delay = 3000
+          if (!live) handlers.onStatus('live')
+          live = true
+          handlers.onEvent(event)
+        })
+      }
+      handlers.onStatus('connecting')
+      connect()
+      return () => {
+        stopped = true
+        clearTimeout(timer)
+        source?.close()
+        source = undefined
       }
     },
   }

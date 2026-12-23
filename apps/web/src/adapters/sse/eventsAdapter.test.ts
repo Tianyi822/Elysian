@@ -2,7 +2,7 @@ import type { ElysianEvent, EventStreamHandlers, EventStreamStatus } from '@elys
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeEventSource } from '../../test/fakeEventSource'
 import type { EventsAdapter } from '../../contracts/adapters'
-import { createResilientEventsAdapter, createSseEventsAdapter } from './eventsAdapter'
+import { createResourceEventsAdapter, createResilientEventsAdapter, createSseEventsAdapter } from './eventsAdapter'
 
 function createStubAdapter() {
   const state = {
@@ -186,4 +186,32 @@ describe('纯 SSE 实现', () => {
     expect(statuses).toEqual(['degraded'])
     expect(() => unsubscribe()).not.toThrow()
   })
+})
+
+it('正式事件源只在收到有效采样后恢复，断流期间没有模拟事件，退订终止重试', () => {
+  vi.useFakeTimers()
+  const onEvent = vi.fn(), onStatus = vi.fn()
+  const source = new FakeEventSource('/api/events')
+  const factory = vi.fn(() => source).mockImplementationOnce(() => { throw new Error('离线') })
+  const stop = createResourceEventsAdapter(factory).subscribe({ onEvent, onStatus })
+  try {
+    expect(onStatus).toHaveBeenLastCalledWith('degraded')
+    vi.advanceTimersByTime(3000)
+    source.emitOpen()
+    source.emitRaw('resource/sample', envelope('bad', 'resource/sample'))
+    expect(onEvent).not.toHaveBeenCalled()
+    expect(onStatus).toHaveBeenLastCalledWith('degraded')
+    const sample = { id: '1', name: 'resource/sample', at: '2026-09-12T08:00:00.000Z',
+      payload: { cpu: 3, memory: 4, networkIo: 2, networkRx: 1, networkTx: 1, diskIo: 0,
+        diskRead: 0, diskWrite: 0, load: { m1: 1, m5: 1, m15: 1 } } }
+    source.emit('resource/sample', sample)
+    expect(onStatus).toHaveBeenLastCalledWith('live')
+    source.emitError()
+    vi.advanceTimersByTime(15000)
+    expect(onStatus).toHaveBeenLastCalledWith('degraded')
+    expect(onEvent).toHaveBeenCalledExactlyOnceWith(sample)
+    stop()
+    vi.advanceTimersByTime(60000)
+    expect(factory).toHaveBeenCalledTimes(2)
+  } finally { stop(); vi.useRealTimers() }
 })
