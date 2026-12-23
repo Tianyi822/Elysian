@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"time"
 
@@ -178,83 +177,22 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 		shared.SendJSON(w, 202, map[string]bool{"ok": true})
 	})
 	r.Post("/deployments/{taskId}/resume", func(w http.ResponseWriter, r *http.Request) {
-		id := chi.URLParam(r, "taskId")
-		task, err := m.getTask(id)
+		task, err := m.taskForResume(chi.URLParam(r, "taskId"))
 		if err != nil {
 			middleware.WriteError(w, err)
-			return
-		}
-		if task.State != "awaiting-config" {
-			shared.SendError(w, 409, "任务没有等待补充配置")
 			return
 		}
 		var cfg buildConfig
-		if err = decodeDeployment(w, r, &cfg); err != nil {
+		if err := decodeDeployment(w, r, &cfg); err != nil {
 			middleware.WriteError(w, err)
 			return
 		}
-		allowed := task.Config
-		allowed.Artifact = cfg.Artifact
-		if allowed.Target == "service" {
-			allowed.Entry, allowed.Command = cfg.Entry, cfg.Command
-		}
-		if !reflect.DeepEqual(cfg, allowed) {
-			shared.SendError(w, 400, "构建已完成，仅可补充入口、产物和启动命令")
-			return
-		}
-		if cfg.Artifact == "" {
-			shared.SendError(w, 400, "请填写部署产物路径")
-			return
-		}
-		src, err := m.getSource(task.SourceID)
-		if err == nil {
-			c, e := candidateFor(src, cfg.CandidateID)
-			if e == nil {
-				e = validateDeploymentOptions(src, c, cfg)
-			}
-			if e != nil {
-				err = shared.InvalidRequest(e.Error())
-			}
-		}
+		task, err = m.resume(task, cfg)
 		if err != nil {
 			middleware.WriteError(w, err)
 			return
 		}
-		m.mu.Lock()
-		t := m.tasks[id]
-		if t == nil || t.State != "awaiting-config" || !reflect.DeepEqual(t.Config, task.Config) {
-			m.mu.Unlock()
-			shared.SendError(w, 409, "任务已经继续执行")
-			return
-		}
-		expiry, _ := time.Parse(time.RFC3339, src.ExpiresAt)
-		if !expiry.After(time.Now()) || !exists(filepath.Join(m.sourceRoot, id+"-output", ".ready")) {
-			m.mu.Unlock()
-			m.cleanup()
-			shared.SendError(w, 409, "来源已过期或已构建工作区丢失，请取消原任务并重新部署")
-			return
-		}
-		updated := task
-		updated.Config = cfg
-		updated.Input.Config = cfg
-		updated.State = "queued"
-		updated.Stage = "等待继续发布"
-		updated.Artifacts = nil
-		updated.SuggestedCommand = ""
-		updated.Error = ""
-		updated.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-		err = m.publishTaskLocked(id, &updated)
-		if err != nil {
-			m.mu.Unlock()
-			middleware.WriteError(w, err)
-			return
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		m.cancel[id] = cancel
-		m.mu.Unlock()
-		go m.execute(ctx, id, true)
-		copy, _ := m.getTask(id)
-		shared.SendJSON(w, 202, deploymentResponse(copy))
+		shared.SendJSON(w, 202, deploymentResponse(task))
 	})
 	r.Post("/deployments/rollback/{projectId}", func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "projectId")
@@ -266,6 +204,7 @@ func mountDeploymentRoutes(r chi.Router, m *deploymentManager) {
 		shared.SendJSON(w, 202, deploymentResponse(task))
 	})
 }
+
 func (m *deploymentManager) logPage(id string, offset int64) (tasklog.Page, error) {
 	if _, err := m.getTask(id); err != nil {
 		return tasklog.Page{}, err

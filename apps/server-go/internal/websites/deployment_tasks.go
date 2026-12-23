@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -165,6 +166,77 @@ func (m *deploymentManager) submit(ctx context.Context, in deploymentInput) (dep
 	go m.execute(ctx, id, false)
 	return t, nil
 }
+
+func (m *deploymentManager) taskForResume(taskID string) (deploymentTask, error) {
+	task, err := m.getTask(taskID)
+	if err != nil {
+		return deploymentTask{}, err
+	}
+	if task.State != "awaiting-config" || unsettledDeployment(task) {
+		return deploymentTask{}, shared.Conflict("任务没有等待补充配置")
+	}
+	return task, nil
+}
+
+// resume 让等待补充配置的原任务按补充后的产物、入口与启动命令继续发布。
+// 网页与 Agent 共用这一份校验：构建结果不重做，只允许改动续跑所需的字段。
+func (m *deploymentManager) resume(task deploymentTask, cfg buildConfig) (deploymentTask, error) {
+	taskID := task.ID
+	allowed := task.Config
+	allowed.Artifact = cfg.Artifact
+	if allowed.Target == "service" {
+		allowed.Entry, allowed.Command = cfg.Entry, cfg.Command
+	}
+	if !reflect.DeepEqual(cfg, allowed) {
+		return deploymentTask{}, shared.InvalidRequest("构建已完成，仅可补充入口、产物和启动命令")
+	}
+	if cfg.Artifact == "" {
+		return deploymentTask{}, shared.InvalidRequest("请填写部署产物路径")
+	}
+	src, err := m.getSource(task.SourceID)
+	if err != nil {
+		return deploymentTask{}, err
+	}
+	c, err := candidateFor(src, cfg.CandidateID)
+	if err == nil {
+		err = validateDeploymentOptions(src, c, cfg)
+	}
+	if err != nil {
+		return deploymentTask{}, shared.InvalidRequest(err.Error())
+	}
+	m.mu.Lock()
+	t := m.tasks[taskID]
+	if t == nil || t.State != "awaiting-config" || unsettledDeployment(*t) ||
+		t.Input.RequestID != task.Input.RequestID || t.SourceID != task.SourceID || !reflect.DeepEqual(t.Config, task.Config) {
+		m.mu.Unlock()
+		return deploymentTask{}, shared.Conflict("任务已经继续执行")
+	}
+	expiry, _ := time.Parse(time.RFC3339, src.ExpiresAt)
+	if !expiry.After(time.Now()) || !exists(filepath.Join(m.sourceRoot, taskID+"-output", ".ready")) {
+		m.mu.Unlock()
+		m.cleanup()
+		return deploymentTask{}, shared.Conflict("来源已过期或已构建工作区丢失，请取消原任务并重新部署")
+	}
+	updated := *t
+	updated.Config = cfg
+	updated.Input.Config = cfg
+	updated.State = "queued"
+	updated.Stage = "等待继续发布"
+	updated.Artifacts = nil
+	updated.SuggestedCommand = ""
+	updated.Error = ""
+	updated.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if err = m.publishTaskLocked(taskID, &updated); err != nil {
+		m.mu.Unlock()
+		return deploymentTask{}, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel[taskID] = cancel
+	m.mu.Unlock()
+	go m.execute(ctx, taskID, true)
+	return updated, nil
+}
+
 func (m *deploymentManager) execute(parent context.Context, id string, resume bool) {
 	var finish func(*deploymentTask)
 	defer func() { m.finishExecution(id, finish, parent.Err() != nil) }()

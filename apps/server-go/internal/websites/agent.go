@@ -231,13 +231,38 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 			return nil, err
 		}
 		return agentTask(task), nil
+	case "resume":
+		if m == nil || input.Config == nil {
+			break
+		}
+		task, err := m.taskForResume(input.TaskID)
+		if err != nil {
+			return nil, agentPreflight(err)
+		}
+		if input.ID == "" || agentTaskTarget(task) != input.ID {
+			return nil, agentPreflight(shared.InvalidRequest("任务不属于该网站项目"))
+		}
+		if input.RequestID == "" || task.Input.RequestID != input.RequestID {
+			return nil, agentPreflight(shared.InvalidRequest("任务请求身份不匹配"))
+		}
+		// 只接受产物、入口与启动命令的补充，其余配置沿用原任务；能改什么由续跑校验裁决。
+		cfg := task.Config
+		cfg.Artifact = input.Config.Artifact
+		if input.Config.Entry != "" {
+			cfg.Entry = input.Config.Entry
+		}
+		if input.Config.Command != "" {
+			cfg.Command = input.Config.Command
+		}
+		if task, err = m.resume(task, cfg); err != nil {
+			return nil, agentPreflight(err)
+		}
+		return agentTask(task), nil
 	case "tasks":
 		if m == nil {
 			break
 		}
-		if !panel && input.ID == "" {
-			return nil, shared.InvalidRequest("需要指定项目")
-		}
+		// 省略项目时跨项目读取，用于找出等待续跑或未结束的任务；下方统一截断 100 条。
 		rows := m.taskRows(input.ID)
 		if panel {
 			return rows, nil
