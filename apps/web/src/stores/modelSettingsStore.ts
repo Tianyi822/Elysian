@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import { captureAuthGeneration } from '../utils/authGeneration'
 import { validAgentModelDefaultReasoningLevel, validAgentModelReasoningLevels } from '@elysian/contracts'
 import type { AgentModelProfile, AgentModelProfileInput, AgentModelService, AgentModelServiceInput } from '@elysian/contracts'
@@ -171,3 +172,5 @@ export const useModelSettingsStore = create<ModelSettingsState>((set, get) => {
     reset() { sequence += 1; writes.invalidate(); pendingRead = undefined; set(initial) },
   }
 })
+
+registerSessionCleanup({ id: 'modelSettingsStore', clear: () => useModelSettingsStore.getState().reset() })

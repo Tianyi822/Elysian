@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import { create } from 'zustand'
 import type { DatabaseContainerEngine, FirewallRule } from '@elysian/contracts'
 import type { ElysianGateway, RootDiskUsage } from '../contracts/adapters'
@@ -108,3 +109,5 @@ export const useDashboardOverviewStore = create<{
     clearDisplay,
   }
 })
+
+registerSessionCleanup({ id: 'dashboardOverviewStore', clear: () => useDashboardOverviewStore.getState().clearDisplay() })

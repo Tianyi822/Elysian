@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import type { LoginLogEntry, LoginLogListQuery, LoginLogStatus } from '@elysian/contracts'
 import { create } from 'zustand'
 import type { ElysianGateway } from '../contracts/adapters'
@@ -160,3 +161,5 @@ export const useLoginLogStore = create<LoginLogState>((set, get) => {
     },
   }
 })
+
+registerSessionCleanup({ id: 'loginLogStore', group: 'logs', clear: () => useLoginLogStore.getState().resetSession() })

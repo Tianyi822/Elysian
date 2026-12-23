@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import type {
   LogStorageStats,
   OperationLogCategory,
@@ -166,3 +167,5 @@ export const useOperationLogStore = create<OperationLogState>((set, get) => {
     },
   }
 })
+
+registerSessionCleanup({ id: 'operationLogStore', group: 'logs', clear: () => useOperationLogStore.getState().resetSession() })

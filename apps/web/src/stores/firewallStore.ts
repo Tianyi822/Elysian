@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import { securityActionFailure, securitySessionChanged, type SecurityActionResult } from './securityActionResult'
 import { captureAuthGeneration } from '../utils/authGeneration'
 import type {
@@ -567,3 +568,4 @@ export const useFirewallStore = create<FirewallState>((set, get, store) => {
 })
 })
 
+registerSessionCleanup({ id: 'firewallStore', clear: () => useFirewallStore.getState().clearDisplay() })

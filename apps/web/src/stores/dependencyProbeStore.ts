@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import type { DependencyProbeReport } from '@elysian/contracts'
 import { create } from 'zustand'
 import { captureAuthGeneration } from '../utils/authGeneration'
@@ -100,3 +101,5 @@ export const useDependencyProbeStore = create<DependencyProbeStoreState>((set, g
     },
   }
 })
+
+registerSessionCleanup({ id: 'dependencyProbeStore', clear: () => useDependencyProbeStore.getState().reset() })

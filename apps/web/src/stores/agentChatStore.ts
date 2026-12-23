@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import { randomId } from '../utils/randomId'
 import { AGENT_CHAT_TEXT_BYTES } from '../contracts/agentChat'
 import { create } from 'zustand'
@@ -420,3 +421,4 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
 
 export const useAgentChatStore = createAgentChatStore(agentChatLocalAdapter)
 
+registerSessionCleanup({ id: 'agentChatStore', clear: () => useAgentChatStore.getState().clearDisplay() })

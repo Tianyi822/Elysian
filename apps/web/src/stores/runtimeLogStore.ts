@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import type { LogListQuery, LogStorageStats, PlatformLogCategory, RuntimeLogEntry } from '@elysian/contracts'
 import { PLATFORM_LOG_CATEGORY_LABELS, formatLogBytes } from '@elysian/contracts'
 import { create } from 'zustand'
@@ -135,3 +136,5 @@ export const useRuntimeLogStore = create<RuntimeLogState>((set, get) => {
     },
   }
 })
+
+registerSessionCleanup({ id: 'runtimeLogStore', group: 'logs', clear: () => useRuntimeLogStore.getState().resetSession() })

@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import { captureAuthGeneration } from '../utils/authGeneration'
 import type {
   WebsiteCategory,
@@ -392,3 +393,5 @@ export const useWebsitesStore = create<WebsitesState>((set, get) => {
     },
   }
 })
+
+registerSessionCleanup({ id: 'websitesStore', clear: () => useWebsitesStore.getState().clearDisplay() })

@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import { captureAuthGeneration } from '../utils/authGeneration'
 import { create } from 'zustand'
 import {
@@ -236,3 +237,5 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     }
   },
 }))
+
+registerSessionCleanup({ id: 'databaseStore', clear: () => useDatabaseStore.getState().clearDisplay() })

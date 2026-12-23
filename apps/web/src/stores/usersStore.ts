@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import { securityActionFailure, securitySessionChanged, type SecurityActionResult } from './securityActionResult'
 import { captureAuthGeneration } from '../utils/authGeneration'
 import { hasUncertainOutcome } from '../adapters/http/requestDeadline'
@@ -222,3 +223,5 @@ export const useUsersStore = create<UsersState>((set, get) => {
   },
 })
 })
+
+registerSessionCleanup({ id: 'usersStore', clear: () => useUsersStore.getState().clearDisplay() })

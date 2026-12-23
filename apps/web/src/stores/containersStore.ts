@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import { captureAuthGeneration } from '../utils/authGeneration'
 import type { Container, ContainerAction, ContainerCreateInput, ContainerStatus } from '@elysian/contracts'
 import { create } from 'zustand'
@@ -267,3 +268,5 @@ export const useContainersStore = create<TabMemoryState<ContainerView> & Contain
     }
   },
 }))
+
+registerSessionCleanup({ id: 'containersStore', clear: () => useContainersStore.getState().clearDisplay() })

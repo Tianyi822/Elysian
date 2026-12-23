@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import { securityActionFailure, securitySessionChanged, type SecurityActionResult } from './securityActionResult'
 import { captureAuthGeneration } from '../utils/authGeneration'
 import { hasUncertainOutcome } from '../adapters/http/requestDeadline'
@@ -576,3 +577,4 @@ export const useSshStore = create<SshState>((set, get) => {
 })
 })
 
+registerSessionCleanup({ id: 'sshStore', clear: () => useSshStore.getState().clearDisplay() })

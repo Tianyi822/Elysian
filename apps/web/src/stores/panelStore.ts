@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import { create } from 'zustand'
 import { panelTaskIsActive } from '@elysian/contracts'
 import type { PanelInfo, PanelTask, PanelTaskReport } from '@elysian/contracts'
@@ -121,3 +122,5 @@ export const usePanelStore = create<PanelState>((set, get) => ({
     try { return await promise } finally { if (polling?.promise === promise) polling = undefined }
   },
 }))
+
+registerSessionCleanup({ id: 'panelStore', clear: () => usePanelStore.getState().clearDisplay() })

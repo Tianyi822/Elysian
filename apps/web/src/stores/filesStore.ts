@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import { captureAuthGeneration } from '../utils/authGeneration'
 import { create } from 'zustand'
 import type { FileEntry, FileSearchResult } from '@elysian/contracts'
@@ -441,3 +442,5 @@ export const useFilesStore = create<FilesState>((set, get, store) => {
     },
   }
 })
+
+registerSessionCleanup({ id: 'filesStore', clear: () => useFilesStore.getState().clearDisplay() })

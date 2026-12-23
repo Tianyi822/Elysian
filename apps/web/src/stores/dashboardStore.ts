@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import { captureAuthGeneration } from '../utils/authGeneration'
 import type { Unsubscribe } from '@elysian/contracts'
 import { create } from 'zustand'
@@ -146,3 +147,5 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     if (gateway) void reloadResources(gateway, range)
   },
 }))
+
+registerSessionCleanup({ id: 'dashboardStore', clear: () => useDashboardStore.getState().clearDisplay() })

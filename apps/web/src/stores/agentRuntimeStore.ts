@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import { create } from 'zustand'
 import type { AgentRuntimeInfo } from '@elysian/contracts'
 import type { ElysianGateway } from '../contracts/adapters'
@@ -67,3 +68,4 @@ export const useAgentRuntimeStore = create<AgentRuntimeState>((set, get) => {
   }
 })
 
+registerSessionCleanup({ id: 'agentRuntimeStore', clear: () => useAgentRuntimeStore.getState().reset() })

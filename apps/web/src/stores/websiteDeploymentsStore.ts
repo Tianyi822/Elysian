@@ -1,3 +1,4 @@
+import { registerSessionCleanup } from './sessionCleanup'
 import { create } from 'zustand'
 import { websiteDeploymentIsActive } from '@elysian/contracts'
 import type { WebsiteDeploymentTask } from '@elysian/contracts'
@@ -153,3 +154,4 @@ export const useWebsiteDeploymentsStore = create<DeploymentState>((set, get) => 
   },
 }))
 
+registerSessionCleanup({ id: 'websiteDeploymentsStore', clear: () => useWebsiteDeploymentsStore.getState().clearDisplay() })

@@ -2,51 +2,8 @@ import { create } from 'zustand'
 import type { ElysianGateway, SessionMode } from '../contracts/adapters'
 import { advanceAuthGeneration } from '../utils/authGeneration'
 import { setUnauthorizedListener } from '../adapters/http/unauthorized'
-import { useAgentChatStore } from './agentChatStore'
-import { useLoginLogStore } from './loginLogStore'
-import { useOperationLogStore } from './operationLogStore'
-import { usePanelStore } from './panelStore'
-import { useRuntimeLogStore } from './runtimeLogStore'
-import { useSshStore } from './sshStore'
-import { useTerminalsStore, notifyLeftoverSessions } from './terminalsStore'
-import { useContainersStore } from './containersStore'
-import { useDatabaseStore } from './databaseStore'
-import { useModelSettingsStore } from './modelSettingsStore'
-import { useAgentRuntimeStore } from './agentRuntimeStore'
-import { useUsersStore } from './usersStore'
-import { useFilesStore } from './filesStore'
-import { useWebsitesStore } from './websitesStore'
-import { useWebsiteDeploymentsStore } from './websiteDeploymentsStore'
-import { useFirewallStore } from './firewallStore'
-import { useDashboardStore } from './dashboardStore'
-import { useDashboardOverviewStore } from './dashboardOverviewStore'
-import { useDependencyProbeStore } from './dependencyProbeStore'
-
-function clearPrivateDisplays() {
-  useAgentChatStore.getState().clearDisplay()
-  usePanelStore.getState().clearDisplay()
-  useSshStore.getState().clearDisplay()
-  useTerminalsStore.getState().resetLocal()
-  useContainersStore.getState().clearDisplay()
-  useDatabaseStore.getState().clearDisplay()
-  useModelSettingsStore.getState().reset()
-  useAgentRuntimeStore.getState().reset()
-  useUsersStore.getState().clearDisplay()
-  useFilesStore.getState().clearDisplay()
-  useWebsitesStore.getState().clearDisplay()
-  useWebsiteDeploymentsStore.getState().clearDisplay()
-  useFirewallStore.getState().clearDisplay()
-  useDashboardStore.getState().clearDisplay()
-  useDashboardOverviewStore.getState().clearDisplay()
-  useDependencyProbeStore.getState().reset()
-}
-
-function resetLogSession(mode: SessionMode | undefined) {
-  if (mode === 'demo') return
-  useRuntimeLogStore.getState().resetSession()
-  useOperationLogStore.getState().resetSession()
-  useLoginLogStore.getState().resetSession()
-}
+import { clearPrivateDisplays, resetLogSession } from './sessionCleanup'
+import { notifyLeftoverSessions } from './leftoverSessions'
 
 /**
  * 会话生命周期：unknown（探测中）→ authed / anonymous，探测请求本身失败落 error。
