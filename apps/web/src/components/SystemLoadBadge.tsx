@@ -1,7 +1,7 @@
 import { TOOLTIP_BODY_CLASS } from './tooltipStyles'
 import * as Popover from '@radix-ui/react-popover'
 import * as Tooltip from '@radix-ui/react-tooltip'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { PlatformMemorySample } from '@elysian/contracts'
 import type { SystemLoad } from '../contracts/adapters'
@@ -97,6 +97,7 @@ export function SystemLoadBadge({ memory: view, load, navigation = false, collap
   collapsed?: boolean
 }) {
   const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const sample = view.status === 'ready' ? view.sample : null
   const residentPercent = sample ? memoryPercent(sample.rssMb, sample.systemTotalMb) : null
   const memoryText = sample
@@ -120,6 +121,7 @@ export function SystemLoadBadge({ memory: view, load, navigation = false, collap
         <Tooltip.Trigger asChild>
           <Popover.Trigger asChild>
             <Button unstyled
+              ref={triggerRef}
               type="button"
               aria-label="系统负载"
               className={[
@@ -156,7 +158,7 @@ export function SystemLoadBadge({ memory: view, load, navigation = false, collap
         </Tooltip.Portal>
       </Tooltip.Root>
 
-      <PeekCard open={open} placement={navigation ? 'top' : 'bottom'} ariaLabel="系统负载明细"
+      <PeekCard triggerRef={triggerRef} open={open} placement={navigation ? 'top' : 'bottom'} ariaLabel="系统负载明细"
         renderContent={() => <div className="text-xs">
           <p className="border-b border-line pb-2.5 text-sm font-semibold text-fg">系统负载</p>
 

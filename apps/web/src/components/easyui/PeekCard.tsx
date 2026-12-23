@@ -7,13 +7,14 @@
  */
 import * as Popover from '@radix-ui/react-popover'
 import { AnimatePresence, m as motion, useIsPresent, useReducedMotion } from 'framer-motion'
-import { useContext, type ComponentProps, type ReactNode } from 'react'
+import { useContext, type ComponentProps, type ReactNode, type RefObject } from 'react'
 import { ButtonPressFeedback } from '../Button'
 import { motionTransitions } from './motion-tokens'
 import './peekCard.css'
 
 interface PeekCardProps {
   open: boolean
+  triggerRef: RefObject<HTMLButtonElement | null>
   ariaLabel: string
   placement: 'top' | 'bottom'
   align?: 'center' | 'end'
@@ -27,14 +28,18 @@ export function PeekCard({ open, ...props }: PeekCardProps) {
   return <AnimatePresence>{open && <PeekCardContent key="peek-card" {...props} />}</AnimatePresence>
 }
 
-function PeekCardContent({ ariaLabel, placement, align, appearance = 'upstream', onOpenAutoFocus, renderContent }: Omit<PeekCardProps, 'open'>) {
+function PeekCardContent({ triggerRef, ariaLabel, placement, align, appearance = 'upstream', onOpenAutoFocus, renderContent }: Omit<PeekCardProps, 'open'>) {
   const present = useIsPresent()
   const reducedMotion = useReducedMotion()
   const pressFeedback = useContext(ButtonPressFeedback)
 
   return (
     <Popover.Portal forceMount>
-      <Popover.Content asChild side={placement} align={align} sideOffset={8} collisionPadding={8} aria-label={ariaLabel} onOpenAutoFocus={onOpenAutoFocus}>
+      <Popover.Content asChild side={placement} align={align} sideOffset={8} collisionPadding={8} aria-label={ariaLabel}
+        onOpenAutoFocus={onOpenAutoFocus}
+        // 退场时内容立即 inert，浏览器会先把焦点移到 body。Esc 在这一帧前归还焦点。
+        onEscapeKeyDown={event => { if (!event.defaultPrevented) triggerRef.current?.focus({ preventScroll: true }) }}
+      >
         <motion.div
           aria-hidden={!present || undefined}
           inert={!present}

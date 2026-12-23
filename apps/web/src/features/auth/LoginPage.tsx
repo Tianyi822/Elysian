@@ -65,16 +65,17 @@ function PasswordResetCommand() {
 }
 
 function PasswordResetHelp() {
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <Button unstyled type="button" className="focus-ring min-h-7 cursor-pointer rounded px-1.5 text-xs text-login-muted hover:text-login-fg hover:underline">
+        <Button ref={triggerRef} unstyled type="button" className="focus-ring min-h-7 cursor-pointer rounded px-1.5 text-xs text-login-muted hover:text-login-fg hover:underline">
           忘记密码？
         </Button>
       </Popover.Trigger>
-      <PeekCard open={open} placement="bottom" align="end" appearance="login" ariaLabel="重置密码" onOpenAutoFocus={(event) => {
+      <PeekCard triggerRef={triggerRef} open={open} placement="bottom" align="end" appearance="login" ariaLabel="重置密码" onOpenAutoFocus={(event) => {
         // 先让读屏进入提示内容；Tab 再进入复制按钮，不在打开时提前弹出 Tooltip。
         event.preventDefault()
         if (event.target instanceof HTMLElement) event.target.focus({ preventScroll: true })
