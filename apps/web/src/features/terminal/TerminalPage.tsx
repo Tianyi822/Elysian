@@ -189,7 +189,7 @@ export function TerminalPage() {
               )}
             </div>
           ) : null}
-          {gateway.terminals.mode === 'pty' ? <RawTerminalViewport
+          {import.meta.env.ELYSIAN_DOCKER === '1' || gateway.terminals.mode === 'pty' ? <RawTerminalViewport
             sessionKey={`host:${active.id}`} interactive={active.status === 'connected'}
             fontSize={fontSize} onFontZoom={zoomFont}
           /> : <CommandTerminal

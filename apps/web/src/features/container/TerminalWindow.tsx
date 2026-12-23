@@ -68,7 +68,7 @@ export function TerminalWindow() {
       {terminal.status === 'connecting' && <p role="status" className="p-4 text-sm text-fg-muted">正在连接容器终端…</p>}
       {terminal.status === 'attaching' && <p role="status" className="p-4 text-sm text-fg-muted">正在恢复终端画面…</p>}
       {terminal.status === 'reconnecting' && <p role="status" className="px-4 py-2 text-sm text-fg-muted">连接已断开，正在重新接管…</p>}
-      {terminal.status !== 'connecting' && terminal.status !== 'attaching' && (real
+      {terminal.status !== 'connecting' && terminal.status !== 'attaching' && (import.meta.env.ELYSIAN_DOCKER === '1' || real
         ? <RawTerminalViewport sessionKey={`container:${terminal.sessionId}`} interactive={terminal.status === 'connected'} fontSize={fontSize} onFontZoom={zoom} />
         : <CommandTerminal sessionKey={`container:${terminal.sessionId}`} prompt={terminal.prompt ?? '$ '} interactive={terminal.status === 'connected'} fontSize={fontSize} onFontZoom={zoom} inputLabel="命令输入" execute={command => gateway.containers.executeTerminalCommand!(terminal.sessionId, command)} completions={input => gateway.containers.terminalCompletions?.(terminal.sessionId, input) ?? []} />)}
       {terminal.status === 'disconnected' && !terminal.endError && <TerminalConnectionStatus
