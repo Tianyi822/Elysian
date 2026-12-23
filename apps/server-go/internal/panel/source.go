@@ -86,9 +86,6 @@ func (s GitHubSource) defaultBranch(ctx context.Context) (string, error) {
 	return repo.DefaultBranch, nil
 }
 
-// firstLine 只取提交说明的标题行，正文留给 GitHub。
-func firstLine(message string) string { return strings.SplitN(message, "\n", 2)[0] }
-
 func (s GitHubSource) Check(ctx context.Context, channel UpdateChannel) (Update, error) {
 	channel = normalizeChannel(channel)
 	u := Update{Repository: panelRepository, CurrentCommit: Commit, Channel: channel, Source: SourceGitHub}
@@ -115,58 +112,48 @@ func (s GitHubSource) Check(ctx context.Context, channel UpdateChannel) (Update,
 	return u, nil
 }
 
-// History 以正式发版对应的固定 SHA 为起点，不跟随可变引用。
-// 上限固定由调用方给，越界一律回落到默认值，不接受任意大的拉取。
-func (s GitHubSource) History(ctx context.Context, channel UpdateChannel, limit int) ([]CommitLog, error) {
-	channel = normalizeChannel(channel)
-	if !validChannel(channel) {
-		return nil, fmt.Errorf("更新策略无效")
-	}
-	u, err := s.Check(ctx, channel)
-	if err != nil {
-		return nil, err
-	}
-	if u.TargetCommit == "" {
-		return []CommitLog{}, nil
-	}
-	ref := u.TargetCommit
+// Releases 只列出正式发版，返回版本号、说明与发布时间；不查询默认分支提交。
+func (s GitHubSource) Releases(ctx context.Context, limit int) ([]ReleaseLog, error) {
 	if limit < 1 || limit > 100 {
 		limit = 30
 	}
-	endpoint := s.api() + "/repos/" + panelRepository + "/commits?sha=" + url.QueryEscape(ref) + "&per_page=" + strconv.Itoa(limit)
-	r, err := s.get(ctx, endpoint)
+	r, err := s.get(ctx, s.api()+"/repos/"+panelRepository+"/releases?per_page=100")
 	if err != nil {
 		return nil, err
 	}
 	defer r.Body.Close()
-	var result []struct {
-		SHA    string `json:"sha"`
-		Commit struct {
-			Message string `json:"message"`
-			Author  struct {
-				Time time.Time `json:"date"`
-			} `json:"author"`
-		} `json:"commit"`
+	var result []githubRelease
+	if err = json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&result); err != nil {
+		return nil, fmt.Errorf("GitHub 发布列表无效")
 	}
-	if err = json.NewDecoder(io.LimitReader(r.Body, 4*1024*1024)).Decode(&result); err != nil {
-		return nil, fmt.Errorf("GitHub 提交列表无效")
-	}
-	commits := make([]CommitLog, 0, len(result))
+	releases := make([]ReleaseLog, 0, limit)
 	for _, item := range result {
-		if !commitPattern.MatchString(item.SHA) {
-			return nil, fmt.Errorf("GitHub 提交列表无效")
+		if !item.formal() {
+			continue
 		}
-		commits = append(commits, CommitLog{SHA: item.SHA, Message: firstLine(item.Commit.Message), Time: item.Commit.Author.Time})
+		published := time.Time{}
+		if item.PublishedAt != nil {
+			published = *item.PublishedAt
+		} else if item.CreatedAt != nil {
+			published = *item.CreatedAt
+		}
+		releases = append(releases, ReleaseLog{Tag: item.Tag, Notes: item.Body, Time: published})
+		if len(releases) == limit {
+			break
+		}
 	}
-	return commits, nil
+	return releases, nil
 }
 
 type githubRelease struct {
-	Tag        string         `json:"tag_name"`
-	Name       string         `json:"name"`
-	Draft      *bool          `json:"draft"`
-	Prerelease *bool          `json:"prerelease"`
-	Assets     []releaseAsset `json:"assets"`
+	Tag         string         `json:"tag_name"`
+	Name        string         `json:"name"`
+	Body        string         `json:"body"`
+	Draft       *bool          `json:"draft"`
+	Prerelease  *bool          `json:"prerelease"`
+	PublishedAt *time.Time     `json:"published_at"`
+	CreatedAt   *time.Time     `json:"created_at"`
+	Assets      []releaseAsset `json:"assets"`
 }
 
 func (r githubRelease) formal() bool {

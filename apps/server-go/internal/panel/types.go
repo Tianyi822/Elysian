@@ -147,16 +147,16 @@ type Update struct {
 	Available     bool          `json:"available"`
 }
 
-// CommitLog 是上游仓库的一条提交；面板的更新日志按所选来源列出一批这样的条目。
-type CommitLog struct {
-	SHA     string    `json:"sha"`
-	Message string    `json:"message"`
-	Time    time.Time `json:"time"`
+// ReleaseLog 是上游仓库的一条正式发版记录；更新日志按版本与发版说明展示。
+type ReleaseLog struct {
+	Tag   string    `json:"tag"`
+	Notes string    `json:"notes"`
+	Time  time.Time `json:"time"`
 }
 
 type Source interface {
 	Check(context.Context, UpdateChannel) (Update, error)
-	History(context.Context, UpdateChannel, int) ([]CommitLog, error)
+	Releases(context.Context, int) ([]ReleaseLog, error)
 	Download(context.Context, string, string) error
 }
 

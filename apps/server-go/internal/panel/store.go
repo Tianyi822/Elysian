@@ -37,6 +37,10 @@ func (s Store) updateCheckPath(channel UpdateChannel, source UpdateSource) strin
 	return filepath.Join(s.Root, "state", name)
 }
 
+func (s Store) releaseCachePath(source UpdateSource) string {
+	return filepath.Join(s.Root, "state", "panel-update-releases-"+string(normalizeSource(source))+".json")
+}
+
 // 互斥等待上限：独占等待（维护提交）25 秒——低于前端 30 秒中止，「面板正忙」能回到
 // 浏览器而不是让用户只看到连接超时；共享等待（普通写请求）90 秒——只需覆盖一次维护
 // 提交或安装脚本的独占持有。并发长写（如上传全程持共享锁）不再把提交无限期挂起。

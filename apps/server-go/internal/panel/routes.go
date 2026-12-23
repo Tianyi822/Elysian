@@ -370,14 +370,6 @@ func (m Manager) Submit(ctx context.Context, kind string, input submitInput, ori
 	return result, err
 }
 
-func (m Manager) HistoryFrom(ctx context.Context, channel UpdateChannel, source UpdateSource, limit int) ([]CommitLog, error) {
-	selected, err := selectSource(m.Source, source, m.Sources)
-	if err != nil {
-		return nil, err
-	}
-	return selected.History(ctx, channel, limit)
-}
-
 func (m Manager) Router() chi.Router {
 	r := chi.NewRouter()
 	r.Use(middleware.EndpointErrorHandler)
@@ -428,14 +420,9 @@ func (m Manager) Router() chi.Router {
 		}
 		shared.SendJSON(w, 200, out)
 	})
-	// 更新日志：列所选来源最近的提交。只读上游，不写状态，因此不经维护事务与互斥。
-	r.Get("/commits", func(w http.ResponseWriter, r *http.Request) {
-		channel := normalizeChannel(UpdateChannel(r.URL.Query().Get("channel")))
+	// 更新日志：列所选来源的正式版本与发版说明。只读本地缓存与上游，不写维护状态。
+	r.Get("/releases", func(w http.ResponseWriter, r *http.Request) {
 		source := normalizeSource(UpdateSource(r.URL.Query().Get("source")))
-		if !validChannel(channel) {
-			shared.SendError(w, 400, "更新策略无效")
-			return
-		}
 		if !validSource(source) {
 			shared.SendError(w, 400, "更新来源无效，请选择 GitHub 或 Gitee")
 			return
@@ -446,12 +433,12 @@ func (m Manager) Router() chi.Router {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		commits, err := seam.PanelAction(ctx, "panel_update_history", map[string]any{"channel": string(channel), "source": string(source), "limit": 50}, func() ([]CommitLog, error) { return m.HistoryFrom(ctx, channel, source, 50) })
+		releases, err := seam.PanelAction(ctx, "panel_update_history", map[string]any{"source": string(source), "limit": releaseCacheLimit}, func() ([]ReleaseLog, error) { return m.ReleasesFrom(ctx, source, releaseCacheLimit) })
 		if err != nil {
 			shared.SendError(w, 502, err.Error())
 			return
 		}
-		shared.SendJSON(w, 200, commits)
+		shared.SendJSON(w, 200, releases)
 	})
 	for _, route := range []struct{ method, path, kind string }{{"PUT", "/ports", "ports"}, {"POST", "/restart", "restart"}, {"POST", "/update", "update"}} {
 		kind := route.kind

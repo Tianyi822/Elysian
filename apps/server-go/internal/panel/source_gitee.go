@@ -84,10 +84,12 @@ func (s GiteeSource) endpoint(path string) string {
 }
 
 type giteeRelease struct {
-	ID         int64  `json:"id"`
-	Tag        string `json:"tag_name"`
-	Name       string `json:"name"`
-	Prerelease *bool  `json:"prerelease"`
+	ID         int64     `json:"id"`
+	Tag        string    `json:"tag_name"`
+	Name       string    `json:"name"`
+	Body       string    `json:"body"`
+	Prerelease *bool     `json:"prerelease"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 func (s GiteeSource) release(ctx context.Context, tag string) (giteeRelease, error) {
@@ -275,36 +277,28 @@ func (s GiteeSource) Check(ctx context.Context, channel UpdateChannel) (Update, 
 	}
 	return u, errors.New("暂无已发布的 Gitee 预编译安装包；仅 v* 标签触发构建")
 }
-func (s GiteeSource) History(ctx context.Context, channel UpdateChannel, limit int) ([]CommitLog, error) {
-	u, err := s.Check(ctx, channel)
-	if err != nil {
-		return nil, err
-	}
-	if u.TargetCommit == "" {
-		return []CommitLog{}, nil
-	}
+func (s GiteeSource) Releases(ctx context.Context, limit int) ([]ReleaseLog, error) {
 	if limit < 1 || limit > 100 {
 		limit = 30
 	}
-	var rows []struct {
-		SHA    string `json:"sha"`
-		Commit struct {
-			Message string `json:"message"`
-			Author  struct {
-				Date time.Time `json:"date"`
-			} `json:"author"`
-		} `json:"commit"`
-	}
-	err = s.json(ctx, s.endpoint("/commits?sha="+u.TargetCommit+"&per_page="+strconv.Itoa(limit)), &rows, 4<<20)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]CommitLog, 0, len(rows))
-	for _, row := range rows {
-		if !commitPattern.MatchString(row.SHA) {
-			return nil, errors.New("Gitee 提交列表无效")
+	result := make([]ReleaseLog, 0, limit)
+	for page := 1; page <= 100; page++ {
+		var rows []giteeRelease
+		if err := s.json(ctx, s.endpoint("/releases?direction=desc&per_page=100&page="+strconv.Itoa(page)), &rows, 4<<20); err != nil {
+			return nil, err
 		}
-		result = append(result, CommitLog{SHA: row.SHA, Message: firstLine(row.Commit.Message), Time: row.Commit.Author.Date})
+		for _, release := range rows {
+			if release.Prerelease == nil || *release.Prerelease || !strings.HasPrefix(release.Tag, "v") || len(release.Tag) > 1024 {
+				continue
+			}
+			result = append(result, ReleaseLog{Tag: release.Tag, Notes: release.Body, Time: release.CreatedAt})
+			if len(result) == limit {
+				return result, nil
+			}
+		}
+		if len(rows) < 100 {
+			break
+		}
 	}
 	return result, nil
 }
