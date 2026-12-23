@@ -77,7 +77,8 @@
     "Allow DataTable callers to exclude individual rows from selection, including Shift selection and select-all. Firewall port observations without a saved rule use this for read-only rows.",
     "Accept CSS lengths for the desktop DataTable minimum width. The image list derives its table minimum and responsive action column from the same track width, so horizontal scrolling preserves the full row and header surfaces.",
     "Allow file lists to opt into container height. Keep the toolbar and card sort controls above the scrolling rows and observe the batch sentinel inside that scroller in both layouts. An optional toolbarWrapper lets the file page place the existing search and selection controls in its directory header. Set showSelectionCount to false to omit the selected row count and place bulk actions before Clear.",
-    "Copy the official Loader and adapt its arc, dots, line and rings variants to Elysian semantic theme tokens with reduced-motion support. Add optional fluid width and determinate value support to the line variant so chat runtime preparation and image-layer progress render an accessible progressbar with the official sliding segment or fill geometry."
+    "Copy the official Loader and adapt its arc, dots, line and rings variants to Elysian semantic theme tokens with reduced-motion support. Add optional fluid width and determinate value support to the line variant so chat runtime preparation and image-layer progress render an accessible progressbar with the official sliding segment or fill geometry.",
+    "Disable hoverable tooltip content while the sidebar is expanded so leaving a trigger closes its Radix tooltip state; otherwise tooltips from previously hovered navigation items all mount when the sidebar collapses."
   ],
   "fileRevisions": {
     "DonutChart.tsx": "bffca39c47c9d212356ba62cc8bee7571c7adc82",

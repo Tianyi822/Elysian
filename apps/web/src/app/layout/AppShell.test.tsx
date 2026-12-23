@@ -420,6 +420,17 @@ describe('模板外壳', () => {
     expect(screen.getByRole('button', { name: '收起侧边栏' })).toBe(collapse)
   })
 
+  it('展开时悬停已离开的导航项在折叠后不残留提示', async () => {
+    const user = userEvent.setup()
+    renderApp('/')
+    const docker = screen.getByRole('link', { name: 'Docker' })
+    await user.hover(docker)
+    await waitFor(() => expect(docker).toHaveAttribute('data-state', 'delayed-open'))
+    await user.unhover(docker)
+    await user.click(screen.getByRole('button', { name: '收起侧边栏' }))
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
   it('Cmd/Ctrl+B 不拦截按键或改变桌面侧栏收展', async () => {
     const user = userEvent.setup()
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(min-width: 768px)', media: query,

@@ -283,7 +283,8 @@ export function SidebarPanel({
     const control = !hasChildren && renderLink ? renderLink(item, controlProps) : <Button unstyled type="button" {...controlProps} />;
     return (
       <div key={item.id} {...itemAttributes?.(item)}>
-        <Tooltip.Root>
+        {/* 展开态不挂载提示内容；触发离开时必须关闭打开状态，否则折叠后会把历史悬停项的提示一起挂载。 */}
+        <Tooltip.Root disableHoverableContent={!collapsed}>
           <Tooltip.Trigger asChild>{control}</Tooltip.Trigger>
           {collapsed && <Tooltip.Portal><Tooltip.Content side="right" sideOffset={10}
             className="z-[80] whitespace-nowrap rounded-[6px] bg-sidebar-fg px-2 py-1 text-xs font-medium text-sidebar shadow-lg motion-safe:data-[state=delayed-open]:animate-[sidebar-tip-in_120ms_ease-out] motion-safe:data-[state=instant-open]:animate-[sidebar-tip-in_120ms_ease-out]">{item.label}</Tooltip.Content></Tooltip.Portal>}
