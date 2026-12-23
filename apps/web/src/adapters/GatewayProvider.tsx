@@ -1,32 +1,8 @@
-import { createContext, useContext, useMemo } from 'react'
+import { createContext, useContext } from 'react'
 import type { ReactNode } from 'react'
 import type { ElysianGateway } from '../contracts/adapters'
-import { createMockGateway } from './mock/gateway'
-import { isDockerRuntime } from '../utils/isDockerRuntime'
 
 const GatewayContext = createContext<ElysianGateway | null>(null)
-
-export function createDefaultGateway(docker = isDockerRuntime(), onGlobalUnavailable?: (reason: string) => void): ElysianGateway {
-  const mode = docker ? 'http' : 'mock'
-  return createMockGateway({
-    firewall: mode,
-    ssh: mode,
-    users: mode,
-    files: mode,
-    containers: mode,
-    websites: mode,
-    dependencies: mode,
-    logs: mode,
-    terminals: docker ? 'ws' : 'mock',
-    session: mode,
-    panel: mode,
-    modelSettings: mode,
-    agentRuntime: mode,
-    agentExtensions: mode,
-    platformDisk: mode,
-    onGlobalUnavailable,
-  })
-}
 
 /**
  * 适配层的注入点。真实接线时只需换掉传进来的 gateway，
@@ -37,10 +13,9 @@ export function GatewayProvider({
   gateway,
 }: {
   children: ReactNode
-  gateway?: ElysianGateway
+  gateway: ElysianGateway
 }) {
-  const value = useMemo(() => gateway ?? createDefaultGateway(), [gateway])
-  return <GatewayContext.Provider value={value}>{children}</GatewayContext.Provider>
+  return <GatewayContext.Provider value={gateway}>{children}</GatewayContext.Provider>
 }
 
 export function useGateway(): ElysianGateway {

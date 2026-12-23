@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createDefaultGateway } from '../adapters/GatewayProvider'
+import { createMockGateway } from '../adapters/mock/gateway'
 import { useAgentRuntimeStore } from '../stores/agentRuntimeStore'
 import { useSessionStore } from '../stores/sessionStore'
 import { prepareAppGateway } from './prepareAppGateway'
 
 beforeEach(() => {
+  vi.stubEnv('ELYSIAN_DOCKER', '1')
   useSessionStore.getState().expire()
   useSessionStore.setState(useSessionStore.getInitialState())
   useAgentRuntimeStore.getState().reset()
@@ -15,7 +16,7 @@ describe('Agent 不可用接线', () => {
     const reason = '记录副本尚未恢复'
     const code = 'record-storage-unavailable'
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: reason, code }, { status: 503 })))
-    const gateway = await prepareAppGateway(true)
+    const gateway = await prepareAppGateway()
     const requests = [
       () => gateway.modelSettings.listModelServices(),
       () => gateway.agentRuntime.runtime(),
@@ -40,7 +41,7 @@ describe('Agent 不可用接线', () => {
     const reason = 'MCP 通道不可用'
     const code = 'mcp-unavailable'
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: reason, code }, { status: 503 })))
-    const gateway = await prepareAppGateway(true)
+    const gateway = await prepareAppGateway()
     await expect(gateway.agentExtensions.listMcpServers()).rejects.toMatchObject({ status: 503, code, message: reason })
     expect(useAgentRuntimeStore.getState().unavailableReason).toBeUndefined()
   })
@@ -53,7 +54,7 @@ describe('Agent 不可用接线', () => {
     const body = new Promise<{ error: string; code: string }>(resolve => { finish = resolve })
     const readBody = vi.spyOn(response, 'json').mockReturnValue(body)
     vi.stubGlobal('fetch', vi.fn(async () => response))
-    const gateway = await prepareAppGateway(true)
+    const gateway = await prepareAppGateway()
     const read = gateway.modelSettings.listModelServices()
     await vi.waitFor(() => expect(readBody).toHaveBeenCalledOnce())
 
@@ -65,15 +66,16 @@ describe('Agent 不可用接线', () => {
     expect(useAgentRuntimeStore.getState().unavailableReason).toBe('当前故障')
   })
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 describe('应用会话初始化', () => {
   it('构造演示 Gateway 不写会话，启动入口在渲染前经 adapter 读取演示身份', async () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
-    createDefaultGateway(false)
+    vi.stubEnv('ELYSIAN_DOCKER', '')
+    createMockGateway()
     expect(useSessionStore.getState().phase).toBe('unknown')
-    await prepareAppGateway(false)
+    await prepareAppGateway()
     expect(useSessionStore.getState()).toMatchObject({ phase: 'authed', mode: 'demo', username: 'admin' })
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -81,7 +83,7 @@ describe('应用会话初始化', () => {
   it('正式模式把首读留给会话闸门，不预设身份', async () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
-    await prepareAppGateway(true)
+    await prepareAppGateway()
     expect(useSessionStore.getState()).toMatchObject({ phase: 'unknown', username: undefined })
     expect(fetch).not.toHaveBeenCalled()
   })
