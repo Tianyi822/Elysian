@@ -1,3 +1,4 @@
+import { useEventStreamStore } from '../../stores/eventStreamStore'
 import { useEffect, useId, useState } from 'react'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { DemoBadge } from '../../components/DemoBadge'
@@ -14,6 +15,7 @@ import { ResourceStatsSection } from './ResourceStatsSection'
 
 export function DashboardPage() {
   const gateway = useGateway()
+  const paused = useEventStreamStore(state => isDockerRuntime() && state.status === 'degraded')
   const resourcesHeadingId = useId()
   const status = useDashboardStore((state) => state.status)
   const resources = useDashboardStore((state) => state.resources)
@@ -53,6 +55,7 @@ export function DashboardPage() {
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 md:px-6 md:pb-6">
         <section aria-labelledby={resourcesHeadingId}>
           <FilterBar headingId={resourcesHeadingId} range={range} onRangeChange={setRange} />
+          {paused && <p role="status" className="mb-2 text-xs text-warning">实时连接中断，资源读数暂停更新，正在重新连接。</p>}
           {resources ? resources.length > 0 ? (
             <ResourceStatsSection resources={resources} refreshing={refreshing} range={resourcesRange ?? range} />
           ) : (

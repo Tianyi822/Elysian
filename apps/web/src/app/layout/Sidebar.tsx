@@ -1,3 +1,5 @@
+import { useEventStreamStore } from '../../stores/eventStreamStore'
+import { isDockerRuntime } from '../../utils/isDockerRuntime'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { NavLink, useLocation } from 'react-router'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -42,9 +44,10 @@ function measureSlots(list: HTMLElement): { tops: number[]; stride: number } | n
 }
 
 function SidebarSystemLoad({ collapsed }: { collapsed: boolean }) {
+  const paused = useEventStreamStore(state => isDockerRuntime() && state.status === 'degraded')
   const { platformMemory } = useGateway()
   const { memory, load } = useSystemLoad(platformMemory)
-  return <SystemLoadBadge navigation collapsed={collapsed} memory={memory} load={load} />
+  return <SystemLoadBadge paused={paused} navigation collapsed={collapsed} memory={memory} load={load} />
 }
 
 /** 桌面侧边栏与窄屏抽屉共用同一份导航与底部快捷操作。 */

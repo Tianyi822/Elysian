@@ -90,8 +90,9 @@ function ScopeHelp() {
 /**
  * 导航底部常驻 1 分钟负载与面板内存，收起时通过图标进入明细。
  */
-export function SystemLoadBadge({ memory: view, load, navigation = false, collapsed = false }: {
+export function SystemLoadBadge({ memory: view, load, paused, navigation = false, collapsed = false }: {
   memory: PlatformMemoryView
+  paused?: boolean
   load?: SystemLoad
   navigation?: boolean
   collapsed?: boolean
@@ -137,9 +138,9 @@ export function SystemLoadBadge({ memory: view, load, navigation = false, collap
               ].join(' ')}
             >
               <span className={`inline-flex shrink-0 items-center justify-center ${navigation ? 'sidebar-row-icon size-5 [&>svg]:size-[18px]' : ''}`}>
-                <Gauge aria-hidden size={16} />
+                <Gauge aria-hidden className={paused ? 'text-warning' : undefined} size={16} />
               </span>
-              <span className={collapsed ? 'sr-only' : 'tabular-nums'}>{loadText}</span>
+              <span className={collapsed ? 'sr-only' : 'tabular-nums'}>{loadText}{paused && <span className="ml-1 text-warning">暂停</span>}</span>
               <span aria-hidden className={collapsed ? 'hidden' : undefined}>
                 ·
               </span>
@@ -152,7 +153,7 @@ export function SystemLoadBadge({ memory: view, load, navigation = false, collap
             sideOffset={6}
             className={`z-50 max-w-64 ${TOOLTIP_BODY_CLASS}`}
           >
-            系统负载 · {hint}
+            系统负载 · {paused ? '负载读数暂停更新，正在重新连接' : hint}
             <Tooltip.Arrow className="fill-surface-raised" />
           </Tooltip.Content>
         </Tooltip.Portal>
@@ -163,6 +164,7 @@ export function SystemLoadBadge({ memory: view, load, navigation = false, collap
           <p className="border-b border-line pb-2.5 text-sm font-semibold text-fg">系统负载</p>
 
           <Section title="机器负载（load average）">
+            {paused && <p className="text-warning">负载读数暂停更新，正在重新连接。</p>}
             {load ? (
               <dl className="space-y-1.5">
                 <Row label="1 分钟" value={load.m1.toFixed(2)} />
