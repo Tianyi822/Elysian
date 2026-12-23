@@ -4,7 +4,20 @@ import { defineConfig } from 'vite'
 
 /** 生产构建专用：不引用含 bun:sqlite 的 dev 中间件链。 */
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), {
+    name: 'elysian-production-boundary',
+    generateBundle(_, bundle) {
+      if (process.env.ELYSIAN_DOCKER !== '1') return
+      for (const file of Object.values(bundle)) {
+        if (file.type !== 'chunk') continue
+        for (const id of Object.keys(file.modules)) {
+          if (/\/(?:src\/adapters\/mock|node_modules\/(?:jquery|jquery\.terminal))\//.test(id.replaceAll('\\', '/'))) {
+            this.error('正式构建包含演示模块 ' + id)
+          }
+        }
+      }
+    },
+  }],
   build: {
     // 路由和终端库按需加载；静态资源内嵌在面板二进制中，保留单块大小警告。
     chunkSizeWarningLimit: 700,
