@@ -11,6 +11,7 @@ type RuntimeDisplay = {
   reasoning: Readonly<Record<string, string>>
   timelines: Readonly<Record<string, AgentChatTimelineSnapshot>>
   liveOutput: AgentChatOutput | null
+  streamingRunId?: string
   confirmedReplyId?: string
   run: AgentChatRun | null
   stopping: boolean
@@ -100,7 +101,12 @@ export function createAgentChatRuntime({ get, set, current, update, reportInput,
       const localId = current().id
       const lifetime = captureLifetime()
       const valid = () => lifetime() && !signal.aborted && get().session?.id === localId && get().run?.id === runId
+      const disconnect = () => {
+        if (lifetime() && get().session?.id === localId && get().streamingRunId === runId) set({ streamingRunId: undefined })
+      }
+      signal.addEventListener('abort', disconnect, { once: true })
       try {
+        let lastStatus = get().run?.status
         await api.stream(runId, output => {
           const state = get()
           if (!valid() || output.runId !== runId || (output.timeline && output.timeline.runId !== runId) || !isChatRunActive(state.run)) return
@@ -108,13 +114,22 @@ export function createAgentChatRuntime({ get, set, current, update, reportInput,
           // REST 确认可能先到达；仍接受最终流式内容。
           if (state.confirmedReplyId === runId && !succeeded) return
           if (state.timelines[runId]?.done && !output.done) return
-          set(state => ({ liveOutput: output, reasoning: { ...state.reasoning, [runId]: output.reasoning },
+          const status = output.timeline?.status
+          const stateChanged = status && status !== lastStatus
+          if (status) lastStatus = status
+          set(state => ({ streamingRunId: status === 'running' && !output.done ? runId : undefined, liveOutput: output, reasoning: { ...state.reasoning, [runId]: output.reasoning },
             ...(succeeded ? { confirmedReplyId: runId } : {}),
             ...(output.timeline ? { timelines: { ...state.timelines, [runId]: output.timeline } } : {}) }))
+          if (stateChanged && !output.done) void get().refresh(api, signal, [])
         }, signal)
-        if (valid()) await get().refresh(api, signal)
+        if (valid()) {
+          set({ streamingRunId: undefined })
+          await get().refresh(api, signal, [])
+        }
       } catch {
-        if (valid()) set({ syncErrorMessage: '实时连接暂时中断，正在重新连接；已接收的内容已保留。' })
+        if (valid()) set({ streamingRunId: undefined, syncErrorMessage: '实时连接暂时中断，正在重新连接；已接收的内容已保留。' })
+      } finally {
+        signal.removeEventListener('abort', disconnect)
       }
     },
     refresh(api, signal, refreshRunIds) {
@@ -218,7 +233,7 @@ export function createAgentChatRuntime({ get, set, current, update, reportInput,
       const runIds = [...new Set([...messages.map(message => message.runId), ...(run ? [run.id] : [])])]
       const readTimeline = async (id: string) => {
         if (id !== run?.id && !refreshRunIds?.includes(id) && !get().timelines[id]?.blockingRecovery?.length && completedReasoning.has(id)) return
-        if (id === run?.id && isChatRunActive(run) && get().liveOutput?.runId === id && !refreshRunIds?.includes(id)) return
+        if (id === run?.id && isChatRunActive(run) && get().streamingRunId === id && !refreshRunIds?.includes(id)) return
         const before = get().timelines[id]
         const timeline = await api.timeline(id, signal)
         if (!valid()) return

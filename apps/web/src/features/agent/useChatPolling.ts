@@ -15,16 +15,19 @@ export function useChatDirectoryPolling(api: AgentConversationAdapter, loadSessi
   }, { intervalMs: 5000, enabled: api.available, scope: api })
 }
 
-export function useChatPolling(api: AgentConversationAdapter, chat: Pick<ChatState, 'session' | 'restoringAttachments' | 'sending' | 'refresh' | 'watchOutput'>, streamingRunId?: string) {
+export function useChatPolling(api: AgentConversationAdapter, chat: Pick<ChatState, 'session' | 'restoringAttachments' | 'sending' | 'refresh' | 'watchOutput'>, streamingRunId?: string, waitingForMessage = false) {
   const localSessionId = chat.session?.id
   const remoteSessionId = chat.session?.remote?.sessionId
+  const streaming = useAgentChatStore(state => !waitingForMessage && !!streamingRunId && state.streamingRunId === streamingRunId
+    && state.run?.status === 'running' && !state.remoteSession?.activeWorkflowId && !state.syncErrorMessage
+    && !state.session?.pending && !state.stopping && state.run.phase !== 'preparing-runtime')
   const detailScope = useMemo(() => [api, localSessionId, remoteSessionId], [api, localSessionId, remoteSessionId])
   useSilentPolling(async signal => {
     await chat.refresh(api, signal)
     const latest = useAgentChatStore.getState()
     return Boolean(isChatRunActive(latest.run) || latest.remoteSession?.activeRunId || latest.remoteSession?.activeWorkflowId || latest.session?.pending)
-  }, { intervalMs: 1500, enabled: !!remoteSessionId && !chat.restoringAttachments && !chat.sending && api.available,
-    immediate: true, abortOnHidden: true, scope: detailScope })
+  }, { intervalMs: streaming ? 10_000 : 1500, enabled: !!remoteSessionId && !chat.restoringAttachments && !chat.sending && api.available,
+    immediate: !streaming, abortOnHidden: true, scope: detailScope })
 
   useEffect(() => {
     if (!streamingRunId || !api.available) return

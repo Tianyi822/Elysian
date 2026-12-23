@@ -120,7 +120,7 @@ export function AgentChatPage() {
   }, [approvalStore, approvalTimeline, approvals.handoffs])
   const streamingRunId = waitingInput || chat.run?.status === 'waiting-approval' ? undefined : liveRunId
   const waitingForMessage = chat.sending || (!!liveRunId && !finalizing && !chat.messages.some(message => message.role === 'user' && message.runId === liveRunId))
-  useChatPolling(api, chat, streamingRunId)
+  useChatPolling(api, chat, streamingRunId, waitingForMessage)
   const followContent = useCallback(() => {
     if (following.current && history.current) history.current.scrollTop = history.current.scrollHeight
   }, [])
