@@ -10,6 +10,14 @@ function deferred<T>() {
   return { promise, resolve }
 }
 describe('SSH 状态刷新与身份隔离', () => {
+  it('同轮聚焦只读一次 SSH 设置，下一轮重新读取', async () => {
+    const { gateway } = sshSessions()
+    const settings = vi.spyOn(gateway.ssh, 'settings')
+    for (let round = 1; round <= 3; round++) {
+      await useSshStore.getState().load(gateway)
+      expect(settings).toHaveBeenCalledTimes(round)
+    }
+  })
   it.each([
     { section: 'service', calls: ['overview', 'settings'] },
     { section: 'root', calls: ['rootAuth', 'settings'] },

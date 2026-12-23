@@ -144,6 +144,16 @@ function stoppedSettings(overview: SshOverview): Partial<SshState> {
 
 export const useSshStore = create<SshState>((set, get) => {
   let initialLoad: Promise<void> | undefined
+  let settingsRead: { gateway: ElysianGateway; generation: number; auth: number; revision: number; promise: Promise<SshAuthSettings> } | undefined
+  function readSettings(gateway: ElysianGateway, generation: number, auth: number, revision: number) {
+    if (settingsRead?.gateway === gateway && settingsRead.generation === generation &&
+        settingsRead.auth === auth && settingsRead.revision === revision) return settingsRead.promise
+    const promise = gateway.ssh.settings().finally(() => {
+      if (settingsRead?.promise === promise) settingsRead = undefined
+    })
+    settingsRead = { gateway, generation, auth, revision, promise }
+    return promise
+  }
   let settingsRequest = 0
   let appliedSettingsRequest = 0
   const pending = new Map<SshRefreshSection, { gateway: ElysianGateway; generation: number; auth: number; revision: number; promise: Promise<void> }>()
@@ -202,6 +212,7 @@ export const useSshStore = create<SshState>((set, get) => {
     sshGeneration += 1
     sshRevision += 1
     pending.clear()
+    settingsRead = undefined
     initialLoad = undefined
     settingsRequest += 1
     appliedSettingsRequest = settingsRequest
@@ -228,10 +239,10 @@ export const useSshStore = create<SshState>((set, get) => {
     set(state => ({ sectionRefreshing: { ...state.sectionRefreshing, [section]: !options?.silent }, sectionErrors: { ...state.sectionErrors, [section]: undefined } }))
     operation.promise = (async () => {
       if (section === 'service') {
-        const [overview, settings] = await Promise.all([gateway.ssh.overview(), gateway.ssh.settings()])
+        const [overview, settings] = await Promise.all([gateway.ssh.overview(), readSettings(gateway, generation, auth, revision)])
         if (current()) set({ overview, ...applyReadSettings(setting, settings), ...stoppedSettings(overview) })
       } else if (section === 'root') {
-        const [rootAuth, settings] = await Promise.all([gateway.ssh.rootAuth(), gateway.ssh.settings()])
+        const [rootAuth, settings] = await Promise.all([gateway.ssh.rootAuth(), readSettings(gateway, generation, auth, revision)])
         if (current()) set({ rootAuth, ...applyReadSettings(setting, settings) })
       } else if (section === 'keys') {
         const [keys, keyAccounts] = await Promise.all([gateway.ssh.listKeys(), gateway.ssh.keyAccounts()])
@@ -564,3 +575,4 @@ export const useSshStore = create<SshState>((set, get) => {
   },
 })
 })
+
