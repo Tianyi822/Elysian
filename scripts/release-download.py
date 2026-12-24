@@ -55,7 +55,7 @@ def github_tag_commit(tag):
     for _ in range(8):
         obj = metadata(endpoint).get('object', {})
         sha = obj.get('sha', '')
-        if not re.fullmatch(r'[a-f0-9]{40}', sha):
+        if not re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', sha):
             raise ValueError('GitHub 发版标签提交无效')
         if obj.get('type') == 'commit':
             return sha
@@ -65,8 +65,8 @@ def github_tag_commit(tag):
     raise ValueError('GitHub 发版标签嵌套过深')
 
 def github_asset(arch, requested):
-    if requested and not re.fullmatch(r'[a-f0-9]{40}', requested):
-        raise ValueError('ELYSIAN_COMMIT 必须是完整的 40 位提交 SHA')
+    if requested and not re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', requested):
+        raise ValueError('ELYSIAN_COMMIT 必须是完整的提交 SHA（40 或 64 位）')
     seen = set()
     for row in github_releases(requested):
         tag = row['tag_name']
@@ -168,7 +168,7 @@ def gitee_tag_commit(tag):
         for row in rows:
             if row.get('name') == tag:
                 sha = row.get('commit', {}).get('sha', '')
-                if not re.fullmatch(r'[a-f0-9]{40}', sha):
+                if not re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', sha):
                     raise ValueError('Gitee 标签提交无效')
                 return sha
         if len(rows) < 100:
@@ -179,8 +179,8 @@ class ReleaseNotReady(ValueError):
     pass
 
 def gitee_asset(arch, requested):
-    if requested and not re.fullmatch(r'[a-f0-9]{40}', requested):
-        raise ValueError('ELYSIAN_COMMIT 必须是完整的 40 位提交 SHA')
+    if requested and not re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', requested):
+        raise ValueError('ELYSIAN_COMMIT 必须是完整的提交 SHA（40 或 64 位）')
     for row in gitee_releases():
         tag = row.get('tag_name') or ''
         if not tag.startswith('v') or row.get('prerelease') is not False:
@@ -301,7 +301,7 @@ def verify(directory, arch, commit=''):
         raise ValueError('安装包缺少有效发布清单')
     manifest = json.loads(manifest_file.read_text())
     sha = manifest.get('commit', '')
-    if manifest.get('schema') != 'elysian-release/v1' or manifest.get('repository') != REPO or manifest.get('os') != 'linux' or manifest.get('arch') != arch or not re.fullmatch(r'[a-f0-9]{40}', sha) or (commit and sha != commit):
+    if manifest.get('schema') != 'elysian-release/v1' or manifest.get('repository') != REPO or manifest.get('os') != 'linux' or manifest.get('arch') != arch or not re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', sha) or (commit and sha != commit):
         raise ValueError('安装包提交、平台或架构与目标不一致')
     for name in ['elysian', 'platform-helper'] + ['scripts/' + script for script in SCRIPTS]:
         file = directory / name
