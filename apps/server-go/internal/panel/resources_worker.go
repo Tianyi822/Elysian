@@ -31,9 +31,10 @@ func (w Worker) checkBuildResources(ctx context.Context, r *taskRecord) error {
 	if err != nil {
 		return err
 	}
-	w.Store.appendLog(r.ID, fmt.Sprintf("更新资源检查\n  内存总量：%.0f MiB\n  可用内存：%.0f MiB（构建门槛 1536 MiB，交换空间不计入）\n  可用磁盘：%.0f MiB\n", float64(observation.Memory.TotalBytes)/(1<<20), float64(observation.Memory.AvailableBytes)/(1<<20), float64(observation.DiskAvailable)/(1<<20)))
-	if observation.Memory.AvailableBytes < requiredBuildMemory && (r.ResourcePlan == nil || !r.ResourcePlan.StopPanel && len(r.ResourceTargets) == 0) {
-		return resourceError(observation.Memory.AvailableBytes)
+	required := requiredSourceBuildMemory
+	w.Store.appendLog(r.ID, fmt.Sprintf("更新资源检查\n  内存总量：%.0f MiB\n  可用内存：%.0f MiB（源码构建门槛 %.0f MiB，交换空间不计入）\n  可用磁盘：%.0f MiB\n", float64(observation.Memory.TotalBytes)/(1<<20), float64(observation.Memory.AvailableBytes)/(1<<20), float64(required)/(1<<20), float64(observation.DiskAvailable)/(1<<20)))
+	if observation.Memory.AvailableBytes < required && (r.ResourcePlan == nil || !r.ResourcePlan.StopPanel && len(r.ResourceTargets) == 0) {
+		return resourceError(observation.Memory.AvailableBytes, required)
 	}
 	return nil
 }
@@ -49,11 +50,12 @@ func (w Worker) prepareBuildResources(ctx context.Context, r *taskRecord) error 
 	if err != nil {
 		return err
 	}
-	if observation.Memory.AvailableBytes >= requiredBuildMemory {
+	required := requiredSourceBuildMemory
+	if observation.Memory.AvailableBytes >= required {
 		return nil
 	}
 	if r.ResourcePlan == nil {
-		return resourceError(observation.Memory.AvailableBytes)
+		return resourceError(observation.Memory.AvailableBytes, required)
 	}
 	if err = w.phase(r, "preparing-resources"); err != nil {
 		return err
@@ -115,7 +117,7 @@ func (w Worker) prepareBuildResources(ctx context.Context, r *taskRecord) error 
 		if err != nil {
 			return err
 		}
-		if observation.Memory.AvailableBytes >= requiredBuildMemory {
+		if observation.Memory.AvailableBytes >= required {
 			return nil
 		}
 	}
@@ -136,7 +138,7 @@ func (w Worker) prepareBuildResources(ctx context.Context, r *taskRecord) error 
 		if err != nil {
 			return err
 		}
-		if observation.Memory.AvailableBytes >= requiredBuildMemory {
+		if observation.Memory.AvailableBytes >= required {
 			return nil
 		}
 		if attempt < 4 {
@@ -149,7 +151,7 @@ func (w Worker) prepareBuildResources(ctx context.Context, r *taskRecord) error 
 			}
 		}
 	}
-	return resourceError(observation.Memory.AvailableBytes)
+	return resourceError(observation.Memory.AvailableBytes, required)
 }
 
 func (w Worker) restoreResources(ctx context.Context, r *taskRecord, startPanel bool) error {

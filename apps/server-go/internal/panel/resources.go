@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"time"
 
 	"elysian/server/internal/config"
@@ -14,6 +15,7 @@ import (
 )
 
 const requiredBuildMemory = uint64(1536 << 20) // 仅用于旧构建任务与其恢复记录。
+const requiredSourceBuildMemory = uint64(768 << 20)
 const requiredUpdateMemory = uint64(128 << 20)
 const requiredUpdateDisk = uint64(1 << 30)
 const resourcePreflightTTL = 5 * time.Minute
@@ -126,9 +128,12 @@ func (m Manager) PreflightUpdate(ctx context.Context, input submitInput) (Resour
 	if !m.Enabled || !m.Host.Available() {
 		return out, shared.Unavailable("仅支持 systemd 安装版")
 	}
-	input.Source, input.Channel = normalizeSource(input.Source), normalizeChannel(input.Channel)
+	input.Source, input.Channel, input.Delivery = normalizeSource(input.Source), normalizeChannel(input.Channel), delivery(input.Delivery)
 	if !validSource(input.Source) {
-		return out, shared.InvalidRequest("更新来源无效，请选择 GitHub 或 Gitee")
+		return out, shared.InvalidRequest("更新来源无效，请重新检查更新")
+	}
+	if input.Delivery != PrecompiledDelivery && input.Delivery != SourceDelivery {
+		return out, shared.InvalidRequest("更新交付类型无效，请重新检查更新")
 	}
 	if input.Channel != ChannelRelease || input.ResourcePlan != nil || input.RequestID != "" {
 		return out, shared.InvalidRequest("资源预检参数无效")
@@ -150,13 +155,52 @@ func (m Manager) PreflightUpdate(ctx context.Context, input submitInput) (Resour
 	if err != nil {
 		return out, err
 	}
-	observed.Memory.RequiredBytes = requiredUpdateMemory
+	required := requiredUpdateMemory
+	if input.Delivery == SourceDelivery {
+		required = requiredSourceBuildMemory
+	}
+	observed.Memory.RequiredBytes = required
 	out = ResourcePreflight{ID: id, ExpiresAt: time.Now().UTC().Add(resourcePreflightTTL), Memory: observed.Memory, Load: observed.Load, ActiveAgentRuns: observed.ActiveAgentRuns, Candidates: []ResourceCandidate{}}
 	out.Disk.AvailableBytes = observed.DiskAvailable
-	if observed.Memory.AvailableBytes < requiredUpdateMemory || observed.DiskAvailable < requiredUpdateDisk {
-		out.BlockedReason = "预编译更新需要至少 128 MiB 可用内存和 1 GiB 可用磁盘，请释放资源后重新检查；不会停止其他业务"
+	var targets []resourceTarget
+	if input.Delivery == SourceDelivery && observed.Memory.AvailableBytes < required {
+		out.NeedsRelease = true
+		var candidateErr error
+		targets, candidateErr = host.ResourceCandidates(ctx)
+		if candidateErr != nil {
+			return out, candidateErr
+		}
+		sort.SliceStable(targets, func(i, j int) bool {
+			left, right := uint64(0), uint64(0)
+			if targets[i].MemoryBytes != nil {
+				left = *targets[i].MemoryBytes
+			}
+			if targets[j].MemoryBytes != nil {
+				right = *targets[j].MemoryBytes
+			}
+			if left != right {
+				return left > right
+			}
+			return targets[i].ID < targets[j].ID
+		})
+		var released uint64
+		for _, target := range targets {
+			out.Candidates = append(out.Candidates, target.ResourceCandidate)
+			if target.DisabledReason == "" && target.MemoryBytes != nil && released < required-observed.Memory.AvailableBytes {
+				out.Candidates[len(out.Candidates)-1].Recommended = true
+				released += *target.MemoryBytes
+			}
+		}
+		out.StopPanelRecommended = released < required-observed.Memory.AvailableBytes || len(out.Candidates) == 0
 	}
-	record := resourcePreflightRecord{ResourcePreflight: out, Delivery: PrecompiledDelivery, Source: input.Source, Channel: input.Channel, TargetCommit: input.TargetCommit, ReleaseTag: input.ReleaseTag}
+	if observed.Memory.AvailableBytes < requiredUpdateMemory || observed.DiskAvailable < requiredUpdateDisk {
+		if input.Delivery == SourceDelivery {
+			out.BlockedReason = "源码构建至少需要 768 MiB 可用内存和 1 GiB 可用磁盘，请先释放磁盘空间后重新检查"
+		} else {
+			out.BlockedReason = "预编译更新需要至少 128 MiB 可用内存和 1 GiB 可用磁盘，请释放资源后重新检查；不会停止其他业务"
+		}
+	}
+	record := resourcePreflightRecord{ResourcePreflight: out, Delivery: input.Delivery, Source: input.Source, Channel: input.Channel, TargetCommit: input.TargetCommit, ReleaseTag: input.ReleaseTag, Targets: targets}
 	if err = os.MkdirAll(filepath.Dir(m.Store.resourcePreflightPath(id)), 0700); err != nil {
 		return out, err
 	}
@@ -181,7 +225,7 @@ func (m Manager) resourceTargets(input submitInput) ([]resourceTarget, error) {
 		return nil, shared.InvalidRequest("资源预检已失效，请重新检查并确认停止清单")
 	}
 	var p resourcePreflightRecord
-	if json.Unmarshal(b, &p) != nil || p.ID != input.ResourcePlan.PreflightID || p.Delivery != PrecompiledDelivery || p.BlockedReason != "" || !time.Now().Before(p.ExpiresAt) || p.Source != input.Source || p.Channel != input.Channel || p.TargetCommit != input.TargetCommit || p.ReleaseTag != input.ReleaseTag {
+	if json.Unmarshal(b, &p) != nil || p.ID != input.ResourcePlan.PreflightID || p.Delivery != delivery(input.Delivery) || p.BlockedReason != "" || !time.Now().Before(p.ExpiresAt) || p.Source != input.Source || p.Channel != input.Channel || p.TargetCommit != input.TargetCommit || p.ReleaseTag != input.ReleaseTag {
 		return nil, shared.InvalidRequest("资源预检已失效或更新目标已变化，请重新检查")
 	}
 	if !p.NeedsRelease && (len(input.ResourcePlan.Targets) > 0 || input.ResourcePlan.StopPanel) {
@@ -215,6 +259,6 @@ func (r taskRecord) resourcesPending() bool {
 	}
 	return false
 }
-func resourceError(available uint64) error {
-	return fmt.Errorf("更新构建至少需要 1536 MiB 可用内存，当前 %.0f MiB；请重新预检并确认停止清单，未扩大停机范围", float64(available)/(1<<20))
+func resourceError(available, required uint64) error {
+	return fmt.Errorf("源码构建至少需要 %.0f MiB 可用内存，当前 %.0f MiB；请重新预检并确认停止清单，未扩大停机范围", float64(required)/(1<<20), float64(available)/(1<<20))
 }

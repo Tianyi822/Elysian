@@ -61,7 +61,15 @@ func (h SystemHost) Dispatch(ctx context.Context, worker, id string) error {
 	// 任务副本也负责恢复，因此被 OOM 杀死的主 worker 不会让
 	// 提前停止的面板离线等待 HTTP 监督进程救援。
 	finalizer := strconv.Quote(worker) + " maintenance-finalize " + id
-	_, err := h.command(ctx, "systemd-run", "--unit=elysian-maintenance-"+id, "--collect", "--property=Type=exec", "--property=KillMode=control-group", "--property=TimeoutStopSec=900", "--property=ExecStopPost="+finalizer, "--setenv=HOME="+filepath.Dir(h.Store.Root), "--setenv=ELYSIAN_DOCKER_SOCKET="+h.DockerSocket, worker, "maintenance-worker", id)
+	args := []string{"--unit=elysian-maintenance-" + id, "--collect", "--property=Type=exec", "--property=KillMode=control-group", "--property=TimeoutStopSec=900", "--property=ExecStopPost=" + finalizer}
+	if task, readErr := h.Store.read(id); readErr == nil && task.UpdateDelivery == SourceDelivery {
+		// 低配源码构建只拿一个 CPU，禁止把 swap 当作可用构建内存。
+		// 1.25 GiB 给 Go、Bun 和打包链留出余量，同时避免挤占 2 GiB 主机的系统保留。
+		args = append(args, "--property=CPUQuota=100%", "--property=MemoryMax=1280M", "--property=MemorySwapMax=0")
+		h.Store.appendLog(id, "源码构建 systemd 限制：CPUQuota=100%，MemoryMax=1280M，MemorySwapMax=0，KillMode=control-group\n")
+	}
+	args = append(args, "--setenv=HOME="+filepath.Dir(h.Store.Root), "--setenv=ELYSIAN_DOCKER_SOCKET="+h.DockerSocket, worker, "maintenance-worker", id)
+	_, err := h.command(ctx, "systemd-run", args...)
 	return err
 }
 func (h SystemHost) ProbeWorker(ctx context.Context, id string) WorkerStatus {
