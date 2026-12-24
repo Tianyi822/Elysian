@@ -73,6 +73,7 @@ jobs:
           (cd apps/server-go && go test ./internal/platformhelper ./internal/panel ./internal/cli/...)
           (cd apps/server-go && go test ./internal/agent/harness/sessionstore/... -run 'Test(SessionStore|SQLiteCancelled|StoreRead|StoreWrite)')
           python3 -B scripts/release-download.test.py
+          python3 -B scripts/publish-gitee.test.py
           "$RUNNER_TEMP/release/elysian" release-info
           bun scripts/package-release.mjs "$GITHUB_WORKSPACE" "$RUNNER_TEMP/release" "$COMMIT" "$ARCH"
           bash scripts/test-release-package.sh "$RUNNER_TEMP/release/elysian-linux-$ARCH" "$ARCH" go "$VERSION_TAG"
@@ -113,3 +114,48 @@ jobs:
         run: |
           bash scripts/publish-release.test.sh
           bash scripts/publish-release.sh --formal-only release "$COMMIT" "$VERSION_TAG"
+  gitee-source:
+    name: 独立发布 Gitee 正式源码版
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 同步固定标签，重复执行时回读校验
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN || secrets.ELYSIAN_GITEE_TOKEN }}
+          VERSION_TAG: ${{ needs.version.outputs.tag }}
+          COMMIT: ${{ needs.version.outputs.commit }}
+        run: |
+          if [[ -z "$GITEE_TOKEN" ]]; then
+            echo '::warning::未配置 GITEE_TOKEN，跳过 Gitee 同步'
+            exit 0
+          fi
+          python3 -B scripts/publish-gitee.py "$VERSION_TAG" --commit "$COMMIT" --source-only
+  gitee-packages:
+    name: 向 Gitee 补传已发布的 GitHub 原包
+    needs: [version, publish, gitee-source]
+    if: ${{ always() && !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 同步固定标签，重复执行时回读校验
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN || secrets.ELYSIAN_GITEE_TOKEN }}
+          VERSION_TAG: ${{ needs.version.outputs.tag }}
+          COMMIT: ${{ needs.version.outputs.commit }}
+        run: |
+          if [[ -z "$GITEE_TOKEN" ]]; then
+            echo '::warning::未配置 GITEE_TOKEN，跳过 Gitee 同步'
+            exit 0
+          fi
+          python3 -B scripts/publish-gitee.py "$VERSION_TAG" --commit "$COMMIT"
