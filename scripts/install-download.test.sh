@@ -90,8 +90,13 @@ printf 'PASS Go 等其他下载保持既有重试策略\n'
   fetch_bun_file() { cp "$FIXTURE/expected.bin" "$1"; }
   unzip() { :; }
   install() { : >"$FIXTURE/installed"; }
+  # 模拟安装没有写系统二进制，归属登记也只核对调用顺序与目标，避免读取宿主安装。
+  platform_record_tool() {
+    [ -f "$FIXTURE/installed" ] && [ "$1" = bun ] && [ "$2" = /usr/local/bin/bun ] || return 1
+    : >"$FIXTURE/recorded"
+  }
   install_bun >"$FIXTURE/fallback.log" 2>&1
-  [ -f "$FIXTURE/installed" ]
+  [ -f "$FIXTURE/installed" ] && [ -f "$FIXTURE/recorded" ] || exit 1
   grep -q '固定的 bun' "$FIXTURE/fallback.log"
 )
 printf 'PASS 元数据超时后使用固定摘要继续安装\n'
@@ -104,8 +109,9 @@ printf 'PASS 元数据超时后使用固定摘要继续安装\n'
   fetch_bun_file() { printf 'invalid package' >"$1"; }
   unzip() { : >"$FIXTURE/unpacked-invalid"; }
   install() { : >"$FIXTURE/installed-invalid"; }
+  platform_record_tool() { : >"$FIXTURE/recorded-invalid"; }
   if (install_bun >"$FIXTURE/checksum.log" 2>&1); then exit 1; fi
-  [ ! -e "$FIXTURE/unpacked-invalid" ] && [ ! -e "$FIXTURE/installed-invalid" ]
+  [ ! -e "$FIXTURE/unpacked-invalid" ] && [ ! -e "$FIXTURE/installed-invalid" ] && [ ! -e "$FIXTURE/recorded-invalid" ] || exit 1
   grep -q 'sha256 校验失败' "$FIXTURE/checksum.log"
 )
 printf 'PASS 镜像安装包摘要不符时禁止解压和安装\n'
