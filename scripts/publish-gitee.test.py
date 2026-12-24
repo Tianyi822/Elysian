@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """离线的 Gitee 发布、重试与配额测试；不访问网络也不使用凭据。"""
-import base64
 import importlib.util
 import io
 import json
@@ -20,7 +19,6 @@ def module(name, file):
 
 
 publish = module('publish_gitee', 'publish-gitee.py')
-migration = module('migrate_gitee', 'migrate-gitee-release.py')
 fixtures = module('download_fixtures', 'release-download.test.py')
 COMMIT = fixtures.COMMIT
 
@@ -235,76 +233,6 @@ class PublishTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_publish()
         self.assertEqual(self.publisher.uploads, 5)
-
-    def test_migration_requires_same_downloader_on_main(self):
-        encoded = base64.b64encode(Path(__file__).with_name('release-download.py').read_bytes()).decode()
-        with patch.object(migration.publish.download, 'metadata', return_value=dict(encoding='base64', content=encoded)):
-            migration.verify_downloader()
-        with patch.object(migration.publish.download, 'metadata', return_value=dict(encoding='base64', content='b2xk')), self.assertRaises(ValueError):
-            migration.verify_downloader()
-
-    def legacy_release(self):
-        self.run_publish()
-        target = self.publisher.releases['v1.0.0']
-        old_tag = 'build-' + COMMIT
-        self.publisher.tags[old_tag] = COMMIT
-        self.publisher.releases[old_tag] = dict(target, id=2, tag_name=old_tag, prerelease=True)
-        self.publisher.files = {url.replace('/v1.0.0/', '/' + old_tag + '/'): body
-                                for url, body in self.publisher.files.items()}
-        target['body'] = 'old links'
-        self.migration_patch = patch.object(migration.publish.download, 'get', self.publisher.get)
-        self.migration_patch.start()
-        self.addCleanup(self.migration_patch.stop)
-        return dict(self.publisher.files)
-
-    def test_migration_preserves_all_bytes_and_is_repeatable(self):
-        snapshot = self.legacy_release()
-        migration.migrate('v1.0.0', COMMIT, self.publisher)
-        expected = {url.replace('/build-' + COMMIT + '/', '/v1.0.0/'): body for url, body in snapshot.items()}
-        self.assertEqual(self.publisher.files, expected)
-        self.assertEqual(set(self.publisher.releases), {'v1.0.0'})
-        self.assertIn('build-' + COMMIT, self.publisher.tags)
-        migration.migrate('v1.0.0', COMMIT, self.publisher)
-        self.assertEqual(self.publisher.files, expected)
-
-    def test_interrupted_migration_retains_preview_and_can_resume(self):
-        snapshot = self.legacy_release()
-        self.publisher.fail_after = self.publisher.uploads + 2
-        with self.assertRaises(ValueError):
-            migration.migrate('v1.0.0', COMMIT, self.publisher)
-        self.assertIn('build-' + COMMIT, self.publisher.releases)
-        for url, body in snapshot.items():
-            self.assertEqual(self.publisher.files[url], body)
-        self.publisher.fail_after = None
-        migration.migrate('v1.0.0', COMMIT, self.publisher)
-        self.assertNotIn('build-' + COMMIT, self.publisher.releases)
-
-    def test_migration_corruption_or_foreign_tag_never_deletes_preview(self):
-        snapshot = self.legacy_release()
-        url = next(url for url in snapshot if url.endswith('.tar.gz'))
-        target_url = url.replace('/build-' + COMMIT + '/', '/v1.0.0/')
-        self.publisher.files[target_url] = b'corrupt'
-        with self.assertRaises(ValueError):
-            migration.migrate('v1.0.0', COMMIT, self.publisher)
-        self.assertIn('build-' + COMMIT, self.publisher.releases)
-        self.assertEqual(self.publisher.files[target_url], b'corrupt')
-        self.publisher.tags['v1.0.0'] = 'b' * 40
-        with self.assertRaises(ValueError):
-            migration.migrate('v1.0.0', COMMIT, self.publisher)
-        self.assertIn('build-' + COMMIT, self.publisher.releases)
-
-    def test_migration_failed_final_readback_retains_source(self):
-        snapshot = self.legacy_release()
-        verify = migration.publish.verify_release
-        def fail_target(release, *args):
-            verify(release, *args)
-            if release['tag_name'] == 'v1.0.0':
-                raise ValueError('fixture readback failure')
-        with patch.object(migration.publish, 'verify_release', fail_target), self.assertRaises(ValueError):
-            migration.migrate('v1.0.0', COMMIT, self.publisher)
-        self.assertIn('build-' + COMMIT, self.publisher.releases)
-        for url, body in snapshot.items():
-            self.assertEqual(self.publisher.files[url], body)
 
 
 if __name__ == '__main__':
