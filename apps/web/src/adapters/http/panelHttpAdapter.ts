@@ -105,17 +105,21 @@ export function createHttpPanelAdapter(base = '/api/panel'): PanelAdapter {
   return {
     preflightUpdate: async ({ channel, source, delivery, targetCommit, releaseTag }) => parsePanelPreflight(await request(`${base}/update/preflight`, 'POST', { channel, source, delivery, targetCommit, releaseTag })),
     info: async (signal) => parsePanelInfo(await request(base, 'GET', undefined, signal)),
-    async checkUpdate(channel) {
-      const row = object(await request(`${base}/update?channel=${channel}&source=auto`))
+    async checkUpdate(channel, source = 'github') {
+      const row = object(await request(`${base}/update?channel=${channel}&source=${source}`))
       for (const key of ['repository', 'branch', 'currentCommit', 'targetCommit', 'message', 'releaseTag']) if (typeof row[key] !== 'string') throw new Error('更新信息响应无效')
       if (typeof row.available !== 'boolean') throw new Error('更新信息响应无效')
       if (row.channel !== channel) throw new Error('更新信息与所选策略不一致，请重新检查')
-      if (row.source !== 'github' && row.source !== 'gitee') throw new Error('更新信息来源无效，请重新检查')
-      if (row.delivery !== 'precompiled/v1' && row.delivery !== 'source/v1') throw new Error('更新信息交付类型无效，请重新检查')
+      if (row.source !== source) throw new Error('更新信息来源无效，请重新检查')
+      if (row.delivery !== 'precompiled/v1' && (row.delivery !== 'source/v1' || source !== 'gitee')) throw new Error('更新信息交付类型无效，请重新检查')
       if (row.available && (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(row.targetCommit)) || (channel === 'release' && row.releaseTag === ''))) throw new Error('更新目标响应无效')
       return row as PanelUpdate
     },
-    releases: async () => parsePanelReleases(await request(`${base}/releases?source=auto`)),
+    async releases(source = 'github') {
+      const rows = parsePanelReleases(await request(`${base}/releases?source=${source}`))
+      if (rows.some(row => row.source && row.source !== source)) throw new Error('更新日志与所选来源不一致，请重新检查')
+      return rows
+    },
     retryCLIRegistration: async (id) => parsePanelTask(await request(`${base}/tasks/${encodeURIComponent(id)}/cli-registration/retry`, 'POST', {})),
     retryDownload: async (id) => parsePanelTask(await request(`${base}/tasks/${encodeURIComponent(id)}/download/retry`, 'POST', {})),
     ports: async (value, requestId) => parsePanelTask(await request(`${base}/ports`, 'PUT', { ...value, requestId })),

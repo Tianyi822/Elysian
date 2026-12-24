@@ -115,8 +115,8 @@ describe('面板维护 HTTP 契约', () => {
     expect(await adapter.checkUpdate(channel)).toEqual(update)
     await expect(adapter.releases()).resolves.toEqual([{ tag: 'v1.2.0', notes: '- 更新说明', time: '2026-10-04T08:00:00Z' }])
     await adapter.update(target, 'stable-request')
-    expect(fetch.mock.calls[0]?.[0]).toBe(`/api/panel/update?channel=${channel}&source=auto`)
-    expect(fetch.mock.calls[1]?.[0]).toBe('/api/panel/releases?source=auto')
+    expect(fetch.mock.calls[0]?.[0]).toBe(`/api/panel/update?channel=${channel}&source=github`)
+    expect(fetch.mock.calls[1]?.[0]).toBe('/api/panel/releases?source=github')
     expect(fetch.mock.calls[2]?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ ...target, requestId: 'stable-request' }) })
   })
   it('更新日志响应允许缺失或无效的发布时间', async () => {
