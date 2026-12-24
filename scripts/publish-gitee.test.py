@@ -3,7 +3,6 @@
 import importlib.util
 import io
 import json
-import subprocess
 import tempfile
 import unittest
 import urllib.parse
@@ -89,19 +88,28 @@ class PublishTest(unittest.TestCase):
         for arch in ['amd64', 'arm64']:
             body = fixtures.archive(arch=arch)
             (self.output / f'elysian-linux-{arch}.tar.gz').write_bytes(body)
+        self.github = dict(tag_name='v1.0.0', name='正式版标题', body='GitHub 发行说明', draft=False, prerelease=False)
         self.publisher = FakePublisher()
         self.patch = patch.object(publish.download, 'get', self.publisher.get)
         self.patch.start()
         self.addCleanup(self.patch.stop)
 
+    def sync(self):
+        return publish.sync_release(self.publisher, 'v1.0.0', COMMIT, self.github)
+
     def run_publish(self):
-        publish.publish(self.output, COMMIT, 'v1.0.0', self.publisher)
+        if not self.publisher.releases:
+            self.sync()
+        publish.publish_packages(self.output, COMMIT, 'v1.0.0', self.publisher)
 
     def run_cli(self, *options):
         with patch.object(publish.sys, 'argv', ['publish-gitee.py', 'v1.0.0', *options]), \
                 patch.object(publish.subprocess, 'check_output', return_value=COMMIT), \
                 patch.object(publish, 'Publisher', return_value=self.publisher), \
-                patch.object(publish, 'tag_notes', return_value=('readable', '说明')):
+                patch.object(publish.download, 'github_tag_commit', return_value=COMMIT), \
+                patch.object(publish.download, 'metadata', wraps=publish.download.metadata) as metadata:
+            if '--source-only' in options:
+                metadata.return_value = self.github
             publish.main()
 
     def test_local_cli_requires_one_mode_and_existing_tag(self):
@@ -158,42 +166,51 @@ class PublishTest(unittest.TestCase):
         self.run_publish()
         self.assertEqual(self.publisher.files, snapshot)
         self.assertEqual(self.publisher.uploads, 5)
-        self.assertIn('elysian-linux-arm64.tar.gz', self.publisher.releases['v1.0.0']['body'])
+        self.assertEqual(self.publisher.releases['v1.0.0']['body'], f'GitHub 发行说明\n\n<!-- elysian-source/v1 {COMMIT} -->')
         self.assertTrue(all('/v1.0.0/' in url for url in snapshot))
         self.assertEqual(set(self.publisher.releases), {'v1.0.0'})
         self.assertEqual(set(self.publisher.tags), {'v1.0.0'})
         self.assertIs(self.publisher.releases['v1.0.0']['prerelease'], False)
         self.assertTrue(list(snapshot)[-1].endswith('release-index.json'))
 
-    def test_release_notes_include_tag_annotation_and_installation_links(self):
-        with patch.object(publish, 'tag_notes', return_value=('readable', 'v1.0.0 版本说明\n\n- 修复发布说明读取')):
-            notes = publish.release_notes('v1.0.0', COMMIT)
-        self.assertTrue(notes.startswith('v1.0.0 版本说明\n\n- 修复发布说明读取\n\nLinux amd64 / arm64 预编译安装包。'))
-        self.assertIn('elysian-linux-amd64.tar.gz', notes)
-        self.assertIn('elysian-linux-arm64.tar.gz.sha256', notes)
-        with patch.object(publish, 'tag_notes', return_value=('lightweight', '')):
-            fallback = publish.release_notes('v1.0.0', COMMIT)
-        self.assertTrue(fallback.startswith('Linux amd64 / arm64 预编译安装包。'))
-        with patch.object(publish, 'tag_notes', return_value=('unknown', '')):
-            retained = publish.release_notes('v1.0.0', COMMIT, '人工保留的说明')
-        self.assertTrue(retained.startswith('人工保留的说明\n\nLinux amd64 / arm64 预编译安装包。'))
+    def test_sync_uses_actual_github_title_and_notes_without_generated_package_links(self):
+        base = f'https://github.com/{publish.download.REPO}/releases/download/v1.0.0/'
+        self.github['body'] = '\n'.join([
+            '## GitHub 更新说明', '', '- 中文、`$HOME` 和 [文档](https://example.org/release)',
+            '', f'Linux amd64 / arm64 预编译安装包。提交：{COMMIT}', '',
+            *[f'- [{arch} 安装包]({base}elysian-linux-{arch}.tar.gz) · [SHA256]({base}elysian-linux-{arch}.tar.gz.sha256)'
+              for arch in ('amd64', 'arm64')],
+        ])
+        with patch.object(self.publisher, 'attachments', side_effect=AssertionError):
+            release = self.sync()
+        self.assertEqual(release['name'], self.github['name'])
+        self.assertIn('## GitHub 更新说明', release['body'])
+        self.assertIn('- 中文、`$HOME` 和 [文档](https://example.org/release)', release['body'])
+        self.assertIn(f'提交：{COMMIT}', release['body'])
+        self.assertNotIn('releases/download/', release['body'])
+        self.assertEqual(release['body'].count('<!-- elysian-source/'), 1)
+        self.assertEqual(self.publisher.uploads, 0)
 
-    def test_tag_notes_distinguishes_annotated_lightweight_missing_and_special_text(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            repo = Path(temporary)
-            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
-            subprocess.run(['git', '-C', str(repo), 'config', 'user.name', 'Fixture'], check=True)
-            subprocess.run(['git', '-C', str(repo), 'config', 'user.email', 'fixture@example.invalid'], check=True)
-            (repo / 'file.txt').write_text('fixture', encoding='utf-8')
-            subprocess.run(['git', '-C', str(repo), 'add', 'file.txt'], check=True)
-            subprocess.run(['git', '-C', str(repo), 'commit', '-qm', 'fixture'], check=True)
-            message = '# 版本 v1.0.0\n\n- 中文说明含 `$HOME`、反引号 `code` 和 [链接](https://example.invalid)\n'
-            (repo / 'notes.md').write_text(message, encoding='utf-8')
-            subprocess.run(['git', '-C', str(repo), 'tag', '-a', 'v1.0.0', '--cleanup=verbatim', '-F', 'notes.md'], check=True)
-            subprocess.run(['git', '-C', str(repo), 'tag', 'v1.0.1'], check=True)
-            self.assertEqual(publish.tag_notes('v1.0.0', repo), ('readable', message.strip()))
-            self.assertEqual(publish.tag_notes('v1.0.1', repo), ('lightweight', ''))
-            self.assertEqual(publish.tag_notes('v9.9.9', repo), ('unknown', ''))
+    def test_sync_rejects_draft_prerelease_wrong_tag_and_conflicting_source_marker(self):
+        for invalid in [dict(draft=True), dict(prerelease=True), dict(tag_name='v2.0.0'),
+                        dict(body='<!-- elysian-source/v1 other -->')]:
+            with self.assertRaises(ValueError):
+                publish.sync_release(self.publisher, 'v1.0.0', COMMIT, dict(self.github, **invalid))
+        self.assertFalse(self.publisher.releases)
+        release = self.sync()
+        release['body'] = '<!-- elysian-source/v1 other -->'
+        with self.assertRaisesRegex(ValueError, '冲突'):
+            self.sync()
+        self.assertEqual(release['body'], '<!-- elysian-source/v1 other -->')
+
+    def test_sync_waits_for_tag_but_aborts_on_conflict(self):
+        self.publisher.tags.clear()
+        with patch.object(publish.time, 'sleep', side_effect=lambda _: self.publisher.tags.update({'v1.0.0': COMMIT})) as sleep:
+            publish.wait_for_sync(self.sync, 120)
+            sleep.assert_called_once()
+        self.publisher.tags['v1.0.0'] = 'b' * 40
+        with patch.object(publish.time, 'sleep', side_effect=AssertionError), self.assertRaisesRegex(ValueError, '其他提交'):
+            publish.wait_for_sync(self.sync, 120)
 
     def test_transport_keeps_credentials_in_body_and_uploads_multipart(self):
         requests = []
@@ -246,36 +263,57 @@ class PublishTest(unittest.TestCase):
         self.assertIn('elysian-source/v1 ' + COMMIT, self.publisher.releases['v1.0.0']['body'])
         self.assertNotIn('安装包]', self.publisher.releases['v1.0.0']['body'])
 
-    def test_source_only_then_backfill_then_delayed_source_retry(self):
+    def test_sync_retry_and_edit_preserve_existing_release_and_attachments(self):
         with patch.object(self.publisher, 'quota', side_effect=AssertionError):
-            publish.publish(None, COMMIT, 'v1.0.0', self.publisher)
+            original_id = self.sync()['id']
         self.assertEqual(self.publisher.uploads, 0)
         self.run_publish()
-        notes = self.publisher.releases['v1.0.0']['body']
-        self.assertNotIn('elysian-source/v1', notes)
-        publish.publish(None, COMMIT, 'v1.0.0', self.publisher)
-        self.assertEqual(self.publisher.releases['v1.0.0']['body'], notes)
+        snapshot = dict(self.publisher.files)
+        with patch.object(self.publisher, 'request', wraps=self.publisher.request) as request:
+            self.sync()
+            self.assertTrue(all(len(call.args) == 1 and not call.kwargs for call in request.call_args_list))
+        self.github.update(name='修订版标题', body='来自 GitHub 的编辑')
+        release = self.sync()
+        self.assertEqual(release['id'], original_id)
+        self.assertEqual(release['name'], self.github['name'])
+        self.assertIn('来自 GitHub 的编辑', release['body'])
+        self.assertEqual(self.publisher.files, snapshot)
         self.assertEqual(self.publisher.uploads, 5)
         self.assertEqual(len(self.publisher.releases), 1)
 
-    def test_ci_publishes_before_build_and_preserves_manual_edits_on_backfill(self):
-        with patch.object(publish.sys, 'stdout', io.StringIO()) as out:
-            self.run_cli('--source-only')
+    def test_only_github_sync_writes_notes_and_ci_only_attaches_packages(self):
+        response = self.output / 'github-release.json'
+        response.write_text(json.dumps(self.github))
+        self.run_cli('--github-release', str(response), '--commit', COMMIT)
         release = self.publisher.releases['v1.0.0']
-        release_id = out.getvalue().strip()
-        self.assertEqual(release_id, str(release['id']))
         self.assertIs(release['prerelease'], False)
-        self.assertTrue(release['body'].startswith('说明\n'))
-        self.assertNotIn('releases/download/', release['body'])
+        self.assertTrue(release['body'].startswith('GitHub 发行说明\n'))
         self.assertFalse(self.publisher.files)
         release['name'] = '人工标题'
         release['body'] += '\n\n构建期间补充的说明'
-        self.run_cli('--packages-dir', str(self.output), '--release-id', release_id)
-        self.assertEqual(release['name'], '人工标题')
-        self.assertIn('构建期间补充的说明', release['body'])
-        self.assertIn('elysian-linux-arm64.tar.gz', release['body'])
-        self.assertNotIn('源码发行版', release['body'])
-        self.assertNotIn('elysian-source/', release['body'])
+        snapshot = dict(release)
+        with patch.object(publish.sys, 'stdout', io.StringIO()) as out:
+            self.run_cli('--wait-for-release')
+        release_id = out.getvalue().strip()
+        self.assertEqual(release_id, str(release['id']))
+        with patch.object(self.publisher, 'request', wraps=self.publisher.request) as request:
+            self.run_cli('--packages-dir', str(self.output), '--release-id', release_id)
+            writes = [call for call in request.call_args_list if len(call.args) > 1 or call.kwargs]
+            self.assertEqual(len(writes), 5)
+            self.assertTrue(all(call.args[0].endswith('/attach_files') for call in writes))
+        self.assertEqual(release, snapshot)
+
+    def test_build_and_manual_backfill_never_create_a_release(self):
+        for args in [('--wait-for-release',), ('--packages-dir', str(self.output))]:
+            with self.assertRaisesRegex(publish.ReleasePending, '从 GitHub 同步'):
+                self.run_cli(*args)
+        self.assertEqual(self.publisher.releases, {})
+        self.assertEqual(self.publisher.files, {})
+        with patch.object(publish.time, 'sleep', side_effect=lambda _: self.sync()) as sleep:
+            with patch.object(publish.sys, 'stdout', io.StringIO()) as out:
+                self.run_cli('--wait-for-release', '--wait-seconds', '120')
+            self.assertEqual(out.getvalue().strip(), '1')
+            sleep.assert_called_once()
 
     def test_ci_refuses_missing_or_replaced_release(self):
         args = ('--packages-dir', str(self.output), '--release-id', '99')
@@ -319,7 +357,7 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(self.publisher.uploads, 5)
 
     def test_upload_timeout_after_server_acceptance_is_confirmed_without_duplicate(self):
-        release = publish.source_release(COMMIT, 'v1.0.0', self.publisher)
+        release = self.sync()
         file = self.output / 'elysian-linux-amd64.tar.gz'
         original_upload = self.publisher.upload
         calls = 0
@@ -336,7 +374,7 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(self.publisher.uploads, 1)
 
     def test_upload_retries_transient_server_failure(self):
-        release = publish.source_release(COMMIT, 'v1.0.0', self.publisher)
+        release = self.sync()
         file = self.output / 'elysian-linux-amd64.tar.gz'
         original_upload = self.publisher.upload
         calls = 0
@@ -354,7 +392,7 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(self.publisher.uploads, 1)
 
     def test_upload_does_not_retry_permanent_http_error(self):
-        release = publish.source_release(COMMIT, 'v1.0.0', self.publisher)
+        release = self.sync()
         file = self.output / 'elysian-linux-amd64.tar.gz'
         calls = 0
 
