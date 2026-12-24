@@ -21,6 +21,7 @@ type PanelTask struct {
 	UpdatedAt       string                `json:"updatedAt"`
 	TargetCommit    string                `json:"targetCommit"`
 	UpdateSource    string                `json:"updateSource,omitempty"`
+	UpdateDelivery  string                `json:"updateDelivery,omitempty"`
 	UpdateChannel   string                `json:"updateChannel,omitempty"`
 	ReleaseTag      string                `json:"releaseTag,omitempty"`
 	Error           string                `json:"error"`
@@ -44,6 +45,7 @@ type PanelInfo struct {
 
 type PanelUpdate struct {
 	Source        string `json:"source"`
+	Delivery      string `json:"delivery"`
 	Channel       string `json:"channel"`
 	ReleaseTag    string `json:"releaseTag"`
 	Branch        string `json:"branch"`
@@ -56,6 +58,7 @@ type PanelUpdate struct {
 type PanelUpdateInput struct {
 	RequestID    string             `json:"requestId"`
 	Source       string             `json:"source"`
+	Delivery     string             `json:"delivery,omitempty"`
 	Channel      string             `json:"channel"`
 	TargetCommit string             `json:"targetCommit"`
 	ReleaseTag   string             `json:"releaseTag"`
@@ -103,21 +106,22 @@ type PanelTaskReport struct {
 }
 
 type PanelRelease struct {
-	Tag   string `json:"tag"`
-	Notes string `json:"notes"`
-	Time  string `json:"time"`
+	Source string `json:"source,omitempty"`
+	Tag    string `json:"tag"`
+	Notes  string `json:"notes"`
+	Time   string `json:"time"`
 }
 
 func (c *Client) PanelInfo(ctx context.Context) (out PanelInfo, err error) {
 	_, err = c.do(ctx, "GET", "/api/panel/", nil, nil, &out, "面板维护接口不可用，请核对 CLI 与面板版本")
 	return
 }
-func (c *Client) CheckPanelUpdate(ctx context.Context, source, channel string) (out PanelUpdate, err error) {
-	_, err = c.do(ctx, "GET", "/api/panel/update", map[string]string{"source": source, "channel": channel}, nil, &out, "")
+func (c *Client) CheckPanelUpdate(ctx context.Context, channel string) (out PanelUpdate, err error) {
+	_, err = c.do(ctx, "GET", "/api/panel/update", map[string]string{"source": "auto", "channel": channel}, nil, &out, "")
 	return
 }
-func (c *Client) PanelReleases(ctx context.Context, source string) (out []PanelRelease, err error) {
-	_, err = c.do(ctx, "GET", "/api/panel/releases", map[string]string{"source": source}, nil, &out, "")
+func (c *Client) PanelReleases(ctx context.Context) (out []PanelRelease, err error) {
+	_, err = c.do(ctx, "GET", "/api/panel/releases", map[string]string{"source": "auto"}, nil, &out, "")
 	return
 }
 func (c *Client) SubmitPanelUpdate(ctx context.Context, input PanelUpdateInput) (out PanelTask, err error) {
@@ -127,10 +131,11 @@ func (c *Client) SubmitPanelUpdate(ctx context.Context, input PanelUpdateInput) 
 func (c *Client) PreflightPanelUpdate(ctx context.Context, input PanelUpdateInput) (out PanelUpdatePreflight, err error) {
 	target := struct {
 		Source       string `json:"source"`
+		Delivery     string `json:"delivery,omitempty"`
 		Channel      string `json:"channel"`
 		TargetCommit string `json:"targetCommit"`
 		ReleaseTag   string `json:"releaseTag"`
-	}{input.Source, input.Channel, input.TargetCommit, input.ReleaseTag}
+	}{input.Source, input.Delivery, input.Channel, input.TargetCommit, input.ReleaseTag}
 	_, err = c.do(ctx, "POST", "/api/panel/update/preflight", nil, target, &out, "更新资源预检不可用，请核对 CLI 与面板版本")
 	return
 }
