@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Gitee 单一正式发行版管理；附件不可覆盖，源码先行，双架构包校验后再公布索引。
-
-安装包必须来自本地目录。Gitee Workflow 传入自己的构建产物，人工补发也使用同一
-入口。脚本不会访问 GitHub 或把 GitHub Release 当作 Gitee 构建步骤。
-"""
+"""GitHub 同步 Gitee 正式版标题和正文。Gitee 构建及人工补包只向已存在的发行版添加附件。"""
 import hashlib
 import importlib.util
 import json
@@ -37,15 +33,21 @@ class GiteeHTTPError(ValueError):
         super().__init__(f'Gitee 发布请求失败：HTTP {status}')
 
 
+class ReleasePending(ValueError):
+    """同名标签或发行说明尚未到达。"""
+
+
 class Publisher:
-    def __init__(self, token):
-        if not token:
+    def __init__(self, token=None):
+        if token == '':
             raise ValueError('缺少安全环境变量 GITEE_TOKEN')
         self.token = token
 
     def request(self, path, fields=None, file=None, method=None):
         # GET 元数据是公开的。令牌只出现在请求体中，绝不出现在 URL 或日志里。
         body, headers = None, {'User-Agent': 'Elysian-release-publisher', 'Accept': 'application/json'}
+        if not self.token and (method not in (None, 'GET') or fields is not None or file is not None):
+            raise ValueError('只读查询不能修改 Gitee 发行版')
         if fields is not None or file is not None:
             fields = dict(fields or {}, access_token=self.token)
             if file:
@@ -89,19 +91,22 @@ class Publisher:
                 if row.get('commit', {}).get('sha') != commit:
                     raise ValueError('Gitee 现有标签指向其他提交，拒绝修改')
                 return
-        raise ValueError('请先将同一标签推送到 Gitee，再发布发行版')
+        raise ReleasePending('请先将同一标签推送到 Gitee，再同步发行版')
 
-    def release(self, tag, commit, prerelease, notes):
-        path = '/releases/tags/' + urllib.parse.quote(tag, safe='')
-        existing = self.request(path)
-        if existing is None:
-            self.request('/releases', dict(tag_name=tag, target_commitish=commit, name=tag,
-                                          body=notes, prerelease=str(prerelease).lower()))
-            existing = self.request(path)
-        if not existing or existing.get('tag_name') != tag or existing.get('prerelease') is not prerelease:
-            raise ValueError('Gitee 现有 Release 身份不符，拒绝覆盖')
-        self.tag(tag, commit)
-        return existing
+    def release(self, tag, commit, expected_id=None):
+        row = self.request('/releases/tags/' + urllib.parse.quote(tag, safe=''))
+        if expected_id is not None and (not row or row.get('id') != expected_id):
+            raise ValueError('Gitee 正式发行版已删除或 ID 变化，停止补包')
+        if row is None:
+            return None
+        if (row.get('tag_name') != tag or row.get('prerelease') is not False
+                or type(row.get('id')) is not int or row['id'] <= 0):
+            raise ValueError('Gitee 现有 Release 身份不符，拒绝修改')
+        body = row.get('body') or ''
+        if '<!-- elysian-source/' in body and (body.count('<!-- elysian-source/') != 1
+                or f'<!-- elysian-source/v1 {commit} -->' not in body):
+            raise ValueError('已有源码记录与目标提交冲突')
+        return row
 
     def attachments(self, release):
         rows = list(self.pages(f"/releases/{release['id']}/attach_files"))
@@ -114,14 +119,6 @@ class Publisher:
         if not 0 < file.stat().st_size <= MAX_FILE:
             raise ValueError('附件超出 Gitee 单文件 100 MB 限额')
         self.request(f"/releases/{release['id']}/attach_files", file=file)
-
-    def update_notes(self, release, notes):
-        if release.get('body') != notes:
-            self.request(f"/releases/{release['id']}", dict(tag_name=release['tag_name'],
-                         name=release.get('name') or release['tag_name'], body=notes, prerelease='false'), method='PATCH')
-        current = self.request('/releases/tags/' + urllib.parse.quote(release['tag_name'], safe=''))
-        if not current or current.get('id') != release['id'] or current.get('prerelease') is not False or current.get('body') != notes:
-            raise ValueError('Gitee 正式版说明更新结果未确认，请重试核对')
 
     def quota(self, needed):
         used = 0
@@ -201,41 +198,67 @@ def validate_archive(file, arch, commit):
         download.verify_archive(file, Path(temporary), arch, commit, time.monotonic() + 600)
 
 
-def tag_notes(tag, repo=None):
-    """返回可读说明、已确认轻量标签或无法确认三种状态。"""
-    try:
-        options = {'capture_output': True, 'text': True, 'timeout': 10, 'check': False}
-        if repo is not None:
-            options['cwd'] = repo
-        kind = subprocess.run(['git', 'cat-file', '-t', f'refs/tags/{tag}'], **options)
-        if kind.returncode != 0:
-            return 'unknown', ''
-        object_kind = kind.stdout.strip()
-        if object_kind == 'commit':
-            return 'lightweight', ''
-        if object_kind != 'tag':
-            return 'unknown', ''
-        result = subprocess.run(['git', 'for-each-ref', f'refs/tags/{tag}', '--format=%(contents)'], **options)
-        return ('readable', result.stdout.strip()) if result.returncode == 0 else ('unknown', '')
-    except (OSError, subprocess.SubprocessError):
-        return 'unknown', ''
+def github_notes(tag, commit, row):
+    """只同步 GitHub 的发行说明。自动生成的 GitHub 下载链接不能作为 Gitee 附件链接。"""
+    if not download.github_formal_release(row) or row['tag_name'] != tag:
+        raise ValueError('GitHub 正式发行版与标签不一致')
+    title, body = row.get('name') or tag, row.get('body') or ''
+    if not isinstance(title, str) or not isinstance(body, str) or '<!-- elysian-source/' in body:
+        raise ValueError('GitHub 发行版标题、正文或源码标记无效')
+    base = f'https://github.com/{download.REPO}/releases/download/{urllib.parse.quote(tag, safe="")}/'
+    generated = {
+        f'- [{arch} 安装包]({base}elysian-linux-{arch}.tar.gz) · [SHA256]({base}elysian-linux-{arch}.tar.gz.sha256)'
+        for arch in ('amd64', 'arm64')
+    }
+    lines = body.splitlines()
+    if generated.issubset(lines):
+        footer = f'Linux amd64 / arm64 预编译安装包。提交：{commit}'
+        lines = [f'提交：{commit}' if line == footer else line for line in lines if line not in generated]
+    notes = '\n'.join(lines).strip('\n')
+    marker = f'<!-- elysian-source/v1 {commit} -->'
+    return title, '\n\n'.join(filter(None, [notes, marker]))
 
 
-def release_notes(tag, commit, existing_body=''):
-    base = f'https://gitee.com/{REPO}/releases/download/{urllib.parse.quote(tag, safe="")}/'
-    links = '\n'.join(f'- [{arch} 安装包]({base}elysian-linux-{arch}.tar.gz) · [SHA256]({base}elysian-linux-{arch}.tar.gz.sha256)' for arch in ['amd64', 'arm64'])
-    footer = f'Linux amd64 / arm64 预编译安装包。提交：{commit}'
-    # 保留先发的正文及构建期间的人工编辑，只移除本次源码版生成的两行。
-    generated = {f'<!-- elysian-source/v1 {commit} -->', f'源码发行版。提交：{commit}'}
-    notes = '\n'.join(line for line in (existing_body or '').splitlines() if line not in generated).strip()
-    if not notes:
-        _, notes = tag_notes(tag)
-    parts = [notes] if notes else []
-    if footer not in notes:
-        parts.append(footer)
-    if links not in notes:
-        parts.append(links)
-    return '\n\n'.join(parts)
+def sync_release(publisher, tag, commit, github):
+    title, notes = github_notes(tag, commit, github)
+    publisher.tag(tag, commit)
+    existing = publisher.release(tag, commit)
+    fields = dict(tag_name=tag, name=title, body=notes, prerelease='false')
+    if existing is None:
+        publisher.request('/releases', dict(fields, target_commitish=commit))
+    elif existing.get('name') != title or existing.get('body') != notes:
+        publisher.request(f"/releases/{existing['id']}", fields, method='PATCH')
+    else:
+        return existing
+    current = publisher.release(tag, commit, existing['id'] if existing else None)
+    if not current or current.get('name') != title or current.get('body') != notes:
+        raise ReleasePending('Gitee 正式版说明同步结果未确认，请重试核对')
+    publisher.tag(tag, commit)
+    return current
+
+
+def existing_release(publisher, tag, commit, expected_id=None):
+    publisher.tag(tag, commit)
+    release = publisher.release(tag, commit, expected_id)
+    if release is None:
+        raise ReleasePending('尚未找到 Gitee 正式版，请先从 GitHub 同步发行说明')
+    return release
+
+
+def wait_for_sync(action, seconds):
+    """只等待标签、正式版可见或暂时网络故障。提交冲突与权限错误直接停止。"""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            return action()
+        except (ReleasePending, GiteeHTTPError, urllib.error.URLError, TimeoutError, OSError) as error:
+            if isinstance(error, GiteeHTTPError) and not error.retryable:
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            print('等待两站同名标签和 Gitee 发行说明同步…', file=sys.stderr)
+            time.sleep(min(10, remaining))
 
 
 def verify_release(release, commit, publisher, destination):
@@ -258,38 +281,6 @@ def verify_release(release, commit, publisher, destination):
     fetch_attachment(assets[marker.name], base + marker.name, marker)
 
 
-def source_release(commit, tag, publisher, expected_id=None):
-    if not re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', commit) or not tag.startswith('v'):
-        raise ValueError('发布必须绑定完整 SHA 和 v* 标签')
-    publisher.tag(tag, commit)
-    existing = publisher.request('/releases/tags/' + urllib.parse.quote(tag, safe=''))
-    if expected_id is not None and (not existing or existing.get('id') != expected_id):
-        raise ValueError('Gitee 正式发行版已删除或 ID 变化，停止补包')
-    if existing and existing.get('prerelease') is not False:
-        raise ValueError('Gitee 现有 Release 身份不符，拒绝覆盖')
-    marker = f'<!-- elysian-source/v1 {commit} -->'
-    if existing:
-        if existing.get('tag_name') != tag:
-            raise ValueError('Gitee 发行版标签不一致')
-        body = existing.get('body') or ''
-        if '<!-- elysian-source/v1 ' in body and marker not in body:
-            raise ValueError('已有源码记录与目标提交冲突')
-        if expected_id is not None or marker in body:
-            return existing
-        assets = publisher.attachments(existing)
-        if 'release-index.json' in assets or all(
-                f'elysian-linux-{arch}.tar.gz{suffix}' in assets
-                for arch in ('amd64', 'arm64') for suffix in ('', '.sha256')):
-            return existing
-    notes = existing.get('body') if existing else ''
-    if not notes:
-        _, notes = tag_notes(tag)
-    body = '\n\n'.join(filter(None, [notes.strip(), marker, f'源码发行版。提交：{commit}']))
-    release = publisher.release(tag, commit, False, body)
-    publisher.update_notes(release, body)
-    return release
-
-
 def local_index(output, commit):
     """发布前校验两个本地原包，并核对目录中随附的校验文件和索引。"""
     index = dict(schema=download.INDEX_SCHEMA, repository=download.REPO, commit=commit, os='linux', artifacts={})
@@ -310,13 +301,9 @@ def local_index(output, commit):
     return index
 
 
-def publish(output, commit, tag, publisher, expected_id=None):
-    index = local_index(output, commit) if output is not None else None
-    release = source_release(commit, tag, publisher, expected_id)
-    if output is None:
-        print(f'Gitee 正式发行版已核验：{tag} / {commit}', file=sys.stderr)
-        print(release['id'])
-        return
+def publish_packages(output, commit, tag, publisher, expected_id=None):
+    index = local_index(output, commit)
+    release = existing_release(publisher, tag, commit, expected_id)
     existing_assets = publisher.attachments(release)
     if 'release-index.json' not in existing_assets:
         with tempfile.TemporaryDirectory(prefix='elysian-gitee-publish-') as temporary:
@@ -338,8 +325,8 @@ def publish(output, commit, tag, publisher, expected_id=None):
             publisher.quota(sum(file.stat().st_size for file in missing) + marker.stat().st_size)
             for file in missing:
                 upload_with_retry(publisher, release, file)
-            # 每个上传均已回读确认。最后再次核对标签，再补齐旧客户端所需的索引。
-            publisher.tag(tag, commit)
+            # 索引最后上传，发布前再次核对标签和本次补包的发行版 ID。
+            existing_release(publisher, tag, commit, release['id'])
             upload_with_retry(publisher, release, marker)
     with tempfile.TemporaryDirectory(prefix='elysian-gitee-readback-') as temporary:
         verify_release(release, commit, publisher, Path(temporary))
@@ -347,34 +334,53 @@ def publish(output, commit, tag, publisher, expected_id=None):
             name = f'elysian-linux-{arch}.tar.gz'
             if (output / name).read_bytes() != (Path(temporary) / name).read_bytes():
                 raise ValueError('已有发行版与原包内容冲突，拒绝覆盖')
-    current = source_release(commit, tag, publisher, release['id'])
-    publisher.update_notes(current, release_notes(tag, commit, current.get('body', '')))
-    print(f'Gitee 发布已核验：{tag} / {commit}')
+    existing_release(publisher, tag, commit, release['id'])
+    print(f'Gitee 安装包已核验：{tag} / {commit}')
 
 
 def main():
     import argparse
-    parser = argparse.ArgumentParser(description='发布 Gitee 自己构建的包，或用本地包人工补发 Gitee')
+    parser = argparse.ArgumentParser(description='同步 GitHub 发行说明，或向已有 Gitee 发行版补包')
     parser.add_argument('tag')
     parser.add_argument('--commit', help='要求本地标签指向指定完整提交')
-    parser.add_argument('--release-id', type=int, help='只允许向首次发布的 Gitee 发行版 ID 补包')
+    parser.add_argument('--release-id', type=int, help='只允许向构建前确认的 Gitee 正式版补包')
+    parser.add_argument('--wait-seconds', type=int, default=0, help='等待跨站同步的秒数')
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument('--source-only', action='store_true', help='仅为已推送的标签创建源码发行版')
-    mode.add_argument('--packages-dir', type=Path, help='包含两个 tar.gz 包的本地目录；不会从 GitHub 下载')
+    mode.add_argument('--github-release', type=Path, help='从 GitHub Actions 读取正式版 API 响应并同步说明')
+    mode.add_argument('--source-only', action='store_true', help='从 GitHub 公开 API 重新同步正式版说明')
+    mode.add_argument('--wait-for-release', action='store_true', help='只读查询 Gitee 正式版 ID')
+    mode.add_argument('--packages-dir', type=Path, help='只补传本地目录的安装包，不创建或编辑发行版')
     args = parser.parse_args()
-    if args.release_id is not None and (args.release_id <= 0 or args.source_only):
+    if args.release_id is not None and (args.release_id <= 0 or args.packages_dir is None):
         parser.error('--release-id 仅用于补包，且必须为正整数')
+    if args.wait_seconds < 0 or (args.wait_seconds and args.packages_dir is not None):
+        parser.error('--wait-seconds 仅用于说明同步或只读查询，且不能为负数')
     if not re.fullmatch(r'v[0-9A-Za-z][0-9A-Za-z_.+-]{0,126}', args.tag):
         raise ValueError('发版标签格式无效')
     ref = 'refs/tags/' + args.tag
     commit = subprocess.check_output(['git', 'rev-parse', '--verify', ref + '^{commit}'], text=True).strip()
-    if args.commit and args.commit != commit:
+    if not re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', commit) or (args.commit and args.commit != commit):
         raise ValueError('本地标签提交与指定值不同')
-    if args.packages_dir is not None and not args.packages_dir.is_dir():
-        raise ValueError('本地包目录不存在或不是目录')
-    token = os.environ.get('GITEE_TOKEN') or os.environ.get('ELYSIAN_GITEE_TOKEN', '')
-    publisher = Publisher(token)
-    publish(args.packages_dir, commit, args.tag, publisher, args.release_id)
+    if args.wait_for_release:
+        reader = Publisher()
+        release = wait_for_sync(lambda: existing_release(reader, args.tag, commit), args.wait_seconds)
+        print(release['id'])
+        return
+    publisher = Publisher(os.environ.get('GITEE_TOKEN') or os.environ.get('ELYSIAN_GITEE_TOKEN', ''))
+    if args.packages_dir is not None:
+        if not args.packages_dir.is_dir():
+            raise ValueError('本地包目录不存在或不是目录')
+        publish_packages(args.packages_dir, commit, args.tag, publisher, args.release_id)
+        return
+    if args.github_release is not None:
+        github = json.loads(args.github_release.read_bytes())
+    else:
+        if download.github_tag_commit(args.tag) != commit:
+            raise ValueError('GitHub 标签与本地提交不一致')
+        tag = urllib.parse.quote(args.tag, safe='')
+        github = download.metadata(f'https://api.github.com/repos/{download.REPO}/releases/tags/{tag}')
+    release = wait_for_sync(lambda: sync_release(publisher, args.tag, commit, github), args.wait_seconds)
+    print(f"已同步 GitHub 发行说明至 Gitee：{args.tag} / {commit} / ID {release['id']}")
 
 
 if __name__ == '__main__':
