@@ -8,7 +8,9 @@
 
 ## 安装
 
-要求 Ubuntu/Debian + systemd、Linux amd64/arm64、root 权限与可访问 apt、GitHub 和 Gitee 的网络。服务器通常使用预编译包，不需要安装 Go 或 Bun。Gitee 只有源码发行版且 GitHub 没有同提交安装包时，2 GiB 服务器才会按资源限制进入本机编译。
+需要 Ubuntu/Debian、systemd、Linux amd64 或 arm64、root 权限，以及访问 apt 和所选发行平台的网络。首次安装只使用预编译包，无需安装 Go 或 Bun。以下两组命令任选一组。
+
+**从 GitHub 安装**
 
 ```bash
 curl --proto '=https' --proto-redir '=https' -fSL \
@@ -16,12 +18,21 @@ curl --proto '=https' --proto-redir '=https' -fSL \
 sudo bash install-release.sh
 ```
 
-- 推送 `v*` 标签后，GitHub Actions 构建并发布安装包，再将同标签源码发行版和已校验的原包同步到 [Gitee](https://gitee.com/Chentyit/Elysian)。安装器默认下载最新就绪的正式版本，校验整包 SHA256、发布清单与 ELF 架构。指定已发布提交时使用 `sudo env ELYSIAN_COMMIT=<完整SHA> bash install-release.sh`。
-- 国内网络可以使用 `sudo env ELYSIAN_RELEASE_SOURCE=gitee bash install-release.sh`，这个选项只影响首次安装脚本的下载来源，面板更新仍由系统自动匹配。
+**从 Gitee 安装**
+
+```bash
+curl --proto '=https' --proto-redir '=https' -fSL \
+  https://gitee.com/Chentyit/Elysian/raw/main/scripts/install-release.sh -o install-release.sh
+sudo env ELYSIAN_RELEASE_SOURCE=gitee bash install-release.sh
+```
+
+- GitHub 和 Gitee 各自先公开正式版、更新说明和源码，再构建并向同一版本上传安装包。即使构建失败，已发布的说明仍可查看。
+- 安装器只从所选平台下载最新已备齐安装包的正式版，跳过只有源码的发行版。限定版本时在 `sudo env` 后加入 `ELYSIAN_COMMIT=<完整提交 SHA>`，该提交缺包时安装会停止。
+- Gitee 构建失败时，可在同一提交的同名正式发行版中补传 GitHub 原包、校验文件和索引。见[补发步骤与完整文件名](scripts/README-deploy.md#gitee-独立发布与人工补包)。
 - 安装收尾摘要会直接显示本次生成的 `admin` 初始密码；事后回查用 `journalctl -u elysian -b --no-pager | grep '初始密码'`。
 - 面板入口 `http://<服务器 IP 或域名>:48100`（后端固定回环 `127.0.0.1:48101`）；Docker、Caddy、OpenSSH 与 UFW 由安装器按需检测准备，已有配置不覆盖。
 
-在系统设置中检查更新，或运行 `ely upgrade`。面板自动合并 GitHub 和 Gitee 的正式发版，优先使用 Gitee 预编译包，缺包时匹配 GitHub 同标签、同提交和同架构的包。两边都没有安装包时，面板在资源预检通过并获得确认后下载源码编译。`sudo ely resetpwd` 重置管理员密码（全部会话失效），`ely help` 查看全部命令。
+在系统设置中检查更新，选择 GitHub 或 Gitee 后只访问所选平台。运行 `ely upgrade` 默认使用 GitHub，也可以使用 `ely upgrade --source gitee`。只有选中 Gitee 且正式版带有受支持的源码标记、安装包尚未就绪时，才会提示服务器编译。小内存主机可以等补包后重新检查更新。`sudo ely resetpwd` 重置管理员密码（全部会话失效），`ely help` 查看全部命令。
 
 升级到 Agent 存储 v12 前，先停止面板写入并备份同一时点的 `data/harness.sqlite`（含仍存在的 SQLite WAL）与 `data/agent-records/`。首次启动会清理在线 Wiki 专属数据和独立流水。回退代码时使用支持 v12 的构建。
 
