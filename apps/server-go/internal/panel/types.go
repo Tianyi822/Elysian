@@ -136,6 +136,8 @@ type taskRecord struct {
 func taskActive(state string) bool { return state == "queued" || state == "running" }
 
 type Update struct {
+	Delivery string `json:"delivery,omitempty"`
+
 	Channel       UpdateChannel `json:"channel"`
 	Source        UpdateSource  `json:"source"`
 	ReleaseTag    string        `json:"releaseTag"`
@@ -149,6 +151,8 @@ type Update struct {
 
 // ReleaseLog 是上游仓库的一条正式发版记录；更新日志按版本与发版说明展示。
 type ReleaseLog struct {
+	Source UpdateSource `json:"source,omitempty"`
+
 	Tag   string     `json:"tag"`
 	Notes string     `json:"notes"`
 	Time  *time.Time `json:"time,omitempty"`

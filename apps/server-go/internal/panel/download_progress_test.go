@@ -82,7 +82,7 @@ func TestReleaseDownloadFailuresRemainDistinct(t *testing.T) {
 		{context.Canceled, "已中止"},
 		{io.ErrUnexpectedEOF, "下载中断"},
 	} {
-		err := releaseDownloadError("Gitee", item.cause, 12, 100)
+		err := releaseDownloadError("GitHub", item.cause, 12, 100)
 		if !strings.Contains(err.Error(), item.message) || !strings.Contains(err.Error(), "12 / 100 字节") || strings.Contains(err.Error(), "SHA256") {
 			t.Fatal(err)
 		}

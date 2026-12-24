@@ -78,7 +78,7 @@ func mergeReleases(cached, upstream []ReleaseLog, limit int) []ReleaseLog {
 		if row.Tag == "" {
 			continue
 		}
-		if _, exists := byTag[row.Tag]; !exists {
+		if _, exists := byTag[row.Tag]; !exists || row.Source == SourceGitee {
 			byTag[row.Tag] = row
 		}
 	}
@@ -128,8 +128,7 @@ func sameReleases(a, b []ReleaseLog) bool {
 
 // ReleasesFrom 返回正式发版记录。已有版本沿用本地缓存，新版本从上游补充，缓存最多保留 100 条。
 func (m Manager) ReleasesFrom(ctx context.Context, source UpdateSource, limit int) ([]ReleaseLog, error) {
-	source = normalizeSource(source)
-	selected, err := selectSource(m.Source, source, m.Sources)
+	selected, err := m.selectSource(source)
 	if err != nil {
 		return nil, err
 	}
