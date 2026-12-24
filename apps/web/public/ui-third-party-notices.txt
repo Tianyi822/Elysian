@@ -8,6 +8,8 @@ Source components copied and adapted under src/components/easyui/:
 - PressButton.tsx (layered press compression, spring return and theme variants)
 - IOSSearchBar.tsx (controlled search pill, focus state and animated quick clear)
 - Badge.tsx (variants, status dot and optional animated content)
+- SettleModal.tsx (two-stage entrance and fixed dialog header)
+- InteractiveTimeline.tsx (connected nodes and independently expandable entries)
 - PillNavigation.tsx (global page tabs, toolbar/form segments and shared-layout selection)
 - Stepper.tsx (progress indicators and step panels; revision a64cd82c1adc0b44ec4f495e45b3b4d76f1f0143)
 - AnimatedFileUpload.tsx (single-file drop zone, drag feedback and selected file)

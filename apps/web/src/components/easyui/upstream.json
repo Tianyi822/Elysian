@@ -4,6 +4,8 @@
   "revision": "f7193ce6f96d38fb39734c0ed8be43567a7eee4a",
   "license": "MIT",
   "files": {
+    "SettleModal.tsx": "src/components/ui/SettleModal.tsx",
+    "InteractiveTimeline.tsx": "src/components/ui/InteractiveTimeline.tsx",
     "StatCard.tsx": "src/components/ui/StatCard.tsx",
     "DonutChart.tsx": "src/components/ui/DonutChart.tsx",
     "Alert.tsx": "src/components/ui/alert.tsx",
@@ -35,6 +37,7 @@
     "Loader.tsx": "src/components/ui/Loader.tsx"
   },
   "adaptations": [
+    "SettleModal keeps the two-stage entrance with Radix focus and dismissal, a fixed header, the shared close control and a scrollable body. InteractiveTimeline uses independent disclosures, semantic list items and a single keyboard target per entry. Replace progress states with supplied icons and badges, hide the track on narrow screens, use theme tokens and respect reduced motion.",
     "Adapt AnimatedFileUpload's compact drop zone, drag springs and file row to a controlled single archive. Support keyboard selection, replacement, removal and reduced motion. Let the deployment dialog validate selections and start the actual upload on confirmation. Omit automatic uploads, timers and simulated progress.",
     "Use the Form input, textarea and controlled radio group with panel field styles, native keyboard behavior and a local radio dot animation. Use the shared Stepper for website deployment, with accessible stage labels from task state and no forward navigation. Translate the horizontal ring in equal column widths to keep the animation inside the track when a dialog recenters.",
     "Adapt the EasyUI Combobox panel's measured sliding highlight and 520/40/0.6 spring for SpringSelect card sorting. Use 44px rows, 14px highlights and a 20px surface. Radix radio items own focus, selection and scrolling without a second search input. Keep the sort prefix on the trigger and honor reduced motion.",
@@ -81,6 +84,8 @@
     "Disable hoverable tooltip content while the sidebar is expanded so leaving a trigger closes its Radix tooltip state; otherwise tooltips from previously hovered navigation items all mount when the sidebar collapses."
   ],
   "fileRevisions": {
+    "SettleModal.tsx": "f7193ce6f96d38fb39734c0ed8be43567a7eee4a",
+    "InteractiveTimeline.tsx": "f7193ce6f96d38fb39734c0ed8be43567a7eee4a",
     "DonutChart.tsx": "bffca39c47c9d212356ba62cc8bee7571c7adc82",
     "Sheet.tsx": "7a819403862a6e79fd6b40bfc67f8432798f50df",
     "SmoothAccordion.tsx": "7a819403862a6e79fd6b40bfc67f8432798f50df",
