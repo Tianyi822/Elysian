@@ -25,7 +25,7 @@ func TestCommandHelpWithoutTerminalOrPanel(t *testing.T) {
 }
 
 func TestUpgradeArgumentValidationBeforeExecution(t *testing.T) {
-	for _, args := range [][]string{{"upgrade", "--source", "github", "--yes"}, {"upgrade", "--channel", "stable"}, {"upgrade", "--password", "x"}, {"upgrade", "extra"}, {"resetpwd", "--yes"}, {"help", "missing"}, {"help", "upgrade", "extra"}, {"upgrade"}} {
+	for _, args := range [][]string{{"upgrade", "--source", "auto", "--yes"}, {"upgrade", "--source", "unknown", "--yes"}, {"upgrade", "--channel", "stable"}, {"upgrade", "--password", "x"}, {"upgrade", "extra"}, {"resetpwd", "--yes"}, {"help", "missing"}, {"help", "upgrade", "extra"}, {"upgrade"}} {
 		var out, errOut bytes.Buffer
 		d := fakeDeps()
 		d.runUpgrade = func(upgradeOptions, *os.File, io.Writer, io.Writer) int {
@@ -34,6 +34,15 @@ func TestUpgradeArgumentValidationBeforeExecution(t *testing.T) {
 		}
 		if code := runWithDeps(testInfo, args, nil, &out, &errOut, d); code != 2 {
 			t.Errorf("%v code=%d: %s", args, code, &errOut)
+		}
+	}
+}
+
+func TestUpgradeAcceptsExplicitSource(t *testing.T) {
+	for _, source := range []string{"github", "gitee"} {
+		_, options, _, _, err := parseCommand([]string{"upgrade", "--source", source, "--yes"})
+		if err != nil || options.Source != source || !options.Yes {
+			t.Fatalf("来源参数丢失：%+v %v", options, err)
 		}
 	}
 }

@@ -25,10 +25,10 @@ type fakeMaintenance struct {
 func (*fakeMaintenance) PanelInfo(context.Context) (client.PanelInfo, error) {
 	return client.PanelInfo{Available: true}, nil
 }
-func (*fakeMaintenance) CheckPanelUpdate(context.Context, string) (client.PanelUpdate, error) {
+func (*fakeMaintenance) CheckPanelUpdate(context.Context, string, string) (client.PanelUpdate, error) {
 	return client.PanelUpdate{}, nil
 }
-func (*fakeMaintenance) PanelReleases(context.Context) ([]client.PanelRelease, error) {
+func (*fakeMaintenance) PanelReleases(context.Context, string) ([]client.PanelRelease, error) {
 	return nil, nil
 }
 func (f *fakeMaintenance) SubmitPanelUpdate(_ context.Context, in client.PanelUpdateInput) (client.PanelTask, error) {

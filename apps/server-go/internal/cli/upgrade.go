@@ -23,8 +23,8 @@ import (
 
 type maintenanceAPI interface {
 	PanelInfo(context.Context) (client.PanelInfo, error)
-	CheckPanelUpdate(context.Context, string) (client.PanelUpdate, error)
-	PanelReleases(context.Context) ([]client.PanelRelease, error)
+	CheckPanelUpdate(context.Context, string, string) (client.PanelUpdate, error)
+	PanelReleases(context.Context, string) ([]client.PanelRelease, error)
 	SubmitPanelUpdate(context.Context, client.PanelUpdateInput) (client.PanelTask, error)
 	PanelTaskByRequest(context.Context, string) (*client.PanelTask, error)
 	PanelTaskReport(context.Context, string, int64) (client.PanelTaskReport, error)
@@ -156,6 +156,13 @@ func runUpgrade(opts upgradeOptions, stdin *os.File, stdout, stderr io.Writer, d
 	state := upgradeState{Version: 1, BaseURL: baseURL, PanelHome: home}
 	if saved != nil {
 		state = *saved
+		if state.Input.RequestID != "" && (state.Input.Source == "" || state.Input.Source == "auto") {
+			state.Input.Source = "github"
+		}
+		if state.TaskID == "" && opts.Source != "" && opts.Source != state.Input.Source {
+			fmt.Fprintln(stderr, "存在未确认的更新，请使用原来源重试：", state.Input.Source)
+			return 1
+		}
 		fmt.Fprintln(stdout, "恢复上次更新请求，沿用已保存的来源、目标和请求编号。")
 		if state.TaskID == "" {
 			found, findErr := api.PanelTaskByRequest(ctx, state.Input.RequestID)
@@ -188,6 +195,7 @@ func runUpgrade(opts upgradeOptions, stdin *os.File, stdout, stderr io.Writer, d
 		}
 	} else if info.ActiveTask != nil {
 		state.TaskID = info.ActiveTask.ID
+		state.Input.Source = info.ActiveTask.UpdateSource
 		fmt.Fprintln(stdout, "已有面板维护任务，继续查看：", state.TaskID)
 		if err = persistence.save(state); err != nil {
 			fmt.Fprintln(stderr, err)
@@ -202,14 +210,17 @@ func runUpgrade(opts upgradeOptions, stdin *os.File, stdout, stderr io.Writer, d
 			fmt.Fprintln(stderr, "仅支持正式发版，请去掉 --channel commit 后重试。")
 			return 1
 		}
+		if opts.Source == "" {
+			opts.Source = "github"
+		}
 		opts.Channel = "release"
-		fmt.Fprintln(stdout, "◉ 正在检查更新 · 系统自动选择来源 ·", channelLabel(opts.Channel))
-		update, checkErr := api.CheckPanelUpdate(ctx, opts.Channel)
+		fmt.Fprintln(stdout, "◉ 正在检查更新 · 来源："+opts.Source+" ·", channelLabel(opts.Channel))
+		update, checkErr := api.CheckPanelUpdate(ctx, opts.Channel, opts.Source)
 		if checkErr != nil {
 			fmt.Fprintln(stderr, termui.Safe(checkErr.Error()))
 			return 1
 		}
-		if (update.Source != "github" && update.Source != "gitee") || (update.Delivery != "precompiled/v1" && update.Delivery != "source/v1") || update.Channel != opts.Channel {
+		if update.Source != opts.Source || (update.Delivery != "precompiled/v1" && (update.Delivery != "source/v1" || opts.Source != "gitee")) || update.Channel != opts.Channel {
 			fmt.Fprintln(stderr, "更新检查响应的来源或策略不匹配，请重新检查。")
 			return 1
 		}
@@ -231,9 +242,9 @@ func runUpgrade(opts upgradeOptions, stdin *os.File, stdout, stderr io.Writer, d
 		}
 		summary += "\n\n" + termui.Safe(update.Message)
 		if update.Delivery == "precompiled/v1" {
-			summary += "\n\n系统自动选择来源，下载并校验预编译安装包，准备完成后短暂重启；服务器不编译、不提前停止其他业务。失败恢复原版本。"
+			summary += "\n\n从所选来源下载并校验预编译安装包，准备完成后短暂重启；服务器不编译、不提前停止其他业务。失败恢复原版本。"
 		} else {
-			summary += "\n\n没有可用安装包时，系统下载 Gitee 源码并在服务器构建；2 CPU、2GB 内存会限制编译并发，资源不足时按确认清单临时停止业务。失败按维护机制恢复原版本。"
+			summary += "\n\n本次更新将下载 Gitee 源码并在服务器串行编译。资源不足时按确认清单临时停止业务。失败按维护机制恢复原版本。"
 		}
 
 		var resourcePlan *client.PanelResourcePlan
@@ -261,7 +272,7 @@ func runUpgrade(opts upgradeOptions, stdin *os.File, stdout, stderr io.Writer, d
 		}
 		if !opts.Yes {
 			choice, code := chooseUpgrade(stdin, stdout, "确认更新", summary, []string{"取消更新", "更新并重启"}, func(ctx context.Context) (string, error) {
-				releases, err := api.PanelReleases(ctx)
+				releases, err := api.PanelReleases(ctx, update.Source)
 				if err != nil {
 					return "", err
 				}
