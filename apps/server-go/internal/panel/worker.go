@@ -253,7 +253,11 @@ func (w Worker) execute(ctx context.Context, r *taskRecord) error {
 			return err
 		}
 		source := filepath.Join(stage, "release")
-		if err = w.phase(r, "downloading-release"); err != nil {
+		downloadPhase := "downloading-release"
+		if r.UpdateDelivery == SourceDelivery {
+			downloadPhase = "downloading"
+		}
+		if err = w.phase(r, downloadPhase); err != nil {
 			return err
 		}
 		downloadCtx, cancelDownload := context.WithTimeout(ctx, releaseDownloadTimeout)
@@ -265,6 +269,7 @@ func (w Worker) execute(ctx context.Context, r *taskRecord) error {
 		if r.UpdateDelivery == SourceDelivery {
 			downloader, ok := selectedSource.(sourceReleaseDownloader)
 			if !ok {
+				cancelDownload()
 				return fmt.Errorf("当前更新来源不支持源码归档下载")
 			}
 			err = downloader.DownloadSource(downloadCtx, r.ReleaseTag, r.TargetCommit, source)

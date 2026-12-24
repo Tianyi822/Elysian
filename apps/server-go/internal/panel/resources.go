@@ -118,7 +118,7 @@ func validateResourcePlan(plan *ResourcePlan) error {
 func (m Manager) checkedUpdate(input submitInput) error {
 	var u Update
 	b, err := os.ReadFile(m.Store.updateCheckPath(input.Channel, input.Source))
-	if err != nil || json.Unmarshal(b, &u) != nil || u.Repository != panelRepository || normalizeChannel(u.Channel) != input.Channel || normalizeSource(u.Source) != input.Source || !u.Available || !commitPattern.MatchString(input.TargetCommit) || u.TargetCommit != input.TargetCommit || u.ReleaseTag != input.ReleaseTag || (input.Channel == ChannelRelease && u.ReleaseTag == "") {
+	if err != nil || json.Unmarshal(b, &u) != nil || u.Repository != panelRepository || normalizeChannel(u.Channel) != input.Channel || normalizeSource(u.Source) != input.Source || delivery(u.Delivery) != delivery(input.Delivery) || !u.Available || !commitPattern.MatchString(input.TargetCommit) || u.TargetCommit != input.TargetCommit || u.ReleaseTag != input.ReleaseTag || (input.Channel == ChannelRelease && u.ReleaseTag == "") {
 		return shared.InvalidRequest("请先检查更新，再提交已检查的目标版本")
 	}
 	return nil
@@ -132,7 +132,7 @@ func (m Manager) PreflightUpdate(ctx context.Context, input submitInput) (Resour
 	if !validSource(input.Source) {
 		return out, shared.InvalidRequest("更新来源无效，请重新检查更新")
 	}
-	if input.Delivery != PrecompiledDelivery && input.Delivery != SourceDelivery {
+	if input.Delivery != PrecompiledDelivery && (input.Delivery != SourceDelivery || input.Source != SourceGitee) {
 		return out, shared.InvalidRequest("更新交付类型无效，请重新检查更新")
 	}
 	if input.Channel != ChannelRelease || input.ResourcePlan != nil || input.RequestID != "" {
