@@ -32,21 +32,7 @@ sudo env ELYSIAN_RELEASE_SOURCE=gitee bash install-release.sh
 
 ## 两站发布顺序
 
-GitHub 和 Gitee 的流水线各自独立。普通分支推送只同步源码。推送新的 `v*` 标签后，两站各自按以下顺序执行。
-
-1. 核对标签与完整提交，立即公开正式 Release。附注标签的正文作为更新说明，轻量标签显示提交信息。此时可以查看说明和下载源码，正文中尚无安装包链接。
-2. 在各自平台构建并验证 Linux amd64 和 arm64 安装包。构建失败会保留已经公开的正式版，重跑时复用该版本。
-3. 核对首次发布的 Release ID，向同一版本上传两个安装包及对应的 SHA256 文件。回读核验后最后上传 `release-index.json`，再补充下载链接。上传中断时保留已有附件，重跑会核对已有内容，拒绝覆盖同名文件。
-
-面板重新打开更新日志时会刷新同一标签的说明。首次安装默认跳过尚未备齐安装包的版本。选中 GitHub 的在线更新同样只提供已就绪的包。Gitee 带源码标记的正式版在缺包时还可选择受限编译。
-
-## GitHub 发布
-
-[GitHub Actions](../.github/workflows/release.yml) 在原生 Ubuntu amd64／arm64 runner 上使用 Go 1.27.4 构建 `elysian` 与 `platform-helper`，前后端均绑定标签对应的完整 SHA。首次发布和补包任务使用 `contents: write`，构建任务只读。仓库需允许在正式版公开后添加附件。工作流不读取 Gitee 令牌，不检查 Gitee 仓库，也不推送标签或附件到 Gitee。
-
-## Gitee 独立发布与人工补包
-
-在 Gitee 仓库启用 [Gitee 流水线](../.workflow/release.yml)，单独配置能管理发行版与附件的安全变量 `ELYSIAN_GITEE_TOKEN`。GitHub Secrets 不会传给 Gitee。两站的 `main` 分支都应包含新版脚本和工作流。为同一提交创建一个新标签，在两站分别推送这个本地标签。例如已创建新标签 `v0.0.102` 时执行
+将同一个 `v*` 标签推送到 GitHub 和 Gitee，确保两个标签指向同一完整提交。建议先推 GitHub，随即推 Gitee。以本地已创建的附注标签为例。
 
 ```bash
 tag=v0.0.102
@@ -54,7 +40,21 @@ git push https://github.com/Tianyi822/Elysian.git "refs/tags/$tag"
 git push https://gitee.com/Chentyit/Elysian.git "refs/tags/$tag"
 ```
 
-Gitee 先发布带源码标记的正式版。若额度耗尽导致流水线没有启动，推送标签本身无法创建发行版。可在网页上为该标签创建正式版并补包，或在项目根目录用下方脚本生成带标记的源码版。只有后者会自动写入面板编译所需的源码标记。
+1. [GitHub 发布工作流](../.github/workflows/release.yml) 先公开正式版，附注标签的正文作为更新说明，轻量标签显示提交信息。
+2. GitHub 并行启动自身构建和[说明同步任务](../.github/workflows/sync-gitee-release.yml)。同步任务读取已公开的标题和正文，核对 Gitee 同名标签及完整提交，创建或更新 Gitee 正式版。它不推送标签、不传安装包，也不修改现有附件。同步失败不阻塞 GitHub 构建和上传。
+3. [Gitee 流水线](../.workflow/release.yml) 在收到标签后只读查询已同步的正式版，记下发行版 ID，再自行构建和验证。两站都把 amd64、arm64 安装包和对应 SHA256 文件上传到各自的正式版，回读核对后最后上传 `release-index.json`。同名附件不会被覆盖。
+
+## GitHub 发布与说明同步
+
+在 GitHub Actions Secrets 中配置 `GITEE_TOKEN`，用于在 `Chentyit/Elysian` 创建和更新正式版。只有说明同步步骤使用该令牌。GitHub 的首次发布和补包任务使用 `contents: write`，构建任务只读。仓库需允许在正式版公开后添加附件。原生 Ubuntu amd64／arm64 runner 使用 Go 1.27.4 构建 `elysian` 与 `platform-helper`，前后端均绑定标签对应的完整 SHA。
+
+以后在 GitHub 网页发布或编辑正式版也会同步标题和正文。请在 GitHub 维护说明，下次同步会覆盖 Gitee 上单独改动的标题和正文。GitHub 自动生成的安装包链接仅在 GitHub 展示，Gitee 用户通过本页附件下载。同步时附加一个隐藏的提交标记，供面板在 Gitee 缺包时核对源码。包已就绪时面板优先使用安装包。
+
+如果一边先收到标签，GitHub 会等待 Gitee 标签，Gitee 会等待正式版可见。两边的重试窗口各为 120 秒。若超时、网络异常或凭据配置有误，修复后在 GitHub Actions 中单独运行「同步 GitHub 发行说明到 Gitee」，输入同一个标签即可，无需重打标签或重跑 GitHub 构建。若 Gitee 流水线此前已停止，可待同步完成后重跑该次构建。
+
+## Gitee 构建与人工补包
+
+在 Gitee 仓库启用流水线，单独配置能上传发行版附件的安全变量 `ELYSIAN_GITEE_TOKEN`。GitHub Secrets 不会传给 Gitee。Gitee 构建和补包都不会创建发行版或改写说明。若 Gitee 构建额度已耗尽，仍需将同名标签推到 Gitee。GitHub 同步说明不占用 Gitee 构建时长，正式版同步成功后可以直接手动补包。
 
 ### 网页补包
 
@@ -74,14 +74,14 @@ release-index.json
 
 ### 本地补发
 
-先将 Gitee 令牌安全注入本地环境变量 `GITEE_TOKEN` 或 `ELYSIAN_GITEE_TOKEN`。本地及 Gitee 必须已有该标签并指向同一提交。下面两个命令按需选用，补包命令可直接创建缺失的发行版。
+先将 Gitee 令牌安全注入本地环境变量 `GITEE_TOKEN` 或 `ELYSIAN_GITEE_TOKEN`。本地及两站必须已有该标签并指向同一提交。若 Gitee 正式版缺失，先执行第一条命令，从 GitHub 公开 API 重新同步标题和正文。已有正式版时只需执行第二条命令补包。
 
 ```bash
 python3 -B scripts/publish-gitee.py "$tag" --source-only
 python3 -B scripts/publish-gitee.py "$tag" --packages-dir ./out/gitee-release
 ```
 
-目录至少包含两个原始 `.tar.gz` 包。脚本先核验本地包和随附的校验文件、索引，缺少的校验文件或索引会在本地生成。脚本只访问 Gitee，上传后回读确认，重跑跳过内容相同的附件，遇到同名冲突拒绝覆盖。手动从网页补发时可同步更新发版说明，去掉过时的“源码发行版”说明。
+目录至少包含两个原始 `.tar.gz` 包。脚本先核验本地包和随附的校验文件、索引，缺少的校验文件或索引会在本地生成。补包命令只访问 Gitee，上传后回读确认，重跑跳过内容相同的附件，遇到同名冲突拒绝覆盖。
 
 ## 安装包与服务
 
@@ -131,7 +131,7 @@ systemctl restart elysian
 
 任务轮询网络断连累计两分钟后转入每五秒健康探测，每次请求及响应体读取限时三秒，并响应页面取消。活动更新结束后独立核对同源健康端点的实际提交，只有与目标 SHA 一致才提示成功并刷新；版本不一致保留错误和手动重载入口。历史成功任务不会自动刷新页面，迟到响应不能跨任务或登录代次更新展示。
 
-面板按所选来源读取正式发版。GitHub 和 Gitee 各自独立构建，Gitee Release 可以由 Gitee Workflow 发布，也可以人工上传两个安装包及其 `.sha256` 文件。缺少 `release-index.json` 时，下载器会从校验文件推导附件并继续核验归档内提交、文件摘要和架构。版本检查、资源预检和任务提交绑定同一个正式标签、完整提交、实际来源和交付类型，下载不会自动换源。重试下载沿用原任务来源。只有 Gitee 正式版的源码标记与标签提交一致时，面板与 CLI 才允许确认源码编译。2 核 2 GiB 主机建议等补包后重新检查，避免本机编译占用内存。
+面板按所选来源读取正式发版。GitHub 同步正式版说明，GitHub 和 Gitee 各自独立构建。Gitee 安装包和校验文件可以由流水线上传，也可人工补传。缺少 `release-index.json` 时，下载器会从校验文件推导附件并继续核验归档内提交、文件摘要和架构。版本检查、资源预检和任务提交绑定同一个正式标签、完整提交、实际来源和交付类型，下载不会自动换源。重试下载沿用原任务来源。只有 Gitee 正式版的源码标记与标签提交一致时，面板与 CLI 才允许确认源码编译。2 核 2 GiB 主机建议等补包后重新检查，避免本机编译占用内存。
 
 资源预检有效五分钟，展示实测内存、swap、磁盘、负载和 Agent 数量。预编译更新要求至少 128 MiB 可用内存及 1 GiB 可用磁盘，源码构建要求至少 768 MiB 可用内存及 1 GiB 可用磁盘，swap 不计入。源码构建低于门槛时，只能停止预检中明确列出的业务资源或面板，系统不会扩大停机范围；构建任务以 `CPUQuota=100%`、`MemoryMax=1280M`、`MemorySwapMax=0` 运行，并将编译并发降为 1。源码工具链准备或编译失败时保留旧版本，并恢复本次已确认停止且可核验的资源。新任务固定 `precompiled/v1` 或 `source/v1`，不接受旧构建停机清单。下载安装包总上限三十分钟，连续两分钟没有收到新数据则中止；下载超时、中断、大小不符与 SHA256 不符分别报告，并保留已接收字节。校验准备上限两分钟；全部通过后进入既有备份和版本切换事务，短暂停面板。切换后健康等待 60 秒，检查两个入口、静态资源和完整提交。失败恢复旧版本与数据，成功保留当前和上一成功版本；旧任务的资源恢复账本及独立收尾保持可恢复。
 

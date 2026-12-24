@@ -26,9 +26,9 @@ curl --proto '=https' --proto-redir '=https' -fSL \
 sudo env ELYSIAN_RELEASE_SOURCE=gitee bash install-release.sh
 ```
 
-- GitHub 和 Gitee 各自先公开正式版、更新说明和源码，再构建并向同一版本上传安装包。即使构建失败，已发布的说明仍可查看。
+- GitHub 先发布正式版，再将标题和更新说明同步到 Gitee。两站各自构建、上传安装包。即使 Gitee 构建额度耗尽，说明同步成功后仍可在 Gitee 查看新版本和下载源码。
 - 安装器只从所选平台下载最新已备齐安装包的正式版，跳过只有源码的发行版。限定版本时在 `sudo env` 后加入 `ELYSIAN_COMMIT=<完整提交 SHA>`，该提交缺包时安装会停止。
-- Gitee 构建失败时，可在同一提交的同名正式发行版中补传 GitHub 原包、校验文件和索引。见[补发步骤与完整文件名](scripts/README-deploy.md#gitee-独立发布与人工补包)。
+- Gitee 构建失败时，可在同一提交的同名正式发行版中补传 GitHub 原包、校验文件和索引。见[补发步骤与完整文件名](scripts/README-deploy.md#gitee-构建与人工补包)。
 - 安装收尾摘要会直接显示本次生成的 `admin` 初始密码；事后回查用 `journalctl -u elysian -b --no-pager | grep '初始密码'`。
 - 面板入口 `http://<服务器 IP 或域名>:48100`（后端固定回环 `127.0.0.1:48101`）；Docker、Caddy、OpenSSH 与 UFW 由安装器按需检测准备，已有配置不覆盖。
 
