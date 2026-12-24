@@ -99,7 +99,7 @@ func TestOriginAndCookieInjectionEveryRequest(t *testing.T) {
 
 	c := New(rec.URL())
 	c.SetSessionCookie("sess-1")
-	update, err := c.CheckPanelUpdate(context.Background(), "release")
+	update, err := c.CheckPanelUpdate(context.Background(), "release", "")
 	if err != nil {
 		t.Fatalf("GET 应通过同源判定：%v", err)
 	}
@@ -113,7 +113,7 @@ func TestOriginAndCookieInjectionEveryRequest(t *testing.T) {
 	if got.Cookie != "elysian_session=sess-1" {
 		t.Fatalf("Cookie 应注入 elysian_session：%q", got.Cookie)
 	}
-	if got.Query != "channel=release&source=auto" {
+	if got.Query != "channel=release&source=github" {
 		t.Fatalf("更新检查应带策略和来源：%q", got.Query)
 	}
 

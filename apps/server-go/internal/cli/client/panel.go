@@ -116,12 +116,18 @@ func (c *Client) PanelInfo(ctx context.Context) (out PanelInfo, err error) {
 	_, err = c.do(ctx, "GET", "/api/panel/", nil, nil, &out, "面板维护接口不可用，请核对 CLI 与面板版本")
 	return
 }
-func (c *Client) CheckPanelUpdate(ctx context.Context, channel string) (out PanelUpdate, err error) {
-	_, err = c.do(ctx, "GET", "/api/panel/update", map[string]string{"source": "auto", "channel": channel}, nil, &out, "")
+func (c *Client) CheckPanelUpdate(ctx context.Context, channel, source string) (out PanelUpdate, err error) {
+	if source == "" {
+		source = "github"
+	}
+	_, err = c.do(ctx, "GET", "/api/panel/update", map[string]string{"source": source, "channel": channel}, nil, &out, "")
 	return
 }
-func (c *Client) PanelReleases(ctx context.Context) (out []PanelRelease, err error) {
-	_, err = c.do(ctx, "GET", "/api/panel/releases", map[string]string{"source": "auto"}, nil, &out, "")
+func (c *Client) PanelReleases(ctx context.Context, source string) (out []PanelRelease, err error) {
+	if source == "" {
+		source = "github"
+	}
+	_, err = c.do(ctx, "GET", "/api/panel/releases", map[string]string{"source": source}, nil, &out, "")
 	return
 }
 func (c *Client) SubmitPanelUpdate(ctx context.Context, input PanelUpdateInput) (out PanelTask, err error) {
