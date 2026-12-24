@@ -8,7 +8,6 @@ import type {
   PanelTaskReport,
   PanelUpdate,
   PanelUpdateChannel,
-  PanelUpdateSource,
   PanelUpdateTarget,
 } from '@elysian/contracts'
 import type {
@@ -637,9 +636,9 @@ export interface ModelSettingsAdapter {
 export interface PanelAdapter {
  preflightUpdate(target: PanelUpdateTarget): Promise<import('@elysian/contracts').PanelUpdatePreflight>
  info(signal?: AbortSignal): Promise<PanelInfo>
- checkUpdate(channel: PanelUpdateChannel, source: PanelUpdateSource): Promise<PanelUpdate>
- /** 更新日志：列所选更新来源的正式版本与发版说明，只读上游与本地缓存，不改动面板状态。 */
- releases(source: PanelUpdateSource): Promise<PanelRelease[]>
+ checkUpdate(channel: PanelUpdateChannel): Promise<PanelUpdate>
+ /** 更新日志：合并 GitHub 与 Gitee 的正式版本与发版说明，只读上游与本地缓存，不改动面板状态。 */
+ releases(): Promise<PanelRelease[]>
  ports(value: PanelPorts, requestId: string): Promise<PanelTask>
  restart(requestId: string): Promise<PanelTask>
  update(target: PanelUpdateTarget, requestId: string): Promise<PanelTask>

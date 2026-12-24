@@ -5,12 +5,6 @@ export type PanelUpdateChannel = 'commit' | 'release'
 export const PANEL_UPDATE_CHANNEL_LABELS: Record<PanelUpdateChannel, string> = {
   commit: '最新提交', release: '最新发版',
 }
-export type PanelUpdateSource = 'github' | 'gitee'
-/** 更新来源固定绑定到检查、预检、任务和原请求。 */
-export type PanelHistoricalUpdateSource = PanelUpdateSource
-export const PANEL_UPDATE_SOURCE_LABELS: Record<PanelHistoricalUpdateSource, string> = {
-  github: 'GitHub', gitee: 'Gitee',
-}
 export type PanelTaskState = 'queued' | 'running' | 'succeeded' | 'failed' | 'rolled-back' | 'recovery-failed'
 /** 当前安装包的实测下载进度；百分比不代表整个维护任务的进度。 */
 export type PanelDownloadProgress = {
@@ -24,8 +18,8 @@ export type PanelTask = {
   id: string; kind: 'ports' | 'restart' | 'update'; state: PanelTaskState; phase: string
   createdAt: string; updatedAt: string; oldPorts: PanelPorts; newPorts: PanelPorts
   targetCommit: string; error: string
-  /** 旧任务可能未记录更新来源或策略；保留原来源用于精确请求对账。 */
-  updateChannel?: PanelUpdateChannel; updateSource?: PanelHistoricalUpdateSource; releaseTag?: string
+  /** 历史来源仅用于读取任务，不能作为新更新目标。 */
+  updateChannel?: PanelUpdateChannel; updateSource?: 'github' | 'gitee'; updateDelivery?: PanelUpdateDelivery; releaseTag?: string
   /** 服务端核对的派生标志：任务仍在活动态但维护单元已退出（疑似中断），终态由服务端判定后回传。 */
   workerDead?: boolean
   workerStatus?: 'alive' | 'dead' | 'unknown'
@@ -34,12 +28,13 @@ export type PanelInfo = {
   ports: PanelPorts; commit: string; buildTime: string; repository: string
   available: boolean; reason: string; activeTask: PanelTask | null; lastTask: PanelTask | null
   releaseTag?: string
-  updateDelivery?: 'precompiled/v1'
+  updateDelivery?: PanelUpdateDelivery
   resourcePreflightVersion?: number
 }
+export type PanelUpdateDelivery = 'precompiled/v1' | 'source/v1'
 export type PanelUpdate = {
   repository: string; branch: string; currentCommit: string; targetCommit: string
-  channel: PanelUpdateChannel; source: PanelUpdateSource; releaseTag: string; message: string; available: boolean
+  channel: PanelUpdateChannel; source: 'github' | 'gitee'; delivery: PanelUpdateDelivery; releaseTag: string; message: string; available: boolean
 }
 export type PanelResourcePlan = { preflightId: string; targets: string[]; stopPanel: boolean }
 export type PanelResourceCandidate = { id: string; kind: 'container' | 'service'; name: string; memoryBytes: number | null; recommended: boolean; disabledReason?: string }
@@ -50,10 +45,10 @@ export type PanelUpdatePreflight = {
   candidates: PanelResourceCandidate[]; needsRelease: boolean; stopPanelRecommended: boolean; blockedReason?: string
 }
 /** source 在旧标签页保存的待确认请求中可以缺省；新请求始终携带明确来源。 */
-export type PanelUpdateTarget = Pick<PanelUpdate, 'channel' | 'targetCommit' | 'releaseTag'> & { source?: PanelHistoricalUpdateSource; resourcePlan?: PanelResourcePlan }
+export type PanelUpdateTarget = Pick<PanelUpdate, 'channel' | 'targetCommit' | 'releaseTag'> & { source?: 'github' | 'gitee'; delivery?: PanelUpdateDelivery; resourcePlan?: PanelResourcePlan }
 export type PanelTaskReport = { task: PanelTask; logs: string; nextOffset: number; hasMore?: boolean }
-/** 所选发布平台的一条正式发版记录，从新到旧排列，供面板的更新日志窗口呈现。 */
-export type PanelRelease = { tag: string; notes: string; time?: string }
+/** GitHub 的一条正式发版记录，从新到旧排列，供面板的更新日志窗口呈现。 */
+export type PanelRelease = { source?: 'github' | 'gitee'; tag: string; notes: string; time?: string }
 export function panelTaskIsActive(task: PanelTask): boolean { return task.state === 'queued' || task.state === 'running' }
 export function validatePanelPorts(ports: PanelPorts): string | null {
   if (![ports.frontendPort, ports.backendPort].every((port) => Number.isInteger(port) && port >= 1 && port <= 65535)) return '端口必须是 1–65535 的整数'

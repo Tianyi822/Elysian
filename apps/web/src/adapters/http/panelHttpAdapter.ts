@@ -20,6 +20,7 @@ export function parsePanelTask(value: unknown): PanelTask {
   if (!['ports', 'restart', 'update'].includes(String(row.kind)) || !['queued', 'running', 'succeeded', 'failed', 'rolled-back', 'recovery-failed'].includes(String(row.state))) throw new Error('面板任务状态无效')
   if (row.updateChannel !== undefined && row.updateChannel !== 'commit' && row.updateChannel !== 'release') throw new Error('面板任务更新策略无效')
   if (row.updateSource !== undefined && row.updateSource !== 'github' && row.updateSource !== 'gitee') throw new Error('面板任务更新来源无效')
+  if (row.updateDelivery !== undefined && row.updateDelivery !== 'precompiled/v1' && row.updateDelivery !== 'source/v1') throw new Error('面板任务交付类型无效')
   if (row.releaseTag !== undefined && typeof row.releaseTag !== 'string') throw new Error('面板任务发版标签无效')
   if (row.cliRegistration !== undefined) {
     const registration = object(row.cliRegistration)
@@ -41,6 +42,7 @@ export function parsePanelInfo(value: unknown): PanelInfo {
   for (const key of ['commit', 'buildTime', 'repository', 'reason']) if (typeof row[key] !== 'string') throw new Error('面板信息响应无效')
   if (row.releaseTag !== undefined && typeof row.releaseTag !== 'string') throw new Error('面板发版标签无效')
   if (typeof row.available !== 'boolean') throw new Error('面板维护能力响应无效')
+  if (row.updateDelivery !== undefined && row.updateDelivery !== 'precompiled/v1' && row.updateDelivery !== 'source/v1') throw new Error('面板更新交付类型响应无效')
   if (row.resourcePreflightVersion !== undefined && (!Number.isSafeInteger(row.resourcePreflightVersion) || Number(row.resourcePreflightVersion) < 1)) throw new Error('面板资源预检能力响应无效')
   return { ...row, ports: ports(row.ports), activeTask: row.activeTask === null ? null : parsePanelTask(row.activeTask), lastTask: row.lastTask === null ? null : parsePanelTask(row.lastTask) } as PanelInfo
 }
@@ -69,9 +71,11 @@ export function parsePanelReleases(value: unknown): PanelRelease[] {
   if (!Array.isArray(value)) throw new Error('更新日志响应无效')
   return value.map((item) => {
     const { tag, notes, time } = object(item)
+    const source = (item as Record<string, unknown>).source
+    if (source !== undefined && source !== 'github' && source !== 'gitee') throw new Error('更新日志来源无效')
     if (typeof tag !== 'string' || typeof notes !== 'string' || time !== undefined && time !== null && typeof time !== 'string') throw new Error('更新日志响应无效')
     const validTime = typeof time === 'string' && Number.isFinite(Date.parse(time)) ? time : undefined
-    return { tag, notes, ...(validTime ? { time: validTime } : {}) }
+    return { tag, notes, ...(source ? { source } : {}), ...(validTime ? { time: validTime } : {}) }
   })
 }
 /** 网络层失败（连不上、30 秒中止、响应体损坏）的标记：调用方据此区分「断连」与「HTTP 错误响应」。 */
@@ -99,23 +103,24 @@ async function request(path: string, method = 'GET', body?: unknown, signal?: Ab
 }
 export function createHttpPanelAdapter(base = '/api/panel'): PanelAdapter {
   return {
-    preflightUpdate: async ({ channel, source, targetCommit, releaseTag }) => parsePanelPreflight(await request(`${base}/update/preflight`, 'POST', { channel, source, targetCommit, releaseTag })),
+    preflightUpdate: async ({ channel, source, delivery, targetCommit, releaseTag }) => parsePanelPreflight(await request(`${base}/update/preflight`, 'POST', { channel, source, delivery, targetCommit, releaseTag })),
     info: async (signal) => parsePanelInfo(await request(base, 'GET', undefined, signal)),
-    async checkUpdate(channel, source) {
-      const row = object(await request(`${base}/update?channel=${channel}&source=${source}`))
+    async checkUpdate(channel) {
+      const row = object(await request(`${base}/update?channel=${channel}&source=auto`))
       for (const key of ['repository', 'branch', 'currentCommit', 'targetCommit', 'message', 'releaseTag']) if (typeof row[key] !== 'string') throw new Error('更新信息响应无效')
       if (typeof row.available !== 'boolean') throw new Error('更新信息响应无效')
       if (row.channel !== channel) throw new Error('更新信息与所选策略不一致，请重新检查')
-      if (row.source !== source) throw new Error('更新信息与所选来源不一致，请重新检查')
+      if (row.source !== 'github' && row.source !== 'gitee') throw new Error('更新信息来源无效，请重新检查')
+      if (row.delivery !== 'precompiled/v1' && row.delivery !== 'source/v1') throw new Error('更新信息交付类型无效，请重新检查')
       if (row.available && (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(row.targetCommit)) || (channel === 'release' && row.releaseTag === ''))) throw new Error('更新目标响应无效')
       return row as PanelUpdate
     },
-    releases: async (source) => parsePanelReleases(await request(`${base}/releases?source=${source}`)),
+    releases: async () => parsePanelReleases(await request(`${base}/releases?source=auto`)),
     retryCLIRegistration: async (id) => parsePanelTask(await request(`${base}/tasks/${encodeURIComponent(id)}/cli-registration/retry`, 'POST', {})),
     retryDownload: async (id) => parsePanelTask(await request(`${base}/tasks/${encodeURIComponent(id)}/download/retry`, 'POST', {})),
     ports: async (value, requestId) => parsePanelTask(await request(`${base}/ports`, 'PUT', { ...value, requestId })),
     restart: async (requestId) => parsePanelTask(await request(`${base}/restart`, 'POST', { requestId })),
-    update: async ({ channel, source, targetCommit, releaseTag, resourcePlan }, requestId) => parsePanelTask(await request(`${base}/update`, 'POST', { channel, source, targetCommit, releaseTag, ...(resourcePlan ? { resourcePlan } : {}), requestId })),
+    update: async ({ channel, source, delivery, targetCommit, releaseTag, resourcePlan }, requestId) => parsePanelTask(await request(`${base}/update`, 'POST', { channel, source, delivery, targetCommit, releaseTag, ...(resourcePlan ? { resourcePlan } : {}), requestId })),
     async task(id, offset = 0, signal) {
       const row = object(await request(`${base}/tasks/${encodeURIComponent(id)}?offset=${offset}`, 'GET', undefined, signal))
       if (typeof row.logs !== 'string' || !Number.isSafeInteger(row.nextOffset) || Number(row.nextOffset) < 0) throw new Error('维护日志响应无效')

@@ -13,7 +13,7 @@ describe('面板维护 HTTP 契约', () => {
     expect(parsePanelTask({ ...task, download: { ...download, completedBytes: 100, status: 'ready' }, failedPhase: 'downloading-release' }).failedPhase).toBe('downloading-release')
   })
   it('预检仅携带目标，更新提交完整携带确认的资源计划', async () => {
-    const target = { channel: 'commit' as const, source: 'github' as const, targetCommit: 'b'.repeat(40), releaseTag: '' }
+    const target = { channel: 'commit' as const, source: 'github' as const, delivery: 'precompiled/v1' as const, targetCommit: 'b'.repeat(40), releaseTag: '' }
     const resourcePlan = { preflightId: 'preflight-123', targets: ['service:caddy.service'], stopPanel: true }
     const preview = { id: resourcePlan.preflightId, expiresAt: '2027-01-01T00:00:00Z', memory: { totalBytes: 2 ** 31, availableBytes: 2 ** 30, requiredBytes: 1536 * 1024 ** 2, swapTotalBytes: 0, swapFreeBytes: 0 }, disk: { availableBytes: 2 ** 32 }, load: [0, 0, 0], activeAgentRuns: 1, candidates: [{ id: 'service:caddy.service', kind: 'service', name: 'Caddy', memoryBytes: null, recommended: true }], needsRelease: true, stopPanelRecommended: true }
     const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(preview))).mockResolvedValueOnce(new Response(JSON.stringify(task), { status: 202 }))
@@ -104,7 +104,7 @@ describe('面板维护 HTTP 契约', () => {
     expect(await probeSameOriginHealth()).toBeNull()
   })
   it.each(['commit', 'release'] as const)('检查、日志和更新提交使用同一策略与来源：%s', async (channel) => {
-    const target = { channel, source: 'github' as const, targetCommit: 'b'.repeat(40), releaseTag: channel === 'release' ? 'v1.2.0' : '' }
+    const target = { channel, source: 'github' as const, delivery: 'precompiled/v1' as const, targetCommit: 'b'.repeat(40), releaseTag: channel === 'release' ? 'v1.2.0' : '' }
     const update = { ...target, repository: 'Tianyi822/Elysian', branch: channel === 'commit' ? 'main' : '', currentCommit: 'a'.repeat(40), message: '更新说明', available: true }
     const fetch = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(update)))
@@ -112,24 +112,24 @@ describe('面板维护 HTTP 契约', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ ...task, kind: 'update', ...target, updateChannel: channel }), { status: 202 }))
     vi.stubGlobal('fetch', fetch)
     const adapter = createHttpPanelAdapter()
-    expect(await adapter.checkUpdate(channel, 'github')).toEqual(update)
-    await expect(adapter.releases('github')).resolves.toEqual([{ tag: 'v1.2.0', notes: '- 更新说明', time: '2026-10-04T08:00:00Z' }])
+    expect(await adapter.checkUpdate(channel)).toEqual(update)
+    await expect(adapter.releases()).resolves.toEqual([{ tag: 'v1.2.0', notes: '- 更新说明', time: '2026-10-04T08:00:00Z' }])
     await adapter.update(target, 'stable-request')
-    expect(fetch.mock.calls[0]?.[0]).toBe(`/api/panel/update?channel=${channel}&source=github`)
-    expect(fetch.mock.calls[1]?.[0]).toBe('/api/panel/releases?source=github')
+    expect(fetch.mock.calls[0]?.[0]).toBe(`/api/panel/update?channel=${channel}&source=auto`)
+    expect(fetch.mock.calls[1]?.[0]).toBe('/api/panel/releases?source=auto')
     expect(fetch.mock.calls[2]?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ ...target, requestId: 'stable-request' }) })
   })
   it('更新日志响应允许缺失或无效的发布时间', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify([{ tag: 'v1.0.0', notes: '说明' }]))))
-    await expect(createHttpPanelAdapter().releases('github')).resolves.toEqual([{ tag: 'v1.0.0', notes: '说明' }])
+    await expect(createHttpPanelAdapter().releases()).resolves.toEqual([{ tag: 'v1.0.0', notes: '说明' }])
   })
   it('拒绝其他策略的检查结果，避免发版选择执行默认分支', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ channel: 'commit', source: 'github', releaseTag: '', repository: 'Tianyi822/Elysian', branch: 'main', currentCommit: 'a'.repeat(40), targetCommit: 'b'.repeat(40), message: '更新', available: true }))))
-    await expect(createHttpPanelAdapter().checkUpdate('release', 'github')).rejects.toThrow('更新信息与所选策略不一致')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ channel: 'commit', source: 'github', delivery: 'precompiled/v1', releaseTag: '', repository: 'Tianyi822/Elysian', branch: 'main', currentCommit: 'a'.repeat(40), targetCommit: 'b'.repeat(40), message: '更新', available: true }))))
+    await expect(createHttpPanelAdapter().checkUpdate('release')).rejects.toThrow('更新信息与所选策略不一致')
   })
-  it('拒绝与所选仓库来源不符的检查结果', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ channel: 'commit', source: 'gitee', releaseTag: '', repository: 'Tianyi822/Elysian', branch: 'main', currentCommit: 'a'.repeat(40), targetCommit: 'b'.repeat(40), message: '更新', available: true }))))
-    await expect(createHttpPanelAdapter().checkUpdate('commit', 'github')).rejects.toThrow('更新信息与所选来源不一致')
+  it('拒绝与 GitHub 来源不符的检查结果', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ channel: 'commit', source: 'unsupported', releaseTag: '', repository: 'Tianyi822/Elysian', branch: 'main', currentCommit: 'a'.repeat(40), targetCommit: 'b'.repeat(40), message: '更新', available: true }))))
+    await expect(createHttpPanelAdapter().checkUpdate('commit')).rejects.toThrow('更新信息来源无效')
   })
 })
 
