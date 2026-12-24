@@ -6,6 +6,8 @@
 #   ELYSIAN_SMOKE=1 bash scripts/install.sh
 #                                       冒烟模式：跳过 systemd 与系统用户，下载验证预编译包、
 #                                       起进程、curl /api/health、清理
+#   bash scripts/install.sh --prepare-source-build
+#                                       仅准备源码构建工具链，不安装、停服或切换版本
 #
 # 卸载入口只有随面板安装的 scripts/uninstall.sh（直达命令 sudo ely uninstall）：默认彻底
 # 清理面板及可确认归属且未使用的依赖，执行前展示清单确认。
@@ -21,7 +23,8 @@
 # ! 警告 / − 跳过；NO_COLOR 非空时只关颜色；重定向、非 TTY 或 TERM=dumb 自动退化为纯文本。
 #
 # 设计依据：AGENTS.md（前端 IP 直连、后端回环、~/.Elysian 分类目录、首启初始密码打 stdout）、
-# docs/adr/0075-github-precompiled-panel-releases.md（CI 构建，服务器只验证和安装）。
+# docs/adr/0075-github-precompiled-panel-releases.md（默认由 CI 构建，源码发行版缺少安装包时
+# 由维护任务显式准备工具链后在服务器受限编译）。
 set -euo pipefail
 
 # ---------- 版本锁定（下载一律带官方校验，版本不随行漂移） ----------
@@ -66,6 +69,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 SMOKE="${ELYSIAN_SMOKE:-}"
+# 仅由源码更新任务调用的工具链准备模式。该模式不执行安装、停服或版本切换。
+SOURCE_BUILD_PREPARE=0
 
 # 构建依赖镜像：系统已预装 Go/Bun 时也强制传给构建进程；可显式覆盖。
 GO_PROXY_DEFAULT="https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|direct"
@@ -265,16 +270,25 @@ apt_install_deps() {
   command -v curl >/dev/null 2>&1 || need+=(curl)
   [ -e /etc/ssl/certs/ca-certificates.crt ] || need+=(ca-certificates)
   command -v python3 >/dev/null 2>&1 || need+=(python3)
-  if ! command -v docker >/dev/null 2>&1; then
-    command -v gpg >/dev/null 2>&1 || need+=(gnupg)
-    command -v gpgv >/dev/null 2>&1 || need+=(gpgv)
+  if [ "$SOURCE_BUILD_PREPARE" = 1 ]; then
+    command -v unzip >/dev/null 2>&1 || need+=(unzip)
+    command -v git >/dev/null 2>&1 || need+=(git)
+  else
+    if ! command -v docker >/dev/null 2>&1; then
+      command -v gpg >/dev/null 2>&1 || need+=(gnupg)
+      command -v gpgv >/dev/null 2>&1 || need+=(gpgv)
+    fi
+    command -v ufw >/dev/null 2>&1 || need+=(ufw)
+    [ -x /usr/sbin/sshd ] || need+=(openssh-server)
+    command -v ss >/dev/null 2>&1 || need+=(iproute2)
+    if ! command -v runuser >/dev/null 2>&1 || ! command -v flock >/dev/null 2>&1; then need+=(util-linux); fi
   fi
-  command -v ufw >/dev/null 2>&1 || need+=(ufw)
-  [ -x /usr/sbin/sshd ] || need+=(openssh-server)
-  command -v ss >/dev/null 2>&1 || need+=(iproute2)
-  if ! command -v runuser >/dev/null 2>&1 || ! command -v flock >/dev/null 2>&1; then need+=(util-linux); fi
   if [ "${#need[@]}" -eq 0 ]; then
-    ok "系统依赖（curl / ca-certificates / Python / ufw / OpenSSH）已齐备"
+    if [ "$SOURCE_BUILD_PREPARE" = 1 ]; then
+      ok "源码构建依赖（curl / ca-certificates / Python / unzip / git）已齐备"
+    else
+      ok "系统依赖（curl / ca-certificates / Python / ufw / OpenSSH）已齐备"
+    fi
     return 0
   fi
   local log
@@ -1011,11 +1025,19 @@ install_go() {
     v="$("$go_bin" env GOVERSION 2>/dev/null || true)"
     [ -n "$v" ] || v="$("$go_bin" version 2>/dev/null | awk '{print $3}' || true)"
     minor="${v#go1.}"; minor="${minor%%.*}"
-    if [ "${v#go1.}" != "$v" ] && [ "${minor:-0}" -ge 27 ] 2>/dev/null; then
+    if [ "$SOURCE_BUILD_PREPARE" = 1 ] && [ "$v" = "go${GO_VERSION}" ]; then
+      ok "复用已锁定的 Go：$v（$go_bin）"
+      return 0
+    fi
+    if [ "$SOURCE_BUILD_PREPARE" != 1 ] && [ "${v#go1.}" != "$v" ] && [ "${minor:-0}" -ge 27 ] 2>/dev/null; then
       ok "复用现有 Go：$v（$go_bin）"
       return 0
     fi
-    info "现有 Go（${v:-未知版本}）低于 1.27，改用官方锁定版本 ${GO_VERSION}"
+    if [ "$SOURCE_BUILD_PREPARE" = 1 ]; then
+      info "现有 Go（${v:-未知版本}）不是锁定版本 ${GO_VERSION}，改用官方锁定版本"
+    else
+      info "现有 Go（${v:-未知版本}）低于 1.27，改用官方锁定版本 ${GO_VERSION}"
+    fi
   fi
   local tgz="go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"
   local work index want digest base tgz_urls=()
@@ -1047,11 +1069,19 @@ install_bun() {
     local v major minor
     v="$(bun --version 2>/dev/null || true)"
     major="${v%%.*}"; minor="$(echo "$v" | awk -F. '{print $2}')"
-    if [ "${major:-0}" -ge 2 ] || { [ "$major" = 1 ] && [ "${minor:-0}" -ge 2 ]; } 2>/dev/null; then
+    if [ "$SOURCE_BUILD_PREPARE" = 1 ] && [ "$v" = "$BUN_VERSION" ]; then
+      ok "复用已锁定的 bun：${v}"
+      return 0
+    fi
+    if [ "$SOURCE_BUILD_PREPARE" != 1 ] && { [ "${major:-0}" -ge 2 ] || { [ "$major" = 1 ] && [ "${minor:-0}" -ge 2 ]; }; } 2>/dev/null; then
       ok "复用现有 bun：${v}"
       return 0
     fi
-    info "现有 bun（${v:-未知版本}）低于 1.2（读不了 bun.lock 文本格式），改用官方锁定版本 ${BUN_VERSION}"
+    if [ "$SOURCE_BUILD_PREPARE" = 1 ]; then
+      info "现有 bun（${v:-未知版本}）不是锁定版本 ${BUN_VERSION}，改用官方锁定版本"
+    else
+      info "现有 bun（${v:-未知版本}）低于 1.2（读不了 bun.lock 文本格式），改用官方锁定版本 ${BUN_VERSION}"
+    fi
   fi
   local asset="bun-linux-${BUN_ARCH}.zip"
   local work meta digest=""
@@ -1160,6 +1190,20 @@ prepare_build_cache() {
   printf '构建缓存：Bun=%s；Go 模块=%s；Go 编译=%s\n' "$BUILD_HOME/cache/bun" "$BUILD_HOME/cache/go-mod" "$BUILD_HOME/cache/go-build"
 }
 
+prepare_source_build() {
+  SOURCE_BUILD_PREPARE=1
+  detect_arch
+  detect_distro
+  [ "$(id -u)" -eq 0 ] || die "源码构建工具链准备需要 root 权限。"
+  command -v flock >/dev/null 2>&1 || die "缺少 flock，无法串行化工具链准备。"
+  platform_lifecycle_lock || die "另一项安装或卸载正在执行，工具链准备已停止。"
+  apt_install_deps
+  install_go
+  install_bun
+  exec 7>&-
+  ok "源码构建工具链已就绪：Go ${GO_VERSION}、Bun ${BUN_VERSION}（linux/${GO_ARCH}）"
+}
+
 prepare_release() {
   BUILD_DIR="$(mktemp -d /var/tmp/elysian-release.XXXXXX)"
   if [ -f "$REPO_ROOT/release.json" ]; then
@@ -1168,7 +1212,7 @@ prepare_release() {
     cp -a "$SCRIPT_DIR" "$BUILD_DIR/scripts"
   else
     info "从 ${ELYSIAN_RELEASE_SOURCE:-github} 下载已完成 CI 构建的安装包，不在服务器编译"
-    BUILD_COMMIT="$(python3 "$SCRIPT_DIR/release-download.py" download "$BUILD_DIR" "$GO_ARCH" "${ELYSIAN_COMMIT:-}")" || die "预编译包尚未就绪或下载校验失败，原面板未停服；请等待所选平台流水线完成后重试。"
+    BUILD_COMMIT="$(python3 "$SCRIPT_DIR/release-download.py" download "$BUILD_DIR" "$GO_ARCH" "${ELYSIAN_COMMIT:-}")" || die "预编译包尚未就绪或下载校验失败，原面板未停服；请等待对应平台的正式包完成后重试。"
   fi
   chmod 0755 "$BUILD_DIR/elysian" "$BUILD_DIR/platform-helper"
   local actual
@@ -1682,9 +1726,10 @@ main() {
   fi
   case "${1:-}" in
     --restore-caddyfile) [ "$#" = 2 ] || die "用法：bash scripts/install.sh --restore-caddyfile /绝对路径/Caddyfile"; RESTORE_CADDYFILE="$2" ;;
-    --help|-h) printf '用法：bash scripts/install.sh [--restore-caddyfile /绝对路径/Caddyfile]\n仅恢复缺失配置，不覆盖现有文件；恢复源须由 root 所有且服务已停止。\n'; return 0 ;;
+    --prepare-source-build) [ "$#" = 1 ] || die "用法：bash scripts/install.sh --prepare-source-build"; prepare_source_build; return 0 ;;
+    --help|-h) printf '用法：bash scripts/install.sh [--restore-caddyfile /绝对路径/Caddyfile]\n       bash scripts/install.sh --prepare-source-build\n仅恢复缺失配置，不覆盖现有文件；恢复源须由 root 所有且服务已停止。\n源码准备模式只安装锁定的 Go/Bun 和构建依赖，不执行安装或版本切换。\n'; return 0 ;;
     '') : ;;
-    *) die "未知参数：$1。用法：bash scripts/install.sh [--restore-caddyfile /绝对路径/Caddyfile]" ;;
+    *) die "未知参数：$1。用法：bash scripts/install.sh [--restore-caddyfile /绝对路径/Caddyfile] 或 --prepare-source-build" ;;
   esac
   register_stages
   trap install_exit EXIT
