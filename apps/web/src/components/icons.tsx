@@ -85,6 +85,7 @@ export {
   ShieldCheck,
   Square,
   Sun,
+  Tag,
   Terminal,
   Timer,
   Trash2,

@@ -555,9 +555,9 @@ describe('端口与更新设置', () => {
       expect(disconnect).toHaveBeenCalled()
     } finally { height.mockRestore(); globalThis.ResizeObserver = originalObserver }
   })
-  it('更新日志窗口按版本标签列出上游发版并只标注当前版本', async () => {
+  it('更新日志按时间线展示发版，默认展开最新版本，可对照旧版且只标注当前版本', async () => {
     const g = gateway()
-    g.panel.info = async () => ({ ...info, releaseTag: 'v1.2.0' })
+    g.panel.info = async () => ({ ...info, releaseTag: 'v1.1.0' })
     g.panel.releases = vi.fn(async () => [
       { tag: 'v1.2.0', notes: '- 防火墙按运行模式保护实际入口\n- 完善设备状态', time: '2026-10-03T12:00:00Z' },
       { tag: 'v1.1.0', notes: '- 部署任务标注项目状态', time: '2026-10-02T12:00:00Z' },
@@ -566,16 +566,75 @@ describe('端口与更新设置', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: '更新日志' }))
     const dialog = await screen.findByRole('dialog', { name: '更新日志' })
-    expect(within(dialog).getByText('v1.2.0')).toBeInTheDocument()
-    expect(within(dialog).getByText(/防火墙按运行模式保护实际入口/)).toBeInTheDocument()
-    expect(within(dialog).getByText('v1.1.0')).toBeInTheDocument()
-    expect(within(dialog).getByText('- 部署任务标注项目状态')).toBeInTheDocument()
+    expect(dialog).toHaveAttribute('data-easyui', 'settle-modal')
+    const latest = within(dialog).getByRole('button', { name: /v1\.2\.0/ })
+    const older = within(dialog).getByRole('button', { name: /v1\.1\.0/ })
+    expect(latest.closest('ol')).toHaveAttribute('data-easyui', 'interactive-timeline')
+    expect(latest).toHaveAttribute('aria-expanded', 'true')
+    expect(older).toHaveAttribute('aria-expanded', 'false')
+    expect(within(dialog).getByText('防火墙按运行模式保护实际入口').tagName).toBe('LI')
+    expect(within(dialog).queryByText('部署任务标注项目状态')).not.toBeInTheDocument()
+    await user.click(older)
+    expect(older).toHaveAttribute('aria-expanded', 'true')
+    expect(latest).toHaveAttribute('aria-expanded', 'true')
+    expect(document.getElementById(older.getAttribute('aria-controls')!)).toHaveTextContent('部署任务标注项目状态')
     expect(within(dialog).getAllByText('当前版本')).toHaveLength(1)
-    const current = within(dialog).getByText('v1.2.0').closest('li')!
-    expect(within(current).getByText('当前版本')).toBeInTheDocument()
+    expect(older.closest('li')).toHaveAttribute('aria-current', 'true')
+    expect(within(older).getByText('当前版本')).toHaveAttribute('data-easyui', 'badge')
     expect(within(dialog).queryByText(info.commit.slice(0, 7))).not.toBeInTheDocument()
     expect(within(dialog).getByText('2026-10-03 20:00 北京时间')).toHaveAttribute('datetime', '2026-10-03T12:00:00Z')
     expect(within(dialog).getByRole('region', { name: '更新日志内容' })).toHaveClass('scroll-area-viewport')
+    await user.keyboard('{Enter}')
+    expect(older).toHaveAttribute('aria-expanded', 'false')
+    expect(g.panel.releases).toHaveBeenCalledTimes(1)
+  })
+  it('发版说明保留标题、列表、代码与 HTTPS 链接，不加载外部图片或显示无效时间', async () => {
+    const g = gateway()
+    g.panel.info = async () => ({ ...info, releaseTag: 'v1.2.0-rc' })
+    g.panel.releases = async () => [
+      { tag: 'v1.2.0', time: 'invalid', notes: [
+        'v1.2.0 发版说明', '', '## 新增', '- 支持 `arm64`', '',
+        '[安装包](https://github.com/example/file) [站内地址](/api/panel) [不安全链接](javascript:alert)',
+        '![示意图](https://example.org/track.png)', '<iframe src="https://example.org"></iframe>',
+      ].join('\n') },
+      { tag: 'v1.1.0', notes: '   ' },
+    ]
+    renderApp('/settings?tab=maintenance', { gateway: g })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '更新日志' }))
+    const dialog = screen.getByRole('dialog', { name: '更新日志' })
+    expect(await within(dialog).findByRole('heading', { name: '新增' })).toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent('v1.2.0 发版说明')
+    expect(dialog).not.toHaveTextContent('当前版本')
+    expect(dialog.querySelector('time, img, iframe')).toBeNull()
+    expect(dialog.querySelector('code')).toHaveTextContent('arm64')
+    const link = within(dialog).getByRole('link')
+    expect(link).toHaveAttribute('href', 'https://github.com/example/file')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    await user.click(within(dialog).getByRole('button', { name: 'v1.1.0' }))
+    expect(within(dialog).getByText('暂无发版说明')).toBeInTheDocument()
+  })
+  it('更新日志关闭再打开时显示加载反馈，忽略上一次迟到的失败', async () => {
+    const g = gateway()
+    let rejectFirst!: (error: Error) => void
+    let resolveSecond!: (value: []) => void
+    g.panel.releases = vi.fn()
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectFirst = reject }))
+      .mockImplementationOnce(() => new Promise<[]>(resolve => { resolveSecond = resolve }))
+    renderApp('/settings?tab=maintenance', { gateway: g })
+    const user = userEvent.setup()
+    const trigger = await screen.findByRole('button', { name: '更新日志' })
+    expect(g.panel.releases).not.toHaveBeenCalled()
+    await user.click(trigger)
+    await user.keyboard('{Escape}')
+    await user.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: '更新日志' })
+    expect(within(dialog).getByRole('status')).toHaveTextContent('正在读取更新日志')
+    await act(async () => { resolveSecond([]) })
+    await act(async () => { rejectFirst(new Error('旧窗口的读取失败')) })
+    expect(dialog).toHaveTextContent('没有可展示的版本')
+    expect(dialog).not.toHaveTextContent('旧窗口的读取失败')
+    expect(g.panel.releases).toHaveBeenCalledTimes(2)
   })
   it('更新日志读取失败把原因留在窗口内，重试再次拉取', async () => {
     const g = gateway()

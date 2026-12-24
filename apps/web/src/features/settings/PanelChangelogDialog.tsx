@@ -1,117 +1,130 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { useCallback, useEffect, useState, type ReactElement } from 'react'
-import type { PanelRelease, PanelUpdateSource } from '@elysian/contracts'
+import { useEffect, useState, type ReactElement } from 'react'
+import type { PanelRelease } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
-import { formatDateTimeWithYear } from '../../components/format'
-import { DialogCloseButton } from '../../components/DialogSurface'
+import { Button } from '../../components/Button'
+import { LoadingOrb } from '../../components/LoadingOrb'
 import { ScrollArea } from '../../components/ScrollArea'
-import { EmptyState, ErrorState, LoadingState } from '../../components/states/StateViews'
-import { useMessageStore } from '../../stores/messageStore'
+import { Alert, AlertDescription, AlertTitle } from '../../components/easyui/Alert'
 import { Badge } from '../../components/easyui/Badge'
+import { InteractiveTimeline } from '../../components/easyui/InteractiveTimeline'
+import { SettleModal } from '../../components/easyui/SettleModal'
+import { formatDateTimeWithYear } from '../../components/format'
+import { History, Inbox, RefreshCw, Tag, TriangleAlert } from '../../components/icons'
+import { useFeedbackMessage } from '../../components/useFeedbackMessage'
 import { messageOf } from '../../utils/errorMessage'
+import { PanelReleaseNotes } from './PanelReleaseNotes'
 
-/**
- * 更新日志窗口：列所选来源的正式版本与发版说明，从新到旧。
- *
- * 数据只在窗口打开时读一次——它是只读的上游查询，不该常驻在面板 store 里，
- * 也不该在设置页每次挂载都替用户打一次上游接口。当前运行的版本按 tag 与
- * info.releaseTag 比对后标注，比对不上就不硬认。
- */
+type ReleaseState =
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'empty' }
+  | { status: 'ready'; releases: readonly PanelRelease[] }
+
+const emptyMessage = '上游仓库暂无正式发版或未返回版本记录。'
+
+/** 只在打开窗口和主动重试时读取，关闭后丢弃本轮结果。 */
 export function PanelChangelogDialog({
   currentReleaseTag,
-  source,
   children,
 }: {
-  /** 正在运行的版本标签；命中列表里的某个版本时标为当前版本。 */
   currentReleaseTag: string
-  source: PanelUpdateSource
   children: ReactElement
 }) {
   const gateway = useGateway()
   const [open, setOpen] = useState(false)
-  const [releases, setReleases] = useState<readonly PanelRelease[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [state, setState] = useState<ReleaseState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (!open) return
     let cancelled = false
-    setLoading(true)
-    setError(null)
-    void gateway.panel.releases(source).then(
-      (rows) => {
-        if (cancelled) return
-        setReleases(rows)
-        setLoading(false)
-        if (rows.length === 0) useMessageStore.getState().notify({ tone: 'info', message: '上游仓库暂无正式发版或未返回版本记录。' })
+    void gateway.panel.releases().then(
+      releases => {
+        if (!cancelled) setState(releases.length ? { status: 'ready', releases } : { status: 'empty' })
       },
       (cause: unknown) => {
-        if (cancelled) return
-        setError(messageOf(cause, '读取更新日志失败'))
-        setLoading(false)
+        if (!cancelled) setState({ status: 'error', message: messageOf(cause, '读取更新日志失败') })
       },
     )
-    return () => {
-      cancelled = true
-    }
-  }, [open, gateway, attempt, source])
+    return () => { cancelled = true }
+  }, [open, gateway, attempt])
 
-  const read = useCallback(() => setAttempt((value) => value + 1), [])
+  function retry() {
+    setState({ status: 'loading' })
+    setAttempt(value => value + 1)
+  }
 
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
+    <Dialog.Root open={open} onOpenChange={next => {
+      setOpen(next)
+      if (!next) setState({ status: 'loading' })
+    }}>
       <Dialog.Trigger asChild>{children}</Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[60] bg-overlay" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-[61] flex max-h-[min(36rem,calc(100dvh-3rem))] w-[min(38rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col panel-surface shadow-xl">
-          <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-5">
-            <Dialog.Title className="text-sm font-semibold text-fg">更新日志</Dialog.Title>
-            <DialogCloseButton label="关闭更新日志" tooltip={false} />
+      <SettleModal
+        title="更新日志" closeLabel="关闭更新日志" icon={<History size={21} />}
+        description={<>
+          系统自动合并 GitHub 与 Gitee 的正式发版记录
+          {state.status === 'ready' && (
+            <span className="whitespace-nowrap max-[360px]:hidden"> · {state.releases.length} 个版本</span>
+          )}
+        </>}
+      >
+        <ScrollArea label="更新日志内容">
+          <div className="min-w-0 px-3.5 py-4 sm:px-6 sm:py-5">
+            {state.status === 'ready' ? (
+              <InteractiveTimeline items={state.releases.map(release => timelineEntry(release, currentReleaseTag))} />
+            ) : (
+              <ReleaseFeedback state={state} onRetry={retry} />
+            )}
           </div>
-          <Dialog.Description className="shrink-0 px-5 pt-1 text-xs leading-5 text-fg-muted">
-            {source === 'gitee' ? 'Gitee' : 'GitHub'} · 正式发版记录，从新到旧。
-          </Dialog.Description>
-
-          <ScrollArea label="更新日志内容">
-            <div className="min-w-0 px-5 py-4">
-              {loading ? (
-                <LoadingState label="正在读取更新日志…" />
-              ) : error ? (
-                <ErrorState title="更新日志读取失败" description={error} onRetry={read} />
-              ) : releases.length === 0 ? (
-                <EmptyState title="没有可展示的版本" description="上游仓库暂无正式发版或未返回版本记录。" />
-              ) : (
-                <ol className="flex flex-col gap-2">
-                  {releases.map((release) => {
-                    const isCurrent = currentReleaseTag !== '' && release.tag === currentReleaseTag
-                    const time = formatDateTimeWithYear(release.time)
-                    return (
-                      <li
-                        key={release.tag}
-                        className={`flex flex-col gap-1 rounded-lg border px-3 py-2.5 ${
-                          isCurrent ? 'border-accent/50 bg-accent/10' : 'border-line'
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
-                          <p className="min-w-0 flex-1 wrap-anywhere text-xs font-semibold leading-5 tabular-nums text-fg">{release.tag}</p>
-                          {isCurrent ? (
-                            <Badge tone="info" animateChanges={false} className="h-5 shrink-0 px-2 text-[0.625rem]">
-                              当前版本
-                            </Badge>
-                          ) : null}
-                        </div>
-                        {release.notes.trim() ? <p className="whitespace-pre-wrap wrap-anywhere text-xs leading-5 text-fg-muted">{release.notes}</p> : null}
-                        {time ? <time dateTime={release.time} className="text-xs leading-5 tabular-nums text-fg-muted">{time} 北京时间</time> : null}
-                      </li>
-                    )
-                  })}
-                </ol>
-              )}
-            </div>
-          </ScrollArea>
-        </Dialog.Content>
-      </Dialog.Portal>
+        </ScrollArea>
+      </SettleModal>
     </Dialog.Root>
+  )
+}
+
+function timelineEntry(release: PanelRelease, currentReleaseTag: string) {
+  const current = currentReleaseTag !== '' && release.tag === currentReleaseTag
+  const time = formatDateTimeWithYear(release.time)
+  return {
+    id: release.tag,
+    title: release.tag,
+    icon: <Tag size={16} />,
+    current,
+    badge: current && <Badge tone="success" dot animateChanges={false}>当前版本</Badge>,
+    timestamp: time && <time dateTime={release.time}>{time} 北京时间</time>,
+    content: <PanelReleaseNotes release={release} />,
+  }
+}
+
+function ReleaseFeedback({ state, onRetry }: { state: Exclude<ReleaseState, { status: 'ready' }>; onRetry(): void }) {
+  const error = state.status === 'error'
+  const message = error ? `更新日志读取失败：${state.message}` : state.status === 'empty' ? emptyMessage : null
+  useFeedbackMessage(message, error ? 'danger' : 'info')
+
+  if (state.status === 'loading') {
+    return (
+      <div role="status" className="flex min-h-40 flex-col items-center justify-center gap-3 text-sm text-fg-muted">
+        <LoadingOrb size={36} />
+        正在读取更新日志…
+      </div>
+    )
+  }
+
+  const title = error ? '更新日志读取失败' : '没有可展示的版本'
+  return (
+    <section aria-label={title}>
+      <Alert tone={error ? 'danger' : 'neutral'} icon={false} className="border-0 bg-transparent px-2 py-6 text-center">
+        <span aria-hidden className={`mx-auto mb-4 grid size-12 place-items-center rounded-full ${error ? 'bg-danger/10 text-danger' : 'bg-surface-raised text-fg-muted'}`}>
+          {error ? <TriangleAlert size={23} /> : <Inbox size={23} />}
+        </span>
+        <AlertTitle className="text-base font-semibold">{title}</AlertTitle>
+        <AlertDescription className="mx-auto mt-1.5 max-w-md wrap-anywhere leading-6">
+          {error ? state.message : emptyMessage}
+        </AlertDescription>
+        {error && <Button type="button" onClick={onRetry} className="mt-5" leftIcon={<RefreshCw size={14} aria-hidden />}>重试</Button>}
+      </Alert>
+    </section>
   )
 }
