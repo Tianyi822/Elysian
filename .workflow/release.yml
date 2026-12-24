@@ -1,15 +1,15 @@
 version: "1.0"
 name: elysian-linux-release
-displayName: 发布版本说明并构建 Linux 安装包
+displayName: 构建并上传 Linux 安装包
 stages:
-- name: 先发版再构建补包
-  displayName: 先发版再构建补包
+- name: 构建与上传安装包
+  displayName: 构建与上传安装包
   strategy: naturally
   trigger: auto
   steps:
   - step: build@gcc
     name: build_release
-    displayName: 发布 Gitee 正式版，再构建、验证并补传双架构安装包
+    displayName: 构建、验证双架构安装包并上传到已有正式版
     gccVersion: "9.4"
     commands:
     - >-

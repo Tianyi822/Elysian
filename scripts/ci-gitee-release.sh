@@ -13,17 +13,14 @@ tag="${GITEE_BRANCH#refs/tags/}"
 [[ "$tag" =~ ^v[0-9A-Za-z][0-9A-Za-z_.+-]{0,126}$ ]] && git check-ref-format "refs/tags/$tag" || { echo '仅允许 v* 标签发布' >&2; exit 1; }
 git fetch --force --no-tags https://gitee.com/Chentyit/Elysian.git "+refs/tags/$tag:refs/tags/$tag"
 [ "$(git rev-parse "refs/tags/$tag^{commit}")" = "$commit" ] || { echo '发版标签与完整提交不符' >&2; exit 1; }
-publish_gitee_release() {
-  GITEE_TOKEN="$publish_token" python3 -B scripts/publish-gitee.py "$tag" --commit "$commit" "$@"
-}
 ci_apt=(apt-get)
 if [ "$(id -u)" != 0 ]; then ci_apt=(sudo apt-get); fi
 if ! command -v python3 >/dev/null || [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then
   "${ci_apt[@]}" update -qq
   "${ci_apt[@]}" install -y --no-install-recommends python3 ca-certificates
 fi
-# 先公布绑定该提交的源码。后续构建失败仍可在同一发行版补齐安装包。
-release_id="$(publish_gitee_release --source-only)"
+# 只读等待 GitHub 同步正式版，固定 ID 后再构建。构建环境不持有发布令牌。
+release_id="$(python3 -B scripts/publish-gitee.py "$tag" --commit "$commit" --wait-for-release --wait-seconds 120)"
 [[ "$release_id" =~ ^[1-9][0-9]*$ ]] || { echo '未取得 Gitee 正式发行版 ID' >&2; exit 1; }
 source_dir="$PWD"
 tools_dir="$(mktemp -d /tmp/elysian-ci-tools.XXXXXX)"
@@ -114,4 +111,5 @@ for arch in amd64 arm64; do
   fi
   cp "$artifacts/elysian-linux-$arch.tar.gz" "$artifacts/elysian-linux-$arch.tar.gz.sha256" "$output/"
 done
-publish_gitee_release --packages-dir "$output" --release-id "$release_id"
+GITEE_TOKEN="$publish_token" python3 -B scripts/publish-gitee.py "$tag" --commit "$commit" \
+  --packages-dir "$output" --release-id "$release_id"

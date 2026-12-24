@@ -1,0 +1,68 @@
+name: 同步 GitHub 发行说明到 Gitee
+on:
+  # 标签流水线通过 GITHUB_TOKEN 创建 Release 后直接调用。
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      commit:
+        type: string
+        required: true
+      release_id:
+        type: string
+        required: true
+    secrets:
+      GITEE_TOKEN:
+        required: true
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 要重新同步说明的正式版本标签
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: 仅同步标题和更新说明
+    if: github.event_name != 'release' || (!github.event.release.draft && !github.event.release.prerelease && startsWith(github.event.release.tag_name, 'v'))
+    continue-on-error: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    concurrency:
+      group: gitee-notes-${{ inputs.tag || github.event.release.tag_name }}
+      cancel-in-progress: false
+    env:
+      VERSION_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      EXPECTED_COMMIT: ${{ inputs.commit || (github.event_name == 'release' && github.sha) || '' }}
+      EXPECTED_RELEASE_ID: ${{ inputs.release_id || github.event.release.id }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.commit || github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 读取 GitHub 正式版
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$VERSION_TAG" =~ ^v[0-9A-Za-z][0-9A-Za-z_.+-]{0,126}$ ]]
+          tag_uri="$(jq -rn --arg tag "$VERSION_TAG" '$tag | @uri')"
+          local_tag="$(git rev-parse --verify "refs/tags/$VERSION_TAG")"
+          remote_tag="$(gh api "repos/{owner}/{repo}/git/ref/tags/$tag_uri" --jq .object.sha)"
+          [[ "$local_tag" == "$remote_tag" ]] || { echo 'GitHub 标签已变化，停止同步' >&2; exit 1; }
+          gh api "repos/{owner}/{repo}/releases/tags/$tag_uri" > "$RUNNER_TEMP/github-release.json"
+          jq -e --arg id "$EXPECTED_RELEASE_ID" '$id == "" or (.id | tostring) == $id' "$RUNNER_TEMP/github-release.json" >/dev/null
+      - name: 创建或更新 Gitee 正式版说明
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          python3 -B scripts/publish-gitee.py "$VERSION_TAG" --commit "$EXPECTED_COMMIT" \
+            --github-release "$RUNNER_TEMP/github-release.json" --wait-seconds 120
+      - if: failure()
+        run: echo '::warning::Gitee 说明同步失败。核对同名标签和 GITEE_TOKEN 后，可单独重跑「同步 GitHub 发行说明到 Gitee」。'
