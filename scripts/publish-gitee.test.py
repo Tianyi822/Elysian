@@ -182,7 +182,7 @@ class PublishTest(unittest.TestCase):
             self.assertEqual(self.publisher.files[url], body)
         self.assertEqual(self.publisher.uploads, 5)
 
-    def test_foreign_tag_and_quota_refused_before_release_creation(self):
+    def test_foreign_tag_refused_but_quota_preserves_source(self):
         self.publisher.tags['v1.0.0'] = 'b' * 40
         with self.assertRaises(ValueError):
             self.run_publish()
@@ -190,7 +190,20 @@ class PublishTest(unittest.TestCase):
         self.publisher.tags['v1.0.0'] = COMMIT
         with patch.object(publish, 'MAX_TOTAL', 1), self.assertRaises(ValueError):
             self.run_publish()
-        self.assertEqual(self.publisher.releases, {})
+        self.assertIn('elysian-source/v1 ' + COMMIT, self.publisher.releases['v1.0.0']['body'])
+        self.assertNotIn('安装包]', self.publisher.releases['v1.0.0']['body'])
+
+    def test_source_only_then_backfill_then_delayed_source_retry(self):
+        with patch.object(self.publisher, 'quota', side_effect=AssertionError):
+            publish.publish(None, COMMIT, 'v1.0.0', self.publisher)
+        self.assertEqual(self.publisher.uploads, 0)
+        self.run_publish()
+        notes = self.publisher.releases['v1.0.0']['body']
+        self.assertNotIn('elysian-source/v1', notes)
+        publish.publish(None, COMMIT, 'v1.0.0', self.publisher)
+        self.assertEqual(self.publisher.releases['v1.0.0']['body'], notes)
+        self.assertEqual(self.publisher.uploads, 5)
+        self.assertEqual(len(self.publisher.releases), 1)
 
     def test_resume_quota_reserves_only_missing_files(self):
         self.publisher.fail_after = 2
