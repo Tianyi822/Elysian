@@ -198,28 +198,34 @@ class GitHubIndexedDownloadTest(unittest.TestCase):
 
 
 class GiteeDownloadTest(unittest.TestCase):
-    def fixture(self, change=None, incomplete_newer=False, tag_commit=COMMIT):
-        body = archive()
+    def fixture(self, change=None, incomplete_newer=False, tag_commit=COMMIT, without_index=False):
+        packages = {f'elysian-linux-{arch}.tar.gz': archive(arch=arch) for arch in ('amd64', 'arm64')}
         base = f'https://gitee.com/{release.GITEE_REPO}/releases/download/v1.0.0/'
         index = dict(schema=release.INDEX_SCHEMA, repository=release.REPO, commit=COMMIT, os='linux', artifacts={})
         assets = []
         for arch in ['amd64', 'arm64']:
             name = f'elysian-linux-{arch}.tar.gz'
+            body = packages[name]
             index['artifacts'][arch] = dict(name=name, size=len(body), sha256=hashlib.sha256(body).hexdigest())
             assets.extend([dict(name=name, size=len(body), browser_download_url=base+name),
                            dict(name=name+'.sha256', size=93, browser_download_url=base+name+'.sha256')])
         if change:
             change(index, assets)
         marker = json.dumps(index).encode()
-        assets.append(dict(name='release-index.json', size=len(marker), browser_download_url=base+'release-index.json'))
+        if not without_index:
+            assets.append(dict(name='release-index.json', size=len(marker), browser_download_url=base+'release-index.json'))
         requests = []
         def get(url):
             requests.append(url)
             self.assertNotIn('github', url)
             if url == base+'release-index.json':
                 return io.BytesIO(marker)
-            if url == base+'elysian-linux-amd64.tar.gz':
-                return io.BytesIO(body)
+            if url.endswith('.sha256'):
+                name = url.rsplit('/', 1)[-1][:-7]
+                item = index['artifacts'][name.split('-')[-1].split('.')[0]]
+                return io.BytesIO((item['sha256'] + '  ' + item['name'] + '\n').encode())
+            if url.startswith(base) and url.endswith('.tar.gz'):
+                return io.BytesIO(packages[url.rsplit('/', 1)[-1]])
             if '/releases/tags/' in url:
                 result = dict(id=2 if url.endswith('v1.1.0') else 1, tag_name=url.rsplit('/', 1)[-1], prerelease=False)
             elif '/attach_files?' in url:
@@ -257,6 +263,36 @@ class GiteeDownloadTest(unittest.TestCase):
         get, _ = self.fixture(incomplete_newer=True)
         with patch.object(release, 'get', get):
             self.assertEqual(release.gitee_asset('amd64', '')[0], COMMIT)
+
+    def test_gitee_accepts_manual_packages_without_index(self):
+        for arch in ('amd64', 'arm64'):
+            get, requests = self.fixture(without_index=True)
+            with tempfile.TemporaryDirectory() as temp, patch.object(release, 'get', get):
+                output = Path(temp) / 'bundle'
+                self.assertEqual(release.download(output, arch, '', 'gitee'), COMMIT)
+            self.assertTrue(requests[-1].endswith(f'elysian-linux-{arch}.tar.gz'))
+            self.assertFalse(any(url.endswith('release-index.json') for url in requests))
+
+    def test_manual_packages_reject_incomplete_or_corrupt_files(self):
+        for change in [lambda i, a: a.pop(2),
+                       lambda i, a: a.pop(3),
+                       lambda i, a: a[1].update(size=94),
+                       lambda i, a: i['artifacts']['amd64'].update(sha256='0'*64),
+                       lambda i, a: i['artifacts']['arm64'].update(name='elysian-linux-amd64.tar.gz'),
+                       lambda i, a: a[0].update(browser_download_url='https://example.com/package')]:
+            get, _ = self.fixture(change, without_index=True)
+            with tempfile.TemporaryDirectory() as temp, patch.object(release, 'get', get), self.assertRaises(ValueError):
+                release.download(Path(temp)/'bundle', 'amd64', COMMIT, 'gitee')
+
+    def test_manual_package_must_match_commit_inside_archive(self):
+        get, _ = self.fixture(tag_commit='b'*40, without_index=True)
+        with tempfile.TemporaryDirectory() as temp, patch.object(release, 'get', get), self.assertRaisesRegex(ValueError, '安装包提交'):
+            release.download(Path(temp)/'bundle', 'amd64', 'b'*40, 'gitee')
+
+    def test_gitee_pinned_source_only_commit_cannot_install_older_release(self):
+        get, _ = self.fixture(incomplete_newer=True)
+        with patch.object(release, 'get', get), self.assertRaises(release.ReleaseNotReady):
+            release.gitee_asset('amd64', 'b'*40)
 
     def test_gitee_exact_sha_does_not_accept_retargeted_tag(self):
         get, _ = self.fixture(tag_commit='b'*40)

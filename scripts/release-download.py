@@ -195,6 +195,41 @@ def gitee_asset(arch, requested):
     raise ReleaseNotReady('暂无匹配且已就绪的 Gitee 正式安装包；请等待 v* 标签流水线完成')
 
 
+def gitee_checksum(asset, base, name):
+    """读取人工补发的 .sha256 文件，返回与文件名绑定的摘要。"""
+    url = base + name + '.sha256'
+    if (asset.get('browser_download_url') != url or type(asset.get('size')) is not int
+            or not 0 < asset['size'] <= 1024):
+        raise ValueError('Gitee 校验文件地址或大小无效')
+    with get(url) as response:
+        body = response.read(1025)
+    if len(body) != asset['size'] or len(body) > 1024:
+        raise ValueError('Gitee 校验文件大小无效')
+    try:
+        line = body.decode('ascii')
+    except UnicodeDecodeError:
+        raise ValueError('Gitee 校验文件编码无效') from None
+    match = re.fullmatch(r'([a-f0-9]{64})  (elysian-linux-(?:amd64|arm64)\.tar\.gz)\n', line)
+    if not match or match.group(2) != name:
+        raise ValueError('Gitee 校验文件内容无效')
+    return match.group(1)
+
+
+def gitee_manual_asset(arch, base, assets):
+    """无索引时要求两套附件齐全，下载后再按标签提交核对包内清单。"""
+    packages = {}
+    for target in ['amd64', 'arm64']:
+        name = f'elysian-linux-{target}.tar.gz'
+        asset, checksum = assets.get(name), assets.get(name + '.sha256')
+        if not asset or not checksum:
+            raise ReleaseNotReady('Gitee 双架构安装包或 SHA256 文件不完整')
+        if (asset.get('browser_download_url') != base + name or type(asset.get('size')) is not int
+                or not 0 < asset['size'] <= 100000000):
+            raise ValueError('Gitee 安装包地址或大小无效')
+        packages[target] = dict(asset, digest='sha256:' + gitee_checksum(checksum, base, name))
+    return packages[arch]
+
+
 def gitee_release_asset(arch, commit, tag, prerelease=False):
     # 迁移可以显式核验旧预览版，但安装器只选择 v* 正式发行版。
     encoded_tag = urllib.parse.quote(tag, safe='')
@@ -203,7 +238,11 @@ def gitee_release_asset(arch, commit, tag, prerelease=False):
     if release.get('tag_name') != tag or release.get('prerelease') is not prerelease or type(release.get('id')) is not int or release['id'] <= 0:
         raise ValueError('Gitee 发布信息无效')
     rows = metadata(f"https://gitee.com/api/v5/repos/{GITEE_REPO}/releases/{release['id']}/attach_files?per_page=100")
-    asset = indexed_asset(arch, commit, base, release_assets(rows), 'gitee')
+    assets = release_assets(rows)
+    if 'release-index.json' in assets:
+        asset = indexed_asset(arch, commit, base, assets, 'gitee')
+    else:
+        asset = gitee_manual_asset(arch, base, assets)
     if gitee_tag_commit(tag) != commit:
         raise ValueError('Gitee 发版标签与提交不一致')
     return commit, asset
