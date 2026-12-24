@@ -108,7 +108,7 @@ func (s *Service) Info(access *kardia.Context) (domainpanel.Info, error) {
 }
 
 // CheckUpdate 按更新策略查一次上游，返回可更新到的目标提交或标签。
-func (s *Service) CheckUpdate(access *kardia.Context, channel, source string) (domainpanel.Update, error) {
+func (s *Service) CheckUpdate(access *kardia.Context, channel string) (domainpanel.Update, error) {
 	if s.deps.Authorize != nil {
 		if err := s.deps.Authorize(tools.Lifetime(access)); err != nil {
 			return domainpanel.Update{}, err
@@ -123,11 +123,11 @@ func (s *Service) CheckUpdate(access *kardia.Context, channel, source string) (d
 		defer cancel()
 		return s.deps.Manager.Source.Check(ctx, picked)
 	}
-	return s.deps.Manager.CheckFrom(tools.Lifetime(access), picked, domainpanel.UpdateSource(source))
+	return s.deps.Manager.Check(tools.Lifetime(access), picked)
 }
 
-// History 返回所选来源的正式发版记录，limit<=0 时取配置缺省值。
-func (s *Service) History(access *kardia.Context, channel, source string, limit int) ([]domainpanel.ReleaseLog, error) {
+// History 返回 GitHub 和 Gitee 的正式发版记录，limit<=0 时取配置缺省值。
+func (s *Service) History(access *kardia.Context, channel string, limit int) ([]domainpanel.ReleaseLog, error) {
 	if s.deps.Authorize != nil {
 		if err := s.deps.Authorize(tools.Lifetime(access)); err != nil {
 			return nil, err
@@ -142,7 +142,7 @@ func (s *Service) History(access *kardia.Context, channel, source string, limit 
 	if limit > 100 {
 		return nil, errors.New("更新历史最多读取 100 条")
 	}
-	return s.deps.Manager.ReleasesFrom(tools.Lifetime(access), domainpanel.UpdateSource(source), limit)
+	return s.deps.Manager.ReleasesFrom(tools.Lifetime(access), domainpanel.SourceAuto, limit)
 }
 
 func (s *Service) channel(channel string) (domainpanel.UpdateChannel, error) {
@@ -176,14 +176,13 @@ func (s *Service) descriptors() []tools.Descriptor {
 		},
 		{
 			Name:        "panel_update_history",
-			Description: fmt.Sprintf("列出所选发行版来源的正式版本、发布说明与发布时间，缺省 %d 条，最多 100 条", s.cfg.HistoryLimit),
+			Description: fmt.Sprintf("列出 GitHub 和 Gitee 的正式版本、发布说明与发布时间，缺省 %d 条，最多 100 条", s.cfg.HistoryLimit),
 			Parameters: tools.Schema{
 				Type:     tools.SchemaObject,
 				Required: []string{"channel"},
 				Properties: map[string]tools.Schema{
 					"channel": {Type: tools.SchemaString, Enum: tools.EnumOf(Channels...), Description: "更新策略"},
 					"limit":   {Type: tools.SchemaInteger, Description: "条数上限，缺省用配置值"},
-					"source":  {Type: tools.SchemaString, Enum: tools.EnumOf(string(domainpanel.SourceGitHub), string(domainpanel.SourceGitee)), Description: "发行版来源，缺省 GitHub"},
 				},
 			},
 			Handler: s.handleHistory,
@@ -192,7 +191,7 @@ func (s *Service) descriptors() []tools.Descriptor {
 	for i := range descriptors {
 		descriptors[i].Metadata = tools.Metadata{Domain: "panel", Action: descriptors[i].Name, Effect: "read", Exposure: "agent", ReadOnly: true, Default: true, Version: "1"}
 		if descriptors[i].Name == "panel_update_history" {
-			descriptors[i].Metadata.Version = "2"
+			descriptors[i].Metadata.Version = "3"
 		}
 	}
 	return descriptors
@@ -204,15 +203,13 @@ func (s *Service) handleInfo(access *kardia.Context, _ tools.Arguments) (any, er
 
 func (s *Service) handleCheckUpdate(access *kardia.Context, args tools.Arguments) (any, error) {
 	channel, _ := tools.StringArg(args, "channel")
-	source, _ := tools.StringArg(args, "source")
-	return s.CheckUpdate(access, channel, source)
+	return s.CheckUpdate(access, channel)
 }
 
 func (s *Service) handleHistory(access *kardia.Context, args tools.Arguments) (any, error) {
 	channel, _ := tools.StringArg(args, "channel")
 	limit, _ := tools.IntArg(args, "limit")
-	source, _ := tools.StringArg(args, "source")
-	releases, err := s.History(access, channel, source, limit)
+	releases, err := s.History(access, channel, limit)
 	if err != nil {
 		return nil, err
 	}

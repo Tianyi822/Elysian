@@ -76,10 +76,9 @@ func matchesBuiltinCatalog(snapshot CapabilitySnapshot, o Operation, current too
 	return catalogfrozen.Compatible(o, current, snapshot.AuthorizationMode != AuthorizationOnDemand)
 }
 
-// compatibleLegacyPanelHistory preserves the exact v1 history descriptor and
-// argument validation for Runs created before the source parameter was added.
+// v1 与当前版本均只读 GitHub。带来源选择的 v2 由目录变更门禁拒绝。
 func compatibleLegacyPanelHistory(operation Operation, current tools.PublicSchema) bool {
-	if current.Name != "panel_update_history" || current.Metadata.Version != "2" || current.Metadata.ReadOnly != true {
+	if current.Name != "panel_update_history" || current.Metadata.Version != "3" || current.Metadata.ReadOnly != true {
 		return false
 	}
 	legacy := tools.PublicSchema{

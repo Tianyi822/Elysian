@@ -4,6 +4,7 @@ package panel
 import (
 	"context"
 	"fmt"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"elysian/server/internal/agent/tools"
 	"elysian/server/internal/config"
 	domainpanel "elysian/server/internal/panel"
+	"elysian/server/internal/seam"
 )
 
 // fakeHost 是 panel.Host 的替身：只记录调用，一切动作都成功。
@@ -104,7 +106,6 @@ func manager(t *testing.T, host domainpanel.Host, source domainpanel.Source) dom
 		Store:      domainpanel.Store{Root: t.TempDir()},
 		Host:       host,
 		Source:     source,
-		Sources:    map[domainpanel.UpdateSource]domainpanel.Source{domainpanel.SourceGitHub: source, domainpanel.SourceGitee: source},
 		Ports:      config.DefaultPanelNetwork(),
 		Enabled:    true,
 		Executable: "/usr/local/bin/elysian",
@@ -217,7 +218,23 @@ func TestUpdateHistoryUsesConfiguredAndGivenLimit(t *testing.T) {
 	}
 }
 
-func TestHistoryToolDeclaresSourceAndSupportsOneHundredRows(t *testing.T) {
+func TestReleaseRouteThroughRegisteredTool(t *testing.T) {
+	source := &fakeSource{releases: []domainpanel.ReleaseLog{{Tag: "v1.2.0", Notes: "更新说明"}}}
+	m := manager(t, &fakeHost{available: true}, source)
+	root, registry := install(t, Deps{Manager: m}, Config{})
+	called := false
+	ctx := seam.WithPanelTools(t.Context(), func(_ context.Context, name string, args map[string]any) (any, error) {
+		called = true
+		return registry.Execute(root, name, args)
+	})
+	response := httptest.NewRecorder()
+	m.Router().ServeHTTP(response, httptest.NewRequestWithContext(ctx, "GET", "/releases?source=github", nil))
+	if !called || response.Code != 200 || !strings.Contains(response.Body.String(), "v1.2.0") {
+		t.Fatalf("更新日志工具派发失败：called=%v HTTP %d %s", called, response.Code, response.Body.String())
+	}
+}
+
+func TestHistoryToolUsesGitHubAndSupportsOneHundredRows(t *testing.T) {
 	rows := make([]domainpanel.ReleaseLog, 100)
 	for i := range rows {
 		rows[i] = domainpanel.ReleaseLog{Tag: "v1.0." + fmt.Sprint(i), Notes: "说明"}
@@ -231,12 +248,15 @@ func TestHistoryToolDeclaresSourceAndSupportsOneHundredRows(t *testing.T) {
 			break
 		}
 	}
-	if descriptor.Name == "" || descriptor.Metadata.Version != "2" || !strings.Contains(descriptor.Description, "正式版本") {
+	if descriptor.Name == "" || descriptor.Metadata.Version != "3" || !strings.Contains(descriptor.Description, "正式版本") {
 		t.Fatalf("历史工具描述或版本不符：%+v", descriptor)
 	}
-	value, err := registry.Execute(root, "panel_update_history", tools.Arguments{"channel": "release", "source": "gitee", "limit": 100})
+	if _, err := registry.Execute(root, "panel_update_history", tools.Arguments{"channel": "release", "source": "unsupported"}); err == nil {
+		t.Fatal("更新日志工具不应接受来源选项")
+	}
+	value, err := registry.Execute(root, "panel_update_history", tools.Arguments{"channel": "release", "limit": 100})
 	if err != nil {
-		t.Fatalf("指定来源读取失败：%v", err)
+		t.Fatalf("读取 GitHub 失败：%v", err)
 	}
 	if got := value.([]domainpanel.ReleaseLog); len(got) != 100 || source.gotLimit != 100 {
 		t.Fatalf("100 条历史未返回完整：count=%d sourceLimit=%d", len(got), source.gotLimit)
