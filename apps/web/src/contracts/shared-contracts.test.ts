@@ -657,7 +657,7 @@ describe('网站域词典', () => {
     expect(contracts.parseProjectNameFromGitUrl('https://github.com/acme/order-api.git')).toBe(
       'order-api',
     )
-    expect(contracts.parseProjectNameFromGitUrl('https://gitee.com/acme/user-web')).toBe('user-web')
+    expect(contracts.parseProjectNameFromGitUrl('https://git.example.com/acme/user-web')).toBe('user-web')
     expect(contracts.parseProjectNameFromGitUrl('git@github.com:acme/webhook-gateway.git')).toBe(
       'webhook-gateway',
     )
