@@ -18,12 +18,19 @@ type Worker struct {
 	Store   Store
 	Host    Host
 	Source  Source
-	Sources map[UpdateSource]Source
 	Install string
 	// CLIBin／CLIVerify 是全局 ely 命令注册的可注入落点：生产缺省 /usr/local/bin/ely
 	// 与真实 --version 校验；测试注入临时路径与桩校验，避免触碰系统目录、执行假二进制。
 	CLIBin    string
 	CLIVerify func(context.Context, string, string) error
+}
+
+type sourceReleaseDownloader interface {
+	DownloadSource(context.Context, string, string, string) error
+}
+
+type sourceReleaseBuilder interface {
+	PrepareSourceRelease(context.Context, string, string, string, string) (string, error)
 }
 
 // 回滚预算按最坏情况给足：数据快照原位恢复 + 逐条防火墙规则命令 + 启动 + 60 秒健康
@@ -223,13 +230,10 @@ func (w Worker) execute(ctx context.Context, r *taskRecord) error {
 		return err
 	}
 	if r.Kind == "update" {
-		if r.UpdateSource == SourceGitee && r.UpdateDelivery != PrecompiledDelivery {
-			return fmt.Errorf("旧 Gitee 源码更新任务不可重新派发，请重新检查更新")
-		}
-		if resumeDownload && r.UpdateDelivery != PrecompiledDelivery {
+		if resumeDownload && delivery(r.UpdateDelivery) != PrecompiledDelivery {
 			return fmt.Errorf("只有预编译更新可以重新下载安装包")
 		}
-		selectedSource, selectErr := selectSource(w.Source, r.UpdateSource, w.Sources)
+		selectedSource, selectErr := (Manager{Source: w.Source}).selectSource(normalizeSource(r.UpdateSource))
 		if selectErr != nil {
 			return selectErr
 		}
@@ -242,7 +246,7 @@ func (w Worker) execute(ctx context.Context, r *taskRecord) error {
 		if r.UpdateChannel == ChannelRelease {
 			strategy = r.ReleaseTag
 		}
-		w.Store.appendLog(r.ID, "更新来源："+sourceLabel(r.UpdateSource)+"\n版本："+strategy+"\n目标提交："+r.TargetCommit+"\n")
+		w.Store.appendLog(r.ID, "更新来源："+sourceName(r.UpdateSource)+"\n版本："+strategy+"\n目标提交："+r.TargetCommit+"\n")
 		stage := filepath.Join("/var/tmp/elysian-build", r.ID)
 		defer os.RemoveAll(stage)
 		if err = os.MkdirAll(filepath.Dir(stage), 0711); err != nil {
@@ -258,7 +262,15 @@ func (w Worker) execute(ctx context.Context, r *taskRecord) error {
 			r.UpdatedAt = value.UpdatedAt
 			return w.Store.lock(func() error { return w.Store.save(*r) })
 		})
-		err = selectedSource.Download(downloadCtx, r.TargetCommit, source)
+		if r.UpdateDelivery == SourceDelivery {
+			downloader, ok := selectedSource.(sourceReleaseDownloader)
+			if !ok {
+				return fmt.Errorf("当前更新来源不支持源码归档下载")
+			}
+			err = downloader.DownloadSource(downloadCtx, r.ReleaseTag, r.TargetCommit, source)
+		} else {
+			err = downloadPinned(downloadCtx, selectedSource, r.ReleaseTag, r.TargetCommit, source)
+		}
 		cancelDownload()
 		if err != nil {
 			return err
@@ -272,9 +284,20 @@ func (w Worker) execute(ctx context.Context, r *taskRecord) error {
 		if err = w.phase(r, "preparing-release"); err != nil {
 			return err
 		}
-		buildCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		buildCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()
-		r.Candidate, err = w.Host.PrepareRelease(buildCtx, source, r.TargetCommit, r.ID)
+		if r.UpdateDelivery == SourceDelivery {
+			builder, ok := w.Host.(sourceReleaseBuilder)
+			if !ok {
+				return fmt.Errorf("当前宿主不支持源码构建")
+			}
+			if err = w.phase(r, "building"); err != nil {
+				return err
+			}
+			r.Candidate, err = builder.PrepareSourceRelease(buildCtx, source, r.TargetCommit, r.ReleaseTag, r.ID)
+		} else {
+			r.Candidate, err = w.Host.PrepareRelease(buildCtx, source, r.TargetCommit, r.ID)
+		}
 		if err != nil {
 			return err
 		}

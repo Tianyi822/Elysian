@@ -327,3 +327,11 @@ func (s GiteeSource) Download(ctx context.Context, sha, destination string) erro
 	}
 	return downloadRelease(ctx, s.client(), "Gitee", asset, sha, destination)
 }
+
+// DownloadSource 只用于带有明确源码标记、且标签提交已核对的 Gitee 发行版。
+func (s GiteeSource) DownloadSource(ctx context.Context, tag, sha, destination string) error {
+	if err := s.verifySource(ctx, tag, sha); err != nil {
+		return err
+	}
+	return downloadSourceArchive(ctx, s.client(), "Gitee", "https://gitee.com/"+GiteeRepository+"/repository/archive/"+url.PathEscape(tag)+".tar.gz", destination, sha)
+}

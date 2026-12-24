@@ -316,3 +316,88 @@ func extractSource(reader io.Reader, destination string) error {
 		}
 	}
 }
+
+const maxSourceArchive = int64(1 << 30)
+
+// downloadSourceArchive 保持源码下载与预编译包一样的总时限和空闲保护，解包时
+// 复用 extractSource 的根目录、路径遍历、链接和大小门禁。
+func downloadSourceArchive(ctx context.Context, client *http.Client, source, address, destination, sha string) error {
+	ctx, cancelBudget := context.WithTimeout(ctx, releaseDownloadTimeout)
+	defer cancelBudget()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	idle := time.AfterFunc(releaseDownloadIdleTimeout, func() { cancel(errReleaseDownloadIdle) })
+	defer idle.Stop()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "Elysian-panel-updater")
+	response, err := client.Do(req)
+	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return fmt.Errorf("%s 源码下载失败：%w", source, cause)
+		}
+		return fmt.Errorf("%s 源码下载失败：%w", source, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s 源码下载失败：HTTP %d", source, response.StatusCode)
+	}
+	if response.ContentLength > maxSourceArchive {
+		return fmt.Errorf("%s 源码归档超过 1 GiB 限制", source)
+	}
+	archive, err := os.CreateTemp(filepath.Dir(destination), "source-*.tar.gz")
+	if err != nil {
+		return err
+	}
+	archiveName := archive.Name()
+	defer os.Remove(archiveName)
+	defer archive.Close()
+	knownSize := response.ContentLength > 0
+	var writer io.Writer = archive
+	var progress *releaseProgressWriter
+	if reporter, ok := ctx.Value(downloadProgressKey{}).(downloadReporter); ok && knownSize {
+		progress = &releaseProgressWriter{writer: archive, value: downloadProgress{FileName: "source.tar.gz", TotalBytes: response.ContentLength}, started: time.Now(), report: reporter}
+		writer = progress
+		if err = progress.publish("downloading", true); err != nil {
+			return err
+		}
+	}
+	_, err = io.Copy(writer, io.LimitReader(downloadActivityReader{response.Body, idle}, maxSourceArchive+1))
+	idle.Stop()
+	if err != nil {
+		cause := context.Cause(ctx)
+		if cause == nil {
+			cause = err
+		}
+		return fmt.Errorf("%s 源码下载中断：%w", source, cause)
+	}
+	if info, statErr := archive.Stat(); statErr != nil || info.Size() <= 0 || info.Size() > maxSourceArchive || knownSize && info.Size() != response.ContentLength {
+		return fmt.Errorf("%s 源码归档大小无效", source)
+	}
+	if progress != nil {
+		if err = progress.publish("verifying", true); err != nil {
+			return err
+		}
+	}
+	if _, err = archive.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	if err = extractSource(archive, destination); err != nil {
+		return fmt.Errorf("%s 源码归档解包失败：%w", source, err)
+	}
+	for _, required := range []string{"package.json", "bun.lock", "apps/server-go/go.mod", "scripts/build-release.sh", "scripts/package-release.mjs"} {
+		info, statErr := os.Stat(filepath.Join(destination, filepath.FromSlash(required)))
+		if statErr != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("源码归档缺少构建文件：%s", required)
+		}
+	}
+	_ = sha // 提交身份已经由调用方通过标签 API 核实
+	if progress != nil {
+		if err = progress.publish("ready", true); err != nil {
+			return err
+		}
+	}
+	return nil
+}

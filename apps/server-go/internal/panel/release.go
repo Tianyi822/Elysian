@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"elysian/server/internal/shared"
 )
 
 const PrecompiledDelivery = "precompiled/v1"
@@ -250,6 +252,106 @@ func (s GitHubSource) Download(ctx context.Context, sha, destination string) err
 		return err
 	}
 	return downloadRelease(ctx, s.client(), "GitHub", target.asset, sha, destination)
+}
+
+// DownloadSource 只用于已经由自动来源选择确认的源码交付任务。
+func (s GitHubSource) DownloadSource(ctx context.Context, tag, sha, destination string) error {
+	if !safeReleaseTag.MatchString(tag) || !commitPattern.MatchString(sha) {
+		return errors.New("源码更新目标身份无效")
+	}
+	resolved, err := s.tagCommit(ctx, tag)
+	if err != nil {
+		return err
+	}
+	if resolved != sha {
+		return errors.New("GitHub 源码标签与提交不一致")
+	}
+	return downloadSourceArchive(ctx, s.client(), "GitHub", "https://github.com/"+panelRepository+"/archive/refs/tags/"+url.PathEscape(tag)+".tar.gz", destination, sha)
+}
+
+// PrepareSourceRelease 使用仓库内正式构建脚本生成当前架构的安装目录，再沿用
+// 预编译包相同的 release.json、文件摘要、ELF 架构和 release-info 校验。
+func (h SystemHost) PrepareSourceRelease(ctx context.Context, source, sha, tag, id string) (string, error) {
+	if !safeReleaseTag.MatchString(tag) || !commitPattern.MatchString(sha) || !idPattern.MatchString(id) {
+		return "", errors.New("源码构建目标身份无效")
+	}
+	root, err := filepath.Abs(source)
+	if err != nil {
+		return "", err
+	}
+	if info, statErr := os.Stat(filepath.Join(root, "scripts", "build-release.sh")); statErr != nil || !info.Mode().IsRegular() {
+		return "", errors.New("源码缺少正式构建脚本")
+	}
+	toolchainScript := filepath.Join(installRoot, "current", "scripts", "install.sh")
+	if info, statErr := os.Stat(toolchainScript); statErr != nil || !info.Mode().IsRegular() {
+		return "", errors.New("当前安装缺少源码构建工具链准备脚本")
+	}
+	output := filepath.Join(root, ".elysian-build-output")
+	if err = os.RemoveAll(output); err != nil {
+		return "", err
+	}
+	if err = os.MkdirAll(output, 0700); err != nil {
+		return "", err
+	}
+	buildEnv := []string{
+		"PATH=/usr/local/go/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"LANG=C.UTF-8", "HOME=/var/lib/elysian", "GOMAXPROCS=1", "GOMEMLIMIT=512MiB", "GOFLAGS=-trimpath -p=1",
+		"ELYSIAN_RELEASE_TAG=" + tag,
+		"GOPROXY=" + envOr("ELYSIAN_GOPROXY", "https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|direct"),
+		"BUN_CONFIG_REGISTRY=" + envOr("ELYSIAN_BUN_REGISTRY", "https://registry.npmmirror.com"),
+	}
+	run := func(name string, args ...string) error {
+		cmd := shared.SystemCommandContext(ctx, name, args...)
+		cmd.Env = buildEnv
+		writer := logWriter{store: h.Store, id: id}
+		cmd.Stdout, cmd.Stderr = writer, writer
+		if err := cmd.Run(); err != nil {
+			if ctx.Err() != nil {
+				return fmt.Errorf("源码构建已取消或超时：%w", ctx.Err())
+			}
+			return fmt.Errorf("源码构建命令 %s 失败：%w", filepath.Base(name), err)
+		}
+		return nil
+	}
+	h.Store.appendLog(id, "源码构建先准备锁定工具链 Go 1.27.4 与 Bun 1.4.2，再使用 GOMAXPROCS=1、GOMEMLIMIT=512MiB 串行编译\n")
+	if err = run("/bin/bash", toolchainScript, "--prepare-source-build"); err != nil {
+		return "", fmt.Errorf("源码构建工具链准备失败：%w", err)
+	}
+	if err = run("/bin/bash", filepath.Join(root, "scripts", "build-release.sh"), root, output, sha); err != nil {
+		return "", err
+	}
+	if err = run("bun", filepath.Join(root, "scripts", "package-release.mjs"), root, output, sha, runtime.GOARCH); err != nil {
+		return "", err
+	}
+	packageDir := filepath.Join(output, "elysian-linux-"+runtime.GOARCH)
+	candidate, err := stageRelease(packageDir, installRoot, sha, id)
+	if err != nil {
+		return "", err
+	}
+	raw, err := h.command(ctx, candidate, "release-info")
+	if err != nil {
+		return "", err
+	}
+	var info struct {
+		DockerFirewall string `json:"dockerFirewall"`
+	}
+	if err = json.Unmarshal([]byte(raw), &info); err != nil {
+		return "", fmt.Errorf("读取源码候选版本发布信息：%w", err)
+	}
+	if info.DockerFirewall == "v1" {
+		if _, err = h.command(ctx, candidate, "docker-firewall-check", h.DockerSocket); err != nil {
+			return "", fmt.Errorf("源码候选版本 Docker 防火墙预检未通过：%w", err)
+		}
+	}
+	h.Store.appendLog(id, "源码构建、安装包打包与候选版本校验完成\n")
+	return candidate, nil
+}
+
+func envOr(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
 }
 
 func downloadRelease(ctx context.Context, client *http.Client, source string, asset releaseAsset, sha, destination string) error {

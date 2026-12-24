@@ -178,10 +178,3 @@ type Host interface {
 	DeleteRule(context.Context, string) error
 	VerifyRules(context.Context, config.PanelNetwork) error
 }
-
-func sourceLabel(source UpdateSource) string {
-	if normalizeSource(source) == SourceGitee {
-		return "Gitee"
-	}
-	return "GitHub"
-}
