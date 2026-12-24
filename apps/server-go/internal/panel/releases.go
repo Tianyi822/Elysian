@@ -48,7 +48,7 @@ func (s Store) readReleaseCache(source UpdateSource) []ReleaseLog {
 	}
 	seen := make(map[string]bool, len(cache.Releases))
 	for _, row := range cache.Releases {
-		if row.Tag == "" || len(row.Tag) > 1024 || seen[row.Tag] {
+		if row.Tag == "" || len(row.Tag) > 1024 || seen[row.Tag] || (row.Source != "" && row.Source != normalizeSource(source)) {
 			return nil
 		}
 		seen[row.Tag] = true
@@ -78,9 +78,8 @@ func mergeReleases(cached, upstream []ReleaseLog, limit int) []ReleaseLog {
 		if row.Tag == "" {
 			continue
 		}
-		if _, exists := byTag[row.Tag]; !exists || row.Source == SourceGitee {
-			byTag[row.Tag] = row
-		}
+		// 两站都会在同一正式版补传安装包并更新正文。
+		byTag[row.Tag] = row
 	}
 	rows := make([]ReleaseLog, 0, len(byTag))
 	for _, row := range byTag {
@@ -126,8 +125,13 @@ func sameReleases(a, b []ReleaseLog) bool {
 	return true
 }
 
-// ReleasesFrom 返回正式发版记录。已有版本沿用本地缓存，新版本从上游补充，缓存最多保留 100 条。
+func (m Manager) Releases(ctx context.Context, limit int) ([]ReleaseLog, error) {
+	return m.ReleasesFrom(ctx, requestSource(ctx), limit)
+}
+
+// ReleasesFrom 按标签刷新正式发版记录，保留本次未返回的历史缓存，最多 100 条。
 func (m Manager) ReleasesFrom(ctx context.Context, source UpdateSource, limit int) ([]ReleaseLog, error) {
+	source = normalizeSource(source)
 	selected, err := m.selectSource(source)
 	if err != nil {
 		return nil, err

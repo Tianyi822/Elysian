@@ -26,7 +26,9 @@ type GitHubSource struct {
 
 var errGitHubNotFound = errors.New("更新仓库尚未公开或目标版本不存在")
 
-func DefaultSource() Source { return automaticSource{} }
+// DefaultSource 只代表面板未指定来源时的兼容默认值。实际更新请求会在
+// CheckFrom 中固定为 GitHub 或 Gitee，不再合并两个站点的结果，也不自动换源。
+func DefaultSource() Source { return GitHubSource{} }
 
 // errSourceNotArchive 表示 HTTP 状态正常但正文不是 gzip 归档，例如代理返回了网页。
 var errSourceNotArchive = errors.New("下载内容不是 gzip 归档")

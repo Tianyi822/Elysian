@@ -116,8 +116,8 @@ func (s *failingSource) Check(context.Context, UpdateChannel) (Update, error) {
 	return Update{}, errors.New("GitHub 不可达")
 }
 func TestDefaultSourceFailureDoesNotFallBack(t *testing.T) {
-	if _, ok := DefaultSource().(automaticSource); !ok {
-		t.Fatal("默认来源必须自动匹配发行版")
+	if _, ok := DefaultSource().(GitHubSource); !ok {
+		t.Fatal("默认来源应为 GitHub")
 	}
 	source := &failingSource{}
 	manager := Manager{Store: Store{Root: t.TempDir(), Inspector: storesqlite.Inspector{}}, Source: source}
@@ -131,14 +131,17 @@ func TestDefaultSourceFailureDoesNotFallBack(t *testing.T) {
 	}
 }
 
-func TestPanelUpdateRoutesDispatchAutomaticSelection(t *testing.T) {
+func TestPanelUpdateRoutesDispatchSelectedSource(t *testing.T) {
 	_, _, host := setupWorker(t, "update")
 	m := Manager{Host: host, Enabled: true}
 	for _, item := range []struct{ path, tool string }{{"/update", "panel_update_check"}, {"/releases", "panel_update_history"}} {
-		for _, choice := range []string{"", "github"} {
+		for _, choice := range []string{"", "auto", "github", "gitee"} {
 			called := false
 			ctx := seam.WithPanelTools(t.Context(), func(ctx context.Context, name string, args map[string]any) (any, error) {
 				called = true
+				if requestSource(ctx) != normalizeSource(UpdateSource(choice)) {
+					t.Fatalf("请求来源丢失：%s", choice)
+				}
 				if _, hasSource := args["source"]; name != item.tool || hasSource {
 					t.Fatalf("%s %+v", name, args)
 				}
@@ -163,5 +166,47 @@ func TestPanelUpdateRoutesDispatchAutomaticSelection(t *testing.T) {
 				t.Fatal(item, choice, res.Code, res.Body.String())
 			}
 		}
+	}
+}
+
+func TestGiteeSelectionNeverFallsBackToGitHub(t *testing.T) {
+	gh := &channelSource{}
+	gt := &failingSource{}
+	m := Manager{Store: Store{Root: t.TempDir()}, Source: gh, Sources: map[UpdateSource]Source{SourceGitee: gt}}
+	if _, err := m.CheckFrom(t.Context(), ChannelRelease, SourceGitee); err == nil || gt.checks != 1 || len(gh.checked) != 0 {
+		t.Fatalf("选择 Gitee 时换源：%v %+v %+v", err, gh, gt)
+	}
+	m.Sources = nil
+	src, err := m.selectSource(SourceGitee)
+	if _, ok := src.(GiteeSource); err != nil || !ok {
+		t.Fatalf("选择 Gitee 时复用了默认来源：%T %v", src, err)
+	}
+}
+
+func TestSelectedSourceRejectsDowngradeAndDeliveryChange(t *testing.T) {
+	old := ReleaseTag
+	t.Cleanup(func() { ReleaseTag = old })
+	ReleaseTag = "v1.3.0"
+	m := Manager{Store: Store{Root: t.TempDir()}, Sources: map[UpdateSource]Source{SourceGitee: &channelSource{}}}
+	if _, err := m.CheckFrom(t.Context(), ChannelRelease, SourceGitee); err == nil || !strings.Contains(err.Error(), "降级") {
+		t.Fatalf("未阻止降级：%v", err)
+	}
+	ReleaseTag = "v1.1.0"
+	u, err := m.CheckFrom(t.Context(), ChannelRelease, SourceGitee)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := submitInput{Channel: u.Channel, Source: u.Source, TargetCommit: u.TargetCommit, ReleaseTag: u.ReleaseTag, Delivery: SourceDelivery}
+	if m.checkedUpdate(input) == nil {
+		t.Fatal("预编译包检查不能授权源码构建")
+	}
+}
+
+func TestGitHubCacheRejectsPreviousMixedHistory(t *testing.T) {
+	store := Store{Root: t.TempDir()}
+	store.writeReleaseCache(SourceGitHub, []ReleaseLog{{Tag: "v1.2.0", Source: SourceGitee}})
+	m := Manager{Store: store, Source: &releasesTestSource{err: errors.New("offline")}}
+	if logs, err := m.ReleasesFrom(t.Context(), SourceGitHub, 30); err == nil || len(logs) != 0 {
+		t.Fatalf("旧合并缓存泄漏：%+v %v", logs, err)
 	}
 }

@@ -254,7 +254,7 @@ func (s GitHubSource) Download(ctx context.Context, sha, destination string) err
 	return downloadRelease(ctx, s.client(), "GitHub", target.asset, sha, destination)
 }
 
-// DownloadSource 只用于已经由自动来源选择确认的源码交付任务。
+// DownloadSource 仅供历史 GitHub 源码任务恢复使用。
 func (s GitHubSource) DownloadSource(ctx context.Context, tag, sha, destination string) error {
 	if !safeReleaseTag.MatchString(tag) || !commitPattern.MatchString(sha) {
 		return errors.New("源码更新目标身份无效")

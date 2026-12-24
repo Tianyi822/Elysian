@@ -36,7 +36,7 @@ func releaseFixture(tag, notes string, day int) ReleaseLog {
 	return ReleaseLog{Tag: tag, Notes: notes, Time: &value}
 }
 
-func TestReleasesCachePreservesExistingTagsAndAddsNewOnes(t *testing.T) {
+func TestReleasesCacheRefreshesPackageLinksAndKeepsOlderTags(t *testing.T) {
 	store := Store{Root: t.TempDir()}
 	source := &releasesTestSource{releases: []ReleaseLog{
 		releaseFixture("v1.2.0", "原说明", 4),
@@ -51,16 +51,22 @@ func TestReleasesCachePreservesExistingTagsAndAddsNewOnes(t *testing.T) {
 		t.Fatalf("未写入发行版缓存：%v", err)
 	}
 
+	updated := "原说明\n\n[amd64 安装包](https://github.com/Tianyi822/Elysian/releases/download/v1.2.0/elysian-linux-amd64.tar.gz)"
 	source.releases = []ReleaseLog{
 		releaseFixture("v1.3.0", "新说明", 5),
-		releaseFixture("v1.2.0", "上游改写的说明", 4),
+		releaseFixture("v1.2.0", updated, 4),
 	}
 	second, err := manager.ReleasesFrom(context.Background(), SourceGitHub, 30)
 	if err != nil || len(second) != 3 {
 		t.Fatalf("合并发行版缓存错误：%+v %v", second, err)
 	}
-	if second[0].Tag != "v1.3.0" || second[0].Notes != "新说明" || second[1].Tag != "v1.2.0" || second[1].Notes != "原说明" || second[2].Tag != "v1.1.0" {
-		t.Fatalf("已有版本未保留缓存或新版本未加入：%+v", second)
+	if second[0].Tag != "v1.3.0" || second[0].Notes != "新说明" || second[1].Tag != "v1.2.0" || second[1].Notes != updated || second[2].Tag != "v1.1.0" {
+		t.Fatalf("补包说明、历史缓存或新版本不符：%+v", second)
+	}
+	source.err = errors.New("GitHub 不可达")
+	offline, err := manager.ReleasesFrom(context.Background(), SourceGitHub, 30)
+	if err != nil || !sameReleases(offline, second) {
+		t.Fatalf("离线缓存未保留补包说明：%+v %v", offline, err)
 	}
 }
 

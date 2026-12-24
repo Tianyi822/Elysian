@@ -179,13 +179,22 @@ func (m Manager) superviseActive(row taskRecord) taskRecord {
 	}
 	return row
 }
+
+// 共享工具的公开参数保持不变。只有面板路由写入已校验的来源，Agent 缺省使用 GitHub。
+type updateSourceKey struct{}
+
+func requestSource(ctx context.Context) UpdateSource {
+	source, _ := ctx.Value(updateSourceKey{}).(UpdateSource)
+	return normalizeSource(source)
+}
+
 func (m Manager) Check(ctx context.Context, channel UpdateChannel) (Update, error) {
-	return m.CheckFrom(ctx, channel, SourceAuto)
+	return m.CheckFrom(ctx, channel, requestSource(ctx))
 }
 
 func (m Manager) CheckFrom(ctx context.Context, channel UpdateChannel, source UpdateSource) (Update, error) {
 	channel = normalizeChannel(channel)
-	automatic := source == "" || source == SourceAuto
+	source = normalizeSource(source)
 	if !validChannel(channel) {
 		return Update{}, shared.InvalidRequest("更新策略无效")
 	}
@@ -199,12 +208,11 @@ func (m Manager) CheckFrom(ctx context.Context, channel UpdateChannel, source Up
 	if err != nil {
 		return u, err
 	}
-	if automatic && u.Source != "" {
-		source = u.Source
-	}
-	source = normalizeSource(source)
 	if !validSource(source) || u.Source != "" && normalizeSource(u.Source) != source {
-		return Update{}, fmt.Errorf("更新检查结果与请求的来源不一致，请重新检查更新")
+		return Update{}, fmt.Errorf("更新检查结果与所选来源不一致，请重新检查更新")
+	}
+	if compareVersion(u.ReleaseTag, ReleaseTag) < 0 {
+		return Update{}, fmt.Errorf("%s 上游版本早于当前版本，拒绝降级", sourceName(source))
 	}
 	u.Source = source
 	if u.Available && u.Delivery != SourceDelivery {
@@ -383,7 +391,8 @@ func (m Manager) Router() chi.Router {
 			shared.SendError(w, 503, "仅支持 systemd 安装版")
 			return
 		}
-		u, err := seam.PanelAction(r.Context(), "panel_update_check", map[string]any{"channel": string(channel)}, func() (Update, error) { return m.CheckFrom(r.Context(), channel, source) })
+		ctx := context.WithValue(r.Context(), updateSourceKey{}, source)
+		u, err := seam.PanelAction(ctx, "panel_update_check", map[string]any{"channel": string(channel)}, func() (Update, error) { return m.Check(ctx, channel) })
 		if err != nil {
 			shared.SendError(w, 502, err.Error())
 			return
@@ -406,7 +415,7 @@ func (m Manager) Router() chi.Router {
 		}
 		shared.SendJSON(w, 200, out)
 	})
-	// 更新日志：列出两站的正式版本与发版说明。只读本地缓存与上游，不写维护状态。
+	// 更新日志只读取所选仓库的正式版本与发版说明。只读本地缓存与上游，不写维护状态。
 	r.Get("/releases", func(w http.ResponseWriter, r *http.Request) {
 		source := UpdateSource(r.URL.Query().Get("source"))
 		if !validSource(source) {
@@ -419,10 +428,11 @@ func (m Manager) Router() chi.Router {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
+		ctx = context.WithValue(ctx, updateSourceKey{}, source)
 		releases, err := seam.PanelAction(ctx, "panel_update_history", map[string]any{
 			"channel": string(ChannelRelease),
 			"limit":   releaseDisplayLimit,
-		}, func() ([]ReleaseLog, error) { return m.ReleasesFrom(ctx, source, releaseDisplayLimit) })
+		}, func() ([]ReleaseLog, error) { return m.Releases(ctx, releaseDisplayLimit) })
 		if err != nil {
 			shared.SendError(w, 502, err.Error())
 			return
