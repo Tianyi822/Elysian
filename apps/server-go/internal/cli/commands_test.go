@@ -25,7 +25,7 @@ func TestCommandHelpWithoutTerminalOrPanel(t *testing.T) {
 }
 
 func TestUpgradeArgumentValidationBeforeExecution(t *testing.T) {
-	for _, args := range [][]string{{"upgrade", "--source", "gitee"}, {"upgrade", "--source", "other"}, {"upgrade", "--channel", "stable"}, {"upgrade", "--password", "x"}, {"upgrade", "extra"}, {"resetpwd", "--yes"}, {"help", "missing"}, {"help", "upgrade", "extra"}, {"upgrade"}} {
+	for _, args := range [][]string{{"upgrade", "--source", "github", "--yes"}, {"upgrade", "--channel", "stable"}, {"upgrade", "--password", "x"}, {"upgrade", "extra"}, {"resetpwd", "--yes"}, {"help", "missing"}, {"help", "upgrade", "extra"}, {"upgrade"}} {
 		var out, errOut bytes.Buffer
 		d := fakeDeps()
 		d.runUpgrade = func(upgradeOptions, *os.File, io.Writer, io.Writer) int {
@@ -41,30 +41,16 @@ func TestUpgradeArgumentValidationBeforeExecution(t *testing.T) {
 func TestNonInteractiveUpgradePassesExactFlagsAndExitCode(t *testing.T) {
 	d := fakeDeps()
 	d.runUpgrade = func(opts upgradeOptions, _ *os.File, _ io.Writer, _ io.Writer) int {
-		if !reflect.DeepEqual(opts, upgradeOptions{Source: "github", Channel: "release", Yes: true}) {
+		if !reflect.DeepEqual(opts, upgradeOptions{Channel: "release", Yes: true}) {
 			t.Fatalf("opts=%+v", opts)
 		}
 		return 130
 	}
-	for _, args := range [][]string{{"upgrade", "--source=github", "--channel", "release", "-y"}, {"upgrade", "--channel", "release", "--yes"}} {
+	for _, args := range [][]string{{"upgrade", "--channel", "release", "-y"}, {"upgrade", "--channel", "release", "--yes"}} {
 		var out bytes.Buffer
 		if code := runWithDeps(testInfo, args, nil, &out, &out, d); code != 130 {
 			t.Fatalf("%v code=%d", args, code)
 		}
-	}
-}
-
-func TestNonInteractiveGiteeUpgradePassesSource(t *testing.T) {
-	d := fakeDeps()
-	d.runUpgrade = func(opts upgradeOptions, _ *os.File, _ io.Writer, _ io.Writer) int {
-		if opts.Source != "gitee" || opts.Channel != "" || !opts.Yes {
-			t.Fatalf("opts=%+v", opts)
-		}
-		return 0
-	}
-	var out, errOut bytes.Buffer
-	if code := runWithDeps(testInfo, []string{"upgrade", "--source", "gitee", "--yes"}, nil, &out, &errOut, d); code != 0 {
-		t.Fatalf("%d %s", code, &errOut)
 	}
 }
 

@@ -118,7 +118,7 @@ func TestUpgradeLoginViaPTY(t *testing.T) {
 					}
 					fmt.Fprint(w, `{"available":true}`)
 				case "/api/panel/update":
-					fmt.Fprint(w, `{"available":false,"source":"github","channel":"release","message":"已是最新版本"}`)
+					fmt.Fprint(w, `{"available":false,"source":"github","delivery":"precompiled/v1","channel":"release","message":"已是最新版本"}`)
 				default:
 					t.Errorf("更新发出了意外请求：%s %s", r.Method, r.URL.Path)
 					http.NotFound(w, r)
@@ -145,7 +145,7 @@ func TestUpgradeLoginViaPTY(t *testing.T) {
 			}
 			d := fakeDeps()
 			d.getenv = func(string) string { return panelHome }
-			opts := upgradeOptions{Source: "github", Channel: "release", Yes: true}
+			opts := upgradeOptions{Channel: "release", Yes: true}
 			out := &signalWriter{first: make(chan struct{})}
 			var stderr bytes.Buffer
 			if tc.nonInteractive {

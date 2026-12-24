@@ -23,8 +23,8 @@ import (
 
 type maintenanceAPI interface {
 	PanelInfo(context.Context) (client.PanelInfo, error)
-	CheckPanelUpdate(context.Context, string, string) (client.PanelUpdate, error)
-	PanelReleases(context.Context, string) ([]client.PanelRelease, error)
+	CheckPanelUpdate(context.Context, string) (client.PanelUpdate, error)
+	PanelReleases(context.Context) ([]client.PanelRelease, error)
 	SubmitPanelUpdate(context.Context, client.PanelUpdateInput) (client.PanelTask, error)
 	PanelTaskByRequest(context.Context, string) (*client.PanelTask, error)
 	PanelTaskReport(context.Context, string, int64) (client.PanelTaskReport, error)
@@ -198,21 +198,18 @@ func runUpgrade(opts upgradeOptions, stdin *os.File, stdout, stderr io.Writer, d
 			fmt.Fprintln(stderr, "当前面板不支持更新资源预检，未提交停机授权；请先手动释放负载。")
 			return 1
 		}
-		if opts.Source == "" {
-			opts.Source = "github"
-		}
 		if opts.Channel == "commit" {
 			fmt.Fprintln(stderr, "仅支持正式发版，请去掉 --channel commit 后重试。")
 			return 1
 		}
 		opts.Channel = "release"
-		fmt.Fprintln(stdout, "◉ 正在检查更新 ·", sourceLabel(opts.Source), "·", channelLabel(opts.Channel))
-		update, checkErr := api.CheckPanelUpdate(ctx, opts.Source, opts.Channel)
+		fmt.Fprintln(stdout, "◉ 正在检查更新 · 系统自动选择来源 ·", channelLabel(opts.Channel))
+		update, checkErr := api.CheckPanelUpdate(ctx, opts.Channel)
 		if checkErr != nil {
 			fmt.Fprintln(stderr, termui.Safe(checkErr.Error()))
 			return 1
 		}
-		if update.Source != opts.Source || update.Channel != opts.Channel {
+		if (update.Source != "github" && update.Source != "gitee") || (update.Delivery != "precompiled/v1" && update.Delivery != "source/v1") || update.Channel != opts.Channel {
 			fmt.Fprintln(stderr, "更新检查响应的来源或策略不匹配，请重新检查。")
 			return 1
 		}
@@ -224,20 +221,24 @@ func runUpgrade(opts upgradeOptions, stdin *os.File, stdout, stderr io.Writer, d
 			fmt.Fprintln(stderr, "检查结果缺少完整目标版本，未提交更新。")
 			return 1
 		}
-		summary := fmt.Sprintf("来源：%s · %s\n当前提交：%s\n目标提交：%s", sourceLabel(opts.Source), channelLabel(opts.Channel), termui.Safe(update.CurrentCommit), update.TargetCommit)
+		deliveryLabel := "服务器源码编译"
+		if update.Delivery == "precompiled/v1" {
+			deliveryLabel = "预编译安装包"
+		}
+		summary := fmt.Sprintf("来源：%s · 交付：%s · %s\n当前提交：%s\n目标提交：%s", update.Source, deliveryLabel, channelLabel(opts.Channel), termui.Safe(update.CurrentCommit), update.TargetCommit)
 		if update.ReleaseTag != "" {
 			summary += "\n正式发版：" + termui.Safe(update.ReleaseTag)
 		}
 		summary += "\n\n" + termui.Safe(update.Message)
-		if info.UpdateDelivery == "precompiled/v1" {
-			summary += "\n\n更新从 " + sourceLabel(opts.Source) + " 下载并校验预编译安装包，准备完成后短暂重启；服务器不编译、不提前停止其他业务。失败恢复原版本。"
+		if update.Delivery == "precompiled/v1" {
+			summary += "\n\n系统自动选择来源，下载并校验预编译安装包，准备完成后短暂重启；服务器不编译、不提前停止其他业务。失败恢复原版本。"
 		} else {
-			summary += "\n\n当前更新器仍在服务器构建；首次迁移建议运行 GitHub 预编译安装脚本，失败按维护机制恢复原版本。"
+			summary += "\n\n没有可用安装包时，系统下载 Gitee 源码并在服务器构建；2 CPU、2GB 内存会限制编译并发，资源不足时按确认清单临时停止业务。失败按维护机制恢复原版本。"
 		}
 
 		var resourcePlan *client.PanelResourcePlan
 		if info.ResourcePreflightVersion > 0 {
-			report, preflightErr := api.PreflightPanelUpdate(ctx, client.PanelUpdateInput{Source: opts.Source, Channel: opts.Channel, TargetCommit: update.TargetCommit, ReleaseTag: update.ReleaseTag})
+			report, preflightErr := api.PreflightPanelUpdate(ctx, client.PanelUpdateInput{Source: update.Source, Delivery: update.Delivery, Channel: opts.Channel, TargetCommit: update.TargetCommit, ReleaseTag: update.ReleaseTag})
 			if preflightErr != nil {
 				fmt.Fprintln(stderr, termui.Safe(preflightErr.Error()))
 				return 1
@@ -260,7 +261,7 @@ func runUpgrade(opts upgradeOptions, stdin *os.File, stdout, stderr io.Writer, d
 		}
 		if !opts.Yes {
 			choice, code := chooseUpgrade(stdin, stdout, "确认更新", summary, []string{"取消更新", "更新并重启"}, func(ctx context.Context) (string, error) {
-				releases, err := api.PanelReleases(ctx, opts.Source)
+				releases, err := api.PanelReleases(ctx)
 				if err != nil {
 					return "", err
 				}
@@ -280,7 +281,7 @@ func runUpgrade(opts upgradeOptions, stdin *os.File, stdout, stderr io.Writer, d
 			fmt.Fprintln(stderr, "生成请求编号失败：", err)
 			return 1
 		}
-		state.Input = client.PanelUpdateInput{RequestID: hex.EncodeToString(idBytes), Source: opts.Source, Channel: opts.Channel, TargetCommit: update.TargetCommit, ReleaseTag: update.ReleaseTag, ResourcePlan: resourcePlan}
+		state.Input = client.PanelUpdateInput{RequestID: hex.EncodeToString(idBytes), Source: update.Source, Delivery: update.Delivery, Channel: opts.Channel, TargetCommit: update.TargetCommit, ReleaseTag: update.ReleaseTag, ResourcePlan: resourcePlan}
 		if err = persistence.save(state); err != nil {
 			fmt.Fprintln(stderr, "无法保存恢复记录，未提交更新：", err)
 			return 1
@@ -498,15 +499,6 @@ func (r upgradeRuntime) follow(ctx context.Context, state upgradeState, report f
 	}
 }
 
-func sourceLabel(source string) string {
-	if source == "gitee" {
-		return "Gitee"
-	}
-	if source == "github" {
-		return "GitHub"
-	}
-	return source
-}
 func channelLabel(channel string) string {
 	if channel == "release" {
 		return "正式发版"

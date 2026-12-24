@@ -25,10 +25,10 @@ type fakeMaintenance struct {
 func (*fakeMaintenance) PanelInfo(context.Context) (client.PanelInfo, error) {
 	return client.PanelInfo{Available: true}, nil
 }
-func (*fakeMaintenance) CheckPanelUpdate(context.Context, string, string) (client.PanelUpdate, error) {
+func (*fakeMaintenance) CheckPanelUpdate(context.Context, string) (client.PanelUpdate, error) {
 	return client.PanelUpdate{}, nil
 }
-func (*fakeMaintenance) PanelReleases(context.Context, string) ([]client.PanelRelease, error) {
+func (*fakeMaintenance) PanelReleases(context.Context) ([]client.PanelRelease, error) {
 	return nil, nil
 }
 func (f *fakeMaintenance) SubmitPanelUpdate(_ context.Context, in client.PanelUpdateInput) (client.PanelTask, error) {
@@ -301,12 +301,12 @@ func TestUpgradeStoreIdentityPermissionsAndLock(t *testing.T) {
 	}
 }
 
-func TestHistoricalGiteeUpgradeKeepsExactInputOnReconciliation(t *testing.T) {
+func TestUnsupportedSourceUpgradeKeepsExactInputOnReconciliation(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		t.Run(fmt.Sprint(accepted), func(t *testing.T) {
 			f := &fakeMaintenance{}
 			r, state := upgradeFixture(t, f)
-			state.Input.Source = "gitee"
+			state.Input.Source = "unsupported"
 			if accepted {
 				state.TaskID = completedUpgrade().ID
 			}
@@ -314,7 +314,7 @@ func TestHistoricalGiteeUpgradeKeepsExactInputOnReconciliation(t *testing.T) {
 				if input != state.Input {
 					t.Fatalf("不能改写旧请求：%+v", input)
 				}
-				return client.PanelTask{}, &client.Error{Status: 400, Message: "面板更新仅支持 GitHub，请重新检查更新"}
+				return client.PanelTask{}, &client.Error{Status: 400, Message: "更新来源无效，请重新检查更新"}
 			}
 			code, err := r.follow(context.Background(), state, discardUpgrade, nil)
 			if accepted {

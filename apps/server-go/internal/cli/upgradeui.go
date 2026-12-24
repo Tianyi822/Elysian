@@ -125,7 +125,7 @@ func (m upgradeChoice) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.details != nil {
 				m.detailOpen = true
 				m.loading = true
-				m.detailBody = "正在读取所选来源的更新说明…"
+				m.detailBody = "正在读取 GitHub 的更新说明…"
 				m.resize()
 				m.viewport.GotoTop()
 				return m, func() tea.Msg { text, err := m.details(m.ctx); return upgradeDetailsMsg{text, err} }
@@ -296,8 +296,8 @@ func (m upgradeMonitor) header() string {
 		status = taskStateLabel(task.State)
 	}
 	text += termui.Fit(status+" · "+taskPhaseLabel(task.Phase)+" · 已用 "+time.Since(m.start).Round(time.Second).String(), m.width) + "\n"
-	if task.UpdateSource != "" {
-		text += termui.Fit(sourceLabel(task.UpdateSource)+" · "+channelLabel(task.UpdateChannel)+" · "+task.TargetCommit, m.width) + "\n"
+	if task.TargetCommit != "" {
+		text += termui.Fit(channelLabel(task.UpdateChannel)+" · "+task.TargetCommit, m.width) + "\n"
 	}
 	if m.progress.Notice != "" {
 		text += termui.Hints(m.progress.Notice, m.width) + "\n"
