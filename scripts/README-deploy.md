@@ -1,30 +1,20 @@
 # Elysian systemd 预编译部署
 
-正式安装支持 Ubuntu/Debian、systemd、Linux amd64 或 arm64，需 root 与访问 apt、所选平台 API 和 Release 资源的网络。2 GiB 服务器无需本机编译；在线更新要求至少 128 MiB 可用内存与 1 GiB 可用磁盘，备份数据还需额外磁盘空间。
+正式安装支持 Ubuntu/Debian、systemd、Linux amd64 或 arm64，需 root 与访问 apt、GitHub/Gitee API 和 Release 资源的网络。2 GiB 服务器通常使用预编译包，只有 Gitee 只有源码发行版且 GitHub 同提交没有安装包时才会进入本机编译；在线更新要求至少 128 MiB 可用内存与 1 GiB 可用磁盘，备份数据还需额外磁盘空间。
 
 ## 安装与引导
-
-国内服务器使用 Gitee：
-
-```bash
-curl --proto '=https' --proto-redir '=https' -fSL \
-  https://gitee.com/Chentyit/Elysian/raw/main/scripts/install-release.sh -o install-release.sh
-sudo env ELYSIAN_RELEASE_SOURCE=gitee bash install-release.sh
-```
-
-国外服务器使用 GitHub：
 
 ```bash
 curl --proto '=https' --proto-redir '=https' -fSL \
   https://raw.githubusercontent.com/Tianyi822/Elysian/main/scripts/install-release.sh -o install-release.sh
-sudo env ELYSIAN_RELEASE_SOURCE=github bash install-release.sh
+sudo bash install-release.sh
 ```
 
-入口脚本、下载器和安装包均从所选平台获取，来源通过 `ELYSIAN_RELEASE_SOURCE` 传入整个安装过程，只接受 `github|gitee`，未指定时默认 `github`。指定完整已发布提交时，在上述对应的 `sudo env` 命令中追加 `ELYSIAN_COMMIT=<40位SHA>`，保留来源参数。
+首次引导脚本默认从 GitHub 获取，也可以使用 `sudo env ELYSIAN_RELEASE_SOURCE=gitee bash install-release.sh` 从 Gitee 获取。这个选项只影响首次安装脚本的下载来源，面板安装完成后会自动合并 GitHub 与 Gitee 的正式发行版。指定已发布提交时，用 `sudo env ELYSIAN_COMMIT=<完整SHA> bash install-release.sh` 执行安装。
 
-入口下载到文件后再执行，缺少的 Python 3、curl 和 CA 证书由 apt 准备。安装器默认选择所选来源最新就绪的正式 `v*` 版本。双架构索引绑定正式标签对应的完整提交、两个架构包及其 SHA256。GitHub 索引和附件同时核对 API 提供的 SHA256，历史 GitHub 版本可读取同一提交的 `build-<SHA>` 安装包。安装器验证发布清单、两个程序的摘要和 Linux ELF 架构，运行 `release-info` 核对编译时提交后进入安装切换。下载与解包有文件数量、大小和时间限制，拒绝链接、特殊文件与路径越界。目标产物未完成时等待所选平台流水线完成后重试，不回退服务器构建、不自动换源。
+入口下载到文件后再执行，缺少的 Python 3、curl 和 CA 证书由 apt 准备。安装器从 `ELYSIAN_RELEASE_SOURCE` 指定的平台选择最新就绪的正式 `v*` 版本，未指定时使用 GitHub。双架构索引绑定正式标签对应的完整提交、两个架构包及其 SHA256。安装器核对索引、附件、发布清单、两个程序的摘要和 Linux ELF 架构，运行 `release-info` 核对编译时提交后进入安装切换。下载与解包有文件数量、大小和时间限制，拒绝链接、特殊文件与路径越界。目标产物未完成时等待对应平台的正式包完成后重试。
 
-服务器不安装 Go/Bun，也不创建构建账号。包内包含面板单二进制（Web、API 与 CLI）、无需额外运行时的 `platform-helper`、发布清单和安装卸载脚本。安装器检测并准备 Docker、Caddy、OpenSSH 和 UFW，平台依赖阶段及归属核验继续有效。已有 Go/Bun、缓存和旧构建账号不会在升级时自动删除，卸载仍兼容这些组件。
+预编译安装默认不安装 Go/Bun，也不创建构建账号。若更新任务确认只能使用源码发行版，维护 worker 会在受限构建前调用当前安装器的 `--prepare-source-build`，按固定版本准备 Go 1.27.4、Bun 1.4.2、unzip 和 git，工具链安装幂等且不执行版本切换。包内包含面板单二进制（Web、API 与 CLI）、无需额外运行时的 `platform-helper`、发布清单和安装卸载脚本。安装器检测并准备 Docker、Caddy、OpenSSH 和 UFW，平台依赖阶段及归属核验继续有效。已有 Go/Bun、缓存和旧构建账号不会在升级时自动删除，卸载仍兼容这些组件。
 
 **旧版首次迁移必须使用上述入口**：运行中的旧更新程序仍含源码构建门槛，从旧设置页直接点更新无法绕过它。确认没有活动维护或未完成恢复后运行入口；下载校验期间旧服务继续运行，切换前备份，启动或健康检查失败恢复原程序、数据、单元与本次涉及的面板规则。环境文件 `/etc/default/elysian` 保留。源码克隆内执行 `scripts/install.sh` 同样下载安装包，不执行源码构建。
 
@@ -34,37 +24,9 @@ sudo env ELYSIAN_RELEASE_SOURCE=github bash install-release.sh
 
 [release.yml](../.github/workflows/release.yml) 仅在推送新的 `v*` 版本标签时运行，在原生 Linux amd64／arm64 runner 上使用 Go 1.27.4 构建 `elysian` 与 `platform-helper`，并将前后端绑定到该标签对应的完整 SHA。两个架构的 Go 安装包、SHA256 与双架构就绪索引直接发布到正式标签，正式包只由标签推送触发。重跑会复用并核对已上传字节。
 
-仓库 Actions 需要可用的 Ubuntu amd64／arm64 runner，发布 job 使用 `contents:write` 权限；工作流未完成或构建失败时目标提交不可安装。`scripts/build-release.sh` 仅供 CI 或开发者构建，服务器安装和在线维护不调用。
+仓库 Actions 需要可用的 Ubuntu amd64／arm64 runner，发布 job 使用 `contents:write` 权限；工作流未完成或构建失败时目标提交不可安装。服务器在 Gitee 仅有源码发行版时，也会调用 `scripts/build-release.sh` 和 `scripts/package-release.mjs` 生成本机安装包，源码构建由维护任务的 systemd 资源限制约束。
 
-## Gitee 发布与双端推送
-
-[.workflow/release.yml](../.workflow/release.yml) 使用 Gitee Go 的 `version: 1.0`、`triggers.push.tags.prefix: [v]` 与 `stages/steps`。x64 Ubuntu runner 使用按 SHA256 核验的 Go 1.27.4 工具链并以 `CGO_ENABLED=0` 交叉编译，生成 Linux amd64／arm64 的 `elysian` 与 `platform-helper` 静态程序。amd64 执行安装准备冒烟，arm64 通过 QEMU 执行两个程序。两种架构都用 `release-info` 核对 Go 运行时和内嵌标签。Bun 1.4.2 用于前端构建和打包。
-
-首次设置：在 [Gitee 仓库](https://gitee.com/Chentyit/Elysian) 开通 Gitee Go（账号需已绑定手机号），从仓库现有 `.workflow/release.yml` 导入流水线，启用自动触发并设置串行执行，避免同一提交并发发布。将具有本仓库发布权限的 Gitee `projects` Token 保存为密文通用变量 `ELYSIAN_GITEE_TOKEN`，并保留 YAML 中 `ref_variable` 对该变量名的关联；不得将值填入 YAML、Git URL、命令行或提交记录。若账号配置只支持会入库的普通明文参数，应先配置平台安全凭据注入，不能把 Token 当普通参数保存。手机号验证和凭据录入由账号持有人在 Gitee 完成。导入优先复用已有 YAML；若平台生成初始化提交，先将该提交合并回本地及 GitHub，避免推送冲突。
-
-两站均从标签对应的提交读取发布脚本。新版本使用未占用的 `v*` 标签；正式版本标签必须使用 annotated tag，其附注会作为 Release 更新说明由发布脚本自动写入两站正文，再追加安装包说明与下载链接。可在 OpenCode 中使用全局 `release-tag` skill，由模型读取上一个 `v*` tag 到当前 HEAD 的全部改动后编写中文说明、创建 tag 并推送。Gitee 工作流只依赖已同步的 tag 对象，不要求浅克隆保留完整历史。
-
-构建、程序校验和双架构打包全部成功后，流水线只创建一个正式 `v*` Release，直接上传两个安装包与 SHA256 文件，最后上传 `release-index.json`；不创建 `build-<SHA>` 标签或预览发行版。索引 schema 为 `elysian-release-index/v1`，包含统一项目身份 `Tianyi822/Elysian`、完整提交、`linux` 和两个架构包的名称、大小与 SHA256。没有有效索引或缺少任一架构的版本不可安装。上传期间正式条目可能已可见，安装器和在线更新都只接受附件完整且索引有效的版本。下载仅允许 HTTPS 的 `gitee.com` 与其官方附件域名 `foruda.gitee.com`。
-
-未完成发布的重跑核验并复用已有包，补齐缺失附件；已有文件异常时保留并报错，不删除或覆盖。完成后的正式包不变，重跑会匿名回读全部五个附件并核验。普通 Gitee 仓库单附件上限 100 MB、总附件上限 1 GB；发布前检查已知 Release 附件占用，普通仓库附件也计入平台总额度，最终以平台实际限制为准。额度不足明确失败，历史不自动清理。平台 API／上传结果未知时重跑先回读原标签和附件。
-
-显式合并已有双发行版使用 `python3 -B scripts/migrate-gitee-release.py <v版本> <完整SHA>`，凭据仅经安全环境变量 `ELYSIAN_GITEE_TOKEN` 注入。脚本先核对 Gitee main 已部署同版本下载器，验证原包、同提交标签与双架构摘要，再按原字节复制五个附件，索引最后上传；匿名回读验证通过且正式版说明已更新后，才删除对应预览 Release，保留 Git 标签。失败可重跑，不覆盖冲突文件，不自动清理其他历史。旧版面板不识别单正式版布局，须通过最新安装入口原地迁移到包含新下载逻辑的版本，保留数据和配置。
-
-```bash
-bash scripts/configure-push-remotes.sh
-# origin 仍从 GitHub 拉取，两条 push URL 分别推向 GitHub、Gitee
-# Git 凭据仍由各平台自己的 credential helper／账号设置提供
-git push origin main
-# 版本标签打在包含工作流的待发布提交上；使用一个尚不存在的 v* 标签
-git push origin <v版本标签>
-# 某站失败后只补推该站，核对相同分支／标签与完整提交
-git push gitee main
-git push gitee <v版本标签>
-# GitHub 单站补推用完整 URL
-git push https://github.com/Tianyi822/Elysian.git main
-```
-
-双站推送不具备跨平台原子性；某站失败不会撤销另一站，不能用强推覆盖分歧。普通分支推送只同步源码，不触发发包。旧 `v0.0.1` 不移动，新工作流在后续新标签上生效。只有实际云端触发、双架构附件匿名下载、安装及在线更新验证均通过，才可宣称该来源分发链路已验收。
+普通分支推送只同步源码。正式版本使用新的 `v*` 附注标签，发布脚本读取标签附注作为更新说明，并在正文中追加安装包说明和下载链接。双架构包和对应 SHA256 文件上传后，发布脚本写入 `release-index.json`。安装器和在线更新器按索引核对两个架构的附件。
 
 安装包体积以工作区完整构建实测：amd64 压缩包约 14.6 MB、arm64 约 13.6 MB，独立 Go 辅助程序约 2.9 MB。已发布 `v0.0.1` 的对应包约 50.0／49.1 MB，Bun 辅助程序解压后约 81.3 MB；测试包不作为云端发布或真实 systemd 安装验收。最终发版体积随程序和内嵌 Web 内容变化。
 
@@ -86,7 +48,7 @@ systemctl restart elysian
 
 安装收尾摘要的「管理员账户」区直接显示本次安装窗口内生成的初始密码（只显示这一次）；沿用既有凭据的重复安装不生成新密码，摘要如实标注并给出回查命令。systemd 日志会保留多次安装的初始密码记录，上述查询仅显示本次系统启动以来最近的一条生成记录；密码已修改或重置后，该记录不再代表当前密码。重新安装保留有效凭据时沿用原密码，不生成新初始密码；已有凭据文件不可用时拒绝自动覆盖，并提示检查权限或执行重置命令。
 
-`sudo ely resetpwd` 直接进入重置密码。国内用 `ely upgrade --source gitee` 更新面板，国外用 `ely upgrade --source github`。`sudo ely uninstall` 卸载面板，`ely help upgrade` 查看来源、版本策略和确认参数。Agent 在 Web 面板中使用。
+`sudo ely resetpwd` 直接进入重置密码。运行 `ely upgrade` 自动匹配 GitHub/Gitee 的可用正式包，非交互模式使用 `ely upgrade --yes`，需已有有效 CLI 登录。`sudo ely uninstall` 卸载面板，`ely help upgrade` 查看版本策略和确认参数。Agent 在 Web 面板中使用。
 
 `resetpwd` 在交互终端中分行显示账号、密码要求与会话失效提醒，两次输入均不回显；过短或不一致时就地重试，Ctrl+C 取消，成功与失败分开显示结果。输入结束或取消后恢复终端属性与行首位置。管道或文件输入按顺序消费两行，校验失败直接以非零状态退出，不自动重试，也不输出密码。
 
@@ -112,9 +74,9 @@ systemctl restart elysian
 
 任务轮询网络断连累计两分钟后转入每五秒健康探测，每次请求及响应体读取限时三秒，并响应页面取消。活动更新结束后独立核对同源健康端点的实际提交，只有与目标 SHA 一致才提示成功并刷新；版本不一致保留错误和手动重载入口。历史成功任务不会自动刷新页面，迟到响应不能跨任务或登录代次更新展示。
 
-面板更新默认使用 [GitHub：Tianyi822/Elysian](https://github.com/Tianyi822/Elysian)，可在设置页显式选择 [Gitee：Chentyit/Elysian](https://gitee.com/Chentyit/Elysian)。CLI 对应 `ely upgrade --source gitee`，非交互可用 `ely upgrade --source gitee --yes`。检查、更新日志、预检、任务与下载固定同一来源，网络失败不自动回退。两站包内使用统一项目身份，实际下载仓库固定映射，不接受任意仓库地址。两站均选择正式 `v*` Release，指定完整 SHA 时须匹配正式标签。更新器验证两站正式版的双架构索引，也能读取历史 GitHub 固定提交包。切换来源后重新检查，原 requestId 不能改投；旧提交策略任务仍可对账，新的更新请求须重新检查正式版。新任务固定 `precompiled/v1`；历史 Gitee 源码任务只对账与恢复，不重新派发，旧版首次迁移继续使用安装入口。设置页更新日志、CLI 确认页和 Agent 的更新历史统一读取正式发版版本列表（tag、发版说明与可选时间），不再读取提交历史；面板按来源在本地 `state/panel-update-releases-<source>.json` 缓存最多 100 个版本，设置页仍展示最多 30 个，已有版本沿用缓存，仅补充新版本，上游失败时保留已有缓存。
+面板自动合并 [GitHub](https://github.com/Tianyi822/Elysian) 与 Gitee 的正式发版。Gitee 有对应架构预编译包时优先使用，缺包时匹配 GitHub 同标签、同完整提交和同架构的包，两边都没有包时才进入已确认的源码构建。版本检查、资源预检和任务提交绑定同一个正式标签、完整提交、实际来源和交付类型，下载前校验发布索引。历史任务可查看，其他来源的请求不能重新下载或改投。设置页、CLI 和 Agent 共用正式发版记录。已有标签沿用缓存说明与时间，上游请求失败时返回已有缓存。
 
-资源预检有效五分钟，展示实测内存、swap、磁盘、负载和 Agent 数量，要求至少 128 MiB 可用内存及 1 GiB 可用磁盘，swap 不计入；不足时保留业务并阻止更新。新任务固定 `precompiled/v1`，不接受旧构建停机清单，不提前停止业务。下载安装包总上限三十分钟，连续两分钟没有收到新数据则中止；下载超时、中断、大小不符与 SHA256 不符分别报告，并保留已接收字节。校验准备上限两分钟；全部通过后进入既有备份和版本切换事务，短暂停面板。切换后健康等待 60 秒，检查两个入口、静态资源和完整提交。失败恢复旧版本与数据，成功保留当前和上一成功版本；旧任务的资源恢复账本及独立收尾保持可恢复。
+资源预检有效五分钟，展示实测内存、swap、磁盘、负载和 Agent 数量。预编译更新要求至少 128 MiB 可用内存及 1 GiB 可用磁盘，源码构建要求至少 768 MiB 可用内存及 1 GiB 可用磁盘，swap 不计入。源码构建低于门槛时，只能停止预检中明确列出的业务资源或面板，系统不会扩大停机范围；构建任务以 `CPUQuota=100%`、`MemoryMax=1280M`、`MemorySwapMax=0` 运行，并将编译并发降为 1。源码工具链准备或编译失败时保留旧版本，并恢复本次已确认停止且可核验的资源。新任务固定 `precompiled/v1` 或 `source/v1`，不接受旧构建停机清单。下载安装包总上限三十分钟，连续两分钟没有收到新数据则中止；下载超时、中断、大小不符与 SHA256 不符分别报告，并保留已接收字节。校验准备上限两分钟；全部通过后进入既有备份和版本切换事务，短暂停面板。切换后健康等待 60 秒，检查两个入口、静态资源和完整提交。失败恢复旧版本与数据，成功保留当前和上一成功版本；旧任务的资源恢复账本及独立收尾保持可恢复。
 
 任务及日志在 `state/panel-maintenance/<任务 ID>.json` 和 `.log`，日志最多 2 MiB、API 分页读取；事务备份在 `backups/panel-maintenance/<任务 ID>`，安装引导备份在 `backups/install-*`。备份含凭据，目录权限为 0700；确认不再需要恢复后由管理员清理备份。切换时复制 config/data/state 并保留权限和属主，不将版本更新误当成密码重置。
 
@@ -166,9 +128,9 @@ Docker 与 Caddy 通道分别按安装环境变量 `ELYSIAN_DOCKER_SOCKET`／`EL
 
 裸机版本启用 UFW 时，Docker bridge 通过宿主机发布的端口默认拒绝新的转发连接。面板「安全 → 端口规则」和原生 UFW 入站规则按宿主机发布端口生效。以 `12080:80` 为例，规则使用 `12080/tcp`。入站规则的地址族、来源、目标地址、协议及顺序会应用到 Docker 转发。Docker 用户态代理和 host 网络监听继续由宿主机 INPUT 规则处理。
 
-两站共用 [发布构建脚本](build-release.sh)。构建主机从原始前端产物生成单份资源和清单，逐文件解码核对后以 `packed_web` 编入面板。支持 gzip 的客户端直接读取压缩资源，其余请求流式还原原文。资源路径、缓存校验和 SPA 回落保持一致。安装时无需生成文件或配置独立静态资源目录。
+GitHub Actions 使用 [发布构建脚本](build-release.sh)。构建主机从原始前端产物生成单份资源和清单，逐文件解码核对后以 `packed_web` 编入面板。支持 gzip 的客户端直接读取压缩资源，其余请求流式还原原文。资源路径、缓存校验和 SPA 回落保持一致。安装时无需生成文件或配置独立静态资源目录。
 
-正式构建按目标架构编译独立的 Docker 防火墙程序，压缩后内嵌在面板中。两站继续使用原发布清单，旧更新器也可直接交接。面板在生命周期锁内以可信文件描述符核对已安装程序的长度和 SHA256。相同时跳过解压，仍核对 Docker 启动钩子、systemd MainPID、可执行文件身份与内核规则。首次安装或内容变化时流式解压，核对 ELF 架构、长度、gzip 完整性与 SHA256 后原子安装。交接失败会恢复备份并重新核对。候选程序的 `release-info` 和 `docker-firewall-check` 仍执行完整校验。开发构建继续复用面板自身的防火墙子命令。
+正式构建按目标架构编译独立的 Docker 防火墙程序，压缩后内嵌在面板中。发布清单格式保持不变，旧更新器也可直接交接。面板在生命周期锁内以可信文件描述符核对已安装程序的长度和 SHA256。相同时跳过解压，仍核对 Docker 启动钩子、systemd MainPID、可执行文件身份与内核规则。首次安装或内容变化时流式解压，核对 ELF 架构、长度、gzip 完整性与 SHA256 后原子安装。交接失败会恢复备份并重新核对。候选程序的 `release-info` 和 `docker-firewall-check` 仍执行完整校验。开发构建继续复用面板自身的防火墙子命令。
 
 首次在线更新会在候选面板通过健康检查前启用接管。新安装和后续更新会在切换前预检。Docker 每次启动前同步并核验规则，持续同步由独立的 `elysian-docker-firewall-watch.service` 执行。原生 UFW 修改每两秒检查，面板写入在响应前核验。每次策略变更对新连接生效。UFW 总开关同时控制 Docker 接管。安全页将 Docker 发布端口并入端口规则表，显示宿主端口和协议，容器名附在备注。缺少单端口规则时，可以从对应行添加。容器信息读取和转发接管各有独立的故障提示。支持 Docker iptables bridge，原生 nftables、Swarm、直接路由以及冲突的第三方 DNAT 或已有 ufw-docker 集成需要在升级前处理。故障可查看 `journalctl -u docker -u elysian-docker-firewall-watch`。
 
