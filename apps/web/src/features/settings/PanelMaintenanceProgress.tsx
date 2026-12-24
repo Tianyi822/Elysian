@@ -40,7 +40,7 @@ function taskPhase(task: PanelTask): string {
 }
 
 function isSourceUpdate(task: PanelTask, phase: string): boolean {
-  return task.kind === 'update' && !task.download && sourcePhases.includes(phase)
+  return task.kind === 'update' && (task.updateDelivery === 'source/v1' || (!task.updateDelivery && !task.download && sourcePhases.includes(phase)))
 }
 
 function stepsFor(task: PanelTask, phase: string): MaintenanceStep[] {

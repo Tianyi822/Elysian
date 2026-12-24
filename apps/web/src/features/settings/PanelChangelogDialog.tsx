@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useEffect, useState, type ReactElement } from 'react'
-import type { PanelRelease } from '@elysian/contracts'
+import { PANEL_UPDATE_SOURCE_LABELS, type PanelRelease, type PanelUpdateSource } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { Button } from '../../components/Button'
 import { LoadingOrb } from '../../components/LoadingOrb'
@@ -25,9 +25,11 @@ const emptyMessage = '上游仓库暂无正式发版或未返回版本记录。'
 
 /** 只在打开窗口和主动重试时读取，关闭后丢弃本轮结果。 */
 export function PanelChangelogDialog({
+  source = 'github',
   currentReleaseTag,
   children,
 }: {
+  source?: PanelUpdateSource
   currentReleaseTag: string
   children: ReactElement
 }) {
@@ -38,8 +40,9 @@ export function PanelChangelogDialog({
 
   useEffect(() => {
     if (!open) return
+    setState({ status: 'loading' })
     let cancelled = false
-    void gateway.panel.releases().then(
+    void gateway.panel.releases(source).then(
       releases => {
         if (!cancelled) setState(releases.length ? { status: 'ready', releases } : { status: 'empty' })
       },
@@ -48,7 +51,7 @@ export function PanelChangelogDialog({
       },
     )
     return () => { cancelled = true }
-  }, [open, gateway, attempt])
+  }, [open, gateway, attempt, source])
 
   function retry() {
     setState({ status: 'loading' })
@@ -64,7 +67,7 @@ export function PanelChangelogDialog({
       <SettleModal
         title="更新日志" closeLabel="关闭更新日志" icon={<History size={21} />}
         description={<>
-          系统自动合并 GitHub 与 Gitee 的正式发版记录
+          {PANEL_UPDATE_SOURCE_LABELS[source]} 正式发版记录
           {state.status === 'ready' && (
             <span className="whitespace-nowrap max-[360px]:hidden"> · {state.releases.length} 个版本</span>
           )}
