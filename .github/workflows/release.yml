@@ -73,7 +73,6 @@ jobs:
           (cd apps/server-go && go test ./internal/platformhelper ./internal/panel ./internal/cli/...)
           (cd apps/server-go && go test ./internal/agent/harness/sessionstore/... -run 'Test(SessionStore|SQLiteCancelled|StoreRead|StoreWrite)')
           python3 -B scripts/release-download.test.py
-          python3 -B scripts/publish-gitee.test.py
           "$RUNNER_TEMP/release/elysian" release-info
           bun scripts/package-release.mjs "$GITHUB_WORKSPACE" "$RUNNER_TEMP/release" "$COMMIT" "$ARCH"
           bash scripts/test-release-package.sh "$RUNNER_TEMP/release/elysian-linux-$ARCH" "$ARCH" go "$VERSION_TAG"
@@ -116,6 +115,8 @@ jobs:
           bash scripts/publish-release.sh --formal-only release "$COMMIT" "$VERSION_TAG"
   gitee-source:
     name: 独立发布 Gitee 正式源码版
+    # Gitee 同步是镜像能力。Gitee 限额或网络故障不能撤销已经成功的 GitHub Release。
+    continue-on-error: true
     needs: version
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -125,9 +126,12 @@ jobs:
           ref: ${{ needs.version.outputs.commit }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Gitee 发布逻辑离线测试
+        run: python3 -B scripts/publish-gitee.test.py
       - name: 同步固定标签，重复执行时回读校验
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN || secrets.ELYSIAN_GITEE_TOKEN }}
+          GITEE_UPLOAD_RETRY_TIMES: '2'
           VERSION_TAG: ${{ needs.version.outputs.tag }}
           COMMIT: ${{ needs.version.outputs.commit }}
         run: |
@@ -138,6 +142,8 @@ jobs:
           python3 -B scripts/publish-gitee.py "$VERSION_TAG" --commit "$COMMIT" --source-only
   gitee-packages:
     name: 向 Gitee 补传已发布的 GitHub 原包
+    # GitHub 原包已经由 publish 完成，Gitee 附件补传失败时保留源码版并允许重跑。
+    continue-on-error: true
     needs: [version, publish, gitee-source]
     if: ${{ always() && !cancelled() && needs.publish.result == 'success' }}
     runs-on: ubuntu-24.04
@@ -151,6 +157,7 @@ jobs:
       - name: 同步固定标签，重复执行时回读校验
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN || secrets.ELYSIAN_GITEE_TOKEN }}
+          GITEE_UPLOAD_RETRY_TIMES: '2'
           VERSION_TAG: ${{ needs.version.outputs.tag }}
           COMMIT: ${{ needs.version.outputs.commit }}
         run: |
