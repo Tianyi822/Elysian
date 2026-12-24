@@ -195,24 +195,26 @@ func (s GiteeSource) ready(ctx context.Context, tag, sha string) (map[string]rel
 	}
 	assets := map[string]releaseAsset{}
 	for _, entry := range entries {
-		if _, exists := assets[entry.Name]; exists {
-			return nil, index, errors.New("Gitee 安装包附件重名")
+		if _, exists := assets[entry.Name]; exists || entry.Name == "" {
+			return nil, index, errors.New("Gitee 安装包附件名称无效或重名")
 		}
 		assets[entry.Name] = entry
 	}
-	marker, ok := assets["release-index.json"]
+	marker, indexed := assets["release-index.json"]
 	base := "https://gitee.com/" + GiteeRepository + "/releases/download/" + url.PathEscape(tag) + "/"
-	if !ok {
-		return nil, index, errGiteeNotReady
-	}
-	if marker.URL != base+marker.Name || marker.Size <= 0 || marker.Size > 64<<10 {
-		return nil, index, errors.New("Gitee 发布索引地址或大小无效")
-	}
-	if err = s.json(ctx, marker.URL, &index, 64<<10); err != nil {
-		return nil, index, err
-	}
-	if index.Schema != releaseIndexSchema || index.Repository != panelRepository || index.Commit != sha || index.OS != "linux" || len(index.Artifacts) != 2 {
-		return nil, index, errors.New("Gitee 发布索引身份无效")
+	if !indexed {
+		// 手动上传可省略索引。提交来自标签，解包时再与 release.json 比对。
+		index = releaseIndex{Schema: releaseIndexSchema, Repository: panelRepository, Commit: sha, OS: "linux", Artifacts: map[string]indexedArtifact{}}
+	} else {
+		if marker.URL != base+marker.Name || marker.Size <= 0 || marker.Size > 64<<10 {
+			return nil, index, errors.New("Gitee 发布索引地址或大小无效")
+		}
+		if err = s.json(ctx, marker.URL, &index, 64<<10); err != nil {
+			return nil, index, err
+		}
+		if index.Schema != releaseIndexSchema || index.Repository != panelRepository || index.Commit != sha || index.OS != "linux" || len(index.Artifacts) != 2 {
+			return nil, index, errors.New("Gitee 发布索引身份无效")
+		}
 	}
 	for _, arch := range []string{"amd64", "arm64"} {
 		item := index.Artifacts[arch]
@@ -222,8 +224,17 @@ func (s GiteeSource) ready(ctx context.Context, tag, sha string) (map[string]rel
 		if !found || !hasChecksum {
 			return nil, index, errGiteeNotReady
 		}
-		if item.Name != name || !validReleaseDigest("sha256:"+item.SHA256) || item.Size <= 0 || item.Size > 100000000 || asset.Size != item.Size || asset.URL != base+name || checksum.URL != base+name+".sha256" || checksum.Size <= 0 || checksum.Size > 1024 {
-			return nil, index, errors.New("Gitee 安装包大小、地址或摘要无效")
+		if asset.Size <= 0 || asset.Size > 100000000 || asset.URL != base+name || checksum.URL != base+name+".sha256" || checksum.Size <= 0 || checksum.Size > 1024 {
+			return nil, index, errors.New("Gitee 安装包或校验文件的地址或大小无效")
+		}
+		if !indexed {
+			digest, err := s.manualChecksum(ctx, name, checksum)
+			if err != nil {
+				return nil, index, err
+			}
+			index.Artifacts[arch] = indexedArtifact{Name: name, Size: asset.Size, SHA256: digest}
+		} else if item.Name != name || !validReleaseDigest("sha256:"+item.SHA256) || asset.Size != item.Size {
+			return nil, index, errors.New("Gitee 安装包与发布索引不一致")
 		}
 	}
 	resolved, err := s.tagCommit(ctx, tag)
@@ -235,10 +246,28 @@ func (s GiteeSource) ready(ctx context.Context, tag, sha string) (map[string]rel
 	}
 	return assets, index, nil
 }
-func (s GiteeSource) VerifyArtifact(ctx context.Context, sha string) error {
-	_, err := s.artifact(ctx, sha)
-	return err
+
+func (s GiteeSource) manualChecksum(ctx context.Context, name string, asset releaseAsset) (string, error) {
+	response, err := s.get(ctx, asset.URL)
+	if err != nil {
+		return "", err
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(response.Body, 1025))
+	if err != nil {
+		return "", err
+	}
+	if int64(len(body)) != asset.Size || len(body) > 1024 {
+		return "", errors.New("Gitee 校验文件大小无效")
+	}
+	line := string(body)
+	fields := strings.Split(line, "  ")
+	if len(fields) != 2 || fields[1] != name+"\n" || !validReleaseDigest("sha256:"+fields[0]) {
+		return "", errors.New("Gitee 校验文件内容无效")
+	}
+	return fields[0], nil
 }
+
 func (s GiteeSource) Check(ctx context.Context, channel UpdateChannel) (Update, error) {
 	channel = normalizeChannel(channel)
 	u := Update{Repository: panelRepository, CurrentCommit: Commit, Channel: channel, Source: SourceGitee, Delivery: PrecompiledDelivery}
