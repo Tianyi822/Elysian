@@ -97,6 +97,60 @@ class PublishTest(unittest.TestCase):
     def run_publish(self):
         publish.publish(self.output, COMMIT, 'v1.0.0', self.publisher)
 
+    def run_cli(self, *options):
+        with patch.object(publish.sys, 'argv', ['publish-gitee.py', 'v1.0.0', *options]), \
+                patch.object(publish.subprocess, 'check_output', return_value=COMMIT), \
+                patch.object(publish, 'Publisher', return_value=self.publisher), \
+                patch.object(publish, 'tag_notes', return_value=('readable', '说明')):
+            publish.main()
+
+    def test_local_cli_requires_one_mode_and_existing_tag(self):
+        for options in [(), ('--source-only', '--packages-dir', str(self.output))]:
+            with patch.object(publish.sys, 'stderr', io.StringIO()), self.assertRaises(SystemExit):
+                self.run_cli(*options)
+        self.publisher.tags.clear()
+        with self.assertRaisesRegex(ValueError, '推送到 Gitee'):
+            self.run_cli('--source-only')
+        self.assertEqual(self.publisher.tags, {})
+        self.assertEqual(self.publisher.releases, {})
+
+    def test_local_cli_rejects_bad_input_before_publishing(self):
+        options = ('--packages-dir', str(self.output))
+        marker = self.output / 'release-index.json'
+        marker.write_text('{}')
+        with self.assertRaisesRegex(ValueError, '索引'):
+            self.run_cli(*options)
+        marker.unlink()
+        checksum = self.output / 'elysian-linux-amd64.tar.gz.sha256'
+        checksum.write_text('invalid')
+        with self.assertRaisesRegex(ValueError, '校验文件'):
+            self.run_cli(*options)
+        checksum.unlink()
+        (self.output / 'elysian-linux-arm64.tar.gz').unlink()
+        with self.assertRaisesRegex(ValueError, '缺失'):
+            self.run_cli(*options)
+        self.assertEqual(self.publisher.releases, {})
+        self.assertEqual(self.publisher.uploads, 0)
+
+    def test_local_cli_preserves_original_index_and_retries_without_overwrite(self):
+        marker = self.output / 'release-index.json'
+        marker.write_text(json.dumps(publish.local_index(self.output, COMMIT), indent=2) + '\n')
+        self.run_cli('--source-only')
+        self.assertIn('elysian-source/v1', self.publisher.releases['v1.0.0']['body'])
+        for _ in range(2):
+            self.run_cli('--packages-dir', str(self.output), '--commit', COMMIT)
+        self.assertEqual(self.publisher.uploads, 5)
+        remote = next(body for url, body in self.publisher.files.items() if url.endswith(marker.name))
+        self.assertEqual(remote, marker.read_bytes())
+
+    def test_existing_foreign_arm_package_stops_before_adding_amd_package(self):
+        self.run_cli('--source-only')
+        url = f'https://gitee.com/{publish.REPO}/releases/download/v1.0.0/elysian-linux-arm64.tar.gz'
+        self.publisher.files[url] = b'other build'
+        with self.assertRaisesRegex(ValueError, '拒绝覆盖'):
+            self.run_cli('--packages-dir', str(self.output))
+        self.assertEqual(self.publisher.files, {url: b'other build'})
+
     def test_success_and_completed_rerun_never_overwrite(self):
         self.run_publish()
         self.assertEqual(self.publisher.uploads, 5)
@@ -203,6 +257,35 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(self.publisher.releases['v1.0.0']['body'], notes)
         self.assertEqual(self.publisher.uploads, 5)
         self.assertEqual(len(self.publisher.releases), 1)
+
+    def test_ci_publishes_before_build_and_preserves_manual_edits_on_backfill(self):
+        with patch.object(publish.sys, 'stdout', io.StringIO()) as out:
+            self.run_cli('--source-only')
+        release = self.publisher.releases['v1.0.0']
+        release_id = out.getvalue().strip()
+        self.assertEqual(release_id, str(release['id']))
+        self.assertIs(release['prerelease'], False)
+        self.assertTrue(release['body'].startswith('说明\n'))
+        self.assertNotIn('releases/download/', release['body'])
+        self.assertFalse(self.publisher.files)
+        release['name'] = '人工标题'
+        release['body'] += '\n\n构建期间补充的说明'
+        self.run_cli('--packages-dir', str(self.output), '--release-id', release_id)
+        self.assertEqual(release['name'], '人工标题')
+        self.assertIn('构建期间补充的说明', release['body'])
+        self.assertIn('elysian-linux-arm64.tar.gz', release['body'])
+        self.assertNotIn('源码发行版', release['body'])
+        self.assertNotIn('elysian-source/', release['body'])
+
+    def test_ci_refuses_missing_or_replaced_release(self):
+        args = ('--packages-dir', str(self.output), '--release-id', '99')
+        with self.assertRaisesRegex(ValueError, 'ID 变化'):
+            self.run_cli(*args)
+        self.assertFalse(self.publisher.releases)
+        self.run_cli('--source-only')
+        with self.assertRaisesRegex(ValueError, 'ID 变化'):
+            self.run_cli(*args)
+        self.assertFalse(self.publisher.files)
 
     def test_resume_quota_reserves_only_missing_files(self):
         self.publisher.fail_after = 2
