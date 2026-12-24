@@ -26,7 +26,7 @@ type GitHubSource struct {
 
 var errGitHubNotFound = errors.New("更新仓库尚未公开或目标版本不存在")
 
-func DefaultSource() Source { return GitHubSource{} }
+func DefaultSource() Source { return automaticSource{} }
 
 // errSourceNotArchive 表示 HTTP 状态正常但正文不是 gzip 归档，例如代理返回了网页。
 var errSourceNotArchive = errors.New("下载内容不是 gzip 归档")
@@ -36,7 +36,7 @@ func (s GitHubSource) client() *http.Client {
 		return s.Client
 	}
 	return &http.Client{Timeout: 10 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if len(via) > 5 || r.URL.Scheme != "https" || (r.URL.Host != "api.github.com" && r.URL.Host != "github.com" && r.URL.Host != "release-assets.githubusercontent.com" && r.URL.Host != "objects.githubusercontent.com") {
+		if len(via) > 5 || r.URL.Scheme != "https" || (r.URL.Host != "api.github.com" && r.URL.Host != "github.com" && r.URL.Host != "codeload.github.com" && r.URL.Host != "release-assets.githubusercontent.com" && r.URL.Host != "objects.githubusercontent.com") {
 			return fmt.Errorf("源码下载重定向地址不允许")
 		}
 		return nil
@@ -57,14 +57,14 @@ func (s GitHubSource) get(ctx context.Context, endpoint string) (*http.Response,
 	r.Header.Set("User-Agent", "Elysian-panel-updater")
 	response, err := s.client().Do(r)
 	if err != nil {
-		return nil, fmt.Errorf("GitHub 不可达：%w", err)
+		return nil, fmt.Errorf("%w：GitHub 不可达：%w", errUpstreamUnavailable, err)
 	}
 	if response.StatusCode != 200 {
 		response.Body.Close()
 		if response.StatusCode == 404 {
 			return nil, errGitHubNotFound
 		}
-		return nil, fmt.Errorf("GitHub 请求失败：HTTP %d（请检查网络或 API 限额）", response.StatusCode)
+		return nil, fmt.Errorf("%w：GitHub 请求失败：HTTP %d（请检查网络或 API 限额）", errUpstreamUnavailable, response.StatusCode)
 	}
 	return response, nil
 }
@@ -88,7 +88,7 @@ func (s GitHubSource) defaultBranch(ctx context.Context) (string, error) {
 
 func (s GitHubSource) Check(ctx context.Context, channel UpdateChannel) (Update, error) {
 	channel = normalizeChannel(channel)
-	u := Update{Repository: panelRepository, CurrentCommit: Commit, Channel: channel, Source: SourceGitHub}
+	u := Update{Repository: panelRepository, CurrentCommit: Commit, Channel: channel, Source: SourceGitHub, Delivery: PrecompiledDelivery}
 	if !validChannel(channel) {
 		return u, fmt.Errorf("更新策略无效")
 	}

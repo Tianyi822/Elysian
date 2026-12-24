@@ -47,6 +47,8 @@ type Info struct {
 	LastTask                 *Task               `json:"lastTask"`
 }
 type submitInput struct {
+	Delivery string `json:"delivery,omitempty"`
+
 	RequestID    string        `json:"requestId"`
 	FrontendPort int           `json:"frontendPort"`
 	BackendPort  int           `json:"backendPort"`
@@ -181,33 +183,13 @@ func (m Manager) Check(ctx context.Context, channel UpdateChannel) (Update, erro
 	return m.CheckFrom(ctx, channel, SourceAuto)
 }
 
-func selectSource(source Source, choice UpdateSource, sources map[UpdateSource]Source) (Source, error) {
-	choice = normalizeSource(choice)
-	if !validSource(choice) {
-		return nil, shared.InvalidRequest("更新来源无效，请选择 GitHub 或 Gitee")
-	}
-	if selected := sources[choice]; selected != nil {
-		return selected, nil
-	}
-	if choice == SourceGitee {
-		return GiteeSource{}, nil
-	}
-	if source == nil {
-		return DefaultSource(), nil
-	}
-	return source, nil
-}
-
 func (m Manager) CheckFrom(ctx context.Context, channel UpdateChannel, source UpdateSource) (Update, error) {
 	channel = normalizeChannel(channel)
-	source = normalizeSource(source)
+	automatic := source == "" || source == SourceAuto
 	if !validChannel(channel) {
 		return Update{}, shared.InvalidRequest("更新策略无效")
 	}
-	if !validSource(source) {
-		return Update{}, shared.InvalidRequest("更新来源无效，请选择 GitHub 或 Gitee")
-	}
-	selected, err := selectSource(m.Source, source, m.Sources)
+	selected, err := m.selectSource(source)
 	if err != nil {
 		return Update{}, err
 	}
@@ -217,11 +199,15 @@ func (m Manager) CheckFrom(ctx context.Context, channel UpdateChannel, source Up
 	if err != nil {
 		return u, err
 	}
-	if u.Source != "" && normalizeSource(u.Source) != source {
-		return Update{}, fmt.Errorf("更新检查结果与所选来源不一致，请重新检查更新")
+	if automatic && u.Source != "" {
+		source = u.Source
+	}
+	source = normalizeSource(source)
+	if !validSource(source) || u.Source != "" && normalizeSource(u.Source) != source {
+		return Update{}, fmt.Errorf("更新检查结果与请求的来源不一致，请重新检查更新")
 	}
 	u.Source = source
-	if u.Available {
+	if u.Available && u.Delivery != SourceDelivery {
 		if verifier, ok := selected.(interface {
 			VerifyArtifact(context.Context, string) error
 		}); ok {
@@ -252,6 +238,9 @@ func (m Manager) Submit(ctx context.Context, kind string, input submitInput, ori
 	if kind == "update" {
 		input.Channel = normalizeChannel(input.Channel)
 		input.Source = normalizeSource(input.Source)
+		if !validSource(input.Source) || (input.Delivery != "" && input.Delivery != PrecompiledDelivery && input.Delivery != SourceDelivery) || (input.Delivery == SourceDelivery && input.Source != SourceGitee) {
+			return result, shared.InvalidRequest("更新来源无效，请重新检查更新")
+		}
 		if !validChannel(input.Channel) {
 			return result, shared.InvalidRequest("更新策略无效")
 		}
@@ -278,7 +267,7 @@ func (m Manager) Submit(ctx context.Context, kind string, input submitInput, ori
 					if channelOmitted && legacyTaskChannel(row.UpdateChannel) == ChannelCommit {
 						retryChannel = ChannelCommit
 					}
-					if row.Kind != kind || (kind == "ports" && row.NewPorts != next) || row.TargetCommit != input.TargetCommit || !sameResourcePlan(row.ResourcePlan, input.ResourcePlan) || (kind == "update" && (legacyTaskChannel(row.UpdateChannel) != retryChannel || normalizeSource(row.UpdateSource) != input.Source || row.ReleaseTag != input.ReleaseTag)) {
+					if row.Kind != kind || (kind == "ports" && row.NewPorts != next) || row.TargetCommit != input.TargetCommit || !sameResourcePlan(row.ResourcePlan, input.ResourcePlan) || (kind == "update" && (legacyTaskChannel(row.UpdateChannel) != retryChannel || normalizeSource(row.UpdateSource) != input.Source || row.ReleaseTag != input.ReleaseTag || delivery(row.UpdateDelivery) != delivery(input.Delivery))) {
 						return shared.InvalidRequest("提交编号已用于不同操作")
 					}
 					result = row.Task
@@ -287,9 +276,6 @@ func (m Manager) Submit(ctx context.Context, kind string, input submitInput, ori
 			}
 			if kind == "update" && input.Channel != ChannelRelease {
 				return shared.InvalidRequest("仅支持正式发版，请重新检查更新")
-			}
-			if kind == "update" && !validSource(input.Source) {
-				return shared.InvalidRequest("更新来源无效，请选择 GitHub 或 Gitee")
 			}
 			for _, row := range rows {
 				if taskActive(row.State) || row.State == "recovery-failed" {
@@ -317,7 +303,7 @@ func (m Manager) Submit(ctx context.Context, kind string, input submitInput, ori
 			if kind == "update" {
 				r.UpdateChannel = input.Channel
 				r.UpdateSource = input.Source
-				r.UpdateDelivery = PrecompiledDelivery
+				r.UpdateDelivery = delivery(input.Delivery)
 				r.ReleaseTag = input.ReleaseTag
 			}
 			r.Worker = filepath.Join(m.Store.tasksDir(), id+".worker")
@@ -384,20 +370,20 @@ func (m Manager) Router() chi.Router {
 	})
 	r.Get("/update", func(w http.ResponseWriter, r *http.Request) {
 		channel := normalizeChannel(UpdateChannel(r.URL.Query().Get("channel")))
-		source := normalizeSource(UpdateSource(r.URL.Query().Get("source")))
+		source := UpdateSource(r.URL.Query().Get("source"))
 		if !validChannel(channel) {
 			shared.SendError(w, 400, "更新策略无效")
 			return
 		}
 		if !validSource(source) {
-			shared.SendError(w, 400, "更新来源无效，请选择 GitHub 或 Gitee")
+			shared.SendError(w, 400, "更新来源无效，请重新检查更新")
 			return
 		}
 		if !m.Enabled || !m.Host.Available() {
 			shared.SendError(w, 503, "仅支持 systemd 安装版")
 			return
 		}
-		u, err := seam.PanelAction(r.Context(), "panel_update_check", map[string]any{"channel": string(channel), "source": string(source)}, func() (Update, error) { return m.CheckFrom(r.Context(), channel, source) })
+		u, err := seam.PanelAction(r.Context(), "panel_update_check", map[string]any{"channel": string(channel)}, func() (Update, error) { return m.CheckFrom(r.Context(), channel, source) })
 		if err != nil {
 			shared.SendError(w, 502, err.Error())
 			return
@@ -420,11 +406,11 @@ func (m Manager) Router() chi.Router {
 		}
 		shared.SendJSON(w, 200, out)
 	})
-	// 更新日志：列所选来源的正式版本与发版说明。只读本地缓存与上游，不写维护状态。
+	// 更新日志：列出两站的正式版本与发版说明。只读本地缓存与上游，不写维护状态。
 	r.Get("/releases", func(w http.ResponseWriter, r *http.Request) {
-		source := normalizeSource(UpdateSource(r.URL.Query().Get("source")))
+		source := UpdateSource(r.URL.Query().Get("source"))
 		if !validSource(source) {
-			shared.SendError(w, 400, "更新来源无效，请选择 GitHub 或 Gitee")
+			shared.SendError(w, 400, "更新来源无效，请重新检查更新")
 			return
 		}
 		if !m.Enabled || !m.Host.Available() {
@@ -433,7 +419,10 @@ func (m Manager) Router() chi.Router {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		releases, err := seam.PanelAction(ctx, "panel_update_history", map[string]any{"source": string(source), "limit": releaseDisplayLimit}, func() ([]ReleaseLog, error) { return m.ReleasesFrom(ctx, source, releaseDisplayLimit) })
+		releases, err := seam.PanelAction(ctx, "panel_update_history", map[string]any{
+			"channel": string(ChannelRelease),
+			"limit":   releaseDisplayLimit,
+		}, func() ([]ReleaseLog, error) { return m.ReleasesFrom(ctx, source, releaseDisplayLimit) })
 		if err != nil {
 			shared.SendError(w, 502, err.Error())
 			return

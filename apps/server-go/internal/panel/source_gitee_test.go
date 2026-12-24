@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -147,6 +148,17 @@ func TestGiteeRejectsIncompleteOrInvalidPublishedArtifacts(t *testing.T) {
 				t.Fatal("invalid release accepted")
 			}
 		})
+	}
+}
+
+func TestGiteeIncompletePackageIsReportedAsNotReady(t *testing.T) {
+	source, sha := giteeFixture(t, func(index *releaseIndex, assets map[string]releaseAsset) {
+		delete(assets, "elysian-linux-arm64.tar.gz")
+		delete(assets, "elysian-linux-arm64.tar.gz.sha256")
+		_ = index
+	})
+	if _, err := source.artifact(context.Background(), sha); !errors.Is(err, errGiteeNotReady) {
+		t.Fatalf("missing package should remain retryable, got %v", err)
 	}
 }
 

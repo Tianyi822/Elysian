@@ -50,14 +50,14 @@ func (s GiteeSource) get(ctx context.Context, address string) (*http.Response, e
 	r.Header.Set("Accept", "application/json")
 	response, err := s.client().Do(r)
 	if err != nil {
-		return nil, fmt.Errorf("Gitee 不可达：%w", err)
+		return nil, fmt.Errorf("%w：Gitee 不可达：%w", errUpstreamUnavailable, err)
 	}
 	if response.StatusCode != 200 {
 		response.Body.Close()
 		if response.StatusCode == 404 {
 			return nil, errGiteeNotFound
 		}
-		return nil, fmt.Errorf("Gitee 请求失败：HTTP %d（请检查网络或 API 限额）", response.StatusCode)
+		return nil, fmt.Errorf("%w：Gitee 请求失败：HTTP %d（请检查网络或 API 限额）", errUpstreamUnavailable, response.StatusCode)
 	}
 	return response, nil
 }
@@ -163,7 +163,12 @@ func (s GiteeSource) findRelease(ctx context.Context, sha string) (giteeRelease,
 				continue
 			}
 			if _, _, err = s.ready(ctx, release.Tag, sha); errors.Is(err, errGiteeNotReady) {
-				continue
+				if !strings.Contains(release.Body, "<!-- elysian-source/") {
+					continue
+				}
+				if err = s.verifySource(ctx, release.Tag, sha); err != nil {
+					return giteeRelease{}, err
+				}
 			} else if err != nil {
 				return giteeRelease{}, err
 			}
@@ -236,11 +241,11 @@ func (s GiteeSource) VerifyArtifact(ctx context.Context, sha string) error {
 }
 func (s GiteeSource) Check(ctx context.Context, channel UpdateChannel) (Update, error) {
 	channel = normalizeChannel(channel)
-	u := Update{Repository: panelRepository, CurrentCommit: Commit, Channel: channel, Source: SourceGitee}
+	u := Update{Repository: panelRepository, CurrentCommit: Commit, Channel: channel, Source: SourceGitee, Delivery: PrecompiledDelivery}
 	if !validChannel(channel) {
 		return u, errors.New("更新策略无效")
 	}
-	// 两种策略都选择最新就绪的正式版本，不使用 Gitee 的最后更新 Release 接口。
+	// 只接受已验证的安装包或明确标记的正式源码发行版。
 	for page := 1; page <= 100; page++ {
 		var releases []giteeRelease
 		if err := s.json(ctx, s.endpoint("/releases?direction=desc&per_page=100&page="+strconv.Itoa(page)), &releases, 4<<20); err != nil {
@@ -255,9 +260,17 @@ func (s GiteeSource) Check(ctx context.Context, channel UpdateChannel) (Update, 
 				return u, err
 			}
 			if _, _, err = s.ready(ctx, release.Tag, sha); errors.Is(err, errGiteeNotReady) {
-				continue
+				if !strings.Contains(release.Body, "<!-- elysian-source/") {
+					continue
+				}
+				if err = s.verifySource(ctx, release.Tag, sha); err != nil {
+					return u, err
+				}
+				u.Delivery = SourceDelivery
 			} else if err != nil {
 				return u, err
+			} else {
+				u.Delivery = PrecompiledDelivery
 			}
 			u.TargetCommit = sha
 			u.Message = release.Name
@@ -296,7 +309,7 @@ func (s GiteeSource) Releases(ctx context.Context, limit int) ([]ReleaseLog, err
 				value := release.CreatedAt.UTC()
 				published = &value
 			}
-			result = append(result, ReleaseLog{Tag: release.Tag, Notes: release.Body, Time: published})
+			result = append(result, ReleaseLog{Source: SourceGitee, Tag: release.Tag, Notes: release.Body, Time: published})
 			if len(result) == limit {
 				return result, nil
 			}

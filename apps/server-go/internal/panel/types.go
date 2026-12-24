@@ -58,7 +58,7 @@ func normalizeSource(source UpdateSource) UpdateSource {
 }
 
 func validSource(source UpdateSource) bool {
-	return normalizeSource(source) == SourceGitHub || normalizeSource(source) == SourceGitee
+	return normalizeSource(source) == SourceGitHub || source == SourceGitee
 }
 
 type WorkerStatus string
