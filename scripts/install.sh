@@ -1536,6 +1536,14 @@ initial_password_display() {
   fi
 }
 
+release_platform_name() {
+  case "${ELYSIAN_RELEASE_SOURCE:-github}" in
+    github) printf 'GitHub' ;;
+    gitee) printf 'Gitee' ;;
+    *) return 1 ;;
+  esac
+}
+
 print_summary() {
   # 事实全部现场实测；未验证或不可得的一律如实标注，绝不把占位写成「已启用」。
   local svc_state svc_enabled ssh_state ufw_out ufw_state elapsed=0
@@ -1584,7 +1592,7 @@ print_summary() {
   tui_kv "数据目录" "${STATE_DIR}/.Elysian（data/logs/state/backups/tmp/config）"
   tui_kv "进程日志" "${STATE_DIR}/.Elysian/logs/panel.log"
   tui_section "网络与镜像源"
-  tui_kv "更新来源" "GitHub 预编译包；无服务器编译工具链"
+  tui_kv "安装来源" "$(release_platform_name) 预编译包"
   tui_kv "Caddy 通道" "unix socket ${CADDY_ADMIN_SOCKET:-未配置}"
   tui_section "安全状态"
   tui_kv "SSH" "${ssh_state:-未知}（端口 ${SSH_PORTS:-22}）；后续启停与规则在面板安全页管理"
@@ -1735,7 +1743,9 @@ main() {
   trap install_exit EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  tui_banner "Elysian 安装程序" "GitHub 预编译安装包"
+  local release_platform
+  release_platform="$(release_platform_name)" || die "ELYSIAN_RELEASE_SOURCE 只能为 github 或 gitee"
+  tui_banner "Elysian 安装程序" "$release_platform 预编译安装包"
   INSTALL_STARTED_AT=$SECONDS
   section "检查运行环境"
   require_preflight

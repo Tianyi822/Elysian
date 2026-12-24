@@ -470,8 +470,13 @@ if (
   docker() { echo "Docker version 29.9.2, build abc"; }
   caddy() { echo "v2.11.7 h1:abc"; }
   ufw() { printf 'Status: active\n'; }
+  unset ELYSIAN_RELEASE_SOURCE
   out="$(print_summary)"
-  printf '%s' "$out" | grep -q '面板端口' &&
+  gitee_out="$(ELYSIAN_RELEASE_SOURCE=gitee print_summary)"
+  printf '%s' "$out" | grep -Fq 'GitHub 预编译包' &&
+    printf '%s' "$gitee_out" | grep -Fq 'Gitee 预编译包' &&
+    ! printf '%s' "$gitee_out" | grep -Fq 'GitHub 预编译包' &&
+    printf '%s' "$out" | grep -q '面板端口' &&
     printf '%s' "$out" | grep -q '48100' &&
     printf '%s' "$out" | grep -Fq 'http://<服务器公网 IP 或域名>:48100' &&
     printf '%s' "$out" | grep -Fq 'sudo /usr/local/bin/ely resetpwd' &&
