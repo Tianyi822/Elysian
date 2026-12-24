@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 import urllib.parse
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -233,6 +234,56 @@ class PublishTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_publish()
         self.assertEqual(self.publisher.uploads, 5)
+
+    def test_upload_timeout_after_server_acceptance_is_confirmed_without_duplicate(self):
+        release = publish.source_release(COMMIT, 'v1.0.0', self.publisher)
+        file = self.output / 'elysian-linux-amd64.tar.gz'
+        original_upload = self.publisher.upload
+        calls = 0
+
+        def accept_then_timeout(current_release, current_file):
+            nonlocal calls
+            calls += 1
+            original_upload(current_release, current_file)
+            raise urllib.error.URLError('timed out after server accepted file')
+
+        with patch.object(self.publisher, 'upload', accept_then_timeout), patch.object(publish.time, 'sleep'):
+            publish.upload_with_retry(self.publisher, release, file)
+        self.assertEqual(calls, 1)
+        self.assertEqual(self.publisher.uploads, 1)
+
+    def test_upload_retries_transient_server_failure(self):
+        release = publish.source_release(COMMIT, 'v1.0.0', self.publisher)
+        file = self.output / 'elysian-linux-amd64.tar.gz'
+        original_upload = self.publisher.upload
+        calls = 0
+
+        def fail_once(current_release, current_file):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise publish.GiteeHTTPError(503)
+            original_upload(current_release, current_file)
+
+        with patch.dict('os.environ', {'GITEE_UPLOAD_RETRY_TIMES': '2'}), patch.object(self.publisher, 'upload', fail_once), patch.object(publish.time, 'sleep'):
+            publish.upload_with_retry(self.publisher, release, file)
+        self.assertEqual(calls, 2)
+        self.assertEqual(self.publisher.uploads, 1)
+
+    def test_upload_does_not_retry_permanent_http_error(self):
+        release = publish.source_release(COMMIT, 'v1.0.0', self.publisher)
+        file = self.output / 'elysian-linux-amd64.tar.gz'
+        calls = 0
+
+        def reject(current_release, current_file):
+            nonlocal calls
+            calls += 1
+            raise publish.GiteeHTTPError(403)
+
+        with patch.dict('os.environ', {'GITEE_UPLOAD_RETRY_TIMES': '4'}), patch.object(self.publisher, 'upload', reject), patch.object(publish.time, 'sleep'):
+            with self.assertRaisesRegex(ValueError, 'HTTP 403'):
+                publish.upload_with_retry(self.publisher, release, file)
+        self.assertEqual(calls, 1)
 
 
 if __name__ == '__main__':

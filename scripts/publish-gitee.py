@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -20,6 +21,16 @@ REPO = download.GITEE_REPO
 API = 'https://gitee.com/api/v5/repos/' + REPO
 MAX_FILE = 100000000
 MAX_TOTAL = 1000000000
+UPLOAD_TIMEOUT = 180
+DEFAULT_UPLOAD_RETRIES = 2
+MAX_UPLOAD_RETRIES = 4
+
+
+class GiteeHTTPError(ValueError):
+    def __init__(self, status):
+        self.status = status
+        self.retryable = status in {408, 429} or 500 <= status <= 599
+        super().__init__(f'Gitee 发布请求失败：HTTP {status}')
 
 
 class Publisher:
@@ -48,7 +59,7 @@ class Publisher:
             def redirect_request(self, *args):
                 raise ValueError('Gitee 发布 API 不允许重定向')
         try:
-            with urllib.request.build_opener(NoRedirect()).open(req, timeout=600 if file else 60) as response:
+            with urllib.request.build_opener(NoRedirect()).open(req, timeout=UPLOAD_TIMEOUT if file else 60) as response:
                 result = response.read((4 << 20) + 1)
                 if len(result) > 4 << 20:
                     raise ValueError('Gitee 发布响应过大')
@@ -56,7 +67,7 @@ class Publisher:
         except urllib.error.HTTPError as error:
             if error.code == 404 and req.get_method() == 'GET':
                 return None
-            raise ValueError(f'Gitee 发布请求失败：HTTP {error.code}；保留已上传内容，可重跑核实') from None
+            raise GiteeHTTPError(error.code) from None
 
     def pages(self, path):
         for page in range(1, 101):
@@ -134,6 +145,53 @@ def fetch_attachment(asset, expected_url, destination):
     if count != asset['size']:
         raise ValueError('Gitee 已有附件下载不完整')
     return digest.hexdigest()
+
+
+def uploaded_attachment_matches(publisher, release, file):
+    """超时后先回读附件，避免服务端已接收时重复上传同名文件。"""
+    asset = publisher.attachments(release).get(file.name)
+    if asset is None:
+        return False
+    base = f'https://gitee.com/{REPO}/releases/download/{urllib.parse.quote(release["tag_name"], safe="")}/'
+    with tempfile.TemporaryDirectory(prefix='elysian-gitee-upload-check-') as temporary:
+        remote = Path(temporary) / file.name
+        digest = fetch_attachment(asset, base + file.name, remote)
+        if digest != hashlib.sha256(file.read_bytes()).hexdigest():
+            raise ValueError('Gitee 已有同名附件与待上传文件不同，拒绝覆盖')
+    return True
+
+
+def upload_with_retry(publisher, release, file):
+    retries_text = os.environ.get('GITEE_UPLOAD_RETRY_TIMES', str(DEFAULT_UPLOAD_RETRIES))
+    try:
+        retries = int(retries_text)
+    except ValueError:
+        raise ValueError('GITEE_UPLOAD_RETRY_TIMES 必须是 0–4 的整数') from None
+    if not 0 <= retries <= MAX_UPLOAD_RETRIES:
+        raise ValueError('GITEE_UPLOAD_RETRY_TIMES 必须是 0–4 的整数')
+
+    for attempt in range(retries + 1):
+        try:
+            if uploaded_attachment_matches(publisher, release, file):
+                print(f'Gitee 附件已存在且内容一致：{file.name}')
+                return
+            publisher.upload(release, file)
+            if uploaded_attachment_matches(publisher, release, file):
+                return
+            raise GiteeHTTPError(503)
+        except (GiteeHTTPError, urllib.error.URLError, TimeoutError, OSError) as error:
+            retryable = not isinstance(error, GiteeHTTPError) or error.retryable
+            if not retryable or attempt >= retries:
+                if isinstance(error, GiteeHTTPError):
+                    reason = str(error)
+                elif isinstance(error, urllib.error.URLError):
+                    reason = f'网络错误：{error.reason}'
+                else:
+                    reason = f'{type(error).__name__}：{error}'
+                raise ValueError(f'Gitee 上传 {file.name} 失败，已尝试 {attempt + 1} 次。{reason}。可重跑，脚本会先核验已存在附件') from None
+            delay = min(2 ** (attempt + 1), 15)
+            print(f'Gitee 上传 {file.name} 暂时失败，第 {attempt + 1} 次尝试后将回读并在 {delay} 秒后重试')
+            time.sleep(delay)
 
 
 def validate_archive(file, arch, commit):
@@ -258,7 +316,7 @@ def publish(output, commit, tag, publisher):
                     validate_archive(file, arch, commit)
                 else:
                     digest = hashlib.sha256(file.read_bytes()).hexdigest()
-                    publisher.upload(release, file)
+                    upload_with_retry(publisher, release, file)
                 checksum = Path(temporary) / (name + '.sha256')
                 checksum.write_text(f'{digest}  {name}\n')
                 if checksum.name in assets:
@@ -349,7 +407,9 @@ if __name__ == '__main__':
         main()
     except Exception as error:
         # 绝不回显 HTTP 请求、请求体或含凭据的异常。
-        if isinstance(error, (ValueError, OSError)) and not isinstance(error, urllib.error.URLError):
+        if isinstance(error, urllib.error.URLError):
+            print(f'Gitee 发布网络错误：{error.reason}；保留已上传内容，可重跑核实', file=sys.stderr)
+        elif isinstance(error, (ValueError, OSError)):
             print(str(error), file=sys.stderr)
         else:
             print('Gitee 发布结果未确认；保留现场，重跑会先核验已有产物', file=sys.stderr)
