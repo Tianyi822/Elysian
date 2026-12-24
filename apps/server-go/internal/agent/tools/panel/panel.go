@@ -126,7 +126,7 @@ func (s *Service) CheckUpdate(access *kardia.Context, channel string) (domainpan
 	return s.deps.Manager.Check(tools.Lifetime(access), picked)
 }
 
-// History 返回 GitHub 和 Gitee 的正式发版记录，limit<=0 时取配置缺省值。
+// History 默认读取 GitHub 的正式发版记录。面板设置和 CLI 负责显式选择来源。
 func (s *Service) History(access *kardia.Context, channel string, limit int) ([]domainpanel.ReleaseLog, error) {
 	if s.deps.Authorize != nil {
 		if err := s.deps.Authorize(tools.Lifetime(access)); err != nil {
@@ -142,7 +142,7 @@ func (s *Service) History(access *kardia.Context, channel string, limit int) ([]
 	if limit > 100 {
 		return nil, errors.New("更新历史最多读取 100 条")
 	}
-	return s.deps.Manager.ReleasesFrom(tools.Lifetime(access), domainpanel.SourceAuto, limit)
+	return s.deps.Manager.Releases(tools.Lifetime(access), limit)
 }
 
 func (s *Service) channel(channel string) (domainpanel.UpdateChannel, error) {
@@ -176,7 +176,7 @@ func (s *Service) descriptors() []tools.Descriptor {
 		},
 		{
 			Name:        "panel_update_history",
-			Description: fmt.Sprintf("列出 GitHub 和 Gitee 的正式版本、发布说明与发布时间，缺省 %d 条，最多 100 条", s.cfg.HistoryLimit),
+			Description: fmt.Sprintf("列出 GitHub 的正式版本、发布说明与发布时间，缺省 %d 条，最多 100 条", s.cfg.HistoryLimit),
 			Parameters: tools.Schema{
 				Type:     tools.SchemaObject,
 				Required: []string{"channel"},

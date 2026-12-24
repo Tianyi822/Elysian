@@ -234,6 +234,32 @@ func TestReleaseRouteThroughRegisteredTool(t *testing.T) {
 	}
 }
 
+func TestGiteeRoutesThroughSharedRuntime(t *testing.T) {
+	gh := &fakeSource{}
+	gt := &fakeSource{
+		update:   domainpanel.Update{Source: domainpanel.SourceGitee, Channel: domainpanel.ChannelRelease, ReleaseTag: "v1.2.0"},
+		releases: []domainpanel.ReleaseLog{{Tag: "v1.2.0", Source: domainpanel.SourceGitee}},
+	}
+	m := manager(t, &fakeHost{available: true}, gh)
+	m.Sources = map[domainpanel.UpdateSource]domainpanel.Source{domainpanel.SourceGitee: gt}
+	runtime, err := tools.NewRuntime(t.Context(), Plugin(Deps{Manager: m}, Config{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close(context.Background())
+	ctx := seam.WithPanelTools(seam.WithPanelScope(t.Context(), "session"), runtime.Execute)
+	for _, endpoint := range []string{"/update?source=gitee", "/releases?source=gitee"} {
+		response := httptest.NewRecorder()
+		m.Router().ServeHTTP(response, httptest.NewRequestWithContext(ctx, "GET", endpoint, nil))
+		if response.Code != 200 || !strings.Contains(response.Body.String(), `"source":"gitee"`) {
+			t.Fatalf("来源传递失败：%s %d %s", endpoint, response.Code, response.Body.String())
+		}
+	}
+	if gh.gotLimit != 0 || gh.gotChannel != "" || gt.gotLimit != 100 || gt.gotChannel != domainpanel.ChannelRelease {
+		t.Fatalf("来源请求不符：%+v %+v", gh, gt)
+	}
+}
+
 func TestHistoryToolUsesGitHubAndSupportsOneHundredRows(t *testing.T) {
 	rows := make([]domainpanel.ReleaseLog, 100)
 	for i := range rows {
