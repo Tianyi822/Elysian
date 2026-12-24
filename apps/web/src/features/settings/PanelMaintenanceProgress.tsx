@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { PANEL_TASK_PHASE_LABELS, PANEL_UPDATE_SOURCE_LABELS, panelTaskIsActive } from '@elysian/contracts'
+import { PANEL_TASK_PHASE_LABELS, panelTaskIsActive } from '@elysian/contracts'
 import type { PanelTask } from '@elysian/contracts'
 import { Check, Download } from '../../components/icons'
 import { LoadingOrb } from '../../components/LoadingOrb'
@@ -121,7 +121,7 @@ function stepDetail(task: PanelTask, step: MaintenanceStep, phase: string): stri
 
 function UpdateTarget({ task, logs }: { task: PanelTask; logs: string }) {
   const entries = useMemo(() => new Set(logs.split(/[\n；]/).map(entry => entry.trim())), [logs])
-  const source = task.updateSource ? PANEL_UPDATE_SOURCE_LABELS[task.updateSource] : ''
+  const source = task.updateSource === 'github' ? 'GitHub' : task.updateSource === 'gitee' ? 'Gitee' : ''
   const version = task.releaseTag
   const showSource = source && !entries.has(`更新来源：${source}`)
   const showVersion = version && !entries.has(`版本：${version}`) && !entries.has(`更新策略：最新发版 ${version}`)

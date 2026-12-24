@@ -42,7 +42,7 @@ export function PanelResourcePreflightDialog({ target, adapter, precompiled = fa
     <Dialog.Overlay className="fixed inset-0 z-[60] bg-overlay" />
     <Dialog.Content className="fixed left-1/2 top-1/2 z-[61] flex max-h-[calc(100dvh-3rem)] w-[min(40rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col panel-surface shadow-xl">
       <Dialog.Title className="px-5 pt-5 text-sm font-semibold text-fg">{precompiled ? '确认更新资源' : '确认更新资源与停机清单'}</Dialog.Title>
-      <Dialog.Description className="px-5 pt-2 text-xs leading-5 text-fg-muted">{precompiled ? '从 GitHub 下载并校验预编译安装包，准备完成后短暂重启面板。无需服务器编译，不提前停止业务。' : '仅停止本次选定且执行时仍需释放的对象。更新结束会恢复本次停止的业务；Agent 保存中断记录，由你手动继续。'}</Dialog.Description>
+      <Dialog.Description className="px-5 pt-2 text-xs leading-5 text-fg-muted">{precompiled ? '系统自动匹配 GitHub 与 Gitee，下载并校验可用的预编译安装包，准备完成后短暂重启面板。无需服务器编译，不提前停止业务。' : '仅停止本次选定且执行时仍需释放的对象。更新结束会恢复本次停止的业务；Agent 保存中断记录，由你手动继续。'}</Dialog.Description>
       <div className="hover-scrollbar overflow-y-auto px-5 py-4 text-xs leading-5">
         {loading ? <p role="status">正在检查系统资源…</p> : null}
         {error ? <p role="alert" className="text-danger">{error}</p> : null}

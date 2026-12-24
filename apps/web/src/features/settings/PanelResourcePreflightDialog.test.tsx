@@ -5,7 +5,7 @@ import type { PanelUpdatePreflight } from '@elysian/contracts'
 import { mockPanelAdapter } from '../../adapters/mock/panelMock'
 import { PanelResourcePreflightDialog } from './PanelResourcePreflightDialog'
 
-const target = { source: 'github' as const, channel: 'commit' as const, targetCommit: 'a'.repeat(40), releaseTag: '' }
+const target = { source: 'github' as const, delivery: 'precompiled/v1' as const, channel: 'commit' as const, targetCommit: 'a'.repeat(40), releaseTag: '' }
 const candidate = `container:${'b'.repeat(64)}`
 function report(): PanelUpdatePreflight { return {
   id: 'c'.repeat(32), expiresAt: new Date(Date.now() + 300000).toISOString(),

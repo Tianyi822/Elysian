@@ -2,8 +2,8 @@ import { randomId } from '../../utils/randomId'
 import { SectionHelp } from '../../components/SectionHelp'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { PANEL_TASK_STATE_LABELS, PANEL_UPDATE_SOURCE_LABELS, panelTaskIsActive, validatePanelPorts } from '@elysian/contracts'
-import type { PanelTask, PanelUpdate, PanelUpdateSource, PanelUpdateTarget } from '@elysian/contracts'
+import { PANEL_TASK_STATE_LABELS, panelTaskIsActive, validatePanelPorts } from '@elysian/contracts'
+import type { PanelTask, PanelUpdate, PanelUpdateTarget } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { PanelHttpError } from '../../adapters/http/panelHttpAdapter'
 import { captureAuthGeneration } from '../../utils/authGeneration'
@@ -15,7 +15,6 @@ import { PanelChangelogDialog } from './PanelChangelogDialog'
 import { PanelResourcePreflightDialog } from './PanelResourcePreflightDialog'
 import { PanelMaintenanceProgress, panelMaintenancePhaseLabel } from './PanelMaintenanceProgress'
 import { isMaintenanceErrorLogged, PanelMaintenanceLog } from './PanelMaintenanceLog'
-import { ChipGroup } from '../../components/ChipGroup'
 import { useFeedbackMessage } from '../../components/useFeedbackMessage'
 import { useImeEnterGuard } from '../../components/useImeEnterGuard'
 import { useMessageStore } from '../../stores/messageStore'
@@ -30,16 +29,12 @@ import { messageOf } from '../../utils/errorMessage'
 
 const BUTTON = `${MAINTENANCE_FORM_ACTION_CLASS} transition-colors hover:border-fg-subtle`
 const INPUT = `${FORM_CONTROL_HEIGHT_CLASS} w-full rounded-lg border border-control-line bg-surface-raised px-3 text-sm tabular-nums text-fg transition-colors hover:border-fg-subtle disabled:cursor-not-allowed disabled:opacity-50`
-const UPDATE_SOURCES = ['github', 'gitee'] as const
 
-type SourceCheck = { status: 'checking' } | { status: 'ready'; update: PanelUpdate } | { status: 'error'; message: string }
-type UpdateChecks = {
+type UpdateCheck = {
   gateway: ReturnType<typeof useGateway>
   auth: number
   commit: string
-  version: number
-  sources: Record<PanelUpdateSource, SourceCheck>
-}
+} & ({ status: 'checking' } | { status: 'ready'; update: PanelUpdate } | { status: 'error'; message: string })
 
 function updateStatusLabel(update: PanelUpdate, currentVersion: string | undefined): string {
   if (!update.releaseTag) return '暂无可用发版'
@@ -65,9 +60,7 @@ export function PanelMaintenanceSettings() {
   const [backend, setBackend] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const channel = 'release' as const
-  const [source, setSource] = useState<PanelUpdateSource>('github')
-  const sourceChosen = useRef(false)
-  const [checks, setChecks] = useState<UpdateChecks | null>(null)
+  const [checkState, setCheckState] = useState<UpdateCheck | null>(null)
   const checkVersion = useRef(0)
   const [resourceTarget, setResourceTarget] = useState<PanelUpdateTarget | null>(null)
   /** 提交与校验错误按区块落持久行：端口区（含重启）与更新区各自展示，不再只靠自动消失的提示。 */
@@ -94,21 +87,15 @@ export function PanelMaintenanceSettings() {
   const unavailable = !info?.available || active || submitting || retryingDownload || pending !== null
   const currentVersion = info ? info.releaseTag || '未记录' : status === 'error' ? '读取失败' : '正在读取…'
   const buildTime = formatDateTimeWithYear(info?.buildTime)
-  const sourceChecks = checks?.gateway === gateway && checks.auth === captureAuthGeneration() && checks.commit === info?.commit ? checks.sources : null
-  const selectedCheck = sourceChecks?.[source]
-  const checking = selectedCheck?.status === 'checking'
-  const checkingAny = UPDATE_SOURCES.some(candidate => sourceChecks?.[candidate].status === 'checking')
-  const checkedUpdate = selectedCheck?.status === 'ready' ? selectedCheck.update : null
-  const checkError = selectedCheck?.status === 'error' ? selectedCheck.message : null
+  const result = checkState?.gateway === gateway && checkState.auth === captureAuthGeneration() && checkState.commit === info?.commit ? checkState : null
+  const checking = result?.status === 'checking'
+  const checkedUpdate = result?.status === 'ready' ? result.update : null
+  const checkError = result?.status === 'error' ? result.message : null
   const hasAvailableUpdate = checkedUpdate?.available === true
-  const updateActive = task?.kind === 'update' && panelTaskIsActive(task)
-  const taskSource: PanelUpdateSource | undefined = task?.kind === 'update' ? (task.updateSource ?? 'github') : undefined
   const failedDownloadTask = task?.kind === 'update' && task.state === 'failed' && task.failedPhase === 'downloading-release'
-    && taskSource === source
+    && (task.updateSource === undefined || task.updateSource === 'github' || task.updateSource === 'gitee')
     && (!checkedUpdate?.available || (checkedUpdate.targetCommit === task.targetCommit && checkedUpdate.releaseTag === (task.releaseTag ?? '')))
     ? task : undefined
-  const sourceUrl = source === 'gitee' ? 'https://gitee.com/Chentyit/Elysian' : 'https://github.com/Tianyi822/Elysian'
-  const sourceLinkLabel = `打开 ${PANEL_UPDATE_SOURCE_LABELS[source]} 仓库`
   useFeedbackMessage(loadError ? `面板配置读取失败：${loadError}` : null)
   useFeedbackMessage(info && !info.available ? `面板维护不可用：${info.reason}` : null, 'warning')
   useFeedbackMessage(task?.state === 'succeeded' && (task.kind !== 'update' || verifiedUpdate === task.id) ? '面板维护已完成' : null, 'success')
@@ -133,10 +120,6 @@ export function PanelMaintenanceSettings() {
   useEffect(() => {
     if (info) { setFrontend(String(info.ports.frontendPort)); setBackend(String(info.ports.backendPort)) }
   }, [info?.ports.frontendPort, info?.ports.backendPort])
-  useEffect(() => {
-    if (sourceChosen.current) return
-    if (task?.kind === 'update' && task.updateSource && task.updateSource !== source) setSource(task.updateSource)
-  }, [task?.kind, task?.updateSource, source])
 
   const rememberPending = (value: PanelPending | null) => {
     pendingRef.current = value; usePanelStore.getState().setPending(value)
@@ -204,36 +187,18 @@ export function PanelMaintenanceSettings() {
     if (invalid || !/^[0-9]+$/.test(frontend) || !/^[0-9]+$/.test(backend)) { setPortsError(invalid ?? '端口必须是 1–65535 的整数'); return }
     void submit(`ports:${frontend}:${backend}`, { kind: 'ports', input: ports })
   }
-  const check = async (force = false) => {
-    if (!info || unavailable || (!force && checkingAny)) return
+  const check = async () => {
+    if (!info || unavailable || checking) return
     const version = ++checkVersion.current
-    const auth = captureAuthGeneration(), scope = lifecycle.current, commit = info.commit
-    const current = () => version === checkVersion.current && auth === captureAuthGeneration() && scope === lifecycle.current
+    const context = { gateway, auth: captureAuthGeneration(), commit: info.commit }
+    const current = () => version === checkVersion.current && context.auth === captureAuthGeneration()
     setUpdateError(null)
-    setChecks({ gateway, auth, commit, version, sources: { github: { status: 'checking' }, gitee: { status: 'checking' } } })
-    await Promise.all(UPDATE_SOURCES.map(async candidate => {
-      let checked: SourceCheck
-      try {
-        const result = await gateway.panel.checkUpdate(channel, candidate)
-        if (result.source !== candidate || result.channel !== channel) throw new Error('更新信息与请求的来源或策略不一致，请重新检查')
-        checked = { status: 'ready', update: result }
-      } catch (cause) {
-        checked = { status: 'error', message: messageOf(cause, '检查更新失败，请重试') }
-      }
-      if (current()) setChecks(batch => batch?.version === version
-        ? { ...batch, sources: { ...batch.sources, [candidate]: checked } }
-        : batch)
-    }))
-  }
-  const selectSource = (next: PanelUpdateSource) => {
-    if (source === next) return
-    sourceChosen.current = true
-    const restart = hasAvailableUpdate || failedDownloadTask !== undefined || updateActive
-    setSource(next); setResourceTarget(null); setUpdateError(null)
-    if (restart) {
-      checkVersion.current += 1
-      setChecks(null)
-      void check(true)
+    setCheckState({ ...context, status: 'checking' })
+    try {
+      const update = await gateway.panel.checkUpdate(channel)
+      if (current()) setCheckState({ ...context, status: 'ready', update })
+    } catch (cause) {
+      if (current()) setCheckState({ ...context, status: 'error', message: messageOf(cause, '检查更新失败，请重试') })
     }
   }
   const retryDownload = async () => {
@@ -257,7 +222,7 @@ export function PanelMaintenanceSettings() {
   const beginUpdate = () => {
     if (!checkedUpdate?.available || unavailable || checking) return
     const { channel, source, targetCommit, releaseTag } = checkedUpdate
-    const target = { channel, source, targetCommit, releaseTag }
+    const target = { channel, source, delivery: checkedUpdate.delivery, targetCommit, releaseTag }
     if (info?.resourcePreflightVersion) setResourceTarget(target)
     else void submit(`update:${target.source}:${target.channel}:${target.releaseTag}:${target.targetCommit}`, { kind: 'update', input: target })
   }
@@ -277,7 +242,7 @@ export function PanelMaintenanceSettings() {
       </form>
     </section>
     <section aria-label="面板更新" className="panel-surface p-5">
-      <div className="flex items-center gap-1.5"><h2 className="text-sm font-medium text-fg">面板更新</h2><SectionHelp label="面板更新说明">{info?.updateDelivery === 'precompiled/v1' ? '从所选平台下载并校验预编译安装包，准备完成后短暂重启。服务器无需 Go 或 Bun，不提前停止其他业务；更新失败会恢复原版本并保留数据。' : '先下载并编译新版本，成功后重启。更新失败会恢复原版本，保留面板数据。资源不足时，先确认停机清单；提前停止面板后，构建期间页面暂时不可访问。'}</SectionHelp></div>
+      <div className="flex items-center gap-1.5"><h2 className="text-sm font-medium text-fg">面板更新</h2><SectionHelp label="面板更新说明">{checkedUpdate?.delivery === 'precompiled/v1' ? '系统自动选择可用来源，下载并校验预编译安装包，准备完成后短暂重启。服务器无需 Go 或 Bun，不提前停止其他业务。' : '系统自动选择来源。没有可用安装包时下载 Gitee 源码并在服务器编译，2 CPU、2GB 内存会限制编译并发。资源不足时先确认停机清单，构建期间可只保留看板与健康检查。'}</SectionHelp></div>
       <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
         <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-fg-muted">
           <span>当前版本</span>
@@ -302,28 +267,8 @@ export function PanelMaintenanceSettings() {
           <time dateTime={info?.buildTime} className="tabular-nums">{buildTime} 北京时间</time>
         </p>
       ) : null}
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <ChipGroup
-          ariaLabel="更新来源"
-          items={UPDATE_SOURCES.map((value) => ({ value, label: PANEL_UPDATE_SOURCE_LABELS[value] }))}
-          value={source}
-          onSelect={selectSource}
-          disabled={active || submitting || retryingDownload || pending !== null}
-        />
-        <IconButton asChild label={sourceLinkLabel}>
-          <a
-            aria-label={sourceLinkLabel}
-            href={sourceUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="icon-button inline-flex size-8 shrink-0 items-center justify-center text-fg-muted hover:bg-surface-raised hover:text-fg"
-          >
-            <ExternalLink aria-hidden size={16} />
-          </a>
-        </IconButton>
-      </div>
       {failedDownloadTask ? <p className="mt-3 wrap-anywhere text-xs leading-5 text-fg-muted">重新下载目标 <span className="font-medium text-fg">{failedDownloadTask.releaseTag}</span>（原任务版本）。检查更新可获取最新版本。</p> : null}
-      <div className="mt-4 flex flex-wrap gap-2">
+      <div className="mt-4 flex flex-wrap items-center gap-2">
         {failedDownloadTask ? (
           <Button type="button" className={BUTTON} disabled={unavailable || checking || retryingDownload} onClick={() => void retryDownload()}>
             {retryingDownload ? '正在提交…' : '重新下载'}
@@ -333,14 +278,25 @@ export function PanelMaintenanceSettings() {
             {submitting ? '正在提交…' : '更新并重启'}
           </Button>
         ) : null}
-        <Button variant={hasAvailableUpdate || failedDownloadTask ? 'outline' : 'primary'} type="button" className={BUTTON} disabled={unavailable || checkingAny} isLoading={checking} loadingText="正在检查…" onClick={() => void check()}>
+        <Button variant={hasAvailableUpdate || failedDownloadTask ? 'outline' : 'primary'} type="button" className={BUTTON} disabled={unavailable || checking} isLoading={checking} loadingText="正在检查…" onClick={() => void check()}>
           检查更新
         </Button>
-        <PanelChangelogDialog source={source} currentReleaseTag={info?.releaseTag ?? ''}>
+        <PanelChangelogDialog currentReleaseTag={info?.releaseTag ?? ''}>
           <Button variant="outline" type="button" className={BUTTON} disabled={!info?.available} title={info && !info.available ? info.reason : undefined}>
             更新日志
           </Button>
         </PanelChangelogDialog>
+        <IconButton asChild label="打开 GitHub 仓库">
+          <a
+            aria-label="打开 GitHub 仓库"
+            href="https://github.com/Tianyi822/Elysian"
+            target="_blank"
+            rel="noreferrer"
+            className="icon-button inline-flex size-8 shrink-0 items-center justify-center text-fg-muted hover:bg-surface-raised hover:text-fg"
+          >
+            <ExternalLink aria-hidden size={16} />
+          </a>
+        </IconButton>
       </div>
       {info?.available && !info.resourcePreflightVersion ? <p className="mt-2 text-xs leading-5 text-warning">当前服务器版本不支持更新资源预检。首次升级前请手动释放负载；不会自动停止其他业务。</p> : null}
       {updateError || checkError || verificationError ? <p role="alert" className="mt-3 break-all text-xs leading-5 text-danger">{updateError ?? checkError ?? verificationError}</p> : null}
@@ -373,7 +329,7 @@ export function PanelMaintenanceSettings() {
       {logs ? <PanelMaintenanceLog logs={logs} viewportRef={logViewport} /> : null}
       {hasMore ? <p role="status" className="mt-3 text-xs text-fg-muted">正在读取最新日志…</p> : null}
     </section> : null}
-    {resourceTarget ? <PanelResourcePreflightDialog target={resourceTarget} adapter={gateway.panel} precompiled={info?.updateDelivery === 'precompiled/v1'} onClose={() => setResourceTarget(null)} onConfirm={resourcePlan => {
+    {resourceTarget ? <PanelResourcePreflightDialog target={resourceTarget} adapter={gateway.panel} precompiled={resourceTarget.delivery === 'precompiled/v1'} onClose={() => setResourceTarget(null)} onConfirm={resourcePlan => {
       const target = { ...resourceTarget, resourcePlan }
       setResourceTarget(null)
       void submit(`update:${target.source}:${target.channel}:${target.releaseTag}:${target.targetCommit}:${JSON.stringify(resourcePlan)}`, { kind: 'update', input: target })
