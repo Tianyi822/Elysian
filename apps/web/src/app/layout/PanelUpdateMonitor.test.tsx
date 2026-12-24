@@ -83,7 +83,7 @@ describe('常驻维护监控', () => {
   })
   it('未确认提交按精确编号回读，不重新派发；离开设置页也可完成', async () => {
     const g = gateway()
-    const pending = { version: 1 as const, kind: 'update' as const, requestId: 'original-request', input: { source: 'github' as const, channel: 'commit' as const, targetCommit: task.targetCommit, releaseTag: '' } }
+    const pending = { version: 1 as const, kind: 'update' as const, requestId: 'original-request', input: { source: 'github' as const, delivery: 'precompiled/v1' as const, channel: 'commit' as const, targetCommit: task.targetCommit, releaseTag: '' } }
     savePanelPending(pending)
     g.panel.taskByRequest = vi.fn().mockResolvedValueOnce(null).mockResolvedValue(finished)
     g.panel.task = vi.fn(async () => ({ task: finished, logs: '', nextOffset: 0 }))
@@ -175,7 +175,7 @@ it('设置页提交后进入 Agent，再进入文件页，监控及截止时间�
   vi.useRealTimers()
   const g = gateway()
   g.panel.update = vi.fn(async () => task)
-  g.panel.checkUpdate = vi.fn(async () => ({ channel: 'release' as const, source: 'github' as const, releaseTag: 'v1.2.0', branch: '', repository: '', currentCommit: info.commit, targetCommit: task.targetCommit, available: true, message: '' }))
+  g.panel.checkUpdate = vi.fn(async () => ({ channel: 'release' as const, source: 'github' as const, delivery: 'precompiled/v1' as const, releaseTag: 'v1.2.0', branch: '', repository: '', currentCommit: info.commit, targetCommit: task.targetCommit, available: true, message: '' }))
   const view = renderApp('/settings?tab=maintenance', { gateway: g })
   const { default: userEvent } = await import('@testing-library/user-event')
   const user = userEvent.setup()

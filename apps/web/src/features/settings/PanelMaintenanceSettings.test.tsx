@@ -14,7 +14,7 @@ vi.mock('../../utils/panelNavigation', () => ({ openPanelAddress: vi.fn(), reloa
 const ports = { frontendPort: 48100, backendPort: 48101 }
 const info: PanelInfo = { ports, commit: 'a'.repeat(40), buildTime: '', repository: 'Tianyi822/Elysian', available: true, reason: '', activeTask: null, lastTask: null }
 const task: PanelTask = { id: 'b'.repeat(32), kind: 'ports', state: 'queued', phase: 'checking', createdAt: '2026-10-03T00:00:00Z', updatedAt: '2026-10-03T00:00:00Z', oldPorts: ports, newPorts: { frontendPort: 49000, backendPort: 49001 }, targetCommit: '', error: '' }
-const releaseUpdate: PanelUpdate = { channel: 'release', source: 'github', releaseTag: 'v1.2.0', repository: info.repository, branch: '', currentCommit: info.commit, targetCommit: 'd'.repeat(40), available: true, message: '正式版说明' }
+const releaseUpdate: PanelUpdate = { channel: 'release', source: 'github', delivery: 'precompiled/v1', releaseTag: 'v1.2.0', repository: info.repository, branch: '', currentCommit: info.commit, targetCommit: 'd'.repeat(40), available: true, message: '正式版说明' }
 beforeEach(() => { vi.clearAllMocks(); sessionStorage.removeItem(PANEL_PENDING_KEY); usePanelStore.getState().clearDisplay() })
 function gateway() {
   const result = createMockGateway({ eventStream: 'memory', eventIntervalMs: 60000 })
@@ -95,14 +95,14 @@ describe('端口与更新设置', () => {
     expect(screen.getByRole('button', { name: '检查更新' })).toBeDisabled()
     expect(useMessageStore.getState().messages).toContainEqual(expect.objectContaining({ tone: 'info', message: '已重新开始下载安装包' }))
   })
-  it.each(['github', 'gitee'] as const)('%s 下载旧版失败后可检查新版，更新提交绑定新目标', async source => {
+  it('下载旧版失败后可检查新版，更新提交绑定新目标', async () => {
     const g = gateway()
     const failed: PanelTask = {
       ...task, kind: 'update', state: 'failed', phase: 'finished', failedPhase: 'downloading-release',
       error: '安装包下载失败', targetCommit: releaseUpdate.targetCommit,
-      updateSource: source, releaseTag: 'v0.0.89',
+      updateSource: releaseUpdate.source, releaseTag: 'v0.0.89',
     }
-    const latest: PanelUpdate = { ...releaseUpdate, source, releaseTag: 'v0.0.90', targetCommit: 'e'.repeat(40) }
+    const latest: PanelUpdate = { ...releaseUpdate, releaseTag: 'v0.0.90', targetCommit: 'e'.repeat(40) }
     const queued: PanelTask = {
       ...failed, id: 'c'.repeat(32), state: 'queued', phase: 'checking', failedPhase: undefined,
       error: '', releaseTag: latest.releaseTag, targetCommit: latest.targetCommit,
@@ -110,7 +110,7 @@ describe('端口与更新设置', () => {
     let currentTask = failed
     g.panel.info = async () => ({ ...info, lastTask: failed })
     g.panel.task = vi.fn(async () => ({ task: currentTask, logs: '', nextOffset: 0 }))
-    g.panel.checkUpdate = vi.fn(async (_channel, selectedSource) => ({ ...latest, source: selectedSource }))
+    g.panel.checkUpdate = vi.fn(async () => latest)
     g.panel.retryDownload = vi.fn()
     g.panel.update = vi.fn(async () => { currentTask = queued; return queued })
     renderApp('/settings?tab=maintenance', { gateway: g }); const user = userEvent.setup()
@@ -126,7 +126,7 @@ describe('端口与更新设置', () => {
     expect(g.panel.retryDownload).not.toHaveBeenCalled()
     await user.click(card.getByRole('button', { name: '更新并重启' }))
     await waitFor(() => expect(g.panel.update).toHaveBeenCalledWith({
-      channel: 'release', source, releaseTag: latest.releaseTag, targetCommit: latest.targetCommit,
+      channel: 'release', source: 'github', delivery: 'precompiled/v1', releaseTag: latest.releaseTag, targetCommit: latest.targetCommit,
     }, expect.any(String)))
     expect(usePanelStore.getState().task).toMatchObject({ id: queued.id, releaseTag: 'v0.0.90', targetCommit: latest.targetCommit })
     expect(g.panel.retryDownload).not.toHaveBeenCalled()
@@ -136,9 +136,9 @@ describe('端口与更新设置', () => {
     const latest = { ...releaseUpdate, releaseTag: 'v1.3.0', targetCommit: 'e'.repeat(40) }
     let finishCheck!: (value: PanelUpdate) => void
     let githubChecks = 0
-    g.panel.checkUpdate = vi.fn(async (_channel, source) => {
-      if (source === 'github' && ++githubChecks === 2) return new Promise<PanelUpdate>(resolve => { finishCheck = resolve })
-      return { ...releaseUpdate, source }
+    g.panel.checkUpdate = vi.fn(async () => {
+      if (++githubChecks === 2) return new Promise<PanelUpdate>(resolve => { finishCheck = resolve })
+      return releaseUpdate
     })
     g.panel.update = vi.fn(async () => ({ ...task, kind: 'update' as const, targetCommit: latest.targetCommit }))
     renderApp('/settings?tab=maintenance', { gateway: g }); const user = userEvent.setup()
@@ -153,7 +153,7 @@ describe('端口与更新设置', () => {
     expect(await screen.findByText('可更新至 v1.3.0')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '更新并重启' }))
     await waitFor(() => expect(g.panel.update).toHaveBeenCalledWith({
-      channel: 'release', source: 'github', releaseTag: latest.releaseTag, targetCommit: latest.targetCommit,
+      channel: 'release', source: 'github', delivery: 'precompiled/v1', releaseTag: latest.releaseTag, targetCommit: latest.targetCommit,
     }, expect.any(String)))
   })
   it('检查失败仍明确原任务下载目标，再次检查相同版本后仍重试原任务', async () => {
@@ -166,9 +166,9 @@ describe('端口与更新设置', () => {
     let failCheck = true
     g.panel.info = async () => ({ ...info, lastTask: failed })
     g.panel.task = vi.fn(async () => ({ task: failed, logs: '', nextOffset: 0 }))
-    g.panel.checkUpdate = vi.fn(async (_channel, source) => {
+    g.panel.checkUpdate = vi.fn(async () => {
       if (failCheck) throw new Error('更新检查暂时不可用')
-      return { ...releaseUpdate, source }
+      return releaseUpdate
     })
     g.panel.retryDownload = vi.fn(async () => ({ ...failed, state: 'queued' as const, error: '' }))
     g.panel.update = vi.fn()
@@ -187,28 +187,6 @@ describe('端口与更新设置', () => {
     await waitFor(() => expect(g.panel.retryDownload).toHaveBeenCalledWith(failed.id))
     expect(g.panel.update).not.toHaveBeenCalled()
   })
-  it('切换已失败下载任务的更新源会重新启动检查', async () => {
-    const g = gateway()
-    const failed: PanelTask = {
-      ...task, kind: 'update', state: 'failed', phase: 'finished', failedPhase: 'downloading-release',
-      error: 'GitHub 安装包下载连续 2 分钟未收到数据，未切换版本', targetCommit: releaseUpdate.targetCommit,
-      updateSource: 'github', releaseTag: releaseUpdate.releaseTag,
-    }
-    g.panel.info = async () => ({ ...info, lastTask: failed })
-    g.panel.task = vi.fn(async () => ({ task: failed, logs: '', nextOffset: 0 }))
-    g.panel.checkUpdate = vi.fn(async (_channel, source) => source === 'gitee'
-      ? { ...releaseUpdate, source, releaseTag: 'v1.3.0', targetCommit: 'e'.repeat(40) }
-      : { ...releaseUpdate, source })
-    renderApp('/settings?tab=maintenance', { gateway: g }); const user = userEvent.setup()
-    expect(await screen.findByRole('button', { name: '重新下载' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled()
-    await user.click(screen.getByRole('button', { name: 'Gitee' }))
-    await waitFor(() => expect(g.panel.checkUpdate).toHaveBeenCalledTimes(2))
-    expect(await screen.findByText('可更新至 v1.3.0')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '重新下载' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '更新并重启' })).toBeEnabled()
-  })
   it('重新下载被拒绝时保留失败任务并显示原因', async () => {
     const g = gateway()
     const failed: PanelTask = {
@@ -225,53 +203,20 @@ describe('端口与更新设置', () => {
     expect(await card.findByRole('alert')).toHaveTextContent('该更新任务不支持重新下载')
     expect(card.getByRole('button', { name: '重新下载' })).toBeEnabled()
   })
-  it('一次检查两个来源，切换已确认更新的来源会重新检查，迟到回执不覆盖新结果', async () => {
+  it('更新提交结果未知时保存精确目标并禁止新检查', async () => {
     const g = gateway()
-    const pendingGithub: Array<(value: PanelUpdate) => void> = []
-    g.panel.checkUpdate = vi.fn((_channel, source) => source === 'github'
-      ? new Promise<PanelUpdate>(resolve => { pendingGithub.push(resolve) })
-      : Promise.resolve({ ...releaseUpdate, source, releaseTag: 'v1.3.0', targetCommit: 'e'.repeat(40) }))
-    g.panel.releases = vi.fn(async () => [])
-    renderApp('/settings?tab=maintenance', { gateway: g })
-    const user = userEvent.setup()
-    await waitFor(() => expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled())
-    await user.click(screen.getByRole('button', { name: '检查更新' }))
-    await user.click(screen.getByRole('button', { name: 'Gitee' }))
-    expect(await screen.findByText('可更新至 v1.3.0')).toBeInTheDocument()
-    await act(async () => pendingGithub[0]?.(releaseUpdate))
-    expect(screen.queryByText('可更新至 v1.2.0')).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '打开 Gitee 仓库' })).toHaveAttribute('href', 'https://gitee.com/Chentyit/Elysian')
-    await user.click(screen.getByRole('button', { name: '更新日志' }))
-    await waitFor(() => expect(g.panel.releases).toHaveBeenCalledWith('gitee'))
-    await user.click(within(await screen.findByRole('dialog', { name: '更新日志' })).getByRole('button', { name: '关闭更新日志' }))
-    // 已确认可用更新后切换来源才重新检查；旧一批检查的迟到回执不能覆盖新结果。
-    await user.click(screen.getByRole('button', { name: 'GitHub' }))
-    await waitFor(() => expect(pendingGithub).toHaveLength(2))
-    await act(async () => pendingGithub[0]?.({ ...releaseUpdate, releaseTag: 'v1.0.0', targetCommit: '9'.repeat(40) }))
-    expect(screen.queryByText('可更新至 v1.0.0')).not.toBeInTheDocument()
-    await act(async () => pendingGithub[1]?.(releaseUpdate))
-    expect(await screen.findByText('可更新至 v1.2.0')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '更新并重启' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled()
-    expect(g.panel.checkUpdate).toHaveBeenCalledTimes(4)
-    expect(g.panel.checkUpdate).toHaveBeenCalledWith('release', 'github')
-    expect(g.panel.checkUpdate).toHaveBeenCalledWith('release', 'gitee')
-  })
-  it('Gitee 更新提交结果未知时固定来源并锁定选择', async () => {
-    const g = gateway()
-    g.panel.checkUpdate = vi.fn(async () => ({ ...releaseUpdate, source: 'gitee' as const }))
+    g.panel.checkUpdate = vi.fn(async () => releaseUpdate)
     g.panel.update = vi.fn().mockRejectedValue(new PanelNetworkError('响应丢失'))
     g.panel.taskByRequest = vi.fn(async () => null)
     renderApp('/settings?tab=maintenance', { gateway: g })
     const user = userEvent.setup()
     await waitFor(() => expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled())
-    await user.click(screen.getByRole('button', { name: 'Gitee' }))
     await user.click(screen.getByRole('button', { name: '检查更新' }))
     await waitFor(() => expect(screen.getByRole('button', { name: '更新并重启' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: '更新并重启' }))
-    await waitFor(() => expect(g.panel.update).toHaveBeenCalledWith(expect.objectContaining({ source: 'gitee', channel: 'release' }), expect.any(String)))
-    expect(JSON.parse(sessionStorage.getItem(PANEL_PENDING_KEY)!)).toMatchObject({ input: { source: 'gitee' } })
-    expect(screen.getByRole('button', { name: 'GitHub' })).toBeDisabled()
+    await waitFor(() => expect(g.panel.update).toHaveBeenCalledWith(expect.objectContaining({ source: 'github', delivery: 'precompiled/v1', channel: 'release' }), expect.any(String)))
+    expect(JSON.parse(sessionStorage.getItem(PANEL_PENDING_KEY)!)).toMatchObject({ input: { source: 'github' } })
+    expect(screen.getByRole('button', { name: '检查更新' })).toBeDisabled()
   })
 
   it('支持资源预检的服务器必须先确认清单，未知提交保留原资源授权', async () => {
@@ -288,11 +233,11 @@ describe('端口与更新设置', () => {
     await user.click(screen.getByRole('button', { name: '检查更新' }))
     await waitFor(() => expect(screen.getByRole('button', { name: '更新并重启' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: '更新并重启' }))
-    expect(await screen.findByRole('dialog', { name: '确认更新资源与停机清单' })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: '确认更新资源' })).toBeInTheDocument()
     expect(g.panel.update).not.toHaveBeenCalled()
     await waitFor(() => expect(screen.getByRole('button', { name: '确认并更新' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: '确认并更新' }))
-    await waitFor(() => expect(g.panel.update).toHaveBeenCalledWith({ channel: 'release', source: 'github', targetCommit: releaseUpdate.targetCommit, releaseTag: releaseUpdate.releaseTag, resourcePlan }, expect.any(String)))
+    await waitFor(() => expect(g.panel.update).toHaveBeenCalledWith({ channel: 'release', source: 'github', delivery: 'precompiled/v1', targetCommit: releaseUpdate.targetCommit, releaseTag: releaseUpdate.releaseTag, resourcePlan }, expect.any(String)))
     expect(JSON.parse(sessionStorage.getItem(PANEL_PENDING_KEY)!)).toMatchObject({ kind: 'update', input: { resourcePlan } })
   })
   it('点击标题旁问号显示直观说明，Escape 关闭', async () => {
@@ -304,7 +249,7 @@ describe('端口与更新设置', () => {
     await user.keyboard('{Escape}')
     expect(screen.queryByText(portsHelp)).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '面板更新说明' }))
-    expect(screen.getByRole('dialog', { name: '面板更新说明' })).toHaveTextContent('先下载并编译新版本，成功后重启。更新失败会恢复原版本，保留面板数据。')
+    expect(screen.getByRole('dialog', { name: '面板更新说明' })).toHaveTextContent('系统自动选择来源。没有可用安装包时下载 Gitee 源码并在服务器编译')
   })
   it('演示模式明确不可执行，只展示维护设置', async () => {
     renderApp('/settings?tab=maintenance')
@@ -410,28 +355,28 @@ describe('端口与更新设置', () => {
   })
   it('最新发版按标签检查、展示并提交，更新日志使用相同策略', async () => {
     const g = gateway()
-    g.panel.checkUpdate = vi.fn(async (_channel, selectedSource) => ({ ...releaseUpdate, source: selectedSource }))
+    g.panel.checkUpdate = vi.fn(async () => releaseUpdate)
     g.panel.releases = vi.fn(async () => [])
     g.panel.update = vi.fn(async () => ({ ...task, kind: 'update' as const, newPorts: ports, targetCommit: releaseUpdate.targetCommit, updateChannel: 'release' as const, releaseTag: releaseUpdate.releaseTag }))
     renderApp('/settings?tab=maintenance', { gateway: g })
     const user = userEvent.setup()
     await waitFor(() => expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled())
-    expect(screen.getByRole('button', { name: 'Gitee' })).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: '更新来源' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'GitHub' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: '更新来源' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: '打开 GitHub 仓库' })).toHaveAttribute('href', 'https://github.com/Tianyi822/Elysian')
     expect(screen.queryByRole('group', { name: '更新策略' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '最新提交' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '最新发版' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '检查更新' }))
     expect(await screen.findByText('可更新至 v1.2.0')).toBeInTheDocument()
-    expect(g.panel.checkUpdate).toHaveBeenCalledWith('release', 'github')
+    expect(g.panel.checkUpdate).toHaveBeenCalledExactlyOnceWith('release')
     await user.click(screen.getByRole('button', { name: '更新日志' }))
     const dialog = await screen.findByRole('dialog', { name: '更新日志' })
-    expect(g.panel.releases).toHaveBeenCalledWith('github')
-    expect(dialog).toHaveTextContent('GitHub · 正式发版记录')
+    expect(g.panel.releases).toHaveBeenCalledExactlyOnceWith()
+    expect(dialog).toHaveTextContent('系统自动合并 GitHub 与 Gitee 的正式发版记录')
     await user.click(within(dialog).getByRole('button', { name: '关闭更新日志' }))
     await user.click(screen.getByRole('button', { name: '更新并重启' }))
-    await waitFor(() => expect(g.panel.update).toHaveBeenCalledWith({ channel: 'release', source: 'github', releaseTag: 'v1.2.0', targetCommit: releaseUpdate.targetCommit }, expect.any(String)))
+    await waitFor(() => expect(g.panel.update).toHaveBeenCalledWith({ channel: 'release', source: 'github', delivery: 'precompiled/v1', releaseTag: 'v1.2.0', targetCommit: releaseUpdate.targetCommit }, expect.any(String)))
   })
   it.each([
     { ...releaseUpdate, releaseTag: '', targetCommit: '', available: false, expected: '暂无可用发版' },
@@ -451,44 +396,47 @@ describe('端口与更新设置', () => {
     if (result.available) expect(card.getByRole('button', { name: '更新并重启' })).toBeEnabled()
     else expect(card.queryByRole('button', { name: '更新并重启' })).not.toBeInTheDocument()
   })
-  it('切换来源重新检查失败后不允许提交该来源的旧目标，另一来源的新结果可继续更新', async () => {
+  it('重新检查失败后不允许提交旧目标，再次检查成功后可继续更新', async () => {
     const g = gateway()
-    let giteeChecks = 0
-    g.panel.checkUpdate = vi.fn(async (_channel, source) => {
-      if (source === 'gitee' && ++giteeChecks === 2) throw new Error('Gitee 请求失败')
-      return { ...releaseUpdate, source }
+    let checks = 0
+    g.panel.checkUpdate = vi.fn(async () => {
+      if (++checks === 2) throw new Error('GitHub 请求失败')
+      return releaseUpdate
     })
     renderApp('/settings?tab=maintenance', { gateway: g }); const user = userEvent.setup()
     await waitFor(() => expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: '检查更新' }))
     expect(await screen.findByText('可更新至 v1.2.0')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled()
-    await user.click(screen.getByRole('button', { name: 'Gitee' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Gitee 请求失败')
+    await user.click(screen.getByRole('button', { name: '检查更新' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('GitHub 请求失败')
     expect(screen.queryByRole('button', { name: '更新并重启' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'GitHub' }))
+    await user.click(screen.getByRole('button', { name: '检查更新' }))
     expect(screen.getByRole('button', { name: '更新并重启' })).toBeEnabled()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled()
-    expect(g.panel.checkUpdate).toHaveBeenCalledTimes(4)
+    expect(g.panel.checkUpdate).toHaveBeenCalledTimes(3)
   })
   it('刷新后恢复后台任务及回滚错误', async () => {
     const g = gateway(); g.panel.info = async () => ({ ...info, lastTask: { ...task, state: 'rolled-back', error: '健康检查失败，已恢复' } })
     renderApp('/settings?tab=maintenance', { gateway: g }); expect(await screen.findByRole('alert')).toHaveTextContent('健康检查失败，已恢复'); expect(screen.getByRole('link', { name: /打开原地址/ })).toBeInTheDocument()
   })
-  it('历史 Gitee 任务仍展示原来源', async () => {
+  it('历史任务仍可读取，已停用的来源不能重新下载', async () => {
     const g = gateway()
-    g.panel.info = async () => ({ ...info, lastTask: { ...task, kind: 'update', state: 'failed', newPorts: ports, updateSource: 'gitee', error: '历史任务失败' } })
+    const failed = { ...task, kind: 'update', state: 'failed', failedPhase: 'downloading-release', newPorts: ports, updateSource: 'unsupported', error: '历史任务失败' } as unknown as PanelTask
+    g.panel.info = async () => ({ ...info, lastTask: failed })
+    g.panel.task = vi.fn(async () => ({ task: failed, logs: '', nextOffset: 0 }))
     renderApp('/settings?tab=maintenance', { gateway: g })
-    expect(await screen.findByText(/更新来源：Gitee/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Gitee' })).toBeInTheDocument()
+    expect(await screen.findByText('历史任务失败')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重新下载' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled()
   })
-  it('未受理的旧 Gitee 请求被拒绝后释放待确认记录，允许重新检查 GitHub', async () => {
+  it('未受理的旧提交策略请求被拒绝后释放待确认记录，允许重新检查 GitHub', async () => {
     const g = gateway()
-    const saved = { version: 1 as const, requestId: 'retired-gitee-request', kind: 'update' as const, input: { channel: 'commit' as const, source: 'gitee' as const, targetCommit: releaseUpdate.targetCommit, releaseTag: '' } }
+    const saved = { version: 1 as const, requestId: 'retired-commit-request', kind: 'update' as const, input: { channel: 'commit' as const, source: 'github' as const, targetCommit: releaseUpdate.targetCommit, releaseTag: '' } }
     savePanelPending(saved)
     g.panel.taskByRequest = vi.fn(async () => null)
-    g.panel.update = vi.fn().mockRejectedValue(new PanelHttpError('面板更新仅支持 GitHub，请重新检查更新', 400))
+    g.panel.update = vi.fn().mockRejectedValue(new PanelHttpError('仅支持正式发版，请重新检查更新', 400))
     renderApp('/settings?tab=maintenance', { gateway: g }); const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: '重试原维护请求' }))
     await waitFor(() => expect(g.panel.update).toHaveBeenCalledWith(saved.input, saved.requestId))
@@ -673,13 +621,13 @@ describe('端口与更新设置', () => {
     expect(screen.queryByRole('dialog', { name: '更新日志' })).not.toBeInTheDocument()
     await waitFor(() => expect(changelog).toHaveFocus())
   })
-  const commitUpdate = { channel: 'commit' as const, source: 'github' as const, releaseTag: '', repository: info.repository, branch: 'main', currentCommit: info.commit, targetCommit: 'c'.repeat(40), available: true, message: '修复说明' }
+  const commitUpdate = { channel: 'commit' as const, source: 'github' as const, delivery: 'precompiled/v1' as const, releaseTag: '', repository: info.repository, branch: 'main', currentCommit: info.commit, targetCommit: 'c'.repeat(40), available: true, message: '修复说明' }
   it('HTTP IP 缺少 randomUUID 时，检查后仍发送真实更新请求并显示任务进度', async () => {
     const g = gateway()
     const updateTask = { ...task, kind: 'update' as const, newPorts: ports, targetCommit: releaseUpdate.targetCommit }
     const fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       if (url === '/api/panel') return Response.json(info)
-      if (url === '/api/panel/update?channel=release&source=github') return Response.json(releaseUpdate)
+      if (url === '/api/panel/update?channel=release&source=auto') return Response.json(releaseUpdate)
       if (url === '/api/panel/update' && init?.method === 'POST') return Response.json(updateTask, { status: 202 })
       if (String(url).startsWith('/api/panel/tasks/by-request/')) return Response.json({ error: '尚无记录' }, { status: 404 })
       if (String(url).startsWith(`/api/panel/tasks/${task.id}?`)) return Response.json({ task: updateTask, logs: '', nextOffset: 0 })
@@ -697,7 +645,7 @@ describe('端口与更新设置', () => {
       const submits = fetch.mock.calls.filter(([url, init]) => url === '/api/panel/update' && init?.method === 'POST')
       expect(submits).toHaveLength(1)
       expect(JSON.parse(String(submits[0]![1]!.body))).toEqual({
-        channel: 'release', source: 'github', releaseTag: releaseUpdate.releaseTag, targetCommit: releaseUpdate.targetCommit,
+        channel: 'release', source: 'github', delivery: 'precompiled/v1', releaseTag: releaseUpdate.releaseTag, targetCommit: releaseUpdate.targetCommit,
         requestId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
       })
       expect(sessionStorage.getItem(PANEL_PENDING_KEY)).toBeNull()
@@ -736,7 +684,7 @@ describe('端口与更新设置', () => {
       expect(await screen.findByText(/等待执行/)).toBeInTheDocument()
     } finally { vi.unstubAllGlobals() }
   })
-  it.each([undefined, 'gitee'] as const)('恢复的更新请求不依赖随机源，重试精确保留来源 %s 和编号', async (source) => {
+  it.each([undefined, 'github'] as const)('恢复的更新请求不依赖随机源，重试精确保留来源 %s 和编号', async (source) => {
     const g = gateway()
     const saved = { version: 1 as const, requestId: 'saved-update-request', kind: 'update' as const, input: { channel: 'commit' as const, ...(source ? { source } : {}), targetCommit: commitUpdate.targetCommit, releaseTag: '' } }
     savePanelPending(saved)

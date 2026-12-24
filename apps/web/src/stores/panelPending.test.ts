@@ -10,7 +10,7 @@ describe('维护待确认请求快照', () => {
     sessionStorage.setItem(PANEL_PENDING_KEY, JSON.stringify({ ...pending, input: { ...pending.input, resourcePlan: { ...pending.input.resourcePlan, targets: ['container:mysql'] } } }))
     expect(readPanelPending()).toBeNull()
   })
-  it.each([undefined, 'github', 'gitee'] as const)('保存并恢复精确更新目标及来源 %s，清理仅移除本记录', (source) => {
+  it.each([undefined, 'github'] as const)('保存并恢复精确更新目标及来源 %s，清理仅移除本记录', (source) => {
     const pending = { version: 1 as const, requestId: 'request-123', kind: 'update' as const, input: { channel: 'release' as const, ...(source ? { source } : {}), targetCommit: 'a'.repeat(40), releaseTag: 'v1.2.3' } }
     savePanelPending(pending)
     expect(readPanelPending()).toEqual(pending)
