@@ -11,7 +11,7 @@ const categoryLabels = [
   ['skills', '技能'], ['systemPrompt', '系统提示词'], ['mcpTools', 'MCP 工具'],
 ] as const
 
-export function ChatUsageIndicator({ timeline }: { timeline?: AgentChatTimelineSnapshot }) {
+export function ChatUsageIndicator({ timeline }: { timeline?: Pick<AgentChatTimelineSnapshot, 'usage' | 'contextUsage' | 'cacheHitUsage'> }) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)

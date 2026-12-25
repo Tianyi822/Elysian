@@ -1,12 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { RUNTIME_RUN_STATUS_LABELS, type AgentChatTimelineEntry, type AgentChatTimelineSnapshot, type AgentChatToolStatus, type AgentMessage, type RuntimeCall } from '@elysian/contracts'
 import type { AgentConversationAdapter } from '../../contracts/agentChat'
 import { Check, Terminal, X } from '../../components/icons'
 import { Button } from '../../components/Button'
 import { LoadingOrb } from '../../components/LoadingOrb'
 import { RefreshButton } from '../../components/RefreshState'
-import { isCheckingApproval, matchesApprovalTool, type ChatApprovalHandoff } from '../../stores/chatApprovalsStore'
-import { ChatMarkdown } from '../../components/ChatMarkdown'
+import { isCheckingApproval, indexTimeline, type ChatApprovalHandoff } from '../../stores/chatApprovalsStore'
+import { DeferredMarkdown } from '../../components/DeferredMarkdown'
 import { ChatMessageCopy } from './ChatMessageCopy'
 import { ChatReasoning } from './ChatReasoning'
 import { useSmoothedText } from './useSmoothedText'
@@ -192,7 +192,7 @@ function ChatTextSegment({ entry, text, active, thinking, copyable, quarantined,
   useLayoutEffect(onProgress, [shown, onProgress])
   return <div className="chat-response" data-streaming={active && entry.status === 'running' || undefined}>
     {entry.kind === 'reasoning' ? <ChatReasoning text={shown} active={active && entry.status === 'running'} thinking={thinking} /> : !!shown && <article className={`chat-message chat-message-assistant${copyable ? '' : ' chat-message-intermediate'}`} aria-label="助手回复">
-      <div className="chat-message-body"><ChatMarkdown text={shown} />
+      <div className="chat-message-body"><DeferredMarkdown onReady={onProgress} text={shown} />
         {quarantined && <p className="mt-2 text-xs text-danger">此回复包含未核实或已撤回的资料。</p>}
       </div>
       {copyable && <ChatMessageCopy value={text} noun="回复内容" />}
@@ -201,12 +201,13 @@ function ChatTextSegment({ entry, text, active, thinking, copyable, quarantined,
   </div>
 }
 
-export function ChatTimeline({ timeline, answer, active, stopped, stopping, api, onProgress, showPlan = true, handoffs, approvalActions }: {
+export const ChatTimeline = memo(function ChatTimeline({ timeline, answer, active, stopped, stopping, api, onProgress, showPlan = true, handoffs, approvalActions }: {
   timeline: AgentChatTimelineSnapshot; showPlan?: boolean; answer?: AgentMessage; active: boolean; stopped: boolean; stopping?: boolean; api: AgentConversationAdapter; onProgress(): void
   handoffs?: readonly ChatApprovalHandoff[]
   approvalActions?: ApprovalActions
 }) {
-  const hasFinal = timeline.entries.some(entry => entry.kind === 'content' && entry.modelRequestId === timeline.finalResponseId)
+  const { bodies, findTool } = indexTimeline(timeline.entries, !!handoffs?.length)
+  const hasFinal = timeline.finalResponseId !== undefined && bodies.has(timeline.finalResponseId)
   const result = timeline.done && timeline.terminalResult && (!stopped || timeline.terminalResult.report) ? timeline.terminalResult : undefined
   const modelAnswer = !result && answer?.origin !== 'runtime' ? answer : undefined
   const reply = result?.origin === 'model' ? result : !hasFinal && timeline.done ? modelAnswer : undefined
@@ -216,7 +217,7 @@ export function ChatTimeline({ timeline, answer, active, stopped, stopping, api,
     const operation = handoff.operation
     if (operation.runId !== timeline.runId) continue
     const id = `${operation.modelRequestId}:tool:${operation.modelCallId}`
-    const existing = entries.find(entry => entry.kind === 'tool' && matchesApprovalTool(operation, entry))
+    const existing = findTool(operation)
     if (existing) handoffByEntry.set(existing.id, handoff)
     else if (!timeline.done) {
       // 确认卡和时间线独立回读。时间线尚未出现该提议时，沿用服务端的条目身份。
@@ -235,13 +236,13 @@ export function ChatTimeline({ timeline, answer, active, stopped, stopping, api,
         approvalActions={approvalActions} runId={timeline.runId} api={api} onProgress={onProgress} />
       if (entry.kind === 'user-input') return <ChatUserInputSummary key={entry.id} request={entry.userInput} />
       const final = entry.kind === 'content' && entry.modelRequestId === timeline.finalResponseId && modelAnswer
-      const hasBody = timeline.entries.some(item => item.kind === 'content' && item.modelRequestId === entry.modelRequestId)
+      const hasBody = bodies.has(entry.modelRequestId)
       return <ChatTextSegment key={entry.id} entry={entry} text={final ? modelAnswer.content : entry.text} active={active && !stopping} copyable={!!final}
         thinking={active && !stopped && !stopping && entry === current && entry.kind === 'reasoning' && entry.status === 'running'}
         quarantined={final ? modelAnswer.quarantined : undefined} showIncomplete={entry.incomplete && !stopped && (entry.kind === 'content' || !hasBody)} onProgress={onProgress} />
     })}
     {reply && <article className="chat-message chat-message-assistant" aria-label="助手回复">
-      <div className="chat-message-body"><ChatMarkdown text={reply.content} />
+      <div className="chat-message-body"><DeferredMarkdown onReady={onProgress} text={reply.content} />
         {answer?.quarantined && <p className="mt-2 text-xs text-danger">此回复包含未核实或已撤回的资料。</p>}
       </div><ChatMessageCopy value={reply.content} noun="回复内容" />
     </article>}
@@ -249,9 +250,9 @@ export function ChatTimeline({ timeline, answer, active, stopped, stopping, api,
       <p role="status" className={`text-xs ${timeline.status === 'failed' ? 'text-danger' : 'text-fg-muted'}`}>运行未完成：{timeline.error.message}</p>}
     {stopped && <p role="status" className="text-xs text-fg-muted">已停止</p>}
     {showPlan && <ChatPlan budgetStopped={!!timeline.budgetStop} plan={timeline.plan} status={timeline.status} stopping={stopping} onProgress={onProgress} />}
-    {result?.origin === 'runtime' && <ChatRuntimeResult content={result.content} />}
+    {result?.origin === 'runtime' && <ChatRuntimeResult content={result.content} onReady={onProgress} />}
     <ChatRecovery timeline={timeline} api={api} />
     {timeline.status === 'recovery-required' && !timeline.recovery && !timeline.blockingRecovery?.length && !timeline.entries.some(entry => entry.kind === 'tool' && entry.status === 'unknown') &&
       <p role="status" className="text-sm text-fg-muted">{timeline.error?.message || '运行结果尚未确认，需要处理后才能继续。'}</p>}
   </div>
-}
+})

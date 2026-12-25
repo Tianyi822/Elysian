@@ -44,9 +44,8 @@ export const ChatMessageList = memo(function ChatMessageList({ api, approvalRunI
   waitingForMessage, waitingInput, busy, restoring, finalizing, stopping, editor }: Props) {
   const chat = useAgentChatStore(useShallow(state => ({
     messages: state.messages, outgoingMessage: state.outgoingMessage, syncErrorMessage: state.syncErrorMessage,
-    restoringAttachments: state.restoringAttachments, run: state.run, timelines: state.timelines, liveOutput: state.liveOutput,
+    restoringAttachments: state.restoringAttachments,
     sending: state.sending, cancelEdit: state.cancelEdit, setEditText: state.setEditText, editMessage: state.editMessage,
-    reasoning: state.reasoning, refresh: state.refresh,
   })))
   const session = useAgentChatStore(useShallow(({ session }) => session && ({
     remote: session.remote, messages: session.messages, editing: session.editing, pending: session.pending,
@@ -75,23 +74,8 @@ export const ChatMessageList = memo(function ChatMessageList({ api, approvalRunI
       </>}
     </div> : <div className="chat-messages" role="log" aria-label="会话消息">
       {chat.messages.filter(message => message.role === 'user').map((message, index, users) => {
-        const answer = answers.get(message.runId)
         const active = liveRunId === message.runId
-        const run = chat.run?.id === message.runId ? chat.run : null
-        const runStatus = run?.status ?? message.runStatus
-        const snapshot = chat.timelines[message.runId]
-        const handoffs = message.runId === approvalRunId ? Object.values(approvals.handoffs) : undefined
-        const hasTimeline = snapshot && (snapshot.entries.length || snapshot.done || snapshot.plan || snapshot.wait ||
-          snapshot.recovery || snapshot.blockingRecovery?.length || snapshot.status === 'recovery-required')
-        const timeline = hasTimeline ? snapshot :
-          handoffs?.length ? snapshot ?? { runId: message.runId, status: runStatus ?? 'waiting-approval', done: false, entries: [] } : undefined
-        // 旧快照可能只有终态，没有终态报告或错误原因。
-        const needsFallback = timeline?.done ? !timeline.terminalResult && !timeline.error?.message : !!chat.syncErrorMessage
-        const budgetStopped = (timeline?.budgetStop || run?.budgetStop) && !timeline?.plan && !run?.plan
-        const fallback = needsFallback && (budgetStopped ? '本轮额度已用完，进度已保存。' : chatRunFailure(run))
-        const stopped = runStatus === 'cancelled' && !snapshot?.terminalResult
         const editing = session?.editing?.messageId === message.id
-        const live = (active || stopped) && chat.liveOutput?.runId === message.runId ? chat.liveOutput : null
         const switchText = chatSwitchNotice(users[index - 1], message)
         return <Fragment key={message.id}>
           {switchText && <ChatSwitchNotice text={switchText} />}
@@ -126,11 +110,7 @@ export const ChatMessageList = memo(function ChatMessageList({ api, approvalRunI
                 <ChatSendButton label={session.pending ? '重试发送' : '发送'} disabled={!editor.canResend} onPress={editor.resend} />
               </div>
             </form></ChatEditorFrame> : <>
-              <div className="chat-message-body">
-                <p className="chat-message-text">{message.content}</p>
-                {!!message.attachments?.length && <ChatMessageAttachments attachments={message.attachments} fetchBlob={api.attachmentBlob} />}
-              </div>
-              <ChatMessageCopy value={message.content} noun="这条消息" />
+              <UserMessage message={message} api={api} />
               {lastUserMessage?.id === message.id && <IconButton
                 label={message.attachments?.length && !model?.supportsImage ? '当前模型不支持图片输入，暂不能编辑带图消息' : '编辑这条消息'}
                 variant="ghost" tooltipSide="bottom" className="chat-copy chat-edit"
@@ -138,12 +118,9 @@ export const ChatMessageList = memo(function ChatMessageList({ api, approvalRunI
                 onPress={() => chat.editMessage(message.id)}><Pencil size={13} aria-hidden /></IconButton>}
             </>}
           </article>
-          {timeline ? <ChatTimeline key={message.runId} timeline={timeline} answer={answer} handoffs={handoffs} showPlan={message.runId !== session?.remote?.runId}
-            approvalActions={active ? { recheck: approvals.recheck, retry: id => void approvals.retry(id, () => void chat.refresh(api, undefined, [])) } : undefined}
-            active={active && !finalizing && !waitingInput} stopped={stopped} stopping={active && stopping} api={api} onProgress={followContent} />
-            : <ChatResponse key={message.runId} content={(chat.timelines[message.runId] || chat.syncErrorMessage ? answer?.content : undefined) ?? live?.content ?? ''} reasoning={chat.reasoning[message.runId] ?? ''}
-              active={active && !finalizing} stopped={stopped} stopping={active && stopping} copyable={!!answer} quarantined={answer?.quarantined} onProgress={followContent} />}
-          {fallback && <p role="status" aria-label="运行状态" className="chat-runtime-status">{fallback}</p>}
+          <RunReply message={message} answer={answers.get(message.runId)} active={active} api={api}
+            approvals={message.runId === approvalRunId ? approvals : undefined} showPlan={message.runId !== session?.remote?.runId}
+            followContent={followContent} waitingInput={active && waitingInput} finalizing={active && finalizing} stopping={active && stopping} />
         </Fragment>
       })}
       {chat.outgoingMessage && <article className="chat-message" aria-label="你的消息">
@@ -156,4 +133,50 @@ export const ChatMessageList = memo(function ChatMessageList({ api, approvalRunI
       {waitingForMessage && <ChatResponse content="" reasoning="" active onProgress={followContent} />}
     </div>}
   </div></ButtonPressFeedback>
+})
+
+type Message = ReturnType<typeof useAgentChatStore.getState>['messages'][number]
+
+const UserMessage = memo(function UserMessage({ message, api }: { message: Message; api: AgentConversationAdapter }) {
+  return <>
+    <div className="chat-message-body">
+      <p className="chat-message-text">{message.content}</p>
+      {!!message.attachments?.length && <ChatMessageAttachments attachments={message.attachments} fetchBlob={api.attachmentBlob} />}
+    </div>
+    <ChatMessageCopy value={message.content} noun="这条消息" />
+  </>
+})
+
+/** 每轮只读取自己的快照，补读历史和当前输出互不触发。 */
+const RunReply = memo(function RunReply({ message, answer, active, api, approvals, showPlan, followContent, waitingInput, finalizing, stopping }:
+  Pick<Props, 'api' | 'followContent' | 'waitingInput' | 'finalizing' | 'stopping'> & {
+    message: Message; answer?: Message; active: boolean; showPlan: boolean; approvals?: Props['approvals']
+  }) {
+  const id = message.runId
+  const { run, snapshot, live, reasoning, syncErrorMessage } = useAgentChatStore(useShallow(state => ({
+    run: state.run?.id === id ? state.run : null,
+    snapshot: state.timelines[id],
+    live: state.liveOutput?.runId === id && (active || (state.run?.id === id ? state.run.status : message.runStatus) === 'cancelled') ? state.liveOutput : null,
+    reasoning: state.reasoning[id] ?? '',
+    syncErrorMessage: state.syncErrorMessage,
+  })))
+  const runStatus = run?.status ?? message.runStatus
+  const handoffs = approvals ? Object.values(approvals.handoffs) : undefined
+  const hasTimeline = snapshot && (snapshot.entries.length || snapshot.done || snapshot.plan || snapshot.wait ||
+    snapshot.recovery || snapshot.blockingRecovery?.length || snapshot.status === 'recovery-required')
+  const timeline = hasTimeline ? snapshot :
+    handoffs?.length ? snapshot ?? { runId: message.runId, status: runStatus ?? 'waiting-approval', done: false, entries: [] } : undefined
+  // 旧快照可能只有终态，没有终态报告或错误原因。
+  const needsFallback = timeline?.done ? !timeline.terminalResult && !timeline.error?.message : !!syncErrorMessage
+  const budgetStopped = (timeline?.budgetStop || run?.budgetStop) && !timeline?.plan && !run?.plan
+  const fallback = needsFallback && (budgetStopped ? '本轮额度已用完，进度已保存。' : chatRunFailure(run))
+  const stopped = runStatus === 'cancelled' && !snapshot?.terminalResult
+  return <>
+    {timeline ? <ChatTimeline key={message.runId} timeline={timeline} answer={answer} handoffs={handoffs} showPlan={showPlan}
+      approvalActions={active && approvals ? { recheck: approvals.recheck, retry: id => void approvals.retry(id, () => void useAgentChatStore.getState().refresh(api, undefined, [])) } : undefined}
+      active={active && !finalizing && !waitingInput} stopped={stopped} stopping={active && stopping} api={api} onProgress={followContent} />
+      : <ChatResponse key={message.runId} content={(snapshot || syncErrorMessage ? answer?.content : undefined) ?? live?.content ?? ''} reasoning={reasoning}
+        active={active && !finalizing} stopped={stopped} stopping={active && stopping} copyable={!!answer} quarantined={answer?.quarantined} onProgress={followContent} />}
+    {fallback && <p role="status" aria-label="运行状态" className="chat-runtime-status">{fallback}</p>}
+  </>
 })

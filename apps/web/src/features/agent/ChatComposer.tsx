@@ -1,4 +1,5 @@
 import { useRef, type ClipboardEvent, type DragEvent, type RefObject } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { Link } from 'react-router'
 import { AGENT_COMPOSER_FILE_ACCEPT } from '../../adapters/local/agentTextFiles'
 import { GooeySelect } from '../../components/GooeySelect'
@@ -8,7 +9,7 @@ import { LoadingOrb } from '../../components/LoadingOrb'
 import { RefreshButton } from '../../components/RefreshState'
 import type { useImeEnterGuard } from '../../components/useImeEnterGuard'
 import type { AgentChatPermissionMode, AgentConversationAdapter } from '../../contracts/agentChat'
-import type { useAgentChatStore } from '../../stores/agentChatStore'
+import { useAgentChatStore } from '../../stores/agentChatStore'
 import { ChatApprovals, showChatApproval, type ChatApprovalState } from './ChatApprovals'
 import { ChatAttachment } from './ChatAttachment'
 import { ChatAttachButton, ChatEditorFrame, ChatSendButton } from './ChatEffects'
@@ -27,7 +28,7 @@ type Props = {
   api: AgentConversationAdapter
   approvals?: ChatApprovalState
   chat: Pick<ReturnType<typeof useAgentChatStore.getState>,
-    'session' | 'timelines' | 'run' | 'inputError' | 'uploadingAttachments' | 'refreshing' | 'sending' | 'restoringAttachments' |
+    'session' | 'run' | 'inputError' | 'uploadingAttachments' | 'refreshing' | 'sending' | 'restoringAttachments' |
     'remoteSession' | 'refresh' | 'stop' | 'setUserInputAnswer' | 'answerUserInput' | 'removeAttachment' |
     'setDraft' | 'setPermissionMode' | 'setModel' | 'setReasoningLevel'>
   input: RefObject<HTMLTextAreaElement | null>
@@ -57,14 +58,32 @@ type Props = {
   }
 }
 
+function CurrentUsage({ runId }: { runId?: string }) {
+  const timeline = useAgentChatStore(useShallow(state => {
+    const snapshot = runId ? state.timelines[runId] : undefined
+    return snapshot && { usage: snapshot.usage, contextUsage: snapshot.contextUsage, cacheHitUsage: snapshot.cacheHitUsage }
+  }))
+  return <ChatUsageIndicator timeline={timeline} />
+}
+
+function CurrentPlan({ chat, stopping, followContent }: Pick<Props, 'chat' | 'stopping'> & { followContent(): void }) {
+  const { session, run } = chat
+  const id = session?.remote?.runId
+  const plan = useAgentChatStore(state => id ? state.timelines[id]?.plan : undefined)
+  const budgetStop = useAgentChatStore(state => id ? state.timelines[id]?.budgetStop : undefined)
+  const status = useAgentChatStore(state => id ? state.timelines[id]?.status : undefined)
+  return <ChatPlan plan={plan ?? (run?.id === id ? run?.plan : undefined)} budgetStopped={!!(budgetStop ?? run?.budgetStop)}
+    status={status ?? run?.status ?? 'queued'} stopping={stopping} onProgress={followContent} />
+}
+
 export function ChatComposer({ api, chat, approvals, input, model, models, status, reasoningLevels, reasoningLevel, readError, retryReadLabel,
   retryReads, liveRunId, waitingInput, stopping, finalizing, restoring, attachmentsLocked, controls }: Props) {
   const session = chat.session
   const run = chat.run
   const fileInput = useRef<HTMLInputElement>(null)
   const { guardProps, isImeKey, preferencesLocked, canSend, send, dragFiles, dropFiles, pasteFiles, addFiles, followContent } = controls
-  const usageTimeline = session?.remote?.runId ? chat.timelines[session.remote.runId] : undefined
-  const inputEntry = waitingInput ? chat.timelines[chat.run!.id]?.entries.find(entry => entry.kind === 'user-input' && entry.userInput.status === 'pending') : undefined
+  const inputEntry = useAgentChatStore(state => waitingInput && run
+    ? state.timelines[run.id]?.entries.find(entry => entry.kind === 'user-input' && entry.userInput.status === 'pending') : undefined)
   const inputRequest = inputEntry?.kind === 'user-input' ? inputEntry.userInput : undefined
   const inputDraft = session?.userInput?.id === inputRequest?.id ? session?.userInput : undefined
   const permissionMode = PERMISSION_MODES.find(mode => mode.value === session?.permissionMode) ?? PERMISSION_MODES[0]!
@@ -99,8 +118,7 @@ export function ChatComposer({ api, chat, approvals, input, model, models, statu
     </div>}
     {modelUnavailable && <div className="mb-3 text-right text-xs text-fg-muted"><Link className="underline underline-offset-4 hover:text-fg" to="/settings?tab=models">前往设置添加模型</Link></div>}
 
-    <ChatPlan key={`${session?.id}:${session?.remote?.runId}`} plan={usageTimeline?.plan ?? (run?.id === session?.remote?.runId ? run?.plan : undefined)}
-      budgetStopped={!!(usageTimeline?.budgetStop ?? run?.budgetStop)} status={usageTimeline?.status ?? run?.status ?? 'queued'} stopping={stopping} onProgress={followContent} />
+    <CurrentPlan key={`${session?.id}:${session?.remote?.runId}`} chat={chat} stopping={stopping} followContent={followContent} />
     {showApprovals ? <ChatApprovals key={run?.id} state={approvals} onChanged={() => void chat.refresh(api, undefined, [])} onCancel={() => void chat.stop(api)} /> : inputRequest ? <ChatUserInput key={`${session?.id}:${inputRequest.id}`} request={inputRequest} answers={inputDraft?.answers ?? {}}
       submitting={chat.sending || stopping} pending={!!inputDraft?.pending}
       onAnswer={(questionId, answer) => chat.setUserInputAnswer(inputRequest, questionId, answer)}
@@ -134,7 +152,7 @@ export function ChatComposer({ api, chat, approvals, input, model, models, statu
             disabled={preferencesLocked} triggerClassName="chat-select chat-permission-select" />
         </div>
         <div className="chat-model">
-          <ChatUsageIndicator key={session?.id} timeline={usageTimeline} />
+          <CurrentUsage key={session?.id} runId={session?.remote?.runId} />
           <GooeySelect portal align="end" ariaLabel="选择模型" value={model?.id} onSelect={chat.setModel}
             items={modelOptions}
             fallbackLabel={status === 'loading' ? '加载模型…' : status === 'error' ? '模型不可用' : '选择模型'}
