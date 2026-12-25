@@ -48,9 +48,11 @@ const shutdownTimeout = 10 * time.Second
 
 // connectionIdleTimeout 连接空闲时限（TS Bun serve idleTimeout: 255 的等价物）：
 // 依赖安装的一步在宿主上跑 apt，最长 240s 内没有任何响应字节，取 Bun 上限 255s
-// 兜底其后（platform 盘点 §11.1）。只作用于「请求之间无字节流动」的空闲连接与
-// 请求头读取，不设全局 Read/WriteTimeout——SSE/WS 与长耗时安装步骤不受影响。
+// 兜底其后（platform 盘点 §11.1）。不设全局 Read/WriteTimeout——SSE/WS 与长耗时安装不受影响。
 const connectionIdleTimeout = 255 * time.Second
+
+// readHeaderTimeout 请求头读取时限：与长耗时响应体解耦，防范慢速请求头耗尽连接。
+const readHeaderTimeout = 10 * time.Second
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == hostexec.Child {
@@ -280,12 +282,12 @@ func run() (runErr error) {
 		if err := dockerpolicy.StartDockerFirewall(context.Background(), cfg.DockerSocket, dockerHelper()); err != nil {
 			return fmt.Errorf("Docker 发布端口接管失败：%w", err)
 		}
-		publicServer = &http.Server{Handler: public, IdleTimeout: connectionIdleTimeout, ReadHeaderTimeout: connectionIdleTimeout}
+		publicServer = &http.Server{Handler: public, IdleTimeout: connectionIdleTimeout, ReadHeaderTimeout: readHeaderTimeout}
 	}
 	srv := &http.Server{
 		Handler:           handler,
 		IdleTimeout:       connectionIdleTimeout,
-		ReadHeaderTimeout: connectionIdleTimeout,
+		ReadHeaderTimeout: readHeaderTimeout,
 	}
 	if publicServer != nil {
 		defer publicServer.Close()
