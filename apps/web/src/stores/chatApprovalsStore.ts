@@ -39,8 +39,18 @@ export function isCheckingApproval(handoff: ChatApprovalHandoff) {
   return handoff.stage === 'checking' || handoff.stage === 'verifying' || handoff.stage === 'retry-ready'
 }
 
-export function matchesApprovalTool(operation: AgentOperation, entry: ToolEntry) {
-  return operation.modelRequestId === entry.modelRequestId && operation.modelCallId === entry.modelCallId
+export function indexTimeline(entries: readonly AgentChatTimelineEntry[], includeTools: boolean) {
+  const bodies = new Set<string>()
+  const tools = new Map<string, ToolEntry>()
+  const identity = (item: AgentOperation | ToolEntry) => JSON.stringify([item.modelRequestId, item.modelCallId])
+  for (const entry of entries) {
+    if (entry.kind === 'content') bodies.add(entry.modelRequestId)
+    if (includeTools && entry.kind === 'tool') {
+      const key = identity(entry)
+      if (!tools.has(key)) tools.set(key, entry)
+    }
+  }
+  return { bodies, findTool: (operation: AgentOperation) => tools.get(identity(operation)) }
 }
 
 function sameOperation(left: AgentOperation, right: AgentOperation) {
@@ -231,8 +241,9 @@ export function createChatApprovalsStore(api: AgentChatGovernance | undefined, r
         const handoffs = { ...state.handoffs }
         const pending = { ...state.pending }
         let changed = false
+        const { findTool } = indexTimeline(timeline.entries, true)
         for (const [id, handoff] of Object.entries(handoffs)) {
-          const entry = timeline.entries.find(item => item.kind === 'tool' && matchesApprovalTool(handoff.operation, item))
+          const entry = findTool(handoff.operation)
           if (!timeline.done && (entry?.kind !== 'tool' || (!entry.callId && (entry.status === 'planned' || entry.status === 'waiting-approval')))) continue
 
           if (entry?.kind !== 'tool') {
