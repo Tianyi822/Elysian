@@ -5,7 +5,9 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"elysian/server/internal/gateway"
 	"elysian/server/internal/middleware"
 	"elysian/server/internal/seam"
 	"elysian/server/internal/shared"
@@ -75,34 +78,83 @@ type Deps struct {
 	PasswordAudit PasswordAuditSink
 }
 
-// loginLimiter 进程内固定窗口限流器（每 NewRouter 实例独立）。
-type loginLimiter struct {
-	mu          sync.Mutex
+const maxLoginLimiterBuckets = 4096
+
+type ipLoginWindow struct {
 	windowStart time.Time
 	served      int
-	limit       int
-	window      time.Duration
-	now         func() time.Time
 }
 
-// take 判定本次尝试是否放行；放行即计数（成功、失败、体不合法都计）。
-func (l *loginLimiter) take() (bool, int) {
+// loginLimiter 进程内按来源 IP 独立计数的固定窗口限流器（每 NewRouter 实例独立），
+// 防止单一外部 IP 刷满次数锁死管理员及本机 CLI，同时限制桶上限防内存膨胀。
+type loginLimiter struct {
+	mu      sync.Mutex
+	buckets map[string]*ipLoginWindow
+	limit   int
+	window  time.Duration
+	now     func() time.Time
+}
+
+func loginClientKey(r *http.Request) string {
+	peer := strings.TrimSpace(gateway.PanelPeerAddress(r))
+	if host, _, err := net.SplitHostPort(peer); err == nil && host != "" {
+		peer = host
+	}
+	if peer == "" {
+		return "unknown"
+	}
+	if addr, err := netip.ParseAddr(peer); err == nil {
+		return addr.Unmap().String()
+	}
+	return peer
+}
+
+// take 判定指定来源 IP 本次尝试是否放行；放行即计数（成功、失败、体不合法都计）。
+func (l *loginLimiter) take(key string) (bool, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	if now.Sub(l.windowStart) >= l.window {
-		l.windowStart = now
-		l.served = 0
+	if l.buckets == nil {
+		l.buckets = make(map[string]*ipLoginWindow)
 	}
-	if l.served >= l.limit {
-		remaining := l.windowStart.Add(l.window).Sub(now)
+	b, ok := l.buckets[key]
+	if !ok {
+		if len(l.buckets) >= maxLoginLimiterBuckets {
+			for k, entry := range l.buckets {
+				if now.Sub(entry.windowStart) >= l.window {
+					delete(l.buckets, k)
+				}
+			}
+			if len(l.buckets) >= maxLoginLimiterBuckets {
+				var oldestKey string
+				var oldestTime time.Time
+				for k, entry := range l.buckets {
+					if oldestKey == "" || entry.windowStart.Before(oldestTime) {
+						oldestKey = k
+						oldestTime = entry.windowStart
+					}
+				}
+				if oldestKey != "" {
+					delete(l.buckets, oldestKey)
+				}
+			}
+		}
+		b = &ipLoginWindow{windowStart: now}
+		l.buckets[key] = b
+	}
+	if now.Sub(b.windowStart) >= l.window {
+		b.windowStart = now
+		b.served = 0
+	}
+	if b.served >= l.limit {
+		remaining := b.windowStart.Add(l.window).Sub(now)
 		seconds := (remaining + time.Second - 1) / time.Second
 		if seconds < 1 {
 			seconds = 1
 		}
 		return false, int(seconds)
 	}
-	l.served++
+	b.served++
 	return true, 0
 }
 
@@ -249,8 +301,7 @@ func NewRouter(deps Deps) chi.Router {
 	if window == 0 {
 		window = DefaultLoginRateWindow
 	}
-	// 限流窗口起点取装配（NewRouter 调用）时刻，而非首个请求时刻。
-	limiter := &loginLimiter{windowStart: resolved.now(), limit: limit, window: window, now: resolved.now}
+	limiter := &loginLimiter{buckets: make(map[string]*ipLoginWindow), limit: limit, window: window, now: resolved.now}
 
 	r := chi.NewRouter()
 	r.Use(middleware.SameOriginGuard())
@@ -260,7 +311,7 @@ func NewRouter(deps Deps) chi.Router {
 			shared.SendJSON(w, http.StatusOK, okBody{OK: true})
 			return nil
 		}
-		if allowed, retryAfter := limiter.take(); !allowed {
+		if allowed, retryAfter := limiter.take(loginClientKey(r)); !allowed {
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 			shared.SendError(w, http.StatusTooManyRequests, "登录尝试过于频繁，请稍后再试")
 			return nil

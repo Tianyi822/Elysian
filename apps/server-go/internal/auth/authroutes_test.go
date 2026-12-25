@@ -342,6 +342,45 @@ func TestLoginRateLimit429AndRecovery(t *testing.T) {
 	}
 }
 
+func TestLoginRateLimitScopedPerClientIP(t *testing.T) {
+	f := newRoutesFixture(t, func(deps *Deps) {
+		deps.LoginRateLimit = 2
+		deps.LoginRateWindow = 60 * time.Second
+	})
+	f.setCredentialsHash(t, mustHash(t, "right-password"))
+	loginFrom := func(remoteAddr, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(body))
+		req.Host = "localhost:5173"
+		req.RemoteAddr = remoteAddr
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", testOrigin)
+		rec := httptest.NewRecorder()
+		f.router.ServeHTTP(rec, req)
+		return rec
+	}
+	// 攻击源 IP 不同临时端口共用同一桶：两次失败后第三次被限流。
+	if r := loginFrom("203.0.113.10:50001", `{"username":"admin","password":"wrong"}`); r.Code != http.StatusUnauthorized {
+		t.Fatalf("第 1 次应 401，得 %d", r.Code)
+	}
+	if r := loginFrom("203.0.113.10:50002", `{"username":"admin","password":"wrong"}`); r.Code != http.StatusUnauthorized {
+		t.Fatalf("第 2 次应 401，得 %d", r.Code)
+	}
+	if r := loginFrom("203.0.113.10:50003", `{"username":"admin","password":"right-password"}`); r.Code != http.StatusTooManyRequests {
+		t.Fatalf("同一源 IP 第 3 次应 429，得 %d", r.Code)
+	}
+	// 管理员 IP 与本机 CLI 不受外网攻击源 IP 限流影响。
+	if r := loginFrom("198.51.100.2:41000", `{"username":"admin","password":"right-password"}`); r.Code != http.StatusOK {
+		t.Fatalf("管理员 IP 应正常 200，得 %d %s", r.Code, r.Body.String())
+	}
+	if r := loginFrom("127.0.0.1:51000", `{"username":"admin","password":"right-password","client":"cli"}`); r.Code != http.StatusOK {
+		t.Fatalf("本机 CLI 应正常 200，得 %d %s", r.Code, r.Body.String())
+	}
+	// IPv4-mapped IPv6（::ffff:203.0.113.10）应与 203.0.113.10 归一到同一桶，不得绕过限流。
+	if r := loginFrom("[::ffff:203.0.113.10]:50004", `{"username":"admin","password":"right-password"}`); r.Code != http.StatusTooManyRequests {
+		t.Fatalf("IPv4 映射 IPv6 应与原 IPv4 共用限流桶返回 429，得 %d", r.Code)
+	}
+}
+
 func TestLoginCookieSecureSuffix(t *testing.T) {
 	f := newRoutesFixture(t, func(deps *Deps) {
 		deps.CookieSecure = true
