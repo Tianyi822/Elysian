@@ -40,7 +40,7 @@ type AgentChatState = AgentChatDirectoryState & AgentChatAttachmentState & Agent
 }
 
 const persistenceNotice = '浏览器暂时无法保存会话，刷新后可能丢失本页内容。'
-const remoteBlank = { remoteSession: null, messages: [], outgoingMessage: null, reasoning: {}, timelines: {}, liveOutput: null, streamingRunId: undefined, confirmedReplyId: undefined, run: null, sending: false, uploadingAttachments: false, stopping: false, refreshing: false, syncErrorMessage: undefined, inputError: null }
+const remoteBlank = { recoveryChecks: 0, remoteSession: null, messages: [], outgoingMessage: null, reasoning: {}, timelines: {}, liveOutput: null, streamingRunId: undefined, confirmedReplyId: undefined, run: null, sending: false, uploadingAttachments: false, stopping: false, refreshing: false, syncErrorMessage: undefined, inputError: null }
 const outgoingMessageFor = (session: AgentChatSession, content: string, refs?: readonly AgentAttachmentRef[]) => ({
   content,
   attachments: session.attachments.filter(attachment => attachment.serverId && (!refs || refs.some(ref => ref.id === attachment.serverId)))

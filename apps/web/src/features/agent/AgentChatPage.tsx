@@ -3,6 +3,7 @@ import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { useShellLayout } from '../../app/layout/ShellLayoutContext'
 import { useGateway } from '../../adapters/GatewayProvider'
+import { preloadMarkdown } from '../../components/DeferredMarkdown'
 import { Button } from '../../components/Button'
 import { Plus } from '../../components/icons'
 import { useImeEnterGuard } from '../../components/useImeEnterGuard'
@@ -13,7 +14,7 @@ import { ChatComposer } from './ChatComposer'
 import { ChatMessageList } from './ChatMessageList'
 import { ChatSessionPane } from './ChatSessionPane'
 import { defaultReasoningLevel, useChatModels } from './useChatModels'
-import { useChatDirectoryPolling, useChatPolling } from './useChatPolling'
+import { useChatPolling } from './useChatPolling'
 import { useChatUrlSync } from './useChatUrlSync'
 import './agentChat.css'
 
@@ -24,9 +25,6 @@ export function AgentChatPage() {
     remoteSession: state.remoteSession,
     messages: state.messages,
     run: state.run,
-    timelines: state.timelines,
-    reasoning: state.reasoning,
-    liveOutput: state.liveOutput,
     confirmedReplyId: state.confirmedReplyId,
     outgoingMessage: state.outgoingMessage,
     restoringAttachments: state.restoringAttachments,
@@ -91,7 +89,6 @@ export function AgentChatPage() {
     if (error) reload()
   }
 
-  useChatDirectoryPolling(api, chat.loadSessions)
   useEffect(() => {
     if (!session || status !== 'ready' || model || busy || session.pending) return
     // 已绑定的会话不在目录刷新时静默更换模型。
@@ -111,16 +108,22 @@ export function AgentChatPage() {
   const needsApproval = !finalizing && (chat.run?.status === 'waiting-approval' || chat.run?.phase === 'preparing-runtime')
   const checkingApproval = Object.values(approvals.handoffs).some(isCheckingApproval)
   const observeApprovals = needsApproval || approvals.acting || checkingApproval
-  const approvalTimeline = chat.timelines[approvalRunId]
   useEffect(() => {
     if (observeApprovals) return approvalStore.getState().observe()
   }, [approvalStore, observeApprovals])
   useEffect(() => {
-    if (approvalTimeline) approvalStore.getState().syncTimeline(approvalTimeline)
-  }, [approvalStore, approvalTimeline, approvals.handoffs])
-  const streamingRunId = waitingInput || chat.run?.status === 'waiting-approval' ? undefined : liveRunId
+    if (!Object.keys(approvals.handoffs).length) return
+    const sync = () => {
+      const timeline = useAgentChatStore.getState().timelines[approvalRunId]
+      if (timeline) approvalStore.getState().syncTimeline(timeline)
+    }
+    sync()
+    return useAgentChatStore.subscribe((state, previous) => {
+      if (state.timelines[approvalRunId] !== previous.timelines[approvalRunId]) sync()
+    })
+  }, [approvalStore, approvalRunId, approvals.handoffs])
   const waitingForMessage = chat.sending || (!!liveRunId && !finalizing && !chat.messages.some(message => message.role === 'user' && message.runId === liveRunId))
-  useChatPolling(api, chat, streamingRunId, waitingForMessage)
+  useChatPolling(api, chat, liveRunId, waitingForMessage, observeApprovals)
   const followContent = useCallback(() => {
     if (following.current && history.current) history.current.scrollTop = history.current.scrollHeight
   }, [])
@@ -138,7 +141,7 @@ export function AgentChatPage() {
   useEffect(() => { if (session?.editing) editInput.current?.focus() }, [session?.editing?.messageId])
   useEffect(() => {
     if (following.current && history.current) history.current.scrollTop = history.current.scrollHeight
-  }, [chat.messages.length, chat.outgoingMessage, chat.reasoning[chat.run?.id ?? ''], session?.id])
+  }, [chat.messages.length, chat.outgoingMessage, session?.id])
 
   const canSubmit = Boolean(api.available && (model || session?.pending) && !busy && !chat.uploadingAttachments && !chat.restoringAttachments && !restoring && (status === 'ready' || session?.pending))
   const canSend = Boolean(canSubmit && !session?.editing && !session?.pending?.input.replaceMessageId && session?.draft.trim())
@@ -146,11 +149,13 @@ export function AgentChatPage() {
   const resend = () => {
     if (!canResend) return
     following.current = true
+    void preloadMarkdown()
     void chat.send(api, model?.profile)
   }
   const send = () => {
     if (!canSend) return
     following.current = true
+    void preloadMarkdown()
     void chat.send(api, model?.profile).then(sent => { if (sent) input.current?.focus() })
   }
   const insertPastedText = (event: ClipboardEvent<HTMLTextAreaElement>, editing: boolean) => {

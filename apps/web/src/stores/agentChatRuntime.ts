@@ -14,12 +14,14 @@ type RuntimeDisplay = {
   streamingRunId?: string
   confirmedReplyId?: string
   run: AgentChatRun | null
+  recoveryChecks: number
   stopping: boolean
   refreshing: boolean
   syncErrorMessage?: string
 }
 
 type RuntimeActions = {
+  beginRecoveryCheck(): () => void
   stop(api: AgentConversationAdapter): Promise<void>
   refresh(api: AgentConversationAdapter, signal?: AbortSignal, refreshRunIds?: readonly string[]): Promise<void>
   watchOutput(api: AgentConversationAdapter, runId: string, signal: AbortSignal): Promise<void>
@@ -82,6 +84,14 @@ export function createAgentChatRuntime({ get, set, current, update, reportInput,
   }
 
   const actions: RuntimeActions = {
+    beginRecoveryCheck() {
+      const lifetime = captureLifetime()
+      const localId = get().session?.id
+      set(state => ({ recoveryChecks: state.recoveryChecks + 1 }))
+      return () => {
+        if (lifetime() && get().session?.id === localId) set(state => ({ recoveryChecks: Math.max(0, state.recoveryChecks - 1) }))
+      }
+    },
     async stop(api) {
       const run = get().run
       if (!run || !isChatRunActive(run) || run.id === get().confirmedReplyId || get().stopping || run.cancelRequestedAt) return
@@ -222,8 +232,9 @@ export function createAgentChatRuntime({ get, set, current, update, reportInput,
         if (!page.hasMore) break
       }
       if (!valid()) return
-      if (run) messages = messages.map(message => message.runId === run.id ? { ...message, runStatus: run.status } : message)
-      setMessages(messages)
+      if (run) messages = messages.map(message => message.runId === run.id && message.runStatus !== run.status ? { ...message, runStatus: run.status } : message)
+      const previous = get().messages
+      if (previous.length !== messages.length || messages.some((item, index) => item !== previous[index])) setMessages(messages)
       set({ remoteSession: remote, run, syncErrorMessage: undefined })
       // 从历史新打开的会话，以服务端模型初始化本地偏好。
       if (!current().modelId) update({ modelId: remote.modelProfileId })

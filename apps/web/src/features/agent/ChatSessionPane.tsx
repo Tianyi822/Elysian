@@ -8,6 +8,7 @@ import { useSidebarResize } from '../../components/useSidebarResize'
 import type { AgentConversationAdapter } from '../../contracts/agentChat'
 import type { useAgentChatStore } from '../../stores/agentChatStore'
 import { mediaQuery, observeMediaQuery } from '../../utils/mediaQuery'
+import { useChatDirectoryPolling } from './useChatPolling'
 import { ChatSessionList } from './ChatSessionList'
 
 const WIDTH_KEY = 'elysian.chat-sidebar-width.v1'
@@ -87,6 +88,14 @@ export function ChatSessionPane({ api, loadSessions, onNew, onSelect, children }
     onMore={() => { void loadSessions(api, { more: true }) }}
     onClose={closeList} />
   const expanded = showSidebar || shell.conversationDrawerOpen
+  useChatDirectoryPolling(api, loadSessions, expanded)
+  const [closing, setClosing] = useState(false)
+  useEffect(() => {
+    if (showSidebar) { setClosing(true); return }
+    if (!closing) return
+    const timer = setTimeout(() => setClosing(false), 200)
+    return () => clearTimeout(timer)
+  }, [showSidebar, closing])
   const toggle = <SessionToggle expanded={expanded} buttonRef={listTrigger}
     controls={wide ? 'chat-session-sidebar' : 'chat-session-drawer'} onClick={() => {
       if (expanded) closeList()
@@ -99,7 +108,7 @@ export function ChatSessionPane({ api, loadSessions, onNew, onSelect, children }
       className="chat-session-sidebar" data-open={showSidebar || undefined} data-resizing={resizing || undefined}
       style={{ '--chat-session-width': `${currentWidth}px` } as CSSProperties}
       aria-hidden={!showSidebar || undefined} inert={!showSidebar}>
-      {list}
+      {(showSidebar || closing) && list}
       {showSidebar && <div {...handleProps} aria-label="会话列表宽度" aria-controls="chat-session-sidebar" />}
     </aside>}
     <Dialog.Root open={shell.conversationDrawerOpen} onOpenChange={shell.setConversationDrawerOpen}>

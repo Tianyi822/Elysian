@@ -45,6 +45,7 @@ function RecoveryActions({ timeline, api, sessionId }: Props & { sessionId?: str
     if (acting.current) return
     const owner = lifetime.current, auth = captureAuthGeneration()
     const valid = () => owner === lifetime.current && auth === captureAuthGeneration() && useAgentChatStore.getState().session?.id === sessionId
+    const finish = useAgentChatStore.getState().beginRecoveryCheck()
     acting.current = true
     setBusy(true); setError('')
     try {
@@ -53,6 +54,7 @@ function RecoveryActions({ timeline, api, sessionId }: Props & { sessionId?: str
     } catch (cause) {
       if (valid()) setError(messageOf(cause, failure))
     } finally {
+      finish()
       if (valid()) { acting.current = false; setBusy(false) }
     }
   }
