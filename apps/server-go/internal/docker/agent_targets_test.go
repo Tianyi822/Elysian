@@ -259,33 +259,6 @@ func TestAgentRemoveKeepsStoppedOnlyAndNeverRemovesVolumes(t *testing.T) {
 	}
 }
 
-// 冻结在旧版本的入口保持原范围：升级前已接受的 Run 不获得非面板容器。
-func TestFrozenScopesKeepTemplateOnlyTargets(t *testing.T) {
-	id := hostScopeID
-	engine := newFakeEngine(nil)
-	readOnly(engine, hostScopeInspect(id, nil, nil))
-	facade := facadeWithEngine(t, engine)
-	input := ContainerExecInput{ID: id, RequestID: strings.Repeat("a", 64), Argv: []string{"true"}}
-	frozen := map[string]error{
-		"power-v1":         firstError(facade.ManagedAction(context.Background(), id, "stop")),
-		"power-retired-v1": firstError(facade.LegacyAction(context.Background(), id, "stop")),
-		"remove-v3":        facade.ManagedRemove(context.Background(), id),
-		"remove-v1":        facade.LegacyRemove(context.Background(), id),
-		"exec-v3":          firstError(facade.ManagedSubmitExec(context.Background(), input)),
-		"logs-v1":          firstError(facade.LegacyLogs(context.Background(), id, 10)),
-	}
-	for entry, err := range frozen {
-		if err == nil {
-			t.Fatalf("%s 不应放开非面板容器：%v", entry, err)
-		}
-	}
-	for _, call := range engine.Requests() {
-		if call.Method != http.MethodGet {
-			t.Fatalf("旧版本入口派发了变更：%+v", call)
-		}
-	}
-}
-
 func TestDescribeContainerReportsNameOwnershipAndExposure(t *testing.T) {
 	id := hostScopeID
 	for name, tc := range map[string]struct {

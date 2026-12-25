@@ -22,7 +22,7 @@ func TestAgentInspectRequiresExactIdentityAndDispatchAuthorization(t *testing.T)
 	denied := errors.New("dispatch denied")
 	checks := 0
 	facade := &AgentFacade{service: newService(engine, nil), authorize: func(context.Context) error { checks++; return denied }}
-	if _, err := facade.InspectContainer(ctx, containerID); !errors.Is(err, denied) {
+	if _, _, err := facade.InspectHostContainer(ctx, containerID, false); !errors.Is(err, denied) {
 		t.Fatalf("container bypassed authorization: %v", err)
 	}
 	if _, err := facade.InspectImage(ctx, imageIDConst); !errors.Is(err, denied) {
@@ -33,7 +33,7 @@ func TestAgentInspectRequiresExactIdentityAndDispatchAuthorization(t *testing.T)
 	}
 	facade.authorize = func(context.Context) error { return nil }
 	for _, id := range []string{"nginx:latest", "abcdef", "../json", strings.Repeat("g", 64), strings.Repeat("C", 64)} {
-		if _, err := facade.InspectContainer(ctx, id); err == nil {
+		if _, _, err := facade.InspectHostContainer(ctx, id, false); err == nil {
 			t.Fatalf("accepted container ID %q", id)
 		}
 		if _, err := facade.InspectImage(ctx, id); err == nil {
@@ -43,7 +43,7 @@ func TestAgentInspectRequiresExactIdentityAndDispatchAuthorization(t *testing.T)
 	if len(engine.Requests()) != 0 {
 		t.Fatal("invalid identity reached Engine")
 	}
-	container, err := facade.InspectContainer(ctx, containerID)
+	container, _, err := facade.InspectHostContainer(ctx, containerID, false)
 	if err != nil || container.ID != containerID || container.Status != "running" {
 		t.Fatalf("container=%+v err=%v", container, err)
 	}
@@ -64,7 +64,10 @@ func TestAgentInspectRejectsMismatchedEngineIdentity(t *testing.T) {
 	})
 	facade := &AgentFacade{service: newService(engine, nil), authorize: func(context.Context) error { return nil }}
 	for _, inspect := range []func(context.Context, string) error{
-		func(ctx context.Context, id string) error { _, err := facade.InspectContainer(ctx, id); return err },
+		func(ctx context.Context, id string) error {
+			_, _, err := facade.InspectHostContainer(ctx, id, false)
+			return err
+		},
 		func(ctx context.Context, id string) error { _, err := facade.InspectImage(ctx, id); return err },
 	} {
 		if err := inspect(context.Background(), strings.Repeat("a", 64)); err == nil || !strings.Contains(err.Error(), "ID 不匹配") {

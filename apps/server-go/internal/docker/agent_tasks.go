@@ -347,15 +347,6 @@ func (a *AgentFacade) LookupPull(ctx context.Context, requestID string) (AgentPu
 	return task, nil
 }
 
-func AgentPullLogPage(task AgentPullTask, cursor string, limit int) (any, error) {
-	page, err := shared.AgentLogPage([]any{map[string]any{"timestamp": task.CreatedAt, "stream": "status", "state": "accepted"}, map[string]any{"timestamp": task.UpdatedAt, "stream": "status", "state": task.State}}, cursor, limit)
-	if err != nil {
-		return nil, err
-	}
-	page["id"] = task.ID
-	return page, nil
-}
-
 func (a *AgentFacade) Search(ctx context.Context, term, registry string) (any, error) {
 	if err := a.check(ctx); err != nil {
 		return nil, err

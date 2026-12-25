@@ -40,8 +40,12 @@ func TestLiveAgentHostContainerLifecycle(t *testing.T) {
 			t.Errorf("清理临时测试卷失败: status=%d err=%v", response.Status, err)
 		}
 	})
+	image := os.Getenv("ELYSIAN_TEST_DOCKER_EXEC_IMAGE")
+	if image == "" {
+		image = "elysian-go-dev-go"
+	}
 	body, err := json.Marshal(map[string]any{
-		"Image": "elysian-go-dev-go", "Cmd": []string{"/bin/sh", "-c", "echo elysian-host-scope-log; exec sleep infinity"},
+		"Image": image, "Cmd": []string{"/bin/sh", "-c", "echo elysian-host-scope-log; exec sleep infinity"},
 		"HostConfig": map[string]any{"NetworkMode": "none", "Memory": 128 * mib, "PidsLimit": 64, "Binds": []string{name + ":/agent-host-test"}},
 	})
 	if err != nil {
@@ -61,6 +65,8 @@ func TestLiveAgentHostContainerLifecycle(t *testing.T) {
 			t.Errorf("清理临时测试容器失败: status=%d err=%v", response.Status, err)
 		}
 	})
+	// 先由 Engine 启动，模拟升级前已经运行且未由 Agent 创建的服务。
+	request(ctx, http.MethodPost, "/containers/"+id+"/start", nil, nil, http.StatusNoContent)
 	facade := &AgentFacade{
 		service:       newDockerService(serviceDeps{transport: engine, panelRuntime: "host"}),
 		authorize:     func(context.Context) error { return nil },
@@ -72,8 +78,8 @@ func TestLiveAgentHostContainerLifecycle(t *testing.T) {
 		}
 	})
 
-	if _, err := facade.Action(ctx, id, "start"); err != nil {
-		t.Fatal(err)
+	if got, _, err := facade.InspectHostContainer(ctx, id, true); err != nil || got.ID != id || got.Status != "running" {
+		t.Fatalf("未识别已有容器，ID=%s 状态=%s 错误=%v", got.ID, got.Status, err)
 	}
 	value, err := facade.ContainerStats(ctx, id)
 	stats, ok := value.(agentContainerStats)
@@ -103,8 +109,15 @@ func TestLiveAgentHostContainerLifecycle(t *testing.T) {
 	if task := awaitContainerTask(t, facade, update.ID); task.State != "succeeded" {
 		t.Fatalf("用户容器更新未确认: %+v", task)
 	}
-	if _, err := facade.Action(ctx, id, "stop"); err != nil {
-		t.Fatal(err)
+	for _, action := range []string{"restart", "stop", "start", "stop"} {
+		got, err := facade.Action(ctx, id, action)
+		want := "running"
+		if action == "stop" {
+			want = "stopped"
+		}
+		if err != nil || got.ID != id || got.Status != want {
+			t.Fatalf("%s 后的容器身份或状态不符，ID=%s 状态=%s 错误=%v", action, got.ID, got.Status, err)
+		}
 	}
 	if err := facade.Remove(ctx, id); err != nil {
 		t.Fatal(err)

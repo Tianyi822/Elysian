@@ -56,9 +56,7 @@ func TestLogsReturnsTimestampedLinesAndTruncates(t *testing.T) {
 	}
 }
 
-func TestLegacyLogsKeepManagedOnlyScopeAndRejectBadTail(t *testing.T) {
-	// logs v1 冻结在旧快照里：未纳管容器仍然拒绝，不因升级扩权。日志请求已录制，
-	// 拒绝只能来自范围核验本身。
+func TestLogsReadUserContainersAndRejectBadTail(t *testing.T) {
 	unmanaged := newServiceFacade(t, func(call engineCall) (int, string, bool) {
 		switch {
 		case call.Method == http.MethodGet && strings.HasSuffix(call.Path, "/json"):
@@ -68,8 +66,8 @@ func TestLegacyLogsKeepManagedOnlyScopeAndRejectBadTail(t *testing.T) {
 		}
 		return 0, "", false
 	}, &recordingPortOpener{})
-	if _, err := unmanaged.LegacyLogs(context.Background(), strings.Repeat("c", 64), 100); err == nil || !strings.Contains(err.Error(), "只读取面板纳管容器") {
-		t.Fatalf("logs v1 不应放开未纳管容器：%v", err)
+	if _, err := unmanaged.Logs(t.Context(), strings.Repeat("c", 64), 100); err != nil {
+		t.Fatalf("读取用户容器日志：%v", err)
 	}
 	managed := newServiceFacade(t, func(call engineCall) (int, string, bool) {
 		if call.Method == http.MethodGet && strings.HasSuffix(call.Path, "/json") {
