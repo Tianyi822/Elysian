@@ -161,6 +161,9 @@ func (s *usersService) sudoMembers() (map[string]bool, error) {
 // authorizedKeysText 账号的 authorized_keys 内容：主目录只从 getent 推导，读不到
 // （无文件）为 nil。
 func (s *usersService) authorizedKeysText(entry PasswdRecord) *string {
+	if IsNoLoginShell(entry.Shell) {
+		return nil
+	}
 	path := authorizedKeysPath(entry.Home)
 	if !s.deps.exists(path) {
 		return nil
@@ -190,6 +193,7 @@ func (s *usersService) readUser(name string) (HostUser, error) {
 		return HostUser{}, err
 	}
 	return DeriveHostUser(HostUserDeriveState{
+		Docker:             s.deps.docker,
 		Passwd:             *entry,
 		Shadow:             shadow,
 		SudoMembers:        sudo,
@@ -209,7 +213,10 @@ func (s *usersService) manageablePasswd(userId string) (*PasswdRecord, error) {
 	if entry == nil {
 		return nil, shared.InvalidRequest(fmt.Sprintf("未找到系统账号：%s", userId))
 	}
-	if entry.Name == "root" || entry.Name == "ely-agent" || entry.UID < ManagedUIDMin || entry.UID > ManagedUIDMax {
+	if _, reason := hostAccountType(*entry, s.deps.docker); reason != "" {
+		return nil, shared.InvalidRequest("专用账号只读：" + entry.Name + "。" + reason)
+	}
+	if entry.Name == "root" || !IsManagedUid(entry.UID) {
 		return nil, shared.InvalidRequest(fmt.Sprintf(
 			"拒绝操作系统账号：%s（仅管理 uid %d-%d 的账号）", userId, ManagedUIDMin, ManagedUIDMax,
 		))
@@ -229,17 +236,11 @@ func assertNotLastSudoMember(name string, sudo map[string]bool, action string) e
 	return nil
 }
 
-// List 账号列表：只含 uid 1000-60000 的系统账号，按名字升序。
+// List 只读展示已存在的面板专用账号和普通账号，按用户名去重、升序。
 func (s *usersService) List() ([]HostUser, error) {
 	entries, err := s.passwdRecords()
 	if err != nil {
 		return nil, err
-	}
-	managed := []PasswdRecord{}
-	for _, entry := range entries {
-		if IsManagedUid(entry.UID) {
-			managed = append(managed, entry)
-		}
 	}
 	shadowOutput, err := s.deps.runGetent([]string{"shadow"})
 	if err != nil {
@@ -254,12 +255,19 @@ func (s *usersService) List() ([]HostUser, error) {
 		shadowByName[record.Name] = record
 	}
 	users := []HostUser{}
-	for _, entry := range managed {
+	seen := make(map[string]bool)
+	for _, entry := range entries {
+		_, reserved := reservedAccounts[entry.Name]
+		if entry.Name == "root" || seen[entry.Name] || (!reserved && !IsManagedUid(entry.UID)) {
+			continue
+		}
+		seen[entry.Name] = true
 		var shadow *ShadowRecord
 		if record, ok := shadowByName[entry.Name]; ok {
 			shadow = &record
 		}
 		users = append(users, DeriveHostUser(HostUserDeriveState{
+			Docker:             s.deps.docker,
 			Passwd:             entry,
 			Shadow:             shadow,
 			SudoMembers:        sudo,
@@ -276,9 +284,6 @@ func (s *usersService) List() ([]HostUser, error) {
 // 命令序列 useradd →（isAdmin 时）gpasswd -a →（有密码时）chpasswd →（disabled 时）
 // usermod -e 1 -L；完成后回读真实状态。
 func (s *usersService) Create(name string, input HostUserInput) (HostUser, error) {
-	if name == "ely-agent" {
-		return HostUser{}, shared.InvalidRequest("ely-agent 是宿主终端保留账号")
-	}
 	// 用户名判据与表单共用同一函数：界面挡一次，这里再挡一次，绕过界面也建不出账号。
 	if !IsValidHostUserName(name) {
 		return HostUser{}, shared.InvalidRequest("用户名只能用小写字母、数字、下划线与连字符，且由字母或下划线开头")
@@ -289,6 +294,9 @@ func (s *usersService) Create(name string, input HostUserInput) (HostUser, error
 	}
 	if existing != nil {
 		return HostUser{}, shared.InvalidRequest(fmt.Sprintf("用户名已存在：%s", name))
+	}
+	if _, reserved := reservedAccounts[name]; reserved || name == "root" {
+		return HostUser{}, shared.InvalidRequest("不能创建系统保留账号：" + name)
 	}
 	if err := assertNoteSafe(input.Note); err != nil {
 		return HostUser{}, err

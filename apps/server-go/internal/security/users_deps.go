@@ -9,6 +9,7 @@ package security
 import (
 	"bytes"
 	"context"
+	"elysian/server/internal/config"
 	"elysian/server/internal/shared"
 	"errors"
 	"os"
@@ -18,6 +19,7 @@ import (
 
 // usersHostDeps 服务编排的全部宿主访问面（函数字段全部可注入）。
 type usersHostDeps struct {
+	docker      bool
 	runGetent   func(args []string) (string, error)
 	runUseradd  func(args []string) (string, error)
 	runUsermod  func(args []string) (string, error)
@@ -69,9 +71,11 @@ func execContextOutput(ctx context.Context, name string, args []string) (string,
 	return stdout.String(), stderr, shared.SystemCommandError(bounded, err)
 }
 
-// newRealUsersDeps 容器内真实依赖。
-func newRealUsersDeps(now func() time.Time) *usersHostDeps {
+// newRealUsersDeps 由装配层明确运行模式。
+func newRealUsersDeps(options Deps) *usersHostDeps {
+	now := options.Now
 	return &usersHostDeps{
+		docker:     options.Mode == config.ModeDocker,
 		runGetent:  runGetentReal,
 		runUseradd: func(args []string) (string, error) { return execToStdout("useradd", args) },
 		runUsermod: func(args []string) (string, error) { return execToStdout("usermod", args) },

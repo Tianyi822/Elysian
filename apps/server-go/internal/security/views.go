@@ -104,11 +104,15 @@ type sshListKeysReport struct {
 
 // HostUser 主机账号视图模型；CreatedAt 恒为 null（/etc/passwd 不记录）。
 type HostUser struct {
-	ID          string  `json:"id"`
-	Name        string  `json:"name"`
-	IsAdmin     bool    `json:"isAdmin"`
-	LoginMethod string  `json:"loginMethod"`
-	Status      string  `json:"status"`
-	Note        *string `json:"note"`
-	CreatedAt   *string `json:"createdAt"`
+	UID            int     `json:"uid"`
+	AccountType    string  `json:"accountType"`
+	ReadOnly       bool    `json:"readOnly"`
+	ReadOnlyReason string  `json:"readOnlyReason"`
+	ID             string  `json:"id"`
+	Name           string  `json:"name"`
+	IsAdmin        bool    `json:"isAdmin"`
+	LoginMethod    string  `json:"loginMethod"`
+	Status         string  `json:"status"`
+	Note           *string `json:"note"`
+	CreatedAt      *string `json:"createdAt"`
 }

@@ -87,6 +87,47 @@ func IsManagedUid(uid int) bool {
 	return uid >= ManagedUIDMin && uid <= ManagedUIDMax
 }
 
+// 专用账号按精确名称保留。身份异常也只读，不能因 UID 落入普通范围而开放写入。
+var reservedAccounts = map[string]string{
+	"ely-agent":      "用于 Ely 宿主命令执行，由面板启动流程维护。",
+	"elysian":        "用于面板数据目录管理，由安装程序维护。",
+	"elysian-sqlite": "用于 SQLite 降权运行，由安装程序维护。",
+	"elysian-build":  "旧版源码构建专用账号，保留供卸载流程处理。",
+}
+
+func hostAccountType(entry PasswdRecord, docker bool) (string, string) {
+	reason, reserved := reservedAccounts[entry.Name]
+	if !reserved {
+		return "regular", ""
+	}
+	// 开发镜像的 elysian 是普通登录用户。
+	if docker && entry.Name == "elysian" && IsManagedUid(entry.UID) && entry.Home == "/home/elysian" {
+		return "regular", ""
+	}
+	system := entry.UID > 0 && entry.UID < ManagedUIDMin
+	if IsNoLoginShell(entry.Shell) {
+		switch entry.Name {
+		case "ely-agent":
+			if system && entry.GID > 0 && entry.GID < ManagedUIDMin && entry.Home == "/nonexistent" && entry.Shell == "/usr/sbin/nologin" {
+				return "ely-agent", reason
+			}
+		case "elysian":
+			if system && entry.GID > 0 && entry.Home == "/var/lib/elysian" {
+				return "panel", reason
+			}
+		case "elysian-sqlite":
+			if entry.UID == 2001 && entry.GID == 2001 {
+				return "sqlite", reason
+			}
+		case "elysian-build":
+			if system && entry.Home == "/var/lib/elysian-build" {
+				return "build", reason
+			}
+		}
+	}
+	return "conflict", "保留账号的系统身份异常，请核对账号配置。" + reason
+}
+
 // IsNoLoginShell 无登录能力的 shell：nologin 与 false 都无法承载交互登录
 // （/sbin/nologin 与 /usr/sbin/nologin 同判）。
 func IsNoLoginShell(shell string) bool {
@@ -151,6 +192,7 @@ func NoteOfGecos(gecos string) *string {
 
 // HostUserDeriveState 把单个账号的各源数据推导成 HostUser 视图的输入。
 type HostUserDeriveState struct {
+	Docker             bool
 	Passwd             seam.PasswdRecord
 	Shadow             *ShadowRecord
 	SudoMembers        map[string]bool
@@ -165,7 +207,9 @@ func DeriveHostUser(state HostUserDeriveState) HostUser {
 	if state.Shadow != nil {
 		passwordHash = &state.Shadow.PasswordHash
 	}
+	kind, reason := hostAccountType(state.Passwd, state.Docker)
 	return HostUser{
+		UID: state.Passwd.UID, AccountType: kind, ReadOnly: reason != "", ReadOnlyReason: reason,
 		ID:          state.Passwd.Name,
 		Name:        state.Passwd.Name,
 		IsAdmin:     state.SudoMembers[state.Passwd.Name],

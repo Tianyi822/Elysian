@@ -34,7 +34,7 @@ func NewUsersRouter(deps Deps) chi.Router {
 		svc = deps.AgentFacade.users
 	}
 	if svc == nil {
-		svc = newUsersService(newRealUsersDeps(deps.Now))
+		svc = newUsersService(newRealUsersDeps(deps))
 	}
 
 	// 同源守卫先于读体与路由分发：跨源写请求在解析任何请求体之前就被拒绝
