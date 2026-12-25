@@ -232,7 +232,7 @@ func TestIpSpecFromInput(t *testing.T) {
 
 func TestIsValidFirewallAddress(t *testing.T) {
 	valid := []string{"192.168.1.1", "10.0.0.0/8", "fd00::1", "2001:db8::/32"}
-	invalid := []string{"999.1.1.1", "10.0.0.0/40", "所有IP"}
+	invalid := []string{"999.1.1.1", "10.0.0.0/40", "所有IP", "::::", "::/999", "::1/129", "1:2:3:4:5:6:7:8:9", "fe80::1%eth0"}
 	for _, v := range valid {
 		if !isValidFirewallAddress(v) {
 			t.Errorf("%s 应接受", v)
@@ -241,6 +241,28 @@ func TestIsValidFirewallAddress(t *testing.T) {
 	for _, v := range invalid {
 		if isValidFirewallAddress(v) {
 			t.Errorf("%s 应拒绝", v)
+		}
+	}
+}
+
+func TestForwardNoteRejectsBackslashAndTruncatesByUTF8Bytes(t *testing.T) {
+	if err := assertNoteSafe(strp(`bad\`), noteSceneForward); err == nil {
+		t.Fatal("转发备注应拒绝反斜杠")
+	}
+	if err := assertNoteSafe(strp(`ok\note`), noteSceneUfw); err != nil {
+		t.Fatalf("UFW 场景正常备注不应被误拒：%v", err)
+	}
+	longCJK := strings.Repeat("中", 100)
+	comment := forwardCommentOf(&longCJK)
+	if len(comment) > 255 {
+		t.Fatalf("转发 comment UTF-8 字节数超过 xt_comment 上限 255：%d", len(comment))
+	}
+	if !strings.HasPrefix(comment, ForwardCommentPrefix+" ") {
+		t.Fatalf("转发 comment 前缀丢失：%q", comment)
+	}
+	for _, r := range comment {
+		if r == '\uFFFD' {
+			t.Fatalf("转发 comment 截断破坏 UTF-8 字符边界：%q", comment)
 		}
 	}
 }

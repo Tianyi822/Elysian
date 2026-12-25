@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"elysian/server/internal/firewall/dockerpolicy"
 	"elysian/server/internal/shared"
@@ -64,16 +65,22 @@ func parseForwardId(ruleId string) *ForwardSpec {
 	}
 }
 
-// forwardCommentOf 规则 comment：固定标记 + 用户备注（按 JS slice 语义截断到 200
-// 个码位，iptables 上限 256 字符）。
+const forwardCommentMaxBytes = 255
+
+// forwardCommentOf 规则 comment：固定标记 + 用户备注，同时约束 ≤200 码位与 ≤255 UTF-8 字节
+// （xt_comment 内核上限 256 字节含 NUL），在 UTF-8 字符边界安全截断。
 func forwardCommentOf(note *string) string {
 	text := ForwardCommentPrefix
 	if note != nil && *note != "" {
 		text = fmt.Sprintf("%s %s", ForwardCommentPrefix, *note)
 	}
-	runes := []rune(text)
-	if len(runes) > forwardCommentMax {
-		return string(runes[:forwardCommentMax])
+	runeCount := 0
+	for idx, r := range text {
+		size := utf8.RuneLen(r)
+		if runeCount >= forwardCommentMax || idx+size > forwardCommentMaxBytes {
+			return text[:idx]
+		}
+		runeCount++
 	}
 	return text
 }

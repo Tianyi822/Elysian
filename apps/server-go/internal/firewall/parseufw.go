@@ -3,6 +3,7 @@ package firewall
 import (
 	"fmt"
 	"math"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -454,41 +455,14 @@ func ipSpecFromInput(input IpRuleInput) (ufwIpSpec, error) {
 	return ufwIpSpec{Action: input.Policy, Direction: "in", From: source}, nil
 }
 
-var (
-	reV6Address = regexp.MustCompile(`^[0-9a-fA-F:]+(?:/\d{1,3})?$`)
-	reV4CIDR    = regexp.MustCompile(`^([\d.]+)(?:/(\d{1,2}))?$`)
-	reOctet     = regexp.MustCompile(`^\d{1,3}$`)
-)
-
-// isValidFirewallAddress 接受 IPv4/IPv6 地址或 CIDR 网段。
+// isValidFirewallAddress 接受标准 IPv4/IPv6 地址或 CIDR 网段（拒绝 zone ID 与非法前缀）。
 func isValidFirewallAddress(value string) bool {
-	if strings.Contains(value, ":") {
-		return reV6Address.MatchString(value)
+	if strings.Contains(value, "/") {
+		prefix, err := netip.ParsePrefix(value)
+		return err == nil && prefix.Addr().Zone() == ""
 	}
-	cidr := reV4CIDR.FindStringSubmatch(value)
-	if cidr == nil {
-		return false
-	}
-	octets := strings.Split(cidr[1], ".")
-	if len(octets) != 4 {
-		return false
-	}
-	for _, octet := range octets {
-		if !reOctet.MatchString(octet) {
-			return false
-		}
-		n, err := strconv.Atoi(octet)
-		if err != nil || n > 255 {
-			return false
-		}
-	}
-	if cidr[2] != "" {
-		n, err := strconv.Atoi(cidr[2])
-		if err != nil || n > 32 {
-			return false
-		}
-	}
-	return true
+	addr, err := netip.ParseAddr(value)
+	return err == nil && addr.Zone() == ""
 }
 
 // ruleRowContext 界面行展开上下文。

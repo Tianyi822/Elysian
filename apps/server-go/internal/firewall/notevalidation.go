@@ -44,6 +44,10 @@ func assertNoteSafe(note *string, scene noteScene) error {
 		// comment 以双引号包进规则文本，备注里的双引号会破坏规则。
 		return shared.InvalidRequest("备注不能包含双引号")
 	}
+	if scene == noteSceneForward && strings.ContainsRune(*note, '\\') {
+		// 尾随或内嵌反斜杠在 iptables-restore 中会转义闭合双引号，导致规则语法破坏。
+		return shared.InvalidRequest("备注不能包含反斜杠")
+	}
 	if scene == noteSceneUfw && strings.ContainsRune(*note, '\'') {
 		// ufw comment 参数以单引号包裹，备注里的单引号会被截断。
 		return shared.InvalidRequest("备注不能包含单引号")
