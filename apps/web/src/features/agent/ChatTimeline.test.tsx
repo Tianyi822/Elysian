@@ -25,7 +25,7 @@ describe('分段回复过程', () => {
       entries: [text(0, 'content', '我先看一下目录。')], terminalResult: { origin: 'model', content }, error: { code: 'no-progress', message: '重复尝试' } }
     const draw = (message?: AgentMessage) => <Tooltip.Provider><ChatTimeline timeline={timeline} answer={message} api={api} active={false} stopped={false} onProgress={vi.fn()} /></Tooltip.Provider>
     const view = render(draw())
-    expect(screen.getByText('/boot/grub')).toBeInTheDocument()
+    expect(await screen.findByText('/boot/grub')).toBeInTheDocument()
     view.rerender(draw({ ...answer, content, runStatus: 'interrupted' }))
     expect(screen.getByText('我先看一下目录。')).toBeInTheDocument()
     expect(screen.getAllByText('/boot/grub')).toHaveLength(1)

@@ -5,6 +5,22 @@ import { useSmoothedText } from './useSmoothedText'
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('流式文本缓冲', () => {
+  it('密集更新只维护一个待执行帧，追上目标后不空转', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    const schedule = vi.spyOn(window, 'requestAnimationFrame')
+    try {
+      const view = renderHook((value: string) => useSmoothedText(value, true), { initialProps: '字' })
+      for (let i = 2; i <= 100; i++) view.rerender('字'.repeat(i))
+      expect(schedule).toHaveBeenCalledOnce()
+      act(() => vi.advanceTimersByTime(1500))
+      expect(view.result.current).toBe('字'.repeat(100))
+      schedule.mockClear()
+      act(() => vi.advanceTimersByTime(500))
+      expect(schedule).not.toHaveBeenCalled()
+    } finally { schedule.mockRestore() }
+  })
+
   it('没有 Intl.Segmenter 时仍完整输出中文、组合 emoji 与换行', () => {
     vi.useFakeTimers()
     const original = Object.getOwnPropertyDescriptor(Intl, 'Segmenter')!

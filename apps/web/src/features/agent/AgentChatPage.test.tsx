@@ -1142,6 +1142,9 @@ describe('基本聊天界面', () => {
 
       await act(async () => { window.dispatchEvent(new Event('pageshow')) })
       await advance(0)
+      expect(backend.api.listSessions).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: '打开会话列表' }))
+      await advance(0)
       expect(backend.api.listSessions).toHaveBeenCalledTimes(1)
       expect(backend.api.getSession).toHaveBeenCalledWith('server-session', expect.any(AbortSignal))
       expect(backend.api.stream.mock.lastCall?.[0]).toBe('run-1')
