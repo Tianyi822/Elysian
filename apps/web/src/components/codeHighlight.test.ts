@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { codeLanguageLabel } from './codeLanguage'
+import './highlightOps'
+import './highlightWeb'
+import './highlightDev'
 import { highlightCode } from './codeHighlight'
 
 describe('代码语言着色', () => {

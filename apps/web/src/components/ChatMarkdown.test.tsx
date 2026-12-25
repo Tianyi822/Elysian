@@ -38,7 +38,7 @@ describe('回复 Markdown', () => {
     expect(screen.getByText('TypeScript')).toBeInTheDocument()
     expect(screen.getByText('JSON')).toBeInTheDocument()
     await waitFor(() => expect(container.querySelector('pre code.language-ts .hljs-keyword')).toHaveTextContent('const'))
-    expect(container.querySelector('pre code.language-json .hljs-attr')).toHaveTextContent('"ready"')
+    await waitFor(() => expect(container.querySelector('pre code.language-json .hljs-attr')).toHaveTextContent('"ready"'))
     expect(container.querySelector('p code')?.children).toHaveLength(0)
     expect(screen.getAllByRole('button', { name: '复制代码' })).toHaveLength(2)
   })
