@@ -17,10 +17,12 @@ import { DataTable } from '../../components/DataTable'
 import { TableBatchActions } from '../../components/TableBatchActions'
 import { TableCreateButton } from '../../components/TableCreateButton'
 import { useUsersStore } from '../../stores/usersStore'
-import { HostUserDialog } from './HostUserDialog'
 import { HostUserRemoveDialog } from './HostUserRemoveDialog'
 import { filterHostUsers, normalizeUserSearch } from './hostUserSearch'
 import { Button } from '../../components/Button'
+import { deferredView } from '../../components/deferredView'
+
+const HostUserDialog = deferredView(() => import('./securityEditors').then(m => m.HostUserDialog))
 
 /**
  * 用户管理面板：工具栏加主机账号表格，没有卡片标题——工具行第一眼就说明这一页是干什么的。
@@ -115,7 +117,7 @@ export function UsersPanel() {
             execute: rows => removeUser(gateway, rows[0]!.id),
           }]} />}
       />
-      {dialogUser !== undefined ? <HostUserDialog /> : null}
+      {dialogUser !== undefined ? <HostUserDialog closeLoading={useUsersStore.getState().closeDialog} /> : null}
       <HostUserRemoveDialog />
     </div>
   )

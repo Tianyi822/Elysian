@@ -7,12 +7,14 @@ import { useSilentPolling } from '../../components/useSilentPolling'
 import { useSshStore } from '../../stores/sshStore'
 import { isDockerRuntime } from '../../utils/isDockerRuntime'
 import { SshDataCard } from './SshDataCard'
-import { SshKeyCreateDialog } from './SshKeyCreateDialog'
 import { SshKeyDialog } from './SshKeyDialog'
 import { SshKeyRemoveDialog } from './SshKeyRemoveDialog'
 import { SshKeyRevealDialog } from './SshKeyRevealDialog'
 import { PasswordResetNoticeDialog, SshRootCard } from './SshRootCard'
 import { SshPortConfirmDialog, SshServiceCard } from './SshServiceCard'
+import { deferredView } from '../../components/deferredView'
+
+const SshKeyCreateDialog = deferredView(() => import('./securityEditors').then(m => m.SshKeyCreateDialog))
 
 /**
  * SSH 管理面板：设置与数据排成两列，高度随内容，不互相拉平。
@@ -76,7 +78,7 @@ export function SshPanel() {
           <SshDataCard enabled={overview?.enabled ?? false} />
         </div>
       </div>
-      {createKeyOpen ? <SshKeyCreateDialog /> : null}
+      {createKeyOpen ? <SshKeyCreateDialog closeLoading={useSshStore.getState().closeCreateKey} /> : null}
       <SshKeyRemoveDialog />
       <SshPortConfirmDialog />
       {viewKey ? (

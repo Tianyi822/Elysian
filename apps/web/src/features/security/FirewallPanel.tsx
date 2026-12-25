@@ -32,12 +32,14 @@ import type { StatusTone } from '../../components/StatusTag'
 import { formatDateTime } from '../../components/format'
 import { ArrowLeftRight, EthernetPort, Globe, Pencil, ShieldCheck, Trash2 } from '../../components/icons'
 import { useFirewallStore, type FirewallView } from '../../stores/firewallStore'
-import { FirewallForwardDialog } from './FirewallForwardDialog'
-import { FirewallIpRuleDialog } from './FirewallIpRuleDialog'
-import { FirewallRuleDialog } from './FirewallRuleDialog'
 import { FirewallRuleRemoveDialog } from './FirewallRuleRemoveDialog'
 import { isDockerRuntime } from '../../utils/isDockerRuntime'
 import { Button } from '../../components/Button'
+import { deferredView } from '../../components/deferredView'
+
+const FirewallRuleDialog = deferredView(() => import('./securityEditors').then(m => m.FirewallRuleDialog))
+const FirewallIpRuleDialog = deferredView(() => import('./securityEditors').then(m => m.FirewallIpRuleDialog))
+const FirewallForwardDialog = deferredView(() => import('./securityEditors').then(m => m.FirewallForwardDialog))
 
 /**
  * 系统防火墙面板：开关与三类规则（端口/IP/转发）表格。
@@ -250,9 +252,9 @@ export function FirewallPanel() {
         panelId={panelId} toolbar={tableToolbar} toolbarNavigation={tableNavigation} dockerStale={Boolean(dockerError)}
         dockerGuard={guard} />}
 
-      {dialogRule !== undefined ? <FirewallRuleDialog /> : null}
-      {dialogIpRule !== undefined ? <FirewallIpRuleDialog /> : null}
-      {dialogForward !== undefined ? <FirewallForwardDialog /> : null}
+      {dialogRule !== undefined ? <FirewallRuleDialog closeLoading={useFirewallStore.getState().closeDialog} /> : null}
+      {dialogIpRule !== undefined ? <FirewallIpRuleDialog closeLoading={useFirewallStore.getState().closeDialog} /> : null}
+      {dialogForward !== undefined ? <FirewallForwardDialog closeLoading={useFirewallStore.getState().closeDialog} /> : null}
       <FirewallRuleRemoveDialog />
     </div>
   )
