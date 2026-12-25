@@ -26,6 +26,9 @@ const (
 // errMaxSubscribers 第 9 个并发订阅者的拒绝错误（路由层转 503）。
 var errMaxSubscribers = errors.New("实时连接数已达上限")
 
+// errHubClosed 面板关停期间拒绝新事件流订阅（路由层转 503）。
+var errHubClosed = errors.New("面板正在关闭，实时事件流已结束")
+
 // Deps 域依赖：Store 可为 nil（指标库打开失败时的降级——只推实时、不持久化）；
 // Now 缺省 time.Now；Warn 缺省标准 log（进程文本日志的另一路出口）。
 type Deps struct {
@@ -126,11 +129,20 @@ func (s *Service) NowMs() int64 {
 	return s.now().UnixMilli()
 }
 
+// CloseStreams 主动断开全部活跃事件流订阅者，供关停阶段 A 快速解除长连接阻塞。
+func (s *Service) CloseStreams() {
+	if s == nil || s.hub == nil {
+		return
+	}
+	s.hub.Close()
+}
+
 // Close 停采样循环并关闭存储；等待循环退出或 ctx 到期。
 func (s *Service) Close(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
+	s.CloseStreams()
 	s.closeOnce.Do(func() {
 		close(s.stop)
 	})
@@ -172,6 +184,7 @@ type sampleHub struct {
 	seq         int
 	lastFrame   *sseFrame
 	subscribers map[chan string]struct{}
+	closed      bool
 }
 
 func newSampleHub(now func() time.Time) *sampleHub {
@@ -195,10 +208,26 @@ func (h *sampleHub) isoNow() string {
 	return h.now().UTC().Format("2006-01-02T15:04:05.000") + "Z"
 }
 
+func (h *sampleHub) Close() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	h.closed = true
+	for sub := range h.subscribers {
+		delete(h.subscribers, sub)
+		close(sub)
+	}
+}
+
 // publish 构帧并广播：id 为 `<bootUUID>.<seq>`（进程内单调），只保最近一帧。
 func (h *sampleHub) publish(payload resourceSamplePayload) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
 	h.seq++
 	id := h.bootID + "." + fmt.Sprint(h.seq)
 	envelope := eventEnvelope{ID: id, Name: "resource/sample", At: h.isoNow(), Payload: payload}
@@ -222,6 +251,9 @@ func (h *sampleHub) publish(payload resourceSamplePayload) {
 func (h *sampleHub) subscribe(lastEventID string) (<-chan string, func(), error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.closed {
+		return nil, nil, errHubClosed
+	}
 	if len(h.subscribers) >= maxSubscribers {
 		return nil, nil, errMaxSubscribers
 	}
