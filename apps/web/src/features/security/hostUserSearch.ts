@@ -1,7 +1,7 @@
-import type { HostUser } from '@elysian/contracts'
+import { HOST_USER_ACCOUNT_TYPE_LABELS, type HostUser } from '@elysian/contracts'
 
 /*
- * 账号搜索：用户名与备注两处参与匹配，与密钥表的搜索同一套归一化口径
+ * 账号搜索：用户名、UID、账号类型和备注参与匹配，与密钥表的搜索同一套归一化口径
  * ——去掉全部空白并统一小写，粘带空格的备注或大小写不一致的用户名都能命中。
  */
 
@@ -12,7 +12,7 @@ export function normalizeUserSearch(text: string): string {
 export function matchesHostUser(keyword: string, user: HostUser): boolean {
   const needle = normalizeUserSearch(keyword)
   if (!needle) return true
-  return [user.name, user.note ?? ''].some((field) =>
+  return [user.name, `UID ${user.uid}`, HOST_USER_ACCOUNT_TYPE_LABELS[user.accountType], user.note ?? ''].some((field) =>
     normalizeUserSearch(field).includes(needle),
   )
 }

@@ -10,7 +10,7 @@ import { openSshTab, resetSshPanel, securityTab, userSessions } from '../../test
 
 /**
  * 用户管理页签的端到端行为：主机账号表格、创建、修改、删除与四状态。
- * 数据走默认 mock 数据集（五个种子账号），不另造假数据。
+ * 数据走默认 mock 数据集，不另造假数据。
  */
 
 beforeEach(async () => {
@@ -32,6 +32,26 @@ async function openUsersTab(gateway = userSessions().gateway) {
 }
 
 describe('用户管理页签', () => {
+  it('展示系统身份与只读原因，全选只覆盖普通账号', async () => {
+    const user = await openUsersTab()
+    const row = userRows().find(item => item.textContent?.includes('UID 998'))!
+    expect(within(row).getByText('Ely 专用')).toBeInTheDocument()
+    expect(within(row).getByRole('img', { name: /ely-agent 只读.*宿主命令/ })).toBeInTheDocument()
+    expect(within(row).queryByRole('button')).toBeNull()
+    expect(within(row).queryByRole('checkbox')).toBeNull()
+    await user.click(screen.getByRole('checkbox', { name: '全选已加载的匹配行' }))
+    expect(within(usersPanel()).getAllByRole('checkbox', { checked: true })).toHaveLength(9)
+    expect(within(row).queryByRole('checkbox')).toBeNull()
+  })
+
+  it('仅有专用账号时仍显示，搜索类型后无全选入口', async () => {
+    const user = await openUsersTab()
+    await user.type(screen.getByLabelText('搜索用户名、UID、类型或备注'), 'SQLite 专用')
+    await waitFor(() => expect(userRows()).toHaveLength(1))
+    expect(within(usersPanel()).getByText('UID 2001')).toBeInTheDocument()
+    expect(within(usersPanel()).queryByRole('checkbox')).toBeNull()
+  })
+
   it('按创建时间倒序列出种子账号：用户名、权限组、登录方式、状态与备注', async () => {
     await openUsersTab()
 
@@ -51,7 +71,7 @@ describe('用户管理页签', () => {
 
     const rows = userRows()
     expect(rows).toHaveLength(SEED_HOST_USERS.length)
-    expect(rows.map((row) => row.children[1]?.textContent)).toEqual([
+    expect(rows.map((row) => row.children[1]?.querySelector('span')?.textContent)).toEqual([
       'deploy',
       'monitor',
       'lisi',
@@ -59,7 +79,7 @@ describe('用户管理页签', () => {
       'zhangsan',
       'ops',
       'backup',
-      'audit',
+      'audit', 'ely-agent', 'elysian', 'elysian-sqlite',
     ])
     // 权限组：主组与用户名同名，管理员另加标记
     expect(rows[3]?.children[2]?.textContent).toContain('wangwu')
@@ -77,21 +97,23 @@ describe('用户管理页签', () => {
 
   it('搜索：按用户名与备注过滤，无结果给空态', async () => {
     const user = await openUsersTab()
-    const input = screen.getByLabelText('搜索用户名或备注')
+    const input = screen.getByLabelText('搜索用户名、UID、类型或备注')
 
     await user.type(input, '运维')
     await waitFor(() => expect(userRows()).toHaveLength(1))
-    expect(userRows()[0]?.children[1]?.textContent).toBe('wangwu')
+    expect(userRows()[0]?.children[1]?.querySelector('span')?.textContent).toBe('wangwu')
     expect(within(usersPanel()).queryByText(/^\d+ 行$/)).not.toBeInTheDocument()
 
     await user.clear(input)
     await user.type(input, 'BACKUP')
     await waitFor(() => expect(userRows()).toHaveLength(1))
-    expect(userRows()[0]?.children[1]?.textContent).toBe('backup')
+    expect(userRows()[0]?.children[1]?.querySelector('span')?.textContent).toBe('backup')
 
     await user.clear(input)
     await user.type(input, '不存在的人')
-    expect(await within(usersPanel()).findByText('没有结果')).toBeInTheDocument()
+    expect(await within(usersPanel()).findByText('没有匹配的用户')).toBeInTheDocument()
+    await user.click(within(usersPanel()).getByRole('button', { name: '清除搜索' }))
+    expect(userRows()).toHaveLength(SEED_HOST_USERS.length)
   })
 
   it('从系统同步账号：忙碌态可见，完成后刷新列表并发 mock 通知', async () => {
@@ -136,7 +158,7 @@ describe('用户管理页签', () => {
       expect(screen.queryByRole('dialog', { name: '创建用户' })).not.toBeInTheDocument(),
     )
     // 新账号排在第一条，摘要同步
-    expect(userRows()[0]?.children[1]?.textContent).toBe('chenyi')
+    expect(userRows()[0]?.children[1]?.querySelector('span')?.textContent).toBe('chenyi')
     expect(userRows()).toHaveLength(SEED_HOST_USERS.length + 1)
     expect(messageHistoryText('status')).toContain(
       '账号 chenyi 已创建（mock，待接入真实执行）',
@@ -157,7 +179,7 @@ describe('用户管理页签', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: '修改账号 backup' })).not.toBeInTheDocument(),
     )
-    const backupRow = userRows().find((row) => row.children[1]?.textContent === 'backup')
+    const backupRow = userRows().find((row) => row.children[1]?.querySelector('span')?.textContent === 'backup')
     expect(backupRow?.textContent).toContain('密码或密钥')
     expect(within(backupRow as HTMLElement).getByText('已停用')).toBeInTheDocument()
     expect(messageHistoryText('status')).toContain(
@@ -213,7 +235,7 @@ describe('用户管理页签', () => {
     )
     expect(creates).toHaveLength(1)
     expect(creates[0]).toMatchObject({ name: 'chenyi', password: 'Elysian#2026Root' })
-    expect(userRows()[0]?.children[1]?.textContent).toBe('chenyi')
+    expect(userRows()[0]?.children[1]?.querySelector('span')?.textContent).toBe('chenyi')
   })
 
   it('修改账号：编辑时密码留空即不发送该字段，填了才随保存透传；不含密码的登录方式不带密码', async () => {
@@ -293,7 +315,7 @@ describe('用户管理页签', () => {
     const { gateway } = userSessions({ list: async () => [] })
     await openUsersTab(gateway)
 
-    expect(within(usersPanel()).getByText('没有结果')).toBeInTheDocument()
+    expect(within(usersPanel()).getByText('暂无可显示的主机账号')).toBeInTheDocument()
     expect(within(usersPanel()).queryByText(/^\d+ 行$/)).not.toBeInTheDocument()
     const table = within(usersPanel()).getByRole('table')
     const rows = within(table).getAllByRole('row')

@@ -5,6 +5,7 @@ import { filterHostUsers, matchesHostUser, normalizeUserSearch } from './hostUse
 const WANGWU: HostUser = {
   id: 'user-wangwu',
   name: 'wangwu',
+  uid: 1003, accountType: 'regular', readOnly: false, readOnlyReason: '',
   isAdmin: false,
   loginMethod: 'key',
   status: 'active',
@@ -16,12 +17,19 @@ const BACKUP: HostUser = {
   ...WANGWU,
   id: 'user-backup',
   name: 'backup',
+  uid: 1004,
   note: '只跑备份脚本，不允许登录',
 }
 
 const USERS: readonly HostUser[] = [WANGWU, BACKUP]
 
 describe('账号搜索', () => {
+  it('支持类型和 UID，可带前缀', () => {
+    expect(filterHostUsers('UID 1003', USERS)).toEqual([WANGWU])
+    expect(filterHostUsers('1004', USERS)).toEqual([BACKUP])
+    expect(filterHostUsers('普通用户', USERS)).toEqual(USERS)
+  })
+
   it('关键词归一化：去掉全部空白并统一小写', () => {
     expect(normalizeUserSearch('  WANG wu  ')).toBe('wangwu')
   })

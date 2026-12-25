@@ -8,6 +8,7 @@ import {
   HOST_USER_STATUSES,
   HOST_USER_STATUS_LABELS,
   evaluateSshPasswordStrength,
+  isReservedHostUserName,
   isValidHostUserName,
 } from '@elysian/contracts'
 import type { HostUserLoginMethod, HostUserStatus } from '@elysian/contracts'
@@ -79,8 +80,8 @@ export function HostUserDialog() {
   const footerNote = !isDockerRuntime()
     ? '只改演示数据集。'
     : editing
-      ? '改动落在容器内的系统账号上。'
-      : '账号建在容器系统里，主组与用户名同名。'
+      ? '保存后将修改系统账号。'
+      : '创建系统账号，主组与用户名同名。'
 
   const submit = () => {
     if (!editing) {
@@ -88,6 +89,10 @@ export function HostUserDialog() {
         setNameError(
           `用户名只能用小写字母、数字、下划线与连字符，由字母或下划线开头，最长 ${HOST_USER_NAME_MAX_LENGTH} 个字符`,
         )
+        return
+      }
+      if (isReservedHostUserName(userName)) {
+        setNameError(`不能创建系统保留账号：${userName}`)
         return
       }
       if (users.some((user) => user.name === userName)) {

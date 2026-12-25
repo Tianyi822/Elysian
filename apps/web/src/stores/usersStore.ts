@@ -19,7 +19,7 @@ type UsersState = {
   errorMessage: string | undefined
   operationError: string | undefined
   users: readonly HostUser[]
-  /** 搜索词：按用户名与备注匹配。 */
+  /** 搜索词：匹配用户名、UID、类型和备注。 */
   search: string
   /** 从系统同步账号的忙碌态。 */
   syncing: boolean
@@ -137,6 +137,7 @@ export const useUsersStore = create<UsersState>((set, get) => {
   },
 
   openEdit(user) {
+    if (user.readOnly) return
     set({ dialogUser: user, operationError: undefined })
   },
 
@@ -190,6 +191,7 @@ export const useUsersStore = create<UsersState>((set, get) => {
   },
 
   openRemove(user) {
+    if (user.readOnly) return
     set({ removeTarget: user })
   },
 
@@ -200,6 +202,7 @@ export const useUsersStore = create<UsersState>((set, get) => {
   async removeUser(gateway, userId) {
     const auth = syncDeletionGeneration()
     const target = get().users.find((user) => user.id === userId)
+    if (target?.readOnly) return { status: 'failed', error: target.readOnlyReason }
     if (!target || get().removingUserIds.includes(userId)) return { status: 'failed', error: '账号不存在或正在删除，请重新读取状态' }
     set((state) => ({ removingUserIds: [...state.removingUserIds, userId] }))
     try {
