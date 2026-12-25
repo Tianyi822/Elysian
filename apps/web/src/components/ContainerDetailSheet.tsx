@@ -13,7 +13,10 @@ import { SmoothAccordion } from './easyui/SmoothAccordion'
 import { ScrollArea } from './ScrollArea'
 import { formatUptime } from './format'
 import { ContainerStartupCommand } from './ContainerStartupCommand'
-import { ContainerRecreateEditor, ContainerRecreateStatus } from './ContainerRecreateEditor'
+import { ContainerRecreateStatus } from './ContainerRecreateStatus'
+import { deferredView } from './deferredView'
+
+const ContainerRecreateEditor = deferredView(() => import('./ContainerRecreateEditor').then(m => m.ContainerRecreateEditor))
 
 const STATUS_TONE = { running: 'success', stopped: 'neutral', restarting: 'warning', paused: 'warning' } as const
 
@@ -105,7 +108,7 @@ function ContainerDetail({ container, close }: { container: Container; close(): 
           请修改项目配置后重新部署。
         </p>}
         {!config?.composeManaged && config?.blockedReason && <p className="text-sm text-fg-muted">{config.blockedReason}</p>}
-        {editing && config ? <ContainerRecreateEditor config={config} gateway={gateway}
+        {editing && config ? <ContainerRecreateEditor closeLoading={() => setEditing(false)} config={config} gateway={gateway}
           onClose={() => setEditing(false)} onTask={latest => setConfig(previous => previous && { ...previous, latest })} /> : <>
           {task && <ContainerRecreateStatus task={task} gateway={gateway} onChange={latest => setConfig(previous => previous && { ...previous, latest })} refresh={refresh} />}
           <SmoothAccordion items={summary} allowMultiple defaultOpen={summary.map(item => item.id)} />
