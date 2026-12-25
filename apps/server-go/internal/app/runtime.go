@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"elysian/server/internal/agent/execution"
@@ -31,9 +32,16 @@ import (
 	"elysian/server/internal/seam"
 )
 
+const defaultResourceCloseTimeout = 10 * time.Second
+
 // Runtime 把 HTTP 入口与装配层持有的后台资源收口到一个生命周期。
 type Runtime struct {
 	handler    http.Handler
+	draining   atomic.Bool
+	drainFuncs []func(context.Context) error
+	drainMu    sync.Mutex
+	drainDone  chan struct{}
+	drainErr   error
 	closeFuncs []func(context.Context) error
 	closeOnce  sync.Once
 	closeDone  chan struct{}
@@ -44,15 +52,66 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	r.handler.ServeHTTP(w, request)
 }
 
-// Close 停止派发并回收 Worker。调用者的时限只约束等待，重复调用可继续等同一次收尾。
+func (r *Runtime) isDraining() bool {
+	return r.draining.Load()
+}
+
+func resourceCloseContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := defaultResourceCloseTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining > 0 {
+			timeout = remaining
+		} else {
+			timeout = 2 * time.Second
+		}
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
+}
+
+// DrainConnections 关停阶段 A：标记排空态拒收新长连接，再主动吊销并断开现有长连接
+// （终端 WS、SSE、在途文件传输），使 HTTP Server 能在存储关闭前快速排空常规请求；幂等。
+func (r *Runtime) DrainConnections(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("排空面板长连接必须提供上下文")
+	}
+	r.draining.Store(true)
+	r.drainMu.Lock()
+	done := r.drainDone
+	if done == nil {
+		done = make(chan struct{})
+		r.drainDone = done
+		go func() {
+			loopCtx, cancel := resourceCloseContext(ctx)
+			defer cancel()
+			for _, drain := range r.drainFuncs {
+				r.drainErr = errors.Join(r.drainErr, drain(loopCtx))
+			}
+			close(done)
+		}()
+	}
+	r.drainMu.Unlock()
+	select {
+	case <-done:
+		return r.drainErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Close 停止派发并回收 Worker 与持久化存储。若未先调用 DrainConnections，会自动先
+// 执行阶段 A。调用者的时限只约束等待，重复调用可继续等同一次收尾。
 func (r *Runtime) Close(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("关闭面板运行时必须提供上下文")
 	}
 	r.closeOnce.Do(func() {
 		go func() {
+			loopCtx, cancel := resourceCloseContext(ctx)
+			defer cancel()
+			drainErr := r.DrainConnections(loopCtx)
+			r.closeErr = errors.Join(r.closeErr, drainErr)
 			for _, closeResource := range r.closeFuncs {
-				r.closeErr = errors.Join(r.closeErr, closeResource(context.Background()))
+				r.closeErr = errors.Join(r.closeErr, closeResource(loopCtx))
 			}
 			close(r.closeDone)
 		}()

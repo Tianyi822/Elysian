@@ -112,3 +112,40 @@ func TestRuntimeCloseCanContinueWaitingAfterTimeout(t *testing.T) {
 		t.Fatalf("再次关闭应能等同一次收尾：%v", err)
 	}
 }
+
+func TestRuntimeDrainConnectionsBeforeCloseIsIdempotent(t *testing.T) {
+	var order []string
+	var drainCount, closeCount atomic.Int32
+	runtime := &Runtime{
+		closeDone: make(chan struct{}),
+		drainFuncs: []func(context.Context) error{
+			func(context.Context) error {
+				drainCount.Add(1)
+				order = append(order, "drain")
+				return nil
+			},
+		},
+		closeFuncs: []func(context.Context) error{
+			func(context.Context) error {
+				closeCount.Add(1)
+				order = append(order, "close")
+				return nil
+			},
+		},
+	}
+	if err := runtime.DrainConnections(context.Background()); err != nil {
+		t.Fatalf("DrainConnections 失败：%v", err)
+	}
+	if drainCount.Load() != 1 || closeCount.Load() != 0 {
+		t.Fatalf("阶段 A 后不应提前关闭存储：drain=%d close=%d", drainCount.Load(), closeCount.Load())
+	}
+	if err := runtime.Close(context.Background()); err != nil {
+		t.Fatalf("Close 失败：%v", err)
+	}
+	if drainCount.Load() != 1 || closeCount.Load() != 1 {
+		t.Fatalf("两阶段清理各应只执行一次：drain=%d close=%d", drainCount.Load(), closeCount.Load())
+	}
+	if len(order) != 2 || order[0] != "drain" || order[1] != "close" {
+		t.Fatalf("执行顺序不符：%v", order)
+	}
+}
