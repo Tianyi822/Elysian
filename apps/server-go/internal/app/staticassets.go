@@ -100,7 +100,7 @@ func staticCacheControl(name string) string {
 	if strings.HasPrefix(name, "assets/") {
 		return "public, max-age=31536000, immutable"
 	}
-	if name == "index.html" {
+	if name == "index.html" || name == "theme-init.js" {
 		return "no-cache"
 	}
 	return "public, max-age=3600"
