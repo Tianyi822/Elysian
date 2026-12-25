@@ -60,8 +60,7 @@ func (m *Manager) approvalResponses(ctx context.Context, approvals []Approval) [
 			continue
 		}
 		switch c.Name {
-		case "docker_container_power", "docker_container_remove", "docker_container_exec", "docker_container_update", "docker_container_recreate",
-			"docker_container_start", "docker_container_stop", "docker_container_restart":
+		case "docker_container_power", "docker_container_remove", "docker_container_exec", "docker_container_update", "docker_container_recreate":
 		default:
 			continue
 		}
