@@ -41,18 +41,7 @@ func TestMissingTaskVerificationAcceptsReviewedCreateServiceVersions(t *testing.
 	}
 }
 
-// 数据库域的新工具不在退役名单里；领域说明与搜索别名覆盖「复用优先的数据库部署」。
-func TestNewDatabaseToolsAreNotRetiredAndDiscoverable(t *testing.T) {
-	for _, name := range []string{"database_list", "database_create", "database_task_status", "database_container_remove"} {
-		if !retiredDatabaseTool(name) {
-			t.Errorf("已退役的 %s 必须继续对新聊天隐藏", name)
-		}
-	}
-	for _, name := range []string{"database_instances", "database_instance_check", "database_instance_create", "database_provision", "database_logical_delete", "database_instance_delete"} {
-		if retiredDatabaseTool(name) {
-			t.Errorf("新工具 %s 不得被前缀匹配误伤", name)
-		}
-	}
+func TestDatabaseDiscoveryAndTaskVerification(t *testing.T) {
 	if !strings.Contains(state.DomainBoundaries["database"], "复用") || !strings.Contains(state.DomainBoundaries["database"], "接管") {
 		t.Fatalf("数据库领域说明应讲清复用与接管：%s", state.DomainBoundaries["database"])
 	}
@@ -79,21 +68,20 @@ func TestAuditedDatabaseToolsReachContinuedChats(t *testing.T) {
 		{Name: "database_provision", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
 		{Name: "database_logical_delete", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
 		{Name: "database_instance_delete", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
-		{Name: "database_create", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
 		{Name: "database_unreviewed", Metadata: tools.Metadata{Domain: "database", Exposure: "agent"}},
 		{Name: "database_human", Metadata: tools.Metadata{Domain: "database", Exposure: "human"}},
 		{Name: "docker_images_list", Metadata: tools.Metadata{Domain: "docker", Exposure: "agent"}},
 	}}}}
-	before := Environment{Tools: []string{"already_selected", "database_create"}, TrustedReadOnly: []string{"database_create"}}
+	before := Environment{Tools: []string{"already_selected"}}
 	got := m.withCurrentAgentTools(before)
 	want := []string{"already_selected", "database_instance_check", "database_instance_create", "database_instance_delete", "database_instances", "database_logical_delete", "database_provision", "docker_images_list"}
 	if !reflect.DeepEqual(got.Tools, want) {
-		t.Fatalf("续聊应补齐已审核的数据库工具并去掉退役名：%v", got.Tools)
+		t.Fatalf("续聊应补齐已审核的数据库工具：%v", got.Tools)
 	}
 	if len(got.TrustedReadOnly) != 0 {
 		t.Fatalf("退役的只读信任仍被继承：%v", got.TrustedReadOnly)
 	}
-	if !reflect.DeepEqual(before.Tools, []string{"already_selected", "database_create"}) {
+	if !reflect.DeepEqual(before.Tools, []string{"already_selected"}) {
 		t.Fatalf("补齐改写了保存的环境：%v", before.Tools)
 	}
 }

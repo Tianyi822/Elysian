@@ -11,6 +11,7 @@ import (
 
 func TestDatabaseToolsRetireWithoutChangingSavedEnvironmentOrOldSnapshots(t *testing.T) {
 	bridge := databaseBusinessBridge(t)
+	retiredDatabaseTool := func(name string) bool { return name == "database_create" || name == "database_task_status" }
 	m, session, _ := agentManager(t, func(_ context.Context, _ model.Profile, r model.Request) (model.Response, error) {
 		for _, name := range toolNames(r) {
 			if retiredDatabaseTool(name) {
@@ -42,8 +43,8 @@ func TestDatabaseToolsRetireWithoutChangingSavedEnvironmentOrOldSnapshots(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := dockerSnapshotTool(oldSnapshot, "database_create"); !ok {
-		t.Fatal("旧快照失去数据库工具")
+	if _, ok := dockerSnapshotTool(oldSnapshot, "database_create"); ok {
+		t.Fatal("已注销的数据库工具进入新快照")
 	}
 	oldBytes, _ := json.Marshal(oldSnapshot)
 	first := submitAgentTest(t, m, session, "db-new", "列出数据库")
@@ -82,8 +83,8 @@ func TestDatabaseToolsRetireWithoutChangingSavedEnvironmentOrOldSnapshots(t *tes
 		}
 	}
 	saved, err := m.GetEnvironment(ctx, session.ID)
-	if err != nil || !reflect.DeepEqual(saved, env) {
-		t.Fatalf("saved environment changed: %+v %v", saved, err)
+	if err != nil || !reflect.DeepEqual(saved.Tools, []string{"docker_images_list"}) || len(saved.TrustedReadOnly) != 0 {
+		t.Fatalf("stale tools or trust in saved environment: %+v %v", saved, err)
 	}
 	stillOld, _ := json.Marshal(oldSnapshot)
 	if string(stillOld) != string(oldBytes) {

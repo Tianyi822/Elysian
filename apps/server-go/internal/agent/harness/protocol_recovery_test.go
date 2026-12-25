@@ -15,26 +15,26 @@ import (
 	hstate "elysian/server/internal/agent/harness/state"
 )
 
-func TestNativeDatabaseRetiredRejectionContinuesAndReleasesBarrier(t *testing.T) {
+func TestNativeDatabasePreflightRejectionContinuesAndReleasesBarrier(t *testing.T) {
 	bridge := databaseBusinessBridge(t)
 	m, session, _ := agentManager(t, func(_ context.Context, _ model.Profile, request model.Request) (model.Response, error) {
 		if request.ToolChoice == "store_working_memory" {
 			return memoryReply(request), nil
 		}
-		if strings.Contains(allRequestText(request), "database-retired") {
-			if !strings.Contains(allRequestText(request), "数据库独立工具已退役") {
-				t.Error("未返回退役指引")
+		if strings.Contains(allRequestText(request), "database-version-invalid") {
+			if !strings.Contains(allRequestText(request), "请指定明确的数据库版本") {
+				t.Error("未返回纠正指引")
 			}
-			return finalReply("数据库独立工具已退役，任务未执行；数据库容器请使用 Docker 工具管理"), nil
+			return finalReply("请指定明确的数据库版本，任务未执行"), nil
 		}
-		if !contains(toolNames(request), "database_create") {
-			return searchReply("database_create"), nil
+		if !contains(toolNames(request), "database_provision") {
+			return searchReply("database_provision"), nil
 		}
-		reply := toolReply("database_create")
-		reply.ToolCalls[0].Arguments = json.RawMessage(`{"charset":"utf8mb4","containerName":"mysql","engine":"MySQL","expected":"absent","id":"new:mysql","imageId":"7b16ec7caa94ca7e92f4c5ec287de69d2e8738db056ceb629022951af6d910b","name":"mysql","requestId":"` + strings.Repeat("a", 64) + `","versionTag":"latest"}`)
+		reply := toolReply("database_provision")
+		reply.ToolCalls[0].Arguments = json.RawMessage(`{"engine":"MySQL","version":"latest","database":"shop","requestId":"` + strings.Repeat("a", 64) + `"}`)
 		return reply, nil
 	}, func(d *Deps) {
-		d.Tools, d.Catalog, d.Spawn = bridge, &Extensions{MountRoot: t.TempDir()}, frozenDatabaseSpawn
+		d.Tools, d.Catalog = bridge, &Extensions{MountRoot: t.TempDir()}
 	})
 	run, _, err := m.CreateTask(context.Background(), session.ID, AgentInput{RequestID: "investigation-screenshot", Content: "创建 MySQL", ExtensionMode: "enabled", AuthorizationMode: AuthorizationOnDemand})
 	if err != nil {
@@ -60,16 +60,14 @@ func TestNativeDatabaseRetiredRejectionContinuesAndReleasesBarrier(t *testing.T)
 	}
 	finished := runtimeFinished(t, m, run.ID)
 	if finished.Status != StateSucceeded {
-		t.Fatalf("expected screenshot failure: status=%s reason=%s error=%+v", finished.Status, finished.EndReason, finished.Error)
+		t.Fatalf("预检拒绝后未完成本轮对话： status=%s reason=%s error=%+v", finished.Status, finished.EndReason, finished.Error)
 	}
 	calls, err := m.Calls(context.Background(), run.ID, "", 50)
-	// 工具精简后注入目录落在 eager 阈值内，database_create 首请求即定义可见，
-	// 不再经历 tool_search 往返；本测试关注退役回执是否继续运行并回传精确原因。
 	if err != nil || len(calls.Items) != 1 || calls.Items[0].Error == nil {
 		t.Fatalf("missing calls: %+v %v", calls, err)
 	}
-	if calls.Items[0].Error.Code != "database-retired" {
-		t.Fatalf("退役错误被覆盖：%+v", calls.Items[0])
+	if calls.Items[0].Error.Code != "database-version-invalid" {
+		t.Fatalf("预检错误被覆盖：%+v", calls.Items[0])
 	}
 	operations, err := m.Operations(context.Background(), run.ID)
 	if err != nil {
@@ -77,7 +75,7 @@ func TestNativeDatabaseRetiredRejectionContinuesAndReleasesBarrier(t *testing.T)
 	}
 	found := false
 	for _, operation := range operations {
-		if operation.Capability.Name == "database_create" {
+		if operation.Capability.Name == "database_provision" {
 			found = true
 			if operation.Status != "completed" || operation.Task != nil {
 				t.Fatalf("拒绝任务仍有未知状态或任务指针：%+v", operation)
@@ -101,7 +99,7 @@ func TestNativeDatabaseRetiredRejectionContinuesAndReleasesBarrier(t *testing.T)
 		t.Fatalf("屏障未确认：%+v %v", barriers, err)
 	}
 	_, raw := readRecordLines(t, fixture(m), recordOwner{"session", session.ID})
-	if !strings.Contains(string(raw), "database-retired") || strings.Contains(string(raw), "outcome-unknown") {
+	if !strings.Contains(string(raw), "database-version-invalid") || strings.Contains(string(raw), "outcome-unknown") {
 		t.Fatal("JSONL 未保留真实拒绝原因")
 	}
 }
@@ -110,7 +108,7 @@ func TestRealClientContinuationCorrectsUnloadedToolWithoutPartialExecution(t *te
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		name, args := "test_read", "{}"
+		name, args := "mcp_test_read", "{}"
 		index := requests.Add(1)
 		if index == 5 {
 			var body struct {
@@ -127,10 +125,10 @@ func TestRealClientContinuationCorrectsUnloadedToolWithoutPartialExecution(t *te
 		}
 		switch index {
 		case 1, 5:
-			name, args = toolSearchName, `{"query":"test_read"}`
+			name, args = toolSearchName, `{"query":"mcp_test_read"}`
 		case 4:
 			// 可见工具在前、隐藏工具在后；必须整批拒绝，不能先执行搜索。
-			io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"search","type":"function","function":{"name":"tool_search","arguments":"{\"query\":\"test_read\"}"}},{"id":"hidden","type":"function","function":{"name":"test_read","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`)
+			io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"search","type":"function","function":{"name":"tool_search","arguments":"{\"query\":\"mcp_test_read\"}"}},{"id":"hidden","type":"function","function":{"name":"mcp_test_read","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`)
 			return
 		case 3, 7:
 			io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"检查完成"},"finish_reason":"stop"}]}`)
@@ -161,14 +159,14 @@ func TestRealClientContinuationCorrectsUnloadedToolWithoutPartialExecution(t *te
 		t.Fatalf("expected real parser failure: %+v", got.Error)
 	}
 	records, err := m.ModelRequests(context.Background(), next.ID, "", 50)
-	if err != nil || len(records.Items) < 4 || contains(records.Items[0].ToolNames, "test_read") {
+	if err != nil || len(records.Items) < 4 || contains(records.Items[0].ToolNames, "mcp_test_read") {
 		t.Fatalf("continuation visibility mismatch: %+v %v", records, err)
 	}
 	if records.Items[0].Status != StateFailed || records.Items[0].Error == nil || records.Items[0].Error.Code != model.ToolNotLoadedCode || records.Items[0].Response != nil {
 		t.Fatalf("失败记录不符：%+v", records.Items[0])
 	}
 	calls, err := m.Calls(context.Background(), next.ID, "", 50)
-	if err != nil || len(calls.Items) != 2 || calls.Items[0].Tool != toolSearchName || calls.Items[1].Tool != "test_read" {
+	if err != nil || len(calls.Items) != 2 || calls.Items[0].Tool != toolSearchName || calls.Items[1].Tool != "mcp_test_read" {
 		t.Fatalf("失败批次被部分执行：%+v %v", calls, err)
 	}
 	for _, call := range calls.Items {

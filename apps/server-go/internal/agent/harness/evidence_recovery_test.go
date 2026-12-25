@@ -128,7 +128,7 @@ type recoverySchemaCatalog struct{ operationCatalog }
 func (c *recoverySchemaCatalog) SnapshotForAgent(ctx context.Context, env Environment, _ bool) (CapabilitySnapshot, error) {
 	s, err := c.operationCatalog.SnapshotForAgent(ctx, env, false)
 	for i := range s.Tools {
-		if s.Tools[i].Name == "test_read" {
+		if s.Tools[i].Name == "mcp_test_read" {
 			s.Tools[i].Parameters = json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`)
 		}
 	}
@@ -148,12 +148,12 @@ func TestSchemaCorrectionsRejectWholeBatchAndReturnSpecificFields(t *testing.T) 
 		if r.ToolChoice == "store_working_memory" {
 			return memoryReply(r), nil
 		}
-		if !contains(toolNames(r), "test_read") {
-			return searchReply("test_read"), nil
+		if !contains(toolNames(r), "mcp_test_read") {
+			return searchReply("mcp_test_read"), nil
 		}
 		switch requests.Add(1) {
 		case 1, 2, 3, 4:
-			reply := searchReply("test_read")
+			reply := searchReply("mcp_test_read")
 			args := `{}`
 			if requests.Load() >= 2 {
 				if !strings.Contains(allRequestText(r), "id") {
@@ -162,13 +162,13 @@ func TestSchemaCorrectionsRejectWholeBatchAndReturnSpecificFields(t *testing.T) 
 				value, _ := json.Marshal(map[string]int{"id": int(requests.Load())})
 				args = string(value)
 			}
-			reply.ToolCalls = append(reply.ToolCalls, model.ToolCall{ID: "invalid", Name: "test_read", Arguments: json.RawMessage(args)})
+			reply.ToolCalls = append(reply.ToolCalls, model.ToolCall{ID: "invalid", Name: "mcp_test_read", Arguments: json.RawMessage(args)})
 			return reply, nil
 		case 5:
 			if !strings.Contains(allRequestText(r), "type") {
 				t.Error("specific type constraint missing from correction")
 			}
-			reply := toolReply("test_read")
+			reply := toolReply("mcp_test_read")
 			reply.ToolCalls[0].Arguments = json.RawMessage(`{"id":"target"}`)
 			return reply, nil
 		default:
@@ -194,11 +194,11 @@ func TestIdenticalSchemaFailureIgnoresNewRequestIDsAndStops(t *testing.T) {
 		if r.ToolChoice == "none" {
 			return finalReply("相同无效参数已停止重复纠正，本批未执行。"), nil
 		}
-		if !contains(toolNames(r), "test_read") {
-			return searchReply("test_read"), nil
+		if !contains(toolNames(r), "mcp_test_read") {
+			return searchReply("mcp_test_read"), nil
 		}
 		n := attempts.Add(1)
-		reply := toolReply("test_read")
+		reply := toolReply("mcp_test_read")
 		reply.ToolCalls[0].Arguments, _ = json.Marshal(map[string]any{"id": 33, "requestId": n})
 		return reply, nil
 	}, func(d *Deps) { d.Catalog = cat })
