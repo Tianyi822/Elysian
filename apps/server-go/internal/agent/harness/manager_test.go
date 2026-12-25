@@ -213,7 +213,7 @@ func TestManagerRealWorkerPersistsResultsAndEventSequence(t *testing.T) {
 func TestManagerIdempotencyIsAtomicAndInputIsImmutable(t *testing.T) {
 	b := &runtimeTestTools{}
 	m := runtimeManager(t, b, nil)
-	input := runtimeInput("same-key", "docker_policy_view")
+	input := runtimeInput("same-key", "docker_context_view")
 	var wg sync.WaitGroup
 	ids := make(chan string, 20)
 	errs := make(chan error, 20)
@@ -249,17 +249,17 @@ func TestManagerIdempotencyIsAtomicAndInputIsImmutable(t *testing.T) {
 	if fresh.Load() != 1 {
 		t.Fatalf("新建次数=%d", fresh.Load())
 	}
-	input.Steps[0].Tool = "docker_self_container"
+	input.Steps[0].Tool = "docker_containers_list"
 	input.Steps[0].Args["changed"] = true
 	_, _, err := m.Submit(context.Background(), input)
 	runtimeErrorCode(t, err, "request-conflict")
 	got := runtimeFinished(t, m, id)
-	if got.Task.Steps[0].Tool != "docker_policy_view" || len(got.Task.Steps[0].Args) != 0 || b.count.Load() != 1 {
+	if got.Task.Steps[0].Tool != "docker_context_view" || len(got.Task.Steps[0].Args) != 0 || b.count.Load() != 1 {
 		t.Fatalf("输入快照或单次执行失效: %+v", got)
 	}
 	_, _, err = m.Submit(context.Background(), runtimeInput("bad-tool", "docker_container_delete"))
 	runtimeErrorCode(t, err, "tool-denied")
-	badArgs := runtimeInput("bad-args", "docker_policy_view")
+	badArgs := runtimeInput("bad-args", "docker_context_view")
 	badArgs.Steps[0].Args["limit"] = 2
 	_, _, err = m.Submit(context.Background(), badArgs)
 	runtimeErrorCode(t, err, "invalid-arguments")
@@ -290,8 +290,8 @@ func TestManagerQueueBoundFIFOAndQueuedCancel(t *testing.T) {
 	a := runtimeSubmit(t, m, "first", "docker_containers_list")
 	<-entered
 	x := runtimeSubmit(t, m, "cancel-queued", "docker_images_list")
-	y := runtimeSubmit(t, m, "last", "docker_policy_view")
-	_, _, err := m.Submit(context.Background(), runtimeInput("overflow", "docker_self_container"))
+	y := runtimeSubmit(t, m, "last", "docker_context_view")
+	_, _, err := m.Submit(context.Background(), runtimeInput("overflow", "docker_containers_list"))
 	runtimeErrorCode(t, err, "queue-full")
 	if _, err = m.Cancel(context.Background(), x.ID); err != nil {
 		t.Fatal(err)
@@ -302,7 +302,7 @@ func TestManagerQueueBoundFIFOAndQueuedCancel(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if strings.Join(names, ",") != "docker_containers_list,docker_policy_view" {
+	if strings.Join(names, ",") != "docker_containers_list,docker_context_view" {
 		t.Fatalf("派发=%v", names)
 	}
 }
@@ -311,7 +311,7 @@ func TestManagerCancellationStopsActiveBatchAndPreservesIntent(t *testing.T) {
 	entered := make(chan struct{})
 	b := &runtimeTestTools{execute: func(ctx context.Context, _ string) (any, error) { close(entered); <-ctx.Done(); return nil, ctx.Err() }}
 	m := runtimeManager(t, b, nil)
-	r := runtimeSubmit(t, m, "active-cancel", "docker_images_list", "docker_policy_view")
+	r := runtimeSubmit(t, m, "active-cancel", "docker_images_list", "docker_context_view")
 	<-entered
 	requested, err := m.Cancel(context.Background(), r.ID)
 	if err != nil || requested.CancelRequestedAt == "" {
@@ -366,7 +366,7 @@ func TestManagerCallerCancellationDoesNotDisableStorage(t *testing.T) {
 func TestManagerCallDeadlineRejectsLateSuccess(t *testing.T) {
 	b := &runtimeTestTools{execute: func(ctx context.Context, _ string) (any, error) { <-ctx.Done(); return "late-success", nil }}
 	m := runtimeManager(t, b, func(d *Deps) { d.Limits.CallTimeoutSeconds = 1; d.Limits.CancelGraceSeconds = 1 })
-	r := runtimeSubmit(t, m, "late-success", "docker_images_list", "docker_policy_view")
+	r := runtimeSubmit(t, m, "late-success", "docker_images_list", "docker_context_view")
 	got := runtimeFinished(t, m, r.ID)
 	if got.Status != StateFailed || got.EndReason != "call-timeout" || b.count.Load() != 1 {
 		t.Fatalf("超时仍推进: %+v", got)
@@ -392,7 +392,7 @@ func TestManagerUnresponsiveToolRetainsOnlyExecutionSlot(t *testing.T) {
 	t.Cleanup(func() { once.Do(func() { close(release) }) })
 	r := runtimeSubmit(t, m, "stuck", "docker_images_list")
 	<-entered
-	next := runtimeSubmit(t, m, "must-stay-queued", "docker_policy_view")
+	next := runtimeSubmit(t, m, "must-stay-queued", "docker_context_view")
 	got := runtimeFinished(t, m, r.ID)
 	if got.Status != StateInterrupted || got.EndReason != "tool-unresponsive" {
 		t.Fatalf("假报完成: %+v", got)
@@ -442,7 +442,7 @@ func TestManagerWorkerCrashWaitsForParentToolBeforeNextRun(t *testing.T) {
 	t.Cleanup(func() { once.Do(func() { close(release) }) })
 	r := runtimeSubmit(t, m, "crash", "docker_images_list")
 	<-entered
-	next := runtimeSubmit(t, m, "after-crash", "docker_policy_view")
+	next := runtimeSubmit(t, m, "after-crash", "docker_context_view")
 	runtimeEventually(t, func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.finishing })
 	if b.count.Load() != 1 {
 		t.Fatal("父工具退出前执行第二项任务")
@@ -469,7 +469,7 @@ func TestManagerStorageFailureStopsBeforeEffectOrNextStep(t *testing.T) {
 				return nil
 			}
 			m.mu.Unlock()
-			r := runtimeSubmit(t, m, "disk-failure", "docker_images_list", "docker_policy_view")
+			r := runtimeSubmit(t, m, "disk-failure", "docker_images_list", "docker_context_view")
 			runtimeEventually(t, func() bool { return m.Info().Storage == "unavailable" })
 			want := int32(0)
 			if op == "call-result" {
@@ -531,7 +531,7 @@ func TestManagerResultBudgetsAndFailureAreFailFast(t *testing.T) {
 					d.Limits.RunResultBytes = 60
 				}
 			})
-			r := runtimeSubmit(t, m, "budget", "docker_images_list", "docker_policy_view", "docker_self_container")
+			r := runtimeSubmit(t, m, "budget", "docker_images_list", "docker_context_view")
 			got := runtimeFinished(t, m, r.ID)
 			calls, err := m.Calls(context.Background(), r.ID, "", 50)
 			if err != nil {
@@ -675,7 +675,7 @@ func TestManagerCloseInterruptsActiveAndKeepsQueuedForRestart(t *testing.T) {
 	m := runtimeManager(t, b, nil)
 	r := runtimeSubmit(t, m, "stop-active", "docker_images_list")
 	<-entered
-	queued := runtimeSubmit(t, m, "keep-queue", "docker_policy_view")
+	queued := runtimeSubmit(t, m, "keep-queue", "docker_context_view")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := closeFixtureManager(m, ctx); err != nil {

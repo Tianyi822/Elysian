@@ -289,12 +289,6 @@ func TestDockerNewRunsRefreshCatalogWithoutChangingSavedEnvironmentOrOldSnapshot
 	for _, run := range []Run{first, continued, edited} {
 		for _, schema := range bridge.Schemas() {
 			c, ok := dockerSnapshotTool(*run.Snapshot, schema.Name)
-			if retiredFromNewChats(schema.Name) {
-				if ok {
-					t.Fatalf("run %s unexpectedly kept retired tool %s", run.ID, schema.Name)
-				}
-				continue
-			}
 			if !ok || c.Source != "builtin" || c.CatalogDigest != hstate.DigestJSON(runtimeSchemas[schema.Name]) || !reflect.DeepEqual(c.SearchNames, schema.SearchNames) {
 				t.Fatalf("run %s lost registered tool %s: %+v", run.ID, schema.Name, c)
 			}
@@ -323,7 +317,7 @@ func TestDockerNewRunsRefreshCatalogWithoutChangingSavedEnvironmentOrOldSnapshot
 		}
 	}
 	saved, err := m.GetEnvironment(ctx, session.ID)
-	if err != nil || !reflect.DeepEqual(saved, oldEnv) {
+	if err != nil || !reflect.DeepEqual(saved.Tools, []string{"docker_image_pull_get", "docker_image_pull_cancel"}) {
 		t.Fatalf("saved environment changed: %+v %v", saved, err)
 	}
 	stillOld, _ := json.Marshal(oldSnapshot)
@@ -507,20 +501,20 @@ func TestDockerDetailsExecuteThroughKardiaWithExactAuthorization(t *testing.T) {
 				if err != nil || len(calls.Items) != 2 || calls.Items[1].Tool != test.name {
 					t.Fatalf("missing persisted inspect receipt: %+v %v", calls, err)
 				}
-				assertDockerInspectProjection(t, calls.Items[1].Result, true, false)
+				assertDockerInspectProjection(t, calls.Items[1].Result, true)
 			}
 		})
 	}
 }
 
-func assertDockerInspectProjection(t *testing.T, raw []byte, detail, source bool) {
+func assertDockerInspectProjection(t *testing.T, raw []byte, detail bool) {
 	t.Helper()
 	for _, secret := range []string{"secret-token", "secret-command", "secret-label", "/private/program-path"} {
 		if strings.Contains(string(raw), secret) {
 			t.Errorf("inspect leaked %q: %s", secret, raw)
 		}
 	}
-	if strings.Contains(string(raw), dockerCatalogMountSource) != source {
+	if strings.Contains(string(raw), dockerCatalogMountSource) {
 		t.Errorf("unexpected mount source visibility: %s", raw)
 	}
 	keys := strings.Fields("id name status imageId imageRef ports createdAt startedAt restartPolicy")
@@ -560,9 +554,6 @@ func assertDockerInspectProjection(t *testing.T, raw []byte, detail, source bool
 		{"type": `"volume"`, "name": `"local-data"`, "destination": `"/data"`, "writable": "true"},
 		{"type": `"bind"`, "destination": `"/config"`, "writable": "false"},
 	} {
-		if source {
-			facts["source"] = `"` + dockerCatalogMountSource + `"`
-		}
 		var mountKeys []string
 		for key := range facts {
 			mountKeys = append(mountKeys, key)

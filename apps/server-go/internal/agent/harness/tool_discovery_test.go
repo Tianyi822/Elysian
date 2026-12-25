@@ -46,7 +46,7 @@ func TestToolDiscoverySearchLoadsOnlyBoundedAuthorizedMatches(t *testing.T) {
 		query string
 		want  string
 	}{
-		{"test_read", "test_read"},
+		{"mcp_test_read", "mcp_test_read"},
 		{"请查看数据库列表", "database_list"},
 		{"容器列表", "docker_containers_list"},
 	} {
@@ -105,7 +105,7 @@ func TestToolDiscoveryApprovalRestartRestoresVisibilityWithoutReplay(t *testing.
 		names := toolNames(request)
 		switch inference.Add(1) {
 		case 1, 4:
-			if len(names) != 5 || !contains(names, toolSearchName) || !contains(names, userInputTool) || !contains(names, planTool) {
+			if len(names) != 6 || !contains(names, toolSearchName) || !contains(names, userInputTool) || !contains(names, planTool) {
 				t.Errorf("initial request injected full catalog: %v", names)
 			}
 			if inference.Load() == 4 {
@@ -113,12 +113,12 @@ func TestToolDiscoveryApprovalRestartRestoresVisibilityWithoutReplay(t *testing.
 			}
 			return searchReply("test_write"), nil
 		case 2:
-			if len(names) != 6 || !contains(names, "test_write") {
+			if len(names) != 7 || !contains(names, "test_write") {
 				t.Errorf("search did not load exact tool: %v", names)
 			}
 			return toolReply("test_write"), nil
 		default:
-			if len(names) != 6 || !contains(names, "test_write") {
+			if len(names) != 7 || !contains(names, "test_write") {
 				t.Errorf("restart lost loaded tools: %v", names)
 			}
 			return finalReply("操作完成"), nil
@@ -167,10 +167,10 @@ func TestToolDiscoveryRejectsHiddenCallsBeforeDispatch(t *testing.T) {
 			}}}
 			m, session, _ := agentManager(t, func(context.Context, model.Profile, model.Request) (model.Response, error) {
 				if !together {
-					return toolReply("test_read"), nil
+					return toolReply("mcp_test_read"), nil
 				}
-				response := searchReply("test_read")
-				response.ToolCalls = append(response.ToolCalls, model.ToolCall{ID: "hidden", Name: "test_read", Arguments: json.RawMessage(`{}`)})
+				response := searchReply("mcp_test_read")
+				response.ToolCalls = append(response.ToolCalls, model.ToolCall{ID: "hidden", Name: "mcp_test_read", Arguments: json.RawMessage(`{}`)})
 				return response, nil
 			}, func(d *Deps) { d.Catalog = cat })
 			run := submitAgentTest(t, m, session, "hidden-call", "读取")
@@ -226,13 +226,13 @@ func TestToolDiscoveryRestoresOnlyConfirmedCurrentRunLoadsAndCapsDefinitions(t *
 		writeLoad(i, []string{fmt.Sprintf("extra_%02d", i)}, nil)
 	}
 	// 不受信任、失败、被截断或来自其他快照的结果绝不解锁工具。
-	writeLoad(20, []string{"test_read"}, func(c *Call, _ *Operation, _ *toolSearchResult) { c.Status = StateFailed })
-	writeLoad(21, []string{"test_read"}, func(c *Call, _ *Operation, _ *toolSearchResult) { c.Truncated = true })
-	writeLoad(22, []string{"test_read"}, func(_ *Call, o *Operation, _ *toolSearchResult) { o.Capability.Source = "mcp-tool" })
-	writeLoad(23, []string{"test_read"}, func(_ *Call, _ *Operation, r *toolSearchResult) { r.SnapshotDigest = "foreign" })
+	writeLoad(20, []string{"mcp_test_read"}, func(c *Call, _ *Operation, _ *toolSearchResult) { c.Status = StateFailed })
+	writeLoad(21, []string{"mcp_test_read"}, func(c *Call, _ *Operation, _ *toolSearchResult) { c.Truncated = true })
+	writeLoad(22, []string{"mcp_test_read"}, func(_ *Call, o *Operation, _ *toolSearchResult) { o.Capability.Source = "mcp-tool" })
+	writeLoad(23, []string{"mcp_test_read"}, func(_ *Call, _ *Operation, r *toolSearchResult) { r.SnapshotDigest = "foreign" })
 	writeLoad(24, []string{"not_in_snapshot"}, nil)
 	loaded, err := a.loadedToolNames(ctx)
-	if err != nil || len(loaded) != maxLoadedTools || loaded["test_read"] || loaded["extra_00"] || !loaded["extra_19"] {
+	if err != nil || len(loaded) != maxLoadedTools || loaded["mcp_test_read"] || loaded["extra_00"] || !loaded["extra_19"] {
 		t.Fatalf("restored unconfirmed or unbounded tools: %v %v", loaded, err)
 	}
 	visible, err := a.tools(ctx)
@@ -294,9 +294,9 @@ func (c *discoveryMaterialsCatalog) SnapshotForAgent(ctx context.Context, env En
 	snapshot.SkillSummaries = append(snapshot.SkillSummaries, c.skill)
 	snapshot.Tools = append(snapshot.Tools,
 		Capability{Name: "selected_skill", Source: "skill-load", Ref: c.skill.Ref, ReadOnly: true, Parameters: skillReadParameters()},
-		Capability{Name: "selected_resource", Source: "mcp-resource", Ref: RevisionRef{ID: "server-one", Revision: 1, Digest: "selected-catalog"}, CatalogDigest: "selected-catalog", OriginalName: "resource://selected", ReadOnly: true, Parameters: json.RawMessage(`{"type":"object"}`)},
+		Capability{Name: "resource_selected", Source: "mcp-resource", Ref: RevisionRef{ID: "server-one", Revision: 1, Digest: "selected-catalog"}, CatalogDigest: "selected-catalog", OriginalName: "resource://selected", ReadOnly: true, Parameters: json.RawMessage(`{"type":"object"}`)},
 	)
-	snapshot.Materials = []Capability{{Name: "selected_prompt", Source: "mcp-prompt", Ref: RevisionRef{ID: "server-one", Revision: 1, Digest: "selected-catalog"}, CatalogDigest: "selected-catalog", OriginalName: "selected", ReadOnly: true, Parameters: json.RawMessage(`{"type":"object"}`)}}
+	snapshot.Materials = []Capability{{Name: "prompt_selected", Source: "mcp-prompt", Ref: RevisionRef{ID: "server-one", Revision: 1, Digest: "selected-catalog"}, CatalogDigest: "selected-catalog", OriginalName: "selected", ReadOnly: true, Parameters: json.RawMessage(`{"type":"object"}`)}}
 	return snapshot, err
 }
 
@@ -327,7 +327,7 @@ func TestToolDiscoveryPreservesExplicitSelectedMaterials(t *testing.T) {
 			t.Error("inference started without the explicitly selected skill body")
 		}
 		names := toolNames(request)
-		if len(names) != 5 || !contains(names, toolSearchName) || !contains(names, userInputTool) || !contains(names, planTool) {
+		if len(names) != 6 || !contains(names, toolSearchName) || !contains(names, userInputTool) || !contains(names, planTool) {
 			t.Errorf("selected materials implicitly loaded callable schemas: %v", names)
 		}
 		return finalReply("读取完毕"), nil
@@ -340,7 +340,7 @@ func TestToolDiscoveryPreservesExplicitSelectedMaterials(t *testing.T) {
 	env.Skills = []RevisionRef{cat.skill.Ref}
 	env.Servers = []RevisionRef{{ID: "server-one", Revision: 1, Digest: "selected-catalog"}}
 	env.Resources = []ResourceRef{{ServerID: "server-one", URI: "resource://selected"}}
-	env.TrustedReadOnly = []string{"selected_resource", "selected_prompt"}
+	env.TrustedReadOnly = []string{"resource_selected", "prompt_selected"}
 	if _, err = m.PutEnvironment(ctx, session.ID, env.Revision, env); err != nil {
 		t.Fatal(err)
 	}

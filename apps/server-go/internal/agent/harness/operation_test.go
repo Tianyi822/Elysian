@@ -26,7 +26,7 @@ type operationCatalog struct {
 
 func (*operationCatalog) SnapshotForAgent(_ context.Context, e Environment, _ bool) (CapabilitySnapshot, error) {
 	return CapabilitySnapshot{Environment: e, Tools: []Capability{
-		{Name: "test_read", Source: "mcp-tool", Ref: RevisionRef{ID: "fixture-server", Revision: 1, Digest: "fixture-catalog"}, CatalogDigest: "fixture-catalog", ReadOnly: true, Parameters: json.RawMessage(`{"type":"object"}`)},
+		{Name: "mcp_test_read", Source: "mcp-tool", Ref: RevisionRef{ID: "fixture-server", Revision: 1, Digest: "fixture-catalog"}, CatalogDigest: "fixture-catalog", ReadOnly: true, Parameters: json.RawMessage(`{"type":"object"}`)},
 		{Name: "test_write", Source: "mcp-tool", Ref: RevisionRef{ID: "fixture-server", Revision: 1, Digest: "fixture-catalog"}, CatalogDigest: "fixture-catalog", Parameters: json.RawMessage(`{"type":"object"}`)},
 	}}, nil
 }
@@ -59,7 +59,7 @@ func approveEnvironment(t *testing.T, m *Manager, s Session) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.TrustedReadOnly = []string{"test_read"}
+	e.TrustedReadOnly = []string{"mcp_test_read"}
 	e.Servers = []RevisionRef{{ID: "fixture-server", Revision: 1, Digest: "fixture-catalog"}}
 	if _, err = m.PutEnvironment(context.Background(), s.ID, e.Revision, e); err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func TestOperationApprovalResumesRealWorkerWithoutReplayingTools(t *testing.T) {
 	ctx := context.Background()
 	var reads, writes, inferences atomic.Int32
 	cat := &operationCatalog{execute: func(_ context.Context, o Operation) (CapabilityResult, error) {
-		if o.Capability.Name == "test_read" {
+		if o.Capability.Name == "mcp_test_read" {
 			reads.Add(1)
 		} else {
 			writes.Add(1)
@@ -161,7 +161,7 @@ func TestOperationApprovalResumesRealWorkerWithoutReplayingTools(t *testing.T) {
 			return memoryReply(r), nil
 		}
 		inferences.Add(1)
-		if missingOperationTools(r, "test_read", "test_write") {
+		if missingOperationTools(r, "mcp_test_read", "test_write") {
 			return searchReply("test"), nil
 		}
 		for _, msg := range r.Messages {
@@ -172,7 +172,7 @@ func TestOperationApprovalResumesRealWorkerWithoutReplayingTools(t *testing.T) {
 				return finalReply("串行完成"), nil
 			}
 		}
-		rsp := toolReply("test_read", "test_write")
+		rsp := toolReply("mcp_test_read", "test_write")
 		rsp.ToolCalls[1].Arguments = json.RawMessage(`{"n":9007199254740993}`)
 		return rsp, nil
 	}, func(d *Deps) {

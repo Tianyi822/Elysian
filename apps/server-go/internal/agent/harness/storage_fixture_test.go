@@ -366,7 +366,17 @@ func (host fixtureToolHost) Schemas() []tools.PublicSchema {
 	if host.invoker == nil {
 		return nil
 	}
-	return host.invoker.Schemas()
+	schemas := append([]tools.PublicSchema(nil), host.invoker.Schemas()...)
+	if len(schemas) == 0 {
+		return host.runtime.Schemas()
+	}
+	for i, schema := range schemas {
+		if allowed(schema.Name) && schema.Metadata == (tools.Metadata{}) {
+			schemas[i].Metadata = batchFixtureMetadata(schema.Name)
+		}
+		schemas[i].Metadata = schemas[i].Metadata.WithDefaults()
+	}
+	return schemas
 }
 
 func (host fixtureToolHost) Execute(ctx context.Context, name string, args tools.Arguments) (any, error) {
@@ -411,6 +421,10 @@ func newFixtureToolHost(t *testing.T, invoker ToolInvoker, schemas []tools.Publi
 	return fixtureToolHost{invoker: invoker, runtime: runtime}
 }
 
+func batchFixtureMetadata(name string) tools.Metadata {
+	return tools.Metadata{Domain: "docker", Action: name, Backend: "domain", Effect: "read", ReadOnly: true, Exposure: "agent", Version: "1"}
+}
+
 func fixtureBuiltinDescriptors(invoker ToolInvoker, schemas []tools.PublicSchema) []tools.Descriptor {
 	if invoker == nil {
 		return nil
@@ -420,7 +434,7 @@ func fixtureBuiltinDescriptors(invoker ToolInvoker, schemas []tools.PublicSchema
 	for _, schema := range schemas {
 		registered[schema.Name] = true
 	}
-	for _, name := range toolmeta.LegacyBatchNames() {
+	for _, name := range toolmeta.BatchNames() {
 		if !registered[name] {
 			schemas = append(schemas, tools.PublicSchema{
 				Name: name, Description: "读取测试状态",
@@ -430,6 +444,9 @@ func fixtureBuiltinDescriptors(invoker ToolInvoker, schemas []tools.PublicSchema
 	}
 	descriptors := make([]tools.Descriptor, 0, len(schemas))
 	for _, schema := range schemas {
+		if allowed(schema.Name) && schema.Metadata == (tools.Metadata{}) {
+			schema.Metadata = batchFixtureMetadata(schema.Name)
+		}
 		descriptors = append(descriptors, tools.Descriptor{
 			Name: schema.Name, Description: schema.Description, SearchNames: schema.SearchNames,
 			Metadata: schema.Metadata, JSONParameters: schema.Parameters,
