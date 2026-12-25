@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ElysianGateway, SessionMode } from '../contracts/adapters'
+import type { GatewayEntry, SessionGateway, SessionMode } from '../contracts/adapters'
 import { advanceAuthGeneration } from '../utils/authGeneration'
 import { setUnauthorizedListener } from '../adapters/http/unauthorized'
 import { clearPrivateDisplays, resetLogSession } from './sessionCleanup'
@@ -36,13 +36,13 @@ type SessionStoreState = {
   notice: string | null
   setNotice(text: string | null): void
   /** 挂载时探测一次：authenticated → authed/anonymous；status() 抛错（服务不可达等）→ error。带 returnTo 时同时取回裁决值。 */
-  probe(gateway: ElysianGateway, returnTo?: string): Promise<void>
+  probe(gateway: SessionGateway, returnTo?: string): Promise<void>
   /** 静默检查已登录会话；失效时退出，网络故障保留页面，后台检查不延长空闲期限。 */
-  revalidate(gateway: ElysianGateway): Promise<void>
+  revalidate(gateway: SessionGateway): Promise<void>
   /** 成功置 authed 并清除一次性提示；失败向上抛中文错误，phase 不变。 */
-  login(gateway: ElysianGateway, username: string, password: string): Promise<void>
+  login(gateway: GatewayEntry, username: string, password: string): Promise<void>
   /** 置 anonymous（登出请求幂等，网络失败也回到登录页）。 */
-  logout(gateway: ElysianGateway): Promise<void>
+  logout(gateway: GatewayEntry): Promise<void>
   /** 当前登录代次的 401 到达时置 anonymous（不清 mode/devAccount 与 notice）。 */
   expire(): void
 }
@@ -50,8 +50,8 @@ type SessionStoreState = {
 let sessionGeneration = 0
 let authRevision = 0
 let authMutation: Promise<void> | undefined
-let probeRequest: { gateway: ElysianGateway; returnTo?: string; generation: number; promise: Promise<void> } | undefined
-let validationRequest: { gateway: ElysianGateway; generation: number; promise: Promise<void> } | undefined
+let probeRequest: { gateway: SessionGateway; returnTo?: string; generation: number; promise: Promise<void> } | undefined
+let validationRequest: { gateway: SessionGateway; generation: number; promise: Promise<void> } | undefined
 const invalidateChecks = () => { sessionGeneration += 1; probeRequest = undefined; validationRequest = undefined }
 
 /** 登录与登出按调用顺序提交，避免迟到的 Set-Cookie 覆盖较新的会话操作。 */

@@ -2,7 +2,7 @@ import * as Popover from '@radix-ui/react-popover'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
-import { useGateway } from '../../adapters/GatewayProvider'
+import { useSessionGateway } from '../../adapters/GatewayProvider'
 import { useTheme } from '../../app/theme/ThemeProvider'
 import { Button } from '../../components/Button'
 import { IconButton } from '../../components/IconButton'
@@ -161,7 +161,7 @@ function FieldError({ id, children }: { id: string; children: string }) {
 }
 
 export function LoginPage() {
-  const gateway = useGateway()
+  const gateway = useSessionGateway()
   const location = useLocation()
   const navigate = useNavigate()
   const phase = useSessionStore((state) => state.phase)

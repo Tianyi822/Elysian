@@ -22,7 +22,7 @@ import type { ElysianGateway } from '../../contracts/adapters'
 import { attachDockerContainerWatch } from '../sse/containerWatch'
 import { createResourceEventsAdapter } from '../sse/eventsAdapter'
 
-export function createHttpGateway(onGlobalUnavailable?: (reason: string) => void): ElysianGateway {
+export function createHttpGateway(onGlobalUnavailable?: (reason: string) => void, session = createHttpSessionAdapter()): ElysianGateway {
   const containers = createHttpContainersAdapter()
   const agent = createAgentHttpClient(onGlobalUnavailable)
   return {
@@ -31,7 +31,7 @@ export function createHttpGateway(onGlobalUnavailable?: (reason: string) => void
     agentRuntime: createHttpAgentRuntimeAdapter(agent),
     modelSettings: createHttpModelSettingsAdapter(undefined, agent),
     panel: createHttpPanelAdapter(),
-    session: createHttpSessionAdapter(),
+    session,
     containers,
     databases: createHttpDatabaseAdapter(),
     firewall: createHttpFirewallAdapter(),

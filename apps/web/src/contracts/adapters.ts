@@ -684,6 +684,9 @@ export interface AgentExtensionsAdapter {
 
 export type RootDiskUsage = { usedBytes: number; totalBytes: number }
 
+export type SessionGateway = Pick<ElysianGateway, 'session'>
+export type GatewayEntry = ElysianGateway | (SessionGateway & { loadGateway(): Promise<ElysianGateway> })
+
 export interface ElysianGateway {
   agentExtensions: AgentExtensionsAdapter
   agentConversation: import('./agentChat').AgentConversationAdapter

@@ -1,12 +1,14 @@
-import type { ElysianGateway } from '../contracts/adapters'
+import type { GatewayEntry } from '../contracts/adapters'
 import { captureAuthGeneration } from '../utils/authGeneration'
 import { useMessageStore } from './messageStore'
 
 /** 登录成功后的一次性提示（9.2）：取一次会话列表，存在非本次登录创建的会话就写一条；失败静默跳过。 */
-export async function notifyLeftoverSessions(gateway: ElysianGateway): Promise<void> {
+export async function notifyLeftoverSessions(gateway: GatewayEntry): Promise<void> {
   const generation = captureAuthGeneration()
   try {
-    const sessions = await gateway.terminals.listSessions()
+    const full = 'loadGateway' in gateway ? await gateway.loadGateway() : gateway
+    if (generation !== captureAuthGeneration()) return
+    const sessions = await full.terminals.listSessions()
     if (generation !== captureAuthGeneration()) return
     const count = sessions.filter(session => !session.own).length
     if (count > 0) {
