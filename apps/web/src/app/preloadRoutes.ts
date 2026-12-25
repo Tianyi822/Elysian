@@ -7,8 +7,21 @@ import { importers } from './lazyRoutes'
  */
 export function preloadDashboard() {
   const run = () => {
-    void importers.dashboard()
+    preloadRoute('/')
   }
   if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 3000 })
   else setTimeout(run, 1200)
+}
+
+const routes: Record<string, keyof typeof importers> = {
+  '/': 'dashboard', '/security': 'security', '/docker': 'container', '/databases': 'database',
+  '/files': 'files', '/logs': 'logs', '/terminals': 'terminal', '/websites': 'websites',
+  '/agent': 'agent', '/settings': 'settings',
+}
+
+export function preloadRoute(path: string) {
+  const key = routes[path]
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+  if (!key || document.hidden || connection?.saveData) return
+  void importers[key]().catch(() => { /* 预取失败时由实际导航重试。 */ })
 }

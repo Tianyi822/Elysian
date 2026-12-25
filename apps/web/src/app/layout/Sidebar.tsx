@@ -9,6 +9,7 @@ import { SidebarPanel } from '../../components/easyui/Sidebar'
 import { Bot, GripVertical, PanelLeftClose } from '../../components/icons'
 import { Button } from '../../components/Button'
 import { IconButton } from '../../components/IconButton'
+import { preloadRoute } from '../preloadRoutes'
 import { NAV_ITEMS, PINNED_NAV_PATH } from '../navigation'
 import {
   clampMovableSlot,
@@ -76,6 +77,13 @@ export function Sidebar({
   const [hoveredTo, setHoveredTo] = useState<string | null>(null)
   pathsRef.current = paths
 
+  const prefetch = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const cancelPrefetch = () => clearTimeout(prefetch.current)
+  useEffect(() => cancelPrefetch, [])
+  const warm = (path: string) => {
+    cancelPrefetch()
+    if (!dragRef.current && path !== activeId) preloadRoute(path)
+  }
   const dragging = drag !== null
   useEffect(() => {
     if (collapsed) { dragRef.current = null; setDrag(null) }
@@ -159,6 +167,7 @@ export function Sidebar({
       tops: measured.tops,
       stride: measured.stride,
     }
+    cancelPrefetch()
     dragRef.current = session
     setDrag(session)
   }
@@ -200,7 +209,16 @@ export function Sidebar({
       <PanelLeftClose aria-hidden size={18} />
     </Button></Dialog.Close> : undefined}
     footer={<><SidebarSystemLoad collapsed={collapsed} /><QuickActions collapsed={collapsed} /></>}
-    renderLink={(item, props) => <NavLink {...props} to={item.id} end={NAV_ITEMS.find(nav => nav.to === item.id)?.end} draggable={false} />}
+    renderLink={(item, props) => <NavLink {...props}
+      onPointerEnter={event => {
+        if (event.pointerType === 'touch' || dragRef.current) return
+        cancelPrefetch()
+        prefetch.current = setTimeout(() => warm(item.id), 120)
+      }}
+      onPointerLeave={cancelPrefetch}
+      onPointerDown={event => { if (event.pointerType === 'touch') warm(item.id) }}
+      onFocus={event => { props.onFocus?.(event); warm(item.id) }}
+      to={item.id} end={NAV_ITEMS.find(nav => nav.to === item.id)?.end} draggable={false} />}
     itemAttributes={item => {
       const index = items.findIndex(nav => nav.to === item.id)
       const draggingThis = drag?.originIndex === index

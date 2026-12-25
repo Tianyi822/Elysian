@@ -1,31 +1,49 @@
-import { lazy } from 'react'
+import { createElement, lazy, useState, type ComponentType } from 'react'
 
 /**
  * 路由级代码分割的唯一 importer 出口。lazy 组件与登录后的 idle 预取共用同一
  * Promise，避免重复请求同一块。登录页、NotFound 保持静态，顶栏页签随 AppShell 同步装配。
  */
+function sharedImport<T>(load: () => Promise<T>) {
+  let request: Promise<T> | undefined
+  let loaded: T | undefined
+  const fetchModule = () => request ??= load().then(module => {
+    loaded = module
+    return module
+  }, error => { request = undefined; throw error })
+  // 首次渲染时已预取成功的模块直接使用，避免为已完成的 Promise 再显示占位。
+  function page(select: (module: T) => ComponentType) {
+    const Lazy = lazy(() => fetchModule().then(module => ({ default: select(module) })))
+    return function RouteComponent() {
+      const [component] = useState(() => loaded ? select(loaded) : Lazy)
+      return createElement(component)
+    }
+  }
+  return Object.assign(fetchModule, { page })
+}
+
 export const importers = {
-  shell: () => import('./layout/AppShell'),
-  dashboard: () => import('../features/dashboard/DashboardPage'),
-  security: () => import('../features/security/SecurityPage'),
-  container: () => import('../features/container/ContainerPage'),
-  database: () => import('../features/database/DatabasePage'),
-  files: () => import('../features/files/FilesPage'),
-  logs: () => import('../features/logs/LogsPage'),
-  terminal: () => import('../features/terminal/TerminalPage'),
-  websites: () => import('../features/websites/WebsitesPage'),
-  agent: () => import('../features/agent/AgentChatPage'),
-  settings: () => import('../features/settings/SettingsPage'),
+  shell: sharedImport(() => import('./layout/AppShell')),
+  dashboard: sharedImport(() => import('../features/dashboard/DashboardPage')),
+  security: sharedImport(() => import('../features/security/SecurityPage')),
+  container: sharedImport(() => import('../features/container/ContainerPage')),
+  database: sharedImport(() => import('../features/database/DatabasePage')),
+  files: sharedImport(() => import('../features/files/FilesPage')),
+  logs: sharedImport(() => import('../features/logs/LogsPage')),
+  terminal: sharedImport(() => import('../features/terminal/TerminalPage')),
+  websites: sharedImport(() => import('../features/websites/WebsitesPage')),
+  agent: sharedImport(() => import('../features/agent/AgentChatPage')),
+  settings: sharedImport(() => import('../features/settings/SettingsPage')),
 } as const
 
-export const AppShell = lazy(() => importers.shell().then(m => ({ default: m.AppShell })))
-export const DashboardPage = lazy(() => importers.dashboard().then(m => ({ default: m.DashboardPage })))
-export const SecurityPage = lazy(() => importers.security().then(m => ({ default: m.SecurityPage })))
-export const ContainerPage = lazy(() => importers.container().then(m => ({ default: m.ContainerPage })))
-export const DatabasePage = lazy(() => importers.database().then(m => ({ default: m.DatabasePage })))
-export const FilesPage = lazy(() => importers.files().then(m => ({ default: m.FilesPage })))
-export const LogsPage = lazy(() => importers.logs().then(m => ({ default: m.LogsPage })))
-export const TerminalPage = lazy(() => importers.terminal().then(m => ({ default: m.TerminalPage })))
-export const WebsitesPage = lazy(() => importers.websites().then(m => ({ default: m.WebsitesPage })))
-export const AgentChatPage = lazy(() => importers.agent().then(m => ({ default: m.AgentChatPage })))
-export const SettingsPage = lazy(() => importers.settings().then(m => ({ default: m.SettingsPage })))
+export const AppShell = importers.shell.page(m => m.AppShell)
+export const DashboardPage = importers.dashboard.page(m => m.DashboardPage)
+export const SecurityPage = importers.security.page(m => m.SecurityPage)
+export const ContainerPage = importers.container.page(m => m.ContainerPage)
+export const DatabasePage = importers.database.page(m => m.DatabasePage)
+export const FilesPage = importers.files.page(m => m.FilesPage)
+export const LogsPage = importers.logs.page(m => m.LogsPage)
+export const TerminalPage = importers.terminal.page(m => m.TerminalPage)
+export const WebsitesPage = importers.websites.page(m => m.WebsitesPage)
+export const AgentChatPage = importers.agent.page(m => m.AgentChatPage)
+export const SettingsPage = importers.settings.page(m => m.SettingsPage)
