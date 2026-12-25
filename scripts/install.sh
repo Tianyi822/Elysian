@@ -1349,23 +1349,61 @@ install_binary() {
 
 # ---------- 系统账号与 systemd 单元 ----------
 
+# getent 查询单个键时仅退出码 2 代表不存在，读取失败不能按缺失建号。
+account_record() {
+  local record rc
+  if record="$(getent "$1" "$2")"; then
+    [ -n "$record" ] || return 1
+    printf '%s' "$record"
+  else
+    rc=$?
+    [ "$rc" = 2 ] || return 1
+  fi
+}
+
+# 先完成所有冲突检查，再补建缺失身份。已有同名账号不会被改名、改号或接管。
+check_install_accounts() {
+  local by_uid by_gid name password uid gid note home shell
+  sqlite_group="$(account_record group elysian-sqlite)" || die "无法核对 elysian-sqlite 用户组。"
+  sqlite_user="$(account_record passwd elysian-sqlite)" || die "无法核对 elysian-sqlite 账号。"
+  panel_user="$(account_record passwd elysian)" || die "无法核对 elysian 账号。"
+  by_uid="$(account_record passwd 2001)" || die "无法核对 UID 2001。"
+  by_gid="$(account_record group 2001)" || die "无法核对 GID 2001。"
+
+  [ "$by_uid" = "$sqlite_user" ] || die "UID 2001 与 elysian-sqlite 账号冲突，请核对系统账号。"
+  [ "$by_gid" = "$sqlite_group" ] || die "GID 2001 与 elysian-sqlite 组冲突，请核对系统用户组。"
+  if [ -n "$sqlite_group" ]; then
+    IFS=: read -r name password gid note <<<"$sqlite_group"
+    [ "$name" = elysian-sqlite ] && [ "$gid" = 2001 ] || die "elysian-sqlite 组的 GID 必须为 2001。"
+  fi
+  if [ -n "$sqlite_user" ]; then
+    IFS=: read -r name password uid gid note home shell <<<"$sqlite_user"
+    [ "$name" = elysian-sqlite ] && [ "$uid" = 2001 ] && [ "$gid" = 2001 ] &&
+      [ "$shell" = /usr/sbin/nologin ] || die "elysian-sqlite 账号身份冲突，请核对 UID/GID 2001 和禁止登录设置。"
+  fi
+  if [ -n "$panel_user" ]; then
+    IFS=: read -r name password uid gid note home shell <<<"$panel_user"
+    [ "$name" = elysian ] && [ "$uid" -gt 0 ] && [ "$uid" -lt 1000 ] && [ "$gid" -gt 0 ] &&
+      [ "$home" = "$STATE_DIR" ] && [ "$shell" = /usr/sbin/nologin ] ||
+      die "elysian 账号身份冲突，请核对系统 UID、主目录和禁止登录设置。"
+  fi
+}
+
 ensure_accounts() {
-  # elysian-sqlite（uid/gid 2001）：SQLite 托管子进程的降权身份，服务端以
-  # syscall.Credential 硬编码 2001 降权，账号缺失即建库失败（go-plan：安装脚本负责建号）。
-  if ! getent group elysian-sqlite >/dev/null 2>&1; then
-    getent group 2001 >/dev/null 2>&1 && die "GID 2001 已被其他组占用（$(getent group 2001)），无法创建 elysian-sqlite 组。请先腾出该 GID。"
+  local sqlite_group sqlite_user panel_user
+  check_install_accounts
+  if [ -z "$sqlite_group" ]; then
     groupadd -g 2001 elysian-sqlite || die "创建 elysian-sqlite 组（GID 2001）失败。"
   fi
-  if ! id -u elysian-sqlite >/dev/null 2>&1; then
-    getent passwd 2001 >/dev/null 2>&1 && die "UID 2001 已被其他用户占用（$(getent passwd 2001)），无法创建 elysian-sqlite 用户。请先腾出该 UID。"
+  if [ -z "$sqlite_user" ]; then
     useradd -u 2001 -g 2001 -M -s /usr/sbin/nologin elysian-sqlite || die "创建 elysian-sqlite 用户（UID 2001）失败。"
   fi
-  # elysian：面板数据目录（/var/lib/elysian）的归属账号，供运维以该身份检查数据；
-  # 服务本身以 root 运行（见单元注释），此账号不用于登录。
-  if ! id -u elysian >/dev/null 2>&1; then
-    useradd --system --home-dir "$STATE_DIR" --no-create-home --shell /usr/sbin/nologin elysian \
-      || die "创建 elysian 系统用户失败。"
+  if [ -z "$panel_user" ]; then
+    useradd --system --home-dir "$STATE_DIR" --no-create-home --shell /usr/sbin/nologin elysian ||
+      die "创建 elysian 系统用户失败。"
   fi
+  check_install_accounts
+  [ -n "$sqlite_group" ] && [ -n "$sqlite_user" ] && [ -n "$panel_user" ] || die "系统账号创建后回读失败。"
   info "系统账号就绪：elysian、elysian-sqlite（2001）"
 }
 
@@ -1692,6 +1730,7 @@ prepare_install_switch() {
   restore_cli_registration || die "无法恢复上次 CLI 注册事务。"
   mkdir -p "$INSTALL_ROOT/releases"
   HOME="$STATE_DIR" "$BUILD_DIR/elysian" maintenance-install-check || die "安装切换预检失败，原面板继续运行。"
+  ensure_accounts
   INSTALL_BACKUP="$STATE_DIR/.Elysian/backups/install-$(date -u +%Y%m%dT%H%M%SZ)-$$"
   mkdir -p "$INSTALL_BACKUP/data"
   chmod 0700 "$INSTALL_BACKUP"

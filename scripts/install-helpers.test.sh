@@ -569,6 +569,86 @@ unset -f docker caddy systemctl
 
 if platform_helper socket '/run/caddy:admin/api.sock' >/dev/null 2>&1; then fail "socket 冒号路径误通过"; else pass "拒绝 systemd RuntimeDirectory 有歧义的冒号路径"; fi
 
+echo "== 正式安装账号与冲突保护 =="
+# 所有查询和写命令均使用内存数据，失败用例通过命令账本验证零写入。
+account_case() (
+  local scenario="$1" panel="" sql="" grp="" uid_record="" gid_record=""
+  local writes="$TMPDIR_TEST/account-writes" output="$TMPDIR_TEST/account-output"
+  : > "$writes"
+  getent() {
+    local result=""
+    case "$1:$2" in
+      passwd:elysian) result="$panel" ;;
+      passwd:elysian-sqlite) result="$sql" ;;
+      passwd:2001) result="$uid_record" ;;
+      group:elysian-sqlite) result="$grp" ;;
+      group:2001) result="$gid_record" ;;
+      *) return 1 ;;
+    esac
+    if [ "$scenario" = lookup-error ]; then return 1; fi
+    [ -n "$result" ] || return 2
+    printf '%s\n' "$result"
+  }
+  groupadd() {
+    printf 'groupadd %s\n' "$*" >> "$writes"
+    grp="elysian-sqlite:x:2001:"
+    gid_record="$grp"
+  }
+  useradd() {
+    printf 'useradd %s\n' "$*" >> "$writes"
+    case "${!#}" in
+      elysian) panel="elysian:x:998:998::$STATE_DIR:/usr/sbin/nologin" ;;
+      elysian-sqlite)
+        sql="elysian-sqlite:x:2001:2001::/home/elysian-sqlite:/usr/sbin/nologin"
+        uid_record="$sql" ;;
+      *) return 1 ;;
+    esac
+  }
+  case "$scenario" in
+    fresh)
+      ensure_accounts > "$output"
+      ensure_accounts >> "$output"
+      [ "$(wc -l < "$writes" | tr -d ' ')" = 3 ] &&
+        grep -qx 'groupadd -g 2001 elysian-sqlite' "$writes" &&
+        grep -qx 'useradd -u 2001 -g 2001 -M -s /usr/sbin/nologin elysian-sqlite' "$writes" &&
+        grep -qx "useradd --system --home-dir $STATE_DIR --no-create-home --shell /usr/sbin/nologin elysian" "$writes"
+      exit $? ;;
+    missing-sqlite)
+      panel="elysian:x:998:998::$STATE_DIR:/usr/sbin/nologin"
+      grp="elysian-sqlite:x:2001:"; gid_record="$grp"
+      ensure_accounts > "$output"
+      [ "$(cat "$writes")" = 'useradd -u 2001 -g 2001 -M -s /usr/sbin/nologin elysian-sqlite' ]
+      exit $? ;;
+    uid) uid_record="other:x:2001:2001::/home/other:/bin/bash" ;;
+    gid) gid_record="other:x:2001:" ;;
+    sql-id) sql="elysian-sqlite:x:2001:1000::/home/db:/usr/sbin/nologin"; uid_record="$sql" ;;
+    panel-login) panel="elysian:x:1000:1000::/home/elysian:/bin/bash" ;;
+    group-id) grp="elysian-sqlite:x:2002:" ;;
+    lookup-error) : ;;
+  esac
+  (ensure_accounts) > "$output" 2>&1 && exit 1
+  [ ! -s "$writes" ]
+)
+for scenario in fresh missing-sqlite uid gid sql-id panel-login group-id lookup-error; do
+  if account_case "$scenario"; then pass "安装账号 $scenario"; else fail "安装账号 $scenario"; fi
+done
+
+# 验证正式切换确实调用建号流程，并在停服前拒绝冲突。
+if (
+  acquire_install_locks() { :; }
+  restore_cli_registration() { :; }
+  INSTALL_ROOT="$TMPDIR_TEST/account-install"
+  BUILD_DIR="$INSTALL_ROOT"
+  mkdir -p "$BUILD_DIR"
+  printf '#!/bin/sh\nexit 0\n' > "$BUILD_DIR/elysian"
+  chmod +x "$BUILD_DIR/elysian"
+  ensure_accounts() { exit 43; }
+  systemctl() { exit 44; }
+  STATE_DIR="$INSTALL_ROOT"
+  UNIT_FILE="$INSTALL_ROOT/service"
+  prepare_install_switch
+) >/dev/null 2>&1; then fail "正式安装未核对账号"; else assert_rc 43 "$?" "正式切换在停服前核对账号"; fi
+
 rm -rf "$TMPDIR_TEST"
 printf '\n结果：%d 通过，%d 失败\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
