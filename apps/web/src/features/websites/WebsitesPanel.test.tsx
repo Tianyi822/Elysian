@@ -37,7 +37,7 @@ describe('三步构建与部署', () => {
     const gateway = await open()
     const archive = vi.spyOn(gateway.websites.deployment!, 'archive')
     await user.click(screen.getByRole('button', { name: '添加项目' }))
-    const steps = screen.getByRole('list', { name: '部署步骤' })
+    const steps = await screen.findByRole('list', { name: '部署步骤' })
     expect(steps).toHaveAttribute('data-easyui', 'stepper')
     expect(within(steps).getByRole('listitem', { name: /项目来源.*进行中/ })).toHaveAttribute('aria-current', 'step')
     expect(within(steps).queryByRole('button')).not.toBeInTheDocument()

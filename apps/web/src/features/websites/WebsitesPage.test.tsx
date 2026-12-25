@@ -100,7 +100,7 @@ describe('网站项目列表', () => {
 
 async function openAccess() {
   await userEvent.click(await screen.findByRole('button', { name: '设置' }))
-  await userEvent.click(screen.getByRole('button', { name: '访问设置' }))
+  await userEvent.click(await screen.findByRole('button', { name: '访问设置' }))
 }
 
 describe('网站页依赖入口', () => {
