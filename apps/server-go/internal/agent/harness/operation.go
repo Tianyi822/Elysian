@@ -215,7 +215,7 @@ func (a *agentExecution) executeOperation(ctx context.Context, index int, propos
 		m.mu.Unlock()
 		return err
 	}
-	if err := m.checkBuiltinCatalog(*a.run.Snapshot, o); err != nil {
+	if err := m.checkBuiltinCatalog(o); err != nil {
 		m.mu.Unlock()
 		return err
 	}
@@ -298,11 +298,19 @@ func (a *agentExecution) resolveInvocationLocked(ctx, dbCtx context.Context, exe
 		if err = json.Unmarshal([]byte(raw), o); err != nil {
 			return storageFailure(err)
 		}
+		if o.Status != "completed" && o.Status != "dispatched" && o.Status != "unknown" {
+			if err = m.checkBuiltinCatalog(*o); err != nil {
+				return err
+			}
+		}
 		if err = requireOperationWorkspace(dbCtx, m.store, *o); err != nil {
 			return err
 		}
 	} else if errors.Is(err, sessionstore.ErrNotFound) {
-		err = nil
+		// 在解析授权目录和准备变更之前拒绝过期的首次调用。
+		if err = m.checkBuiltinCatalog(Operation{Capability: c}); err != nil {
+			return err
+		}
 		if err = toolTokenBudget(run); err == nil {
 			err = ensureResultBudget(dbCtx, m.store, run, run.Limits.ResultBytes)
 		}
@@ -582,7 +590,7 @@ func (a *agentExecution) recordOperationDispatchLocked(ctx, dbCtx context.Contex
 			}
 		}
 	}
-	if err := m.checkBuiltinCatalog(*a.run.Snapshot, *o); err != nil {
+	if err := m.checkBuiltinCatalog(*o); err != nil {
 		return Call{}, ExecutionBarrier{}, err
 	}
 	dispatchedAt := stamp(m.deps.Now())

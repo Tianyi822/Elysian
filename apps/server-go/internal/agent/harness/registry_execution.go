@@ -72,11 +72,9 @@ func (m *Manager) authorizeDispatch(ctx context.Context, s CapabilitySnapshot, o
 		return nil, err
 	}
 	if o.Capability.Source == "builtin" {
-		authorized = m.bindBuiltinDescriptor(authorized, o.Capability.Name, func(schema tools.PublicSchema) bool {
-			return matchesBuiltinCatalog(s, o, schema, true)
-		})
+		authorized = m.bindBuiltinDescriptor(authorized, o.Capability.Name, &o)
 	}
-	return tools.WithFrozenMetadata(authorized, o.Capability.Metadata), nil
+	return authorized, nil
 }
 
 func (m *Manager) checkFixedGrants(s CapabilitySnapshot) error {
@@ -208,7 +206,7 @@ func (m *Manager) registerRunCatalog(ctx context.Context, s CapabilitySnapshot) 
 }
 
 func (m *Manager) executeRegistryOperation(ctx context.Context, s CapabilitySnapshot, o Operation, limit int) (finalResult CapabilityResult, finalErr error) {
-	if err := m.checkBuiltinCatalog(s, o); err != nil {
+	if err := m.checkBuiltinCatalog(o); err != nil {
 		return CapabilityResult{}, err
 	}
 	if err := m.registerRunCatalog(ctx, s); err != nil {

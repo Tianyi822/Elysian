@@ -56,7 +56,11 @@ func (m *Manager) invoke(ctx context.Context, run Run, index int, name string, a
 	}
 	want, _ := json.Marshal(expected.Args)
 	got, _ := json.Marshal(parameters)
-	if !bytes.Equal(want, got) || !allowed(name) {
+	if !allowed(name) {
+		m.mu.Unlock()
+		return nil, rejectCatalog()
+	}
+	if !bytes.Equal(want, got) {
 		m.mu.Unlock()
 		return nil, bad("tool-denied", "Worker 工具请求未获准")
 	}
@@ -109,7 +113,7 @@ func (m *Manager) invoke(ctx context.Context, run Run, index int, name string, a
 		var result toolResponse
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				applog.Default().RecoveredPanic("Agent 旧工具派发", recovered)
+				applog.Default().RecoveredPanic("Agent 只读工具派发", recovered)
 				result = toolResponse{err: errors.New("工具发生内部错误")}
 			}
 			response <- result
@@ -138,7 +142,7 @@ func (m *Manager) invoke(ctx context.Context, run Run, index int, name string, a
 					return err
 				}
 				if stored.Status != StateRunning || stored.RunID != run.ID || stored.Tool != name || !reflect.DeepEqual(stored.Args, parameters) {
-					return bad("dispatch-changed", "旧版工具调用与持久化派发不符")
+					return bad("dispatch-changed", "只读工具调用与持久化派发不符")
 				}
 				current, err := readView(ctx, m.store).Get(ctx, run.ID)
 				if err != nil {

@@ -52,6 +52,7 @@ var kernelHandlers = map[state.KernelKind]kernelHandler{
 			if err := tools.ConsumeBackend(ctx, o.DispatchID); err != nil {
 				return CapabilityResult{}, err
 			}
+			s = m.discoverable(s)
 			if s.ToolLoading == onDemandToolsV2 {
 				return m.searchToolsV2(ctx, s, o)
 			}
@@ -137,6 +138,11 @@ func addCatalogKernelTools(s *CapabilitySnapshot) {
 func (a *agentExecution) verifyAgentProposal(record ModelRequestRecord, call model.ToolCall, handler kernelHandler) error {
 	if handler.verify != nil {
 		return handler.verify(a, record)
+	}
+	if c, ok := a.capability(call.Name); ok && c.Source == "builtin" {
+		if err := a.manager.checkBuiltinCatalog(Operation{Capability: c}); err != nil {
+			return err
+		}
 	}
 	if err := a.validateVisibleProposal(record, call.Name); err != nil {
 		return err

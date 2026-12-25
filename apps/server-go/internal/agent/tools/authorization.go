@@ -159,15 +159,3 @@ func Payload(ctx context.Context) any {
 	}
 	return nil
 }
-
-// FrozenMetadata 由 harness 从已校验的不可变操作设置。
-// 模型参数不能借此选择进入旧后端行为。
-type frozenMetadataKey struct{}
-
-func WithFrozenMetadata(ctx context.Context, metadata Metadata) context.Context {
-	return context.WithValue(ctx, frozenMetadataKey{}, metadata)
-}
-func FrozenMetadata(ctx context.Context) Metadata {
-	metadata, _ := ctx.Value(frozenMetadataKey{}).(Metadata)
-	return metadata
-}

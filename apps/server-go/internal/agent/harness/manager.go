@@ -211,7 +211,7 @@ func (m *Manager) signal() {
 	}
 }
 func allowed(name string) bool {
-	return toolmeta.LegacyBatchAllowed(name)
+	return toolmeta.BatchAllowed(name)
 }
 
 var requestPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
@@ -681,7 +681,14 @@ func (m *Manager) workerLoop(slot *workerSlot) {
 				err = bad("driver-unavailable", "Worker 不支持单 Agent 循环")
 			}
 		} else if r.WorkflowID == "" {
-			if err = m.validateSteps(r.Task.Steps); err == nil && (r.Task.Kind != "tool-batch" || r.Task.DriverVersion != "v1") {
+			err = m.validateSteps(r.Task.Steps)
+			var failure *Error
+			if errors.As(err, &failure) && failure.Code == "tool-denied" {
+				m.finishLocked(r.ID, StateFailed, catalogChangedCode, catalogChangedMessage)
+				m.mu.Unlock()
+				continue
+			}
+			if err == nil && (r.Task.Kind != "tool-batch" || r.Task.DriverVersion != "v1") {
 				err = bad("driver-unavailable", "任务驱动版本不可用")
 			}
 			if err == nil && (m.deps.Tools == nil || !m.deps.Tools.Available()) {
