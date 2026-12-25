@@ -61,6 +61,18 @@ func TestSampleScopesConsumeBackendTicketOnce(t *testing.T) {
 		if value == nil {
 			t.Fatalf("scope=%q 未返回采样", scope)
 		}
+		if scope == "" || scope == "process" {
+			encoded, err := json.Marshal(value)
+			var sample map[string]any
+			if err != nil || json.Unmarshal(encoded, &sample) != nil {
+				t.Fatalf("进程采样无效：%v", value)
+			}
+			for _, field := range []string{"rssMb", "heapUsedMb", "heapTotalMb", "gcCount", "sampledAt"} {
+				if _, ok := sample[field]; !ok {
+					t.Errorf("进程采样缺少 %s", field)
+				}
+			}
+		}
 		if scope == "both" {
 			combined, ok := value.(map[string]any)
 			if !ok || combined["process"] == nil || combined["host"] == nil {
@@ -76,65 +88,7 @@ func TestSampleScopesConsumeBackendTicketOnce(t *testing.T) {
 	}
 }
 
-func TestFrozenRustSampleProjectsLegacyRSSFields(t *testing.T) {
-	for _, version := range []string{"1", "2"} {
-		ctx := context.Background()
-		facade := domain.NewAgentFacade(domain.Deps{AgentAuthorize: func(ctx context.Context) error {
-			return tools.ConsumeBackend(ctx, tools.DispatchID(ctx))
-		}})
-		runtime, err := tools.NewManagedRuntime(ctx, Plugin(Deps{Facade: facade}, Config{}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		authority := tools.NewAuthority()
-		if err := runtime.SetAuthority(authority); err != nil {
-			t.Fatal(err)
-		}
-		args := tools.Arguments{}
-		binding := tools.AuthorizationBinding{OperationID: "operation-" + version, DispatchID: "dispatch-" + version, Tool: "platform_sample", ArgumentsDigest: tools.ArgumentsDigest(args)}
-		authorized, err := authority.Authorize(ctx, binding, nil, func(context.Context) error { return nil })
-		if err != nil {
-			t.Fatal(err)
-		}
-		authorized = tools.WithFrozenMetadata(authorized, tools.Metadata{Version: version})
-		value, err := runtime.Execute(authorized, "platform_sample", args)
-		if err != nil {
-			t.Fatal(err)
-		}
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var sample map[string]any
-		if err := json.Unmarshal(encoded, &sample); err != nil {
-			t.Fatalf("version %s returned an invalid sample %T: %v", version, value, err)
-		}
-		if version == "2" {
-			if sample["runtime"] != "go" || sample["sampledAt"] == nil {
-				t.Fatalf("Rust v2 compatibility projection lost its identity or timestamp: %+v", sample)
-			}
-			for _, key := range []string{"rssMb", "rssSource", "systemTotalMb"} {
-				if _, exists := sample[key]; !exists {
-					t.Errorf("Rust v2 compatibility projection is missing %s: %+v", key, sample)
-				}
-			}
-			for _, key := range []string{"heapUsedMb", "heapTotalMb", "gcCount"} {
-				if _, exists := sample[key]; exists {
-					t.Errorf("Rust v2 compatibility projection exposed %s: %+v", key, sample)
-				}
-			}
-		} else if sample["runtime"] != nil {
-			t.Errorf("Go v1 projection unexpectedly added runtime identity: %+v", sample)
-		} else if _, exists := sample["heapUsedMb"]; !exists {
-			t.Errorf("Go v1 projection lost Go runtime fields: %+v", sample)
-		}
-		if err := runtime.Close(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func TestSampleDescriptorRegisteredWithLegacyNames(t *testing.T) {
+func TestSampleDescriptorExcludesRetiredNames(t *testing.T) {
 	root := kardia.NewContext()
 	t.Cleanup(func() { _ = root.Fiber().Dispose(context.Background()) })
 	fibers, err := tools.Install(context.Background(), root, tools.Plugin, Plugin(Deps{Facade: &domain.AgentFacade{}}, Config{}))
@@ -169,10 +123,9 @@ func TestSampleDescriptorRegisteredWithLegacyNames(t *testing.T) {
 	if len(values) != 3 || values[0] != "process" || values[1] != "host" || values[2] != "both" {
 		t.Fatalf("scope 枚举不符：%v", values)
 	}
-	// 旧名保留注册供旧快照恢复。
 	for _, legacy := range []string{"platform_memory", "platform_metrics"} {
-		if _, kept := schemas[legacy]; !kept {
-			t.Fatalf("旧工具 %s 必须保留注册供旧快照恢复", legacy)
+		if _, kept := schemas[legacy]; kept {
+			t.Fatalf("旧工具 %s 不应保留注册", legacy)
 		}
 	}
 }

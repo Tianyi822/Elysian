@@ -1,8 +1,6 @@
 package platform
 
 import (
-	"context"
-	"errors"
 	"math"
 	"os"
 	"strconv"
@@ -266,17 +264,3 @@ func roundPercent(value float64) float64 {
 }
 
 func valuePtr(value float64) *float64 { return &value }
-
-// Metrics 返回宿主内存、CPU 与磁盘的只读采样；只读不写，不执行任何系统变更。
-func (f *AgentFacade) Metrics(ctx context.Context) (any, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if f == nil || f.authorize == nil {
-		return nil, errors.New("平台只读能力未授权")
-	}
-	if err := f.authorize(ctx); err != nil {
-		return nil, err
-	}
-	return f.metrics(), ctx.Err()
-}

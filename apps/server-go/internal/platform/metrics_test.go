@@ -183,15 +183,15 @@ func TestMetricsDisksDeduplicatesRootAndData(t *testing.T) {
 
 func TestAgentFacadeMetricsRequiresAuthorization(t *testing.T) {
 	facade := &AgentFacade{metrics: func() platformMetricsSample { return platformMetricsSample{} }}
-	if _, err := facade.Metrics(context.Background()); err == nil {
+	if _, _, err := facade.Sample(context.Background(), false, true); err == nil {
 		t.Fatal("未授权时 Metrics 必须拒绝")
 	}
 	denied := &AgentFacade{metrics: func() platformMetricsSample { return platformMetricsSample{} }, authorize: func(context.Context) error { return errors.New("denied") }}
-	if _, err := denied.Metrics(context.Background()); err == nil {
+	if _, _, err := denied.Sample(context.Background(), false, true); err == nil {
 		t.Fatal("授权失败时 Metrics 必须拒绝")
 	}
 	allowed := &AgentFacade{metrics: func() platformMetricsSample { return platformMetricsSample{SampledAt: "fixed"} }, authorize: func(context.Context) error { return nil }}
-	value, err := allowed.Metrics(context.Background())
+	_, value, err := allowed.Sample(context.Background(), false, true)
 	if err != nil {
 		t.Fatal(err)
 	}

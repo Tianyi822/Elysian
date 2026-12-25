@@ -40,22 +40,8 @@ func NewAgentFacade(deps Deps) *AgentFacade {
 	return f
 }
 
-func (f *AgentFacade) Memory(ctx context.Context) (any, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if f == nil || f.authorize == nil {
-		return nil, errors.New("平台只读能力未授权")
-	}
-	if err := f.authorize(ctx); err != nil {
-		return nil, err
-	}
-	return sampleFromUsage(f.usage()), ctx.Err()
-}
-
-// Sample 在一次派发内取进程与宿主采样。后端票据每次派发只能消费一次，因此两份
-// 读数必须共用这一个授权入口，不能由调用方连续调 Memory 与 Metrics。
-func (f *AgentFacade) Sample(ctx context.Context, wantProcess, wantHost, rssOnly bool) (process any, host any, err error) {
+// Sample 在一次授权内读取进程和宿主采样。
+func (f *AgentFacade) Sample(ctx context.Context, wantProcess, wantHost bool) (process any, host any, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -66,17 +52,7 @@ func (f *AgentFacade) Sample(ctx context.Context, wantProcess, wantHost, rssOnly
 		return nil, nil, err
 	}
 	if wantProcess {
-		sample := sampleFromUsage(f.usage())
-		process = sample
-		if rssOnly {
-			process = struct {
-				Runtime       string   `json:"runtime"`
-				RSSMb         *float64 `json:"rssMb"`
-				RSSSource     string   `json:"rssSource"`
-				SystemTotalMb *float64 `json:"systemTotalMb"`
-				SampledAt     string   `json:"sampledAt"`
-			}{"go", sample.RSSMb, sample.RSSSource, sample.SystemTotalMb, sample.SampledAt}
-		}
+		process = sampleFromUsage(f.usage())
 	}
 	if wantHost {
 		host = f.metrics()
