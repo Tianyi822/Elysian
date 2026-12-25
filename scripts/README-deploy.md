@@ -111,6 +111,10 @@ systemctl restart elysian
 
 服务以 root 运行以执行宿主安全操作，SQLite 子进程降权到 `elysian-sqlite`（UID/GID 2001）。`HOME=/var/lib/elysian`，因此数据根为 `/var/lib/elysian/.Elysian`。`/etc/default/elysian` 可配置 Docker/Caddy socket 等环境覆盖；端口仅使用 `config/panel-network.json` 的 `frontendPort` 和 `backendPort` 两个整数，配置损坏拒绝启动。请优先在设置页「保存并重启」修改端口，手写文件不会自动迁移 UFW 规则。
 
+正式安装和重新执行安装脚本会在停服前检查系统账号，按需创建禁止登录的 `elysian` 和 `elysian-sqlite`。已有同名账号身份不符、SQLite 的 UID 或 GID 2001 被占用、系统查询失败时，安装程序报告原因并中止。请先核对已有账号与文件归属。Linux 裸机上的 `ely-agent` 由面板服务在启动时单独校验和维护。
+
+「安全 → 用户管理」显示普通用户和实际存在的面板专用账号，支持按用户名、UID、类型和备注搜索。面板专用账号和保留名称下的异常身份均只读。列表刷新只读取系统状态。旧安装缺少 `elysian` 或 `elysian-sqlite` 时，需在维护窗口重新执行包含账号检查的安装脚本，单独刷新页面或在线更新程序不会补建这两个账号。
+
 程序版本在 `/opt/elysian/releases`，`current` 符号链接原子选择当前版本，`/usr/local/bin/elysian` 指向当前程序。root 拥有的维护程序在 `/opt/elysian/maintenance`；在线任务执行当前程序的独立副本，不受服务停止影响。
 
 ## 登录日志归属地
