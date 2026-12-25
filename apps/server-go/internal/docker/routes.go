@@ -376,9 +376,10 @@ func sseHandler(hub *eventsHub) http.HandlerFunc {
 					subscriber.push(sseStatusLive)
 				}
 			},
+			onClose: subscriber.close,
 		})
 		if err != nil {
-			if err == errMaxSubscribers {
+			if err == errMaxSubscribers || err == errHubClosed {
 				shared.SendError(w, http.StatusServiceUnavailable, err.Error())
 				return
 			}
@@ -389,6 +390,7 @@ func sseHandler(hub *eventsHub) http.HandlerFunc {
 
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache, no-transform")
+		w.Header().Set("X-Accel-Buffering", "no")
 		w.WriteHeader(http.StatusOK)
 
 		controller := http.NewResponseController(w)

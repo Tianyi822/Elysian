@@ -38,11 +38,12 @@ type Deps struct {
 
 // Stack 装配产出：路由器与向 database/websites 分发的事实。
 type Stack struct {
-	Agent  *AgentFacade
-	Router chi.Router
-	Engine seam.DockerTransport
-	Views  seam.DockerViews // ListImages/ListContainers/Policy/SelfContainerID
-	SelfID string           // 空串 = 未识别
+	Agent          *AgentFacade
+	Router         chi.Router
+	Engine         seam.DockerTransport
+	Views          seam.DockerViews // ListImages/ListContainers/Policy/SelfContainerID
+	SelfID         string           // 空串 = 未识别
+	CloseEventsHub func()
 	// Ready 是 socketReady（/version ≥1.41 探测结果）。LocalDemo 与容器双闸门
 	// 不满足时不探测、恒 false（dockerHostDeps.ts:93-95 早退语义）；仅 BareMetal
 	// 跳过容器闸门后才探测。websites/database 的整片 503 依赖此恒 false。
@@ -129,12 +130,13 @@ func Assemble(deps Deps) (Stack, error) {
 		logs:           deps.Logs,
 	})
 	return Stack{
-		Agent:  agent,
-		Router: router,
-		Engine: transport,
-		Views:  service,
-		SelfID: selfID,
-		Ready:  true,
+		Agent:          agent,
+		Router:         router,
+		Engine:         transport,
+		Views:          service,
+		SelfID:         selfID,
+		CloseEventsHub: hub.Close,
+		Ready:          true,
 	}, nil
 }
 

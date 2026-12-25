@@ -33,6 +33,9 @@ const (
 // errMaxSubscribers 第 9 个并发订阅者的拒绝错误（路由层转 503）。
 var errMaxSubscribers = errors.New("实时连接数已达上限")
 
+// errHubClosed 面板关停期间拒绝新容器事件流订阅（路由层转 503）。
+var errHubClosed = errors.New("面板正在关闭，容器事件流已结束")
+
 var imageResyncActions = map[string]bool{
 	"pull": true, "tag": true, "untag": true, "delete": true,
 }
@@ -51,6 +54,7 @@ type hubHandlers struct {
 	lastEventID string
 	onEvent     func(event, id, data string)
 	onStatus    func(status string) // "live" | "connecting"
+	onClose     func()
 }
 
 // eventsHubConfig hub 依赖注入（now/schedule 可注入供测试驱动假时钟）。
@@ -67,6 +71,7 @@ type eventsHub struct {
 	cfg eventsHubConfig
 
 	mu                 sync.Mutex
+	closed             bool
 	seq                int
 	subscribers        map[*hubHandlers]struct{}
 	streamGen          int
@@ -106,9 +111,35 @@ func newEventsHub(cfg eventsHubConfig) *eventsHub {
 	}
 }
 
+// Close 停止后台引擎流并通知全部活跃订阅者退出；重复调用幂等。
+func (h *eventsHub) Close() {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	h.closed = true
+	closers := make([]func(), 0, len(h.subscribers))
+	for sub := range h.subscribers {
+		if sub.onClose != nil {
+			closers = append(closers, sub.onClose)
+		}
+		delete(h.subscribers, sub)
+	}
+	h.stopHubLocked()
+	h.mu.Unlock()
+	for _, closeSub := range closers {
+		closeSub()
+	}
+}
+
 // Subscribe 订阅：超限错误、重放、状态上报、首订阅启动（全部同步完成后返回）。
 func (h *eventsHub) Subscribe(handlers hubHandlers) (func(), error) {
 	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return nil, errHubClosed
+	}
 	if len(h.subscribers) >= maxSubscribers {
 		h.mu.Unlock()
 		return nil, errMaxSubscribers
@@ -468,7 +499,9 @@ func (h *eventsHub) onDockerLine(line string) {
 
 	if eventType == "image" && imageResyncActions[action] {
 		h.mu.Lock()
-		h.scheduleImageResyncLocked()
+		if !h.closed {
+			h.scheduleImageResyncLocked()
+		}
 		h.mu.Unlock()
 		return
 	}
@@ -482,9 +515,11 @@ func (h *eventsHub) onDockerLine(line string) {
 	}
 
 	h.mu.Lock()
-	h.scheduleContainerRefreshLocked(containerID, func() {
-		h.handleContainerEngineEvent(action, containerID)
-	})
+	if !h.closed {
+		h.scheduleContainerRefreshLocked(containerID, func() {
+			h.handleContainerEngineEvent(action, containerID)
+		})
+	}
 	h.mu.Unlock()
 }
 
