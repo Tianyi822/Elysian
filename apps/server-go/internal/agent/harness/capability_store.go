@@ -20,13 +20,13 @@ func (m *Manager) environment(ctx context.Context, id string) (Environment, erro
 		names := []string{}
 		if m.deps.Tools != nil {
 			for _, schema := range m.deps.Tools.Schemas() {
-				if !retiredFromNewChats(schema.Name) && (allowed(schema.Name) || schema.Metadata.Exposure == "agent") {
+				if schema.Metadata.Exposure == "agent" {
 					names = append(names, schema.Name)
 				}
 			}
 		}
 		if len(names) == 0 && m.deps.Tools != nil {
-			names = toolmeta.LegacyBatchNames()
+			names = toolmeta.BatchNames()
 		}
 		if m.deps.Workspaces != nil {
 			names = append(names, TaskWorkspaceList, TaskWorkspaceRead, TaskWorkspaceWrite, TaskWorkspaceCopy, TaskWorkspaceMove, TaskWorkspaceDelete)
@@ -36,6 +36,9 @@ func (m *Manager) environment(ctx context.Context, id string) (Environment, erro
 	var e Environment
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &e)
+		if err == nil {
+			m.filterSavedTools(&e)
+		}
 	}
 	return e, err
 }
@@ -139,9 +142,9 @@ func (m *Manager) snapshotWithMode(ctx context.Context, e Environment, modern bo
 	if m.deps.Tools != nil {
 		for _, t := range m.deps.Tools.Schemas() {
 			for _, name := range e.Tools {
-				if name == t.Name && (allowed(name) || t.Metadata.Exposure == "agent") {
+				if name == t.Name && t.Metadata.Exposure == "agent" {
 					raw, _ := json.Marshal(t.Parameters)
-					s.Tools = append(s.Tools, Capability{Name: name, SearchNames: append([]string(nil), t.SearchNames...), Description: t.Description, Parameters: raw, Source: "builtin", ReadOnly: t.Metadata.ReadOnly || allowed(name), Metadata: t.Metadata, CatalogDigest: hstate.DigestJSON(t)})
+					s.Tools = append(s.Tools, Capability{Name: name, SearchNames: append([]string(nil), t.SearchNames...), Description: t.Description, Parameters: raw, Source: "builtin", ReadOnly: t.Metadata.ReadOnly, Metadata: t.Metadata, CatalogDigest: hstate.DigestJSON(t)})
 				}
 			}
 		}
@@ -320,11 +323,11 @@ func (m *Manager) ToolCatalog(ctx context.Context, sessionID, domain string, ava
 	entries := map[string]ToolCatalogEntry{}
 	if m.deps.Tools != nil {
 		for _, schema := range m.deps.Tools.Schemas() {
-			if retiredFromNewChats(schema.Name) || (schema.Metadata.Exposure != "agent" && !allowed(schema.Name)) {
+			if schema.Metadata.Exposure != "agent" {
 				continue
 			}
 			_, chosen := selected[schema.Name]
-			entry := ToolCatalogEntry{PublicSchema: schema, Source: "builtin", ReadOnly: schema.Metadata.ReadOnly || allowed(schema.Name), Selected: chosen, Available: true, Ref: RevisionRef{ID: "builtin", Revision: 1}}
+			entry := ToolCatalogEntry{PublicSchema: schema, Source: "builtin", ReadOnly: schema.Metadata.ReadOnly, Selected: chosen, Available: true, Ref: RevisionRef{ID: "builtin", Revision: 1}}
 			entries[schema.Name] = entry
 		}
 	}

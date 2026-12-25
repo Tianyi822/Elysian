@@ -387,6 +387,7 @@ func (a *agentExecution) sharedContextHistory(ctx context.Context) ([]model.Mess
 
 func (a *agentExecution) tools(ctx context.Context) ([]model.Tool, error) {
 	if a.run.Snapshot != nil {
+		visible := a.manager.discoverable(*a.run.Snapshot)
 		if a.onDemandTools() {
 			if a.run.Snapshot.ToolLoading == onDemandToolsV2 {
 				state, err := a.manager.loadedToolsV2(ctx, a.run.ID, *a.run.Snapshot)
@@ -397,15 +398,15 @@ func (a *agentExecution) tools(ctx context.Context) ([]model.Tool, error) {
 				for _, name := range state.Retained {
 					loaded[name] = true
 				}
-				return a.run.Snapshot.VisibleModelToolsInOrder(loaded, state.Order), nil
+				return visible.VisibleModelToolsInOrder(loaded, state.Order), nil
 			}
 			loaded, err := a.loadedToolNames(ctx)
 			if err != nil {
 				return nil, err
 			}
-			return a.run.Snapshot.VisibleModelTools(loaded), nil
+			return visible.VisibleModelTools(loaded), nil
 		}
-		return a.run.Snapshot.ModelTools(), nil
+		return visible.ModelTools(), nil
 	}
 	m := a.manager
 	var out []model.Tool

@@ -76,7 +76,7 @@ func (e *Extensions) SnapshotForAgent(ctx context.Context, env Environment, mode
 	builtinNames := map[string]bool{}
 	if e.BuiltinSchemas != nil {
 		for _, schema := range e.BuiltinSchemas() {
-			if schema.Metadata.Exposure == "agent" || allowed(schema.Name) {
+			if schema.Metadata.Exposure == "agent" {
 				builtinNames[schema.Name] = true
 			}
 		}

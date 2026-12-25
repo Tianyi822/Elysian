@@ -76,7 +76,7 @@ func ordinaryChatDiscovery(a *agentExecution) bool {
 }
 
 func toolInventoryPrompt(a *agentExecution) string {
-	inventory, _ := json.Marshal(a.run.Snapshot.ToolInventory())
+	inventory, _ := json.Marshal(a.manager.discoverable(*a.run.Snapshot).ToolInventory())
 	return "\n本轮可用工具目录摘要（服务端事实，total 不含内部搜索入口，domains 为各领域工具数量，notes 为各域能力边界（含不提供的能力））：" + string(inventory)
 }
 
