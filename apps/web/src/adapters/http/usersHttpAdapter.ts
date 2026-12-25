@@ -1,6 +1,6 @@
 import { createDomainJsonClient } from './domainJson'
 import type { HostUser, HostUserLoginMethod, HostUserStatus } from '@elysian/contracts'
-import { HOST_USER_LOGIN_METHODS, HOST_USER_STATUSES } from '@elysian/contracts'
+import { HOST_USER_ACCOUNT_TYPE_LABELS, HOST_USER_LOGIN_METHODS, HOST_USER_STATUSES } from '@elysian/contracts'
 import type { UserAdapter } from '../../contracts/adapters'
 
 /*
@@ -17,11 +17,18 @@ function asObject(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
-/** 校验单个账号条目：六字段齐全，登录方式与状态限契约枚举，note 与 createdAt 容忍 null。 */
+/** 校验单个账号条目：身份字段齐全，登录方式与状态限契约枚举，note 与 createdAt 容忍 null。 */
 export function parseHostUser(value: unknown): HostUser {
   const row = asObject(value)
   if (typeof row.id !== 'string' || typeof row.name !== 'string' || typeof row.isAdmin !== 'boolean') {
     throw new Error('主机账号条目响应无效')
+  }
+  const { uid, accountType, readOnly, readOnlyReason } = row
+  if (typeof uid !== 'number' || !Number.isSafeInteger(uid) || uid < 0 ||
+    typeof accountType !== 'string' || !Object.hasOwn(HOST_USER_ACCOUNT_TYPE_LABELS, accountType) ||
+    typeof readOnly !== 'boolean' || readOnly !== (accountType !== 'regular') ||
+    typeof readOnlyReason !== 'string' || readOnly !== Boolean(readOnlyReason.trim())) {
+    throw new Error('主机账号身份响应无效')
   }
   const loginMethod = row.loginMethod
   if (
@@ -44,6 +51,10 @@ export function parseHostUser(value: unknown): HostUser {
   }
   return {
     id: row.id,
+    uid,
+    accountType: accountType as HostUser['accountType'],
+    readOnly,
+    readOnlyReason,
     name: row.name,
     isAdmin: row.isAdmin,
     loginMethod: loginMethod as HostUserLoginMethod,

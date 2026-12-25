@@ -16,6 +16,7 @@ import {
 const realUserRow = {
   id: 'chenyi',
   name: 'chenyi',
+  uid: 1001, accountType: 'regular', readOnly: false, readOnlyReason: '',
   isAdmin: true,
   loginMethod: 'password-or-key',
   status: 'active',
@@ -26,6 +27,7 @@ const realUserRow = {
 const mockUserRow = {
   id: 'user-ops',
   name: 'ops',
+  uid: 1001, accountType: 'regular', readOnly: false, readOnlyReason: '',
   isAdmin: true,
   loginMethod: 'key',
   status: 'active',
@@ -34,6 +36,14 @@ const mockUserRow = {
 }
 
 describe('parseHostUser', () => {
+  it('保留专用账号身份，拒绝未知类型、无效 UID 和互相矛盾的权限', () => {
+    const agent = { ...realUserRow, name: 'ely-agent', id: 'ely-agent', uid: 998, accountType: 'ely-agent', readOnly: true, readOnlyReason: 'Ely 专用' }
+    expect(parseHostUser(agent)).toEqual(agent)
+    for (const invalid of [{ uid: -1 }, { uid: 1.5 }, { accountType: 'unknown' }, { readOnly: false }, { readOnlyReason: '' }]) {
+      expect(() => parseHostUser({ ...agent, ...invalid })).toThrow('身份响应无效')
+    }
+  })
+
   it('接受真实实现条目：createdAt 为 null 也放行', () => {
     expect(parseHostUser(realUserRow)).toEqual(realUserRow)
   })

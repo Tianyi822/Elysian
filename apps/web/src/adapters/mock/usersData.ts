@@ -7,8 +7,12 @@ import { isValidHostUserName } from '@elysian/contracts'
  * 刷新回到种子状态。
  */
 
+const regular = { accountType: 'regular', readOnly: false, readOnlyReason: '' } as const
+const service = { isAdmin: false, loginMethod: 'none', status: 'active', readOnly: true, note: null, createdAt: null } as const
+
 export const SEED_HOST_USERS: readonly HostUser[] = [
   {
+    ...regular, uid: 1007,
     id: 'user-deploy',
     name: 'deploy',
     isAdmin: true,
@@ -18,6 +22,7 @@ export const SEED_HOST_USERS: readonly HostUser[] = [
     createdAt: '2025-06-20T10:12:00+08:00',
   },
   {
+    ...regular, uid: 1006,
     id: 'user-monitor',
     name: 'monitor',
     isAdmin: false,
@@ -27,6 +32,7 @@ export const SEED_HOST_USERS: readonly HostUser[] = [
     createdAt: '2025-05-05T09:30:00+08:00',
   },
   {
+    ...regular, uid: 1005,
     id: 'user-lisi',
     name: 'lisi',
     isAdmin: false,
@@ -36,6 +42,7 @@ export const SEED_HOST_USERS: readonly HostUser[] = [
     createdAt: '2025-04-02T14:05:31+08:00',
   },
   {
+    ...regular, uid: 1004,
     id: 'user-wangwu',
     name: 'wangwu',
     isAdmin: false,
@@ -45,6 +52,7 @@ export const SEED_HOST_USERS: readonly HostUser[] = [
     createdAt: '2025-03-12T09:20:14+08:00',
   },
   {
+    ...regular, uid: 1003,
     id: 'user-zhangsan',
     name: 'zhangsan',
     isAdmin: false,
@@ -54,6 +62,7 @@ export const SEED_HOST_USERS: readonly HostUser[] = [
     createdAt: '2025-02-18T10:41:07+08:00',
   },
   {
+    ...regular, uid: 1002,
     id: 'user-ops',
     name: 'ops',
     isAdmin: true,
@@ -63,6 +72,7 @@ export const SEED_HOST_USERS: readonly HostUser[] = [
     createdAt: '2025-01-06T08:15:00+08:00',
   },
   {
+    ...regular, uid: 1001,
     id: 'user-backup',
     name: 'backup',
     isAdmin: false,
@@ -73,6 +83,7 @@ export const SEED_HOST_USERS: readonly HostUser[] = [
     createdAt: '2024-12-20T17:33:52+08:00',
   },
   {
+    ...regular, uid: 1000,
     id: 'user-audit',
     name: 'audit',
     isAdmin: false,
@@ -81,6 +92,18 @@ export const SEED_HOST_USERS: readonly HostUser[] = [
     status: 'disabled',
     note: '外部审计账号，已停用',
     createdAt: '2024-10-15T16:40:00+08:00',
+  },
+  {
+    ...service, id: 'user-ely-agent', name: 'ely-agent', uid: 998, accountType: 'ely-agent',
+    readOnlyReason: '用于 Ely 宿主命令执行，由面板启动流程维护。',
+  },
+  {
+    ...service, id: 'user-elysian', name: 'elysian', uid: 999, accountType: 'panel',
+    readOnlyReason: '用于面板数据目录管理，由安装程序维护。',
+  },
+  {
+    ...service, id: 'user-elysian-sqlite', name: 'elysian-sqlite', uid: 2001, accountType: 'sqlite',
+    readOnlyReason: '用于 SQLite 降权运行，由安装程序维护。',
   },
 ]
 
@@ -105,7 +128,8 @@ export function findHostUserById(userId: string): HostUser | undefined {
 
 /** 新账号插到最前：列表按创建时间倒序，刚建的账号就该在第一条。 */
 export function addHostUser(name: string, input: HostUserInput, createdAt: string): HostUser {
-  const user: HostUser = { id: `user-${name}`, name, createdAt, ...input }
+  const uid = Math.max(...users.map(user => user.uid), 999) + 1
+  const user: HostUser = { ...regular, uid, id: `user-${name}`, name, createdAt, ...input }
   users = [user, ...users]
   return { ...user }
 }
@@ -113,6 +137,7 @@ export function addHostUser(name: string, input: HostUserInput, createdAt: strin
 export function updateHostUser(userId: string, input: HostUserInput): HostUser {
   const existing = users.find((user) => user.id === userId)
   if (!existing) throw new Error(`未找到主机账号 ${userId}`)
+  if (existing.readOnly) throw new Error(existing.readOnlyReason)
   const next: HostUser = { ...existing, ...input }
   users = users.map((user) => (user.id === userId ? next : user))
   return { ...next }
@@ -121,6 +146,7 @@ export function updateHostUser(userId: string, input: HostUserInput): HostUser {
 export function removeHostUser(userId: string): void {
   const existing = users.find((user) => user.id === userId)
   if (!existing) throw new Error(`未找到主机账号 ${userId}`)
+  if (existing.readOnly) throw new Error(existing.readOnlyReason)
   users = users.filter((user) => user.id !== userId)
 }
 

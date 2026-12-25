@@ -1,4 +1,4 @@
-import { isValidHostUserName, type HostUser, type HostUserInput } from '@elysian/contracts'
+import { isReservedHostUserName, isValidHostUserName, type HostUser, type HostUserInput } from '@elysian/contracts'
 import type { UserAdapter } from '../../contracts/adapters'
 import { MOCK_SYSTEM_SYNC_DELAY_MS } from './mockSyncDelay'
 import {
@@ -20,6 +20,7 @@ export class MockUserAdapter implements UserAdapter {
     if (!isValidHostUserName(input.name)) {
       throw new Error('用户名只能用小写字母、数字、下划线与连字符，且由字母或下划线开头')
     }
+    if (isReservedHostUserName(input.name)) throw new Error(`不能创建系统保留账号：${input.name}`)
     if (findHostUserByName(input.name)) throw new Error(`用户名已存在：${input.name}`)
     // mock 不消费 password：真实实现的 chpasswd 路径在演示态不存在，字段在这里丢弃、不落数据集。
     const { name, password: _password, ...rest } = input
@@ -34,8 +35,8 @@ export class MockUserAdapter implements UserAdapter {
 
   async remove(userId: string): Promise<void> {
     // 账号没了，授权它的密钥也就登不进去，一并从演示数据集里移除。
-    removeSshLoginKeysByUser(userId)
     removeHostUser(userId)
+    removeSshLoginKeysByUser(userId)
   }
 
   async syncFromSystem(): Promise<{ total: number }> {

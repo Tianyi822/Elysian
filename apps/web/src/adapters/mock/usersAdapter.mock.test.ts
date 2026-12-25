@@ -18,7 +18,15 @@ beforeEach(() => {
 })
 
 describe('主机账号 mock adapter', () => {
-  it('种子：八个账号，按创建时间倒序，管理员与禁止登录各有一例', async () => {
+  it('拒绝预占保留名称和修改、删除专用账号', async () => {
+    const input = { loginMethod: 'none', status: 'active', isAdmin: false, note: null } as const
+    await expect(users.create({ ...input, name: 'elysian-build' })).rejects.toThrow('保留账号')
+    await expect(users.update('user-ely-agent', input)).rejects.toThrow('Ely')
+    await expect(users.remove('user-elysian-sqlite')).rejects.toThrow('SQLite')
+    expect(await users.list()).toEqual(SEED_HOST_USERS)
+  })
+
+  it('种子：普通账号按创建时间倒序，专用账号排在末尾', async () => {
     const list = await users.list()
 
     expect(list).toHaveLength(SEED_HOST_USERS.length)
@@ -30,9 +38,9 @@ describe('主机账号 mock adapter', () => {
       'zhangsan',
       'ops',
       'backup',
-      'audit',
+      'audit', 'ely-agent', 'elysian', 'elysian-sqlite',
     ])
-    // mock 保持种子值：createdAt 全部非 null；真实实现才恒为 null（契约允许两者共存）。
+    // 专用账号没有创建时间。
     const createdAt = list.map((user) => (user.createdAt === null ? Number.NEGATIVE_INFINITY : new Date(user.createdAt).getTime()))
     expect([...createdAt].sort((a, b) => b - a)).toEqual(createdAt)
     expect(list.find((user) => user.name === 'ops')?.isAdmin).toBe(true)
