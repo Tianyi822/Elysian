@@ -381,6 +381,49 @@ func TestLoginRateLimitScopedPerClientIP(t *testing.T) {
 	}
 }
 
+type errCurrentCredentialsStore struct{ err error }
+
+func (f *errCurrentCredentialsStore) Current() (*PanelCredentials, error) { return nil, f.err }
+func (f *errCurrentCredentialsStore) Write(string) (*PanelCredentials, error) {
+	return nil, f.err
+}
+func (f *errCurrentCredentialsStore) Update(*PanelCredentials, string, string) (*PanelCredentials, error) {
+	return nil, f.err
+}
+
+func TestAuthMiddlewaresSanitizeInternalIO500(t *testing.T) {
+	secretErr := fmt.Errorf("open /var/lib/elysian/private/panel-credentials.json: permission denied")
+	deps := Deps{
+		Enabled:      true,
+		Credentials:  &errCurrentCredentialsStore{err: secretErr},
+		Sessions:     NewMemorySessionStore(nil),
+		SessionConns: NewSessionConnections(),
+	}
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	for _, tc := range []struct {
+		name string
+		mw   func(http.Handler) http.Handler
+	}{
+		{"regular", RequireSession(deps)},
+		{"stream", RequireSessionStream(deps)},
+		{"websocket", RequireSessionWebSocket(deps)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/events", nil)
+			req.Header.Set("Cookie", "elysian_session=valid-looking-id")
+			rec := httptest.NewRecorder()
+			tc.mw(okHandler).ServeHTTP(rec, req)
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("期望 500，实际 %d", rec.Code)
+			}
+			if strings.Contains(rec.Body.String(), "/var/lib/elysian") || strings.Contains(rec.Body.String(), "permission denied") {
+				t.Fatalf("鉴权层 500 不得泄露宿主内部路径或底层错误：%s", rec.Body.String())
+			}
+			wantStatusBody(t, rec, http.StatusInternalServerError, "鉴权服务暂时不可用")
+		})
+	}
+}
+
 func TestLoginCookieSecureSuffix(t *testing.T) {
 	f := newRoutesFixture(t, func(deps *Deps) {
 		deps.CookieSecure = true

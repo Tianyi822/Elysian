@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"elysian/server/internal/applog"
 	"elysian/server/internal/middleware"
 	"elysian/server/internal/paths"
 	"elysian/server/internal/seam"
@@ -171,12 +172,14 @@ func RequireSession(deps Deps) func(http.Handler) http.Handler {
 			}
 			epoch, err := resolved.currentPwdEpoch()
 			if err != nil {
-				shared.SendError(w, http.StatusInternalServerError, err.Error())
+				applog.Default().Printf("auth.RequireSession 读取凭据代次失败：%v", err)
+				shared.SendError(w, http.StatusInternalServerError, authServiceUnavailableMessage)
 				return
 			}
 			session, err := resolved.sessions.Validate(sessionID, epoch)
 			if err != nil {
-				shared.SendError(w, http.StatusInternalServerError, err.Error())
+				applog.Default().Printf("auth.RequireSession 校验会话失败：%v", err)
+				shared.SendError(w, http.StatusInternalServerError, authServiceUnavailableMessage)
 				return
 			}
 			if session == nil {

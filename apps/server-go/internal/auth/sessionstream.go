@@ -6,9 +6,12 @@ import (
 	"sync"
 	"time"
 
+	"elysian/server/internal/applog"
 	"elysian/server/internal/seam"
 	"elysian/server/internal/shared"
 )
+
+const authServiceUnavailableMessage = "鉴权服务暂时不可用"
 
 // RequireSessionStream 用于装配层明确选择的只读长连接。开流与重连都不续空闲期；
 // 主动撤销立即取消请求，CLI 改密与自然过期每秒被动复验。不向业务域泄露登录身份。
@@ -51,7 +54,8 @@ func requireSessionStream(deps Deps, startTicks func() (<-chan time.Time, func()
 			}
 			session, err := check()
 			if err != nil {
-				shared.SendError(w, http.StatusInternalServerError, err.Error())
+				applog.Default().Printf("auth.RequireSessionStream 校验会话失败：%v", err)
+				shared.SendError(w, http.StatusInternalServerError, authServiceUnavailableMessage)
 				return
 			}
 			if session == nil || ctx.Err() != nil {

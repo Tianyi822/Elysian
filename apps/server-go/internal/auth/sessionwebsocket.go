@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"elysian/server/internal/applog"
 	"elysian/server/internal/seam"
 	"elysian/server/internal/shared"
 )
@@ -49,12 +50,14 @@ func requireSessionWebSocket(deps Deps, startTicks func() (<-chan time.Time, fun
 			defer unregister()
 			epoch, err := resolved.currentPwdEpoch()
 			if err != nil {
-				shared.SendError(w, http.StatusInternalServerError, err.Error())
+				applog.Default().Printf("auth.RequireSessionWebSocket 读取凭据代次失败：%v", err)
+				shared.SendError(w, http.StatusInternalServerError, authServiceUnavailableMessage)
 				return
 			}
 			session, err := resolved.sessions.Validate(id, epoch)
 			if err != nil {
-				shared.SendError(w, http.StatusInternalServerError, err.Error())
+				applog.Default().Printf("auth.RequireSessionWebSocket 校验会话失败：%v", err)
+				shared.SendError(w, http.StatusInternalServerError, authServiceUnavailableMessage)
 				return
 			}
 			if session == nil || ctx.Err() != nil {
