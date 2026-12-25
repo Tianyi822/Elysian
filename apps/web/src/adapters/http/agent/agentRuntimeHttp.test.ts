@@ -25,6 +25,14 @@ const INFO_BODY = {
 }
 
 describe('parseAgentRuntimeInfo', () => {
+  it('读取当前 Docker 上下文查询并拒绝退役的批处理工具', () => {
+    const report = (name: string) => ({ ...INFO_BODY, tools: [{ name, parameters: { type: 'object' } }] })
+    expect(parseAgentRuntimeInfo(report('docker_context_view')).tools[0]?.name).toBe('docker_context_view')
+    for (const retired of ['docker_policy_view', 'docker_self_container']) {
+      expect(() => parseAgentRuntimeInfo(report(retired))).toThrow('Agent 运行时工具描述无效')
+    }
+  })
+
   it('在运行时根级读取分层存储健康并拒绝无效值', () => {
     const storageHealth = { read: 'ready', write: 'ready', records: 'unavailable', recovery: 'retrying' }
     const info = parseAgentRuntimeInfo({ ...INFO_BODY, storageHealth })

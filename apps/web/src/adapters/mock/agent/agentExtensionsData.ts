@@ -93,7 +93,7 @@ function seedData(empty = false): ExtensionsData {
       seedSkill({
         id: 'skill-demo-incident', revision: 2, enabled: true,
         name: 'incident-triage', description: '按运维手册分流当前事故：先核对告警面，再定位变更窗口。',
-        allowedTools: 'docker_containers_list, docker_policy_view',
+        allowedTools: 'docker_containers_list, docker_context_view',
         source: { kind: 'git', url: 'https://git.example.com/ops/incident-triage.git', ref: 'v1.2.0', commit: '9f1e2a4c5d6e7f8012a3b4c5d6e7f8012a3b4c5' },
         digest: 'sha256-demo-skill-incident', bytes: 28672, files: DEMO_SKILL_FILES, minutes: 4320,
       }),

@@ -74,9 +74,9 @@ describe('真实任务运行共享契约', () => {
     for (const label of Object.values(RUNTIME_RUN_STATUS_LABELS)) expect(label).toMatch(/[\u4e00-\u9fff]/)
   })
 
-  it('批处理白名单保持四个无参数 Docker 查询', () => {
+  it('批处理只接受三个无参数 Docker 查询', () => {
     expect(RUNTIME_TOOL_NAMES).toEqual([
-      'docker_containers_list', 'docker_images_list', 'docker_policy_view', 'docker_self_container',
+      'docker_containers_list', 'docker_images_list', 'docker_context_view',
     ])
   })
 

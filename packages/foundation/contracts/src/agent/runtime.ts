@@ -14,9 +14,9 @@ export const RUNTIME_RUN_STATUS_LABELS: Record<RuntimeRunStatus, string> = {
   cancelled: '已取消', interrupted: '运行中断',
 }
 
-/** tool-batch/v1 只接受这四个无参数、只读 Docker 工具。 */
+/** tool-batch/v1 只接受这三个无参数、只读 Docker 工具。 */
 export const RUNTIME_TOOL_NAMES = [
-  'docker_containers_list', 'docker_images_list', 'docker_policy_view', 'docker_self_container',
+  'docker_containers_list', 'docker_images_list', 'docker_context_view',
 ] as const
 export type RuntimeToolName = (typeof RUNTIME_TOOL_NAMES)[number]
 export type RuntimeStep = { tool: RuntimeToolName; args: Readonly<Record<string, never>> }
