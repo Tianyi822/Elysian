@@ -11,7 +11,7 @@ import {
   type CSSProperties,
   useEffect,
   useRef,
-  useState,
+  useSyncExternalStore,
 } from "react";
 import { mediaQuery, observeMediaQuery } from "../../utils/mediaQuery";
 
@@ -19,6 +19,29 @@ const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
 function readDarkTheme() {
   return typeof document === "undefined" || document.documentElement.dataset.theme !== "light";
+}
+
+// 同屏多个加载图标共享页面级订阅，画布可见性仍由各实例单独管理。
+const listeners = new Set<() => void>()
+let stop: (() => void) | undefined
+let media: MediaQueryList | undefined
+function subscribeAppearance(update: () => void) {
+  listeners.add(update)
+  if (!stop) {
+    const notify = () => listeners.forEach(listener => listener())
+    const observer = new MutationObserver(notify)
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    media = mediaQuery(REDUCED_MOTION)
+    const unsubscribe = observeMediaQuery(media, notify)
+    stop = () => { observer.disconnect(); unsubscribe(); media = undefined }
+  }
+  return () => {
+    listeners.delete(update)
+    if (!listeners.size) { stop?.(); stop = undefined }
+  }
+}
+function appearance() {
+  return (readDarkTheme() ? 1 : 0) | ((media ?? mediaQuery(REDUCED_MOTION))?.matches ? 2 : 0)
 }
 
 /* =========================================================
@@ -245,25 +268,9 @@ export function ThinkingOrb({
   const animationRef = useRef<number | null>(null);
   const timeRef = useRef(0);
   const lastTimeRef = useRef(0);
-  const [reducedMotion, setReducedMotion] = useState(() => mediaQuery(REDUCED_MOTION)?.matches ?? false);
-  const [detectedDark, setDetectedDark] = useState(readDarkTheme);
-
-  useEffect(() => {
-    if (dark !== undefined || typeof document === "undefined") return;
-
-    const checkTheme = () => setDetectedDark(readDarkTheme());
-
-    checkTheme();
-
-    const observer = new MutationObserver(checkTheme);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme"],
-    });
-
-    return () => observer.disconnect();
-  }, [dark]);
-
+  const preference = useSyncExternalStore(subscribeAppearance, appearance)
+  const reducedMotion = Boolean(preference & 2)
+  const detectedDark = Boolean(preference & 1)
   const isDark = (dark ?? detectedDark) !== inverted;
   const frozen = paused || reducedMotion;
 
@@ -280,14 +287,6 @@ export function ThinkingOrb({
   useEffect(() => {
     particlesRef.current = createMinimalParticles(particleCount);
   }, [particleCount]);
-
-  // Reduced motion support
-  useEffect(() => {
-    const media = mediaQuery(REDUCED_MOTION);
-    const update = () => setReducedMotion(media?.matches ?? false);
-    update();
-    return observeMediaQuery(media, update);
-  }, []);
 
   // Main Canvas Render Loop
   useEffect(() => {
