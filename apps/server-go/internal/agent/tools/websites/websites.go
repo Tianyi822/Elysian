@@ -166,12 +166,7 @@ func (s *Service) CaddyConfig(access *kardia.Context) (CaddySummary, error) {
 
 // AgentSchemas 与完整网站插件使用同一组描述符，只公开定义，不装配服务或派发处理器。
 func AgentSchemas() []tools.PublicSchema {
-	descriptors := (&Service{}).descriptors(true)
-	schemas := make([]tools.PublicSchema, 0, len(descriptors))
-	for _, d := range descriptors {
-		schemas = append(schemas, d.Public())
-	}
-	return schemas
+	return tools.AgentSchemas((&Service{}).descriptors(true))
 }
 
 func (s *Service) descriptors(includeAgent bool) []tools.Descriptor {
@@ -190,7 +185,7 @@ func (s *Service) descriptors(includeAgent bool) []tools.Descriptor {
 		},
 	}
 	for i := range descriptors {
-		descriptors[i].Metadata = tools.Metadata{Domain: "website", Action: descriptors[i].Name, Effect: "read", Exposure: "agent", ReadOnly: true, Default: true, Version: "1"}
+		descriptors[i].Metadata = tools.Metadata{Domain: "website", Backend: "domain", Action: descriptors[i].Name, Effect: "read", Exposure: "agent", ReadOnly: true, Default: true, Version: "1"}
 		if descriptors[i].Name == "website_list" {
 			descriptors[i].Metadata.Version = "2"
 		}
