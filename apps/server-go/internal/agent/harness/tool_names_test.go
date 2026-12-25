@@ -28,19 +28,19 @@ func TestKernelToolNamesAndSchemas(t *testing.T) {
 	}
 }
 
-func TestLegacyToolBatchFallbackOrder(t *testing.T) {
-	want := []string{"docker_containers_list", "docker_images_list", "docker_policy_view", "docker_self_container"}
-	names := toolmeta.LegacyBatchNames()
+func TestToolBatchFallbackOrder(t *testing.T) {
+	want := []string{"docker_containers_list", "docker_images_list", "docker_context_view"}
+	names := toolmeta.BatchNames()
 	if !reflect.DeepEqual(names, want) {
-		t.Fatalf("legacy fallback order: %v", names)
+		t.Fatalf("batch fallback order: %v", names)
 	}
 	names[0] = "docker_container_power"
 	for _, name := range want {
 		if !allowed(name) {
-			t.Errorf("legacy readonly tool missing: %s", name)
+			t.Errorf("batch readonly tool missing: %s", name)
 		}
 	}
-	if allowed(names[0]) || !reflect.DeepEqual(toolmeta.LegacyBatchNames(), want) {
-		t.Fatal("changing the fallback slice changed the legacy batch allowlist")
+	if allowed(names[0]) || !reflect.DeepEqual(toolmeta.BatchNames(), want) {
+		t.Fatal("changing the fallback slice changed the batch allowlist")
 	}
 }

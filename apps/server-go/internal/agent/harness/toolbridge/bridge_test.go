@@ -101,8 +101,8 @@ func TestUnavailableBridgeHasNoExecutableTools(t *testing.T) {
 
 func TestBridgeEnforcesAllowlistAndSchema(t *testing.T) {
 	b := newBridge(t, &fakeViews{})
-	if len(b.Schemas()) != 4 {
-		t.Fatalf("只允许四条工具：%v", b.Schemas())
+	if len(b.Schemas()) != 3 {
+		t.Fatalf("只允许三条工具：%v", b.Schemas())
 	}
 	if _, err := b.Execute(context.Background(), "registry_host_check", map[string]any{"host": "example.com"}); err == nil {
 		t.Fatal("非允许工具必须在 DNS 前被拒绝")
@@ -110,8 +110,8 @@ func TestBridgeEnforcesAllowlistAndSchema(t *testing.T) {
 	if _, err := b.Execute(context.Background(), "docker_containers_list", map[string]any{"unexpected": true}); err == nil {
 		t.Fatal("未声明参数必须拒绝")
 	}
-	value, err := b.Execute(context.Background(), "docker_self_container", nil)
-	if err != nil || value.(map[string]any)["id"] != "panel-id" {
+	value, err := b.Execute(context.Background(), "docker_context_view", nil)
+	if err != nil || value.(map[string]any)["self_container_id"] != "panel-id" {
 		t.Fatalf("工具结果：%v %v", value, err)
 	}
 	if err := b.Close(context.Background()); err != nil {
@@ -120,7 +120,7 @@ func TestBridgeEnforcesAllowlistAndSchema(t *testing.T) {
 	if b.Available() {
 		t.Fatal("关闭后不得可用")
 	}
-	if _, err := b.Execute(context.Background(), "docker_self_container", nil); err == nil {
+	if _, err := b.Execute(context.Background(), "docker_context_view", nil); err == nil {
 		t.Fatal("关闭后不得新建调用")
 	}
 }

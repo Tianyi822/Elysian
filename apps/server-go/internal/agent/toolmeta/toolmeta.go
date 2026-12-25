@@ -3,62 +3,15 @@ package toolmeta
 
 import "slices"
 
-// 该顺序是旧 tool-batch 目录的回退环境顺序。
-var legacyBatch = [...]string{
-	"docker_containers_list", "docker_images_list", "docker_policy_view", "docker_self_container",
-}
+// 批量任务只接受固定的无参数只读查询。
+var batch = [...]string{"docker_containers_list", "docker_images_list", "docker_context_view"}
 
-func LegacyBatchNames() []string { return slices.Clone(legacyBatch[:]) }
+func BatchNames() []string { return slices.Clone(batch[:]) }
 
-func LegacyBatchAllowed(name string) bool { return slices.Contains(legacyBatch[:], name) }
-
-var retiredPlatform = map[string]string{
-	"docker_container_start":   "docker_container_power",
-	"docker_container_stop":    "docker_container_power",
-	"docker_container_restart": "docker_container_power",
-	"docker_policy_view":       "docker_context_view",
-	"docker_self_container":    "docker_context_view",
-	"website_start":            "docker_container_power",
-	"website_stop":             "docker_container_power",
-	"website_source_analysis":  "website_source_get",
-	"website_deployment_logs":  "website_deployment_get",
-	"docker_image_pull_logs":   "docker_image_pull_get",
-	"registry_host_check":      "docker_registry_probe",
-	"platform_memory":          "platform_sample",
-	"platform_metrics":         "platform_sample",
-}
-
-func PlatformReplacement(name string) (string, bool) {
-	replacement, retired := retiredPlatform[name]
-	return replacement, retired
-}
+func BatchAllowed(name string) bool { return slices.Contains(batch[:], name) }
 
 const (
 	DatabaseInstanceCheck  = "database_instance_check"
 	DatabaseLogicalDelete  = "database_logical_delete"
 	DatabaseInstanceDelete = "database_instance_delete"
-
-	DatabaseList            = "database_list"
-	DatabaseMetadata        = "database_metadata"
-	DatabaseMetrics         = "database_metrics"
-	DatabaseDiscover        = "database_discover"
-	DatabaseCreate          = "database_create"
-	DatabaseReconcile       = "database_reconcile"
-	DatabaseRemove          = "database_remove"
-	DatabaseContainerRemove = "database_container_remove"
-	DatabaseStart           = "database_start"
-	DatabaseStop            = "database_stop"
-	DatabaseTaskStatus      = "database_task_status"
-	DatabaseTaskLogs        = "database_task_logs"
-	DatabaseTaskCancel      = "database_task_cancel"
 )
-
-func RetiredDatabase(name string) bool {
-	switch name {
-	case DatabaseList, DatabaseMetadata, DatabaseMetrics, DatabaseDiscover,
-		DatabaseCreate, DatabaseReconcile, DatabaseRemove, DatabaseContainerRemove,
-		DatabaseStart, DatabaseStop, DatabaseTaskStatus, DatabaseTaskLogs, DatabaseTaskCancel:
-		return true
-	}
-	return false
-}

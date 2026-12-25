@@ -15,13 +15,13 @@ import (
 
 // Bridge 持有工具插件与调用作用域；真实域对象仍归宿主所有。
 type Bridge struct {
-	runtime *tools.Runtime
-	legacy  bool
+	runtime   *tools.Runtime
+	batchOnly bool
 }
 
 // New 允许无 Docker 视图时构造不可用接缝，历史读取不依赖 Docker 就绪。
 func New(views seam.DockerViews) (*Bridge, error) {
-	b := &Bridge{legacy: true}
+	b := &Bridge{batchOnly: true}
 	if tools.IsNil(views) {
 		return b, nil
 	}
@@ -73,14 +73,14 @@ func (b *Bridge) Available() bool {
 	return b != nil && b.runtime != nil && b.runtime.Available()
 }
 
-// Schemas 返回独立的模式快照；旧桥接只公开四条只读工具，生产目录按 agent 可见性筛选。
+// Schemas 返回独立的模式快照；批量桥接只公开三条只读工具，生产目录按 agent 可见性筛选。
 func (b *Bridge) Schemas() []tools.PublicSchema {
 	if b == nil || b.runtime == nil {
 		return []tools.PublicSchema{}
 	}
 	result := []tools.PublicSchema{}
 	for _, schema := range b.runtime.Schemas() {
-		if (b.legacy && toolmeta.LegacyBatchAllowed(schema.Name)) || (!b.legacy && schema.Metadata.Exposure == "agent") {
+		if (b.batchOnly && toolmeta.BatchAllowed(schema.Name)) || (!b.batchOnly && schema.Metadata.Exposure == "agent") {
 			result = append(result, schema)
 		}
 	}
@@ -103,7 +103,7 @@ func (b *Bridge) Execute(ctx context.Context, name string, args map[string]any) 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if b != nil && b.legacy && !toolmeta.LegacyBatchAllowed(name) {
+	if b != nil && b.batchOnly && !toolmeta.BatchAllowed(name) {
 		return nil, errors.New("该工具不在 Agent 只读允许清单内")
 	}
 	if b == nil || b.runtime == nil {
