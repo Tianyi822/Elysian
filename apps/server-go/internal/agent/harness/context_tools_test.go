@@ -61,7 +61,7 @@ func TestContextUsesCurrentToolInventoryAndLatestInputAfterLegacyConversation(t 
 				t.Error("fixture did not preserve stale working memory")
 			}
 			system := request.Messages[0].Content
-			if !strings.Contains(system, `"total":23`) || !strings.Contains(system, `"platform":21`) || !strings.Contains(system, "可能已经过期") {
+			if !strings.Contains(system, `"total":24`) || !strings.Contains(system, `"platform":21`) || !strings.Contains(system, "可能已经过期") {
 				t.Errorf("current inventory did not override historical limits: %s", system)
 			}
 			if names := toolNames(request); len(names) != 3 || !contains(names, toolSearchName) || !contains(names, userInputTool) || !contains(names, planTool) {
@@ -98,7 +98,7 @@ func TestContextUsesCurrentToolInventoryAndLatestInputAfterLegacyConversation(t 
 func TestToolInventorySummaryIsBoundedToCurrentSnapshot(t *testing.T) {
 	snapshot := CapabilitySnapshot{ToolLoading: onDemandTools, Tools: []Capability{
 		toolSearchCapability(),
-		{Name: "database_list", Description: "PRIVATE_DESCRIPTION", Source: "builtin", Metadata: tools.Metadata{Domain: "database"}},
+		{Name: "database_instances", Description: "PRIVATE_DESCRIPTION", Source: "builtin", Metadata: tools.Metadata{Domain: "database"}},
 		{Name: "selected_skill", Source: "skill-load"},
 	}, Materials: []Capability{{Name: "user_selected_prompt", Source: "mcp-prompt"}}}
 	inventory := snapshot.ToolInventory()
@@ -110,7 +110,7 @@ func TestToolInventorySummaryIsBoundedToCurrentSnapshot(t *testing.T) {
 	}
 	a := &agentExecution{run: Run{DriverVersion: "v2", Snapshot: &snapshot, Task: &Task{}}}
 	system := baseContext(a, WorkingMemory{}, agentSystem, nil)[0].Content
-	for _, hidden := range []string{"database_list", "PRIVATE_DESCRIPTION", "selected_skill", "user_selected_prompt", "parameters"} {
+	for _, hidden := range []string{"database_instances", "PRIVATE_DESCRIPTION", "selected_skill", "user_selected_prompt", "parameters"} {
 		if strings.Contains(system, hidden) {
 			t.Errorf("inventory exposed tool detail: %s", hidden)
 		}
@@ -125,7 +125,7 @@ func TestToolInventorySummaryIsBoundedToCurrentSnapshot(t *testing.T) {
 func TestContextToolSearchDisciplineAndDomainBoundaries(t *testing.T) {
 	snapshot := CapabilitySnapshot{ToolLoading: onDemandTools, Tools: []Capability{
 		toolSearchCapability(),
-		{Name: "platform_metrics", Source: "builtin", ReadOnly: true, Metadata: tools.Metadata{Domain: "platform"}},
+		{Name: "platform_sample", Source: "builtin", ReadOnly: true, Metadata: tools.Metadata{Domain: "platform"}},
 		{Name: "docker_containers_list", Source: "builtin", ReadOnly: true, Metadata: tools.Metadata{Domain: "docker"}},
 	}}
 	a := &agentExecution{run: Run{DriverVersion: "v2", Snapshot: &snapshot, Task: &Task{}}}

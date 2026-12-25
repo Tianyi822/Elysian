@@ -55,7 +55,7 @@ func TestToolExecutionFactsPreserveDispatchUncertainty(t *testing.T) {
 				copy.ModelRequestID, copy.ModelCallID = "model", "proposal"
 				calls = append(calls, copy)
 			}
-			record := ModelRequestRecord{ID: "model", Purpose: "inference", Status: StateSucceeded, Response: &model.Response{ToolCalls: []model.ToolCall{{ID: "proposal", Name: "test_read", Arguments: json.RawMessage(`{}`)}}}}
+			record := ModelRequestRecord{ID: "model", Purpose: "inference", Status: StateSucceeded, Response: &model.Response{ToolCalls: []model.ToolCall{{ID: "proposal", Name: "mcp_test_read", Arguments: json.RawMessage(`{}`)}}}}
 			timeline := projectChatTimeline(run, []ModelRequestRecord{record}, ops, calls, nil)
 			if len(timeline.Entries) != 1 || timeline.Entries[0].Status != tc.status {
 				t.Fatalf("界面与模型的执行事实不一致：%+v", timeline)
@@ -116,22 +116,22 @@ func TestDeepSeekAnthropicContinuationForcesSearchAfterCancellation(t *testing.T
 				if index == 5 {
 					found := false
 					for _, tool := range body.Tools {
-						found = found || tool.Name == "test_read"
+						found = found || tool.Name == "mcp_test_read"
 					}
 					if !found {
 						t.Error("搜索成功后未恢复工具定义")
 					}
 				}
-				response := searchReply("test_read")
+				response := searchReply("mcp_test_read")
 				switch index {
 				case 2, 3:
-					response.ToolCalls = append(response.ToolCalls, model.ToolCall{ID: "read", Name: "test_read", Arguments: json.RawMessage(`{}`)})
+					response.ToolCalls = append(response.ToolCalls, model.ToolCall{ID: "read", Name: "mcp_test_read", Arguments: json.RawMessage(`{}`)})
 				case 4:
 					if !tc.obey {
-						response.ToolCalls = append(response.ToolCalls, model.ToolCall{ID: "read", Name: "test_read", Arguments: json.RawMessage(`{}`)})
+						response.ToolCalls = append(response.ToolCalls, model.ToolCall{ID: "read", Name: "mcp_test_read", Arguments: json.RawMessage(`{}`)})
 					}
 				case 5:
-					response = toolReply("test_read")
+					response = toolReply("mcp_test_read")
 				case 6:
 					response = finalReply("已核对只读状态")
 				}

@@ -60,7 +60,7 @@ type agentTestTools struct{ runtimeTestTools }
 
 func (*agentTestTools) Schemas() []tools.PublicSchema {
 	var schemas []tools.PublicSchema
-	for _, name := range []string{"docker_containers_list", "docker_images_list", "docker_policy_view", "docker_self_container"} {
+	for _, name := range []string{"docker_containers_list", "docker_images_list", "docker_context_view"} {
 		schemas = append(schemas, tools.PublicSchema{Name: name, Description: "读取测试状态", Parameters: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}})
 	}
 	return schemas
@@ -782,7 +782,7 @@ func TestAgentChatCompletionsWireLoop(t *testing.T) {
 		reason := "stop"
 		switch index {
 		case 1:
-			if len(input.Tools) != 5 {
+			if len(input.Tools) != 6 {
 				t.Error("域工具白名单错误")
 			}
 			message["content"] = nil

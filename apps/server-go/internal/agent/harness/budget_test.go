@@ -58,12 +58,12 @@ func TestResourceBudgetLongTroubleshootingLoop(t *testing.T) {
 		case n > 24:
 			response = finalReply("已检查镜像源并重试，MySQL 已就绪")
 		case n%3 == 1:
-			response = searchReply("test_read")
+			response = searchReply("mcp_test_read")
 		case n%3 == 2:
 			response = toolReply(planTool)
 			response.ToolCalls[0].Arguments = json.RawMessage(`{"steps":[{"id":"pull","title":"安装 MySQL 并检查镜像源后重试","status":"in_progress"}]}`)
 		default:
-			response = toolReply("test_read")
+			response = toolReply("mcp_test_read")
 		}
 		return usageReply(response, 100, 50), nil
 	}, func(d *Deps) { d.Catalog = catalog; d.AgentLimits.MaxSteps = 2; d.AgentLimits.MaxModelRequests = 2 })

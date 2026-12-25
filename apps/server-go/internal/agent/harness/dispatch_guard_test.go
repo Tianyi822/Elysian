@@ -56,7 +56,7 @@ func TestOperationDispatchGuard(t *testing.T) {
 				invoked.Add(1)
 				return CapabilityResult{}, nil
 			}}
-			snapshot, err := catalog.SnapshotForAgent(ctx, Environment{TrustedReadOnly: []string{"test_read"}}, false)
+			snapshot, err := catalog.SnapshotForAgent(ctx, Environment{TrustedReadOnly: []string{"mcp_test_read"}}, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -87,7 +87,7 @@ func TestOperationDispatchGuard(t *testing.T) {
 			go func() {
 				defer close(finished)
 				args := json.RawMessage(`{}`)
-				result <- a.executeOperation(ctx, 0, model.ToolCall{ID: "call", Name: "test_read", Arguments: args}, args)
+				result <- a.executeOperation(ctx, 0, model.ToolCall{ID: "call", Name: "mcp_test_read", Arguments: args}, args)
 			}()
 			defer func() { unblock(); <-finished }()
 			select {
@@ -340,7 +340,7 @@ func TestDispatchRejectsFixedGrantWithoutConfig(t *testing.T) {
 		invoked.Add(1)
 		return CapabilityResult{}, nil
 	}}
-	snapshot, err := catalog.SnapshotForAgent(ctx, Environment{TrustedReadOnly: []string{"test_read"}}, false)
+	snapshot, err := catalog.SnapshotForAgent(ctx, Environment{TrustedReadOnly: []string{"mcp_test_read"}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestDispatchRejectsFixedGrantWithoutConfig(t *testing.T) {
 		executions: map[string]*executionState{run.ID: {}}}
 	agent := &agentExecution{manager: m, run: run}
 	args := json.RawMessage(`{}`)
-	err = agent.executeOperation(ctx, 0, model.ToolCall{ID: "call", Name: "test_read", Arguments: args}, args)
+	err = agent.executeOperation(ctx, 0, model.ToolCall{ID: "call", Name: "mcp_test_read", Arguments: args}, args)
 	runtimeErrorCode(t, err, "execution-unavailable")
 	if invoked.Load() != 0 {
 		t.Fatalf("固定授权无法复核时仍调用了后端：%d", invoked.Load())
