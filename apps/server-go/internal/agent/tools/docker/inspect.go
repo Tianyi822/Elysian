@@ -41,24 +41,13 @@ type containerInspectMount struct {
 	Writable    bool   `json:"writable"`
 }
 
-type containerInspectMountV5 struct {
-	containerInspectMount
-	Source string `json:"source,omitempty"`
-}
-
-type containerInspectV5 struct {
-	ContainerSummary
-	containerInspectFields
-	Mounts []containerInspectMountV5 `json:"mounts"`
-}
-
-type containerInspectV6 struct {
+type containerInspectResult struct {
 	ContainerSummary
 	containerInspectFields
 	Mounts []containerInspectMount `json:"mounts"`
 }
 
-func containerInspectDetail(summary ContainerSummary, detail domaindocker.ContainerDetail, version string) any {
+func containerInspectDetail(summary ContainerSummary, detail domaindocker.ContainerDetail) containerInspectResult {
 	fields := containerInspectFields{
 		Health: detail.Health, ExitCode: detail.ExitCode, OOMKilled: detail.OOMKilled,
 		NetworkMode: detail.NetworkMode, EnvKeys: detail.EnvKeys, Program: detail.Program,
@@ -73,20 +62,7 @@ func containerInspectDetail(summary ContainerSummary, detail domaindocker.Contai
 			fields.Networks[i] = containerInspectNetwork{Name: network.Name, ID: network.ID, IPv4: network.IPv4, IPv6: network.IPv6}
 		}
 	}
-	if version == "5" {
-		result := containerInspectV5{ContainerSummary: summary, containerInspectFields: fields}
-		if detail.Mounts != nil {
-			result.Mounts = make([]containerInspectMountV5, len(detail.Mounts))
-			for i, mount := range detail.Mounts {
-				result.Mounts[i] = containerInspectMountV5{
-					containerInspectMount: containerInspectMount{Type: mount.Type, Name: mount.Name, Destination: mount.Destination, Writable: mount.Writable},
-					Source:                mount.Source,
-				}
-			}
-		}
-		return result
-	}
-	result := containerInspectV6{ContainerSummary: summary, containerInspectFields: fields}
+	result := containerInspectResult{ContainerSummary: summary, containerInspectFields: fields}
 	if detail.Mounts != nil {
 		result.Mounts = make([]containerInspectMount, len(detail.Mounts))
 		for i, mount := range detail.Mounts {
@@ -120,14 +96,6 @@ func (s *Service) inspectionDescriptors() []tools.Descriptor {
 			Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
 				id, _ := tools.StringArg(args, "id")
 				ctx := tools.Lifetime(c)
-				version := tools.FrozenMetadata(ctx).Version
-				if version != "5" && version != "6" {
-					container, err := s.deps.Agent.InspectContainer(ctx, id)
-					if err != nil {
-						return nil, agentBusinessError(err)
-					}
-					return containerSummary(container), nil
-				}
 				detail, _ := args["detail"].(bool)
 				container, extended, err := s.deps.Agent.InspectHostContainer(ctx, id, detail)
 				if err != nil {
@@ -136,7 +104,7 @@ func (s *Service) inspectionDescriptors() []tools.Descriptor {
 				if !detail {
 					return containerSummary(container), nil
 				}
-				return containerInspectDetail(containerSummary(container), extended, version), nil
+				return containerInspectDetail(containerSummary(container), extended), nil
 			}},
 		{Name: "docker_image_inspect", Description: "只读查看本机已安装镜像的完整 ID、名称、标签、摘要、大小和时间；不查询远程镜像库，不返回镜像构建历史或配置", SearchNames: []string{"本地镜像详情", "镜像信息", "镜像大小", "docker image inspect", "image inspect"}, Parameters: tools.Schema{Type: tools.SchemaObject, Required: []string{"id"}, Properties: map[string]tools.Schema{"id": id}}, Metadata: tools.Metadata{Domain: "docker", Action: "inspect", Effect: "read", Exposure: "agent", ReadOnly: true, Default: true, ResourceType: "docker-image", ResourceKeyArgument: "id", Version: "1"}, Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
 			id, _ := tools.StringArg(args, "id")
