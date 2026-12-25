@@ -110,7 +110,7 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 			return nil, err
 		}
 		return agentTask(task), nil
-	case "logs", "logs_summary":
+	case "logs":
 		project, err := a.service.record(ctx, input.ID)
 		if err != nil {
 			return nil, err
@@ -122,7 +122,7 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 		if err != nil {
 			return nil, err
 		}
-		if staticSite(project) && action == "logs" {
+		if staticSite(project) {
 			// 静态站没有应用输出：运行事件是面板自写文案，原文返回。
 			page, err := shared.AgentLogPage(lines, input.Cursor, input.Limit)
 			if err != nil {
@@ -158,14 +158,10 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 		}
 		return map[string]any{"id": input.ID, "entries": page.Entries, "next": page.Next}, nil
 	case "start", "stop":
-		project, err := a.service.SetRunning(ctx, input.ID, action == "start")
-		if seam.PanelScope(ctx) != "" {
-			return project, err
+		if !panel {
+			break
 		}
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"id": project.ID, "runState": project.RunState}, nil
+		return a.service.SetRunning(ctx, input.ID, action == "start")
 	case "power":
 		// 按项目 ID 启停：静态站没有容器，容器 ID 入口的 docker_container_power 触达不到。
 		if input.Action != "start" && input.Action != "stop" && input.Action != "restart" {
@@ -276,12 +272,14 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 			out = append(out, agentTask(task))
 		}
 		return out, nil
-	case "task", "cancel", "task_logs":
-		if m == nil {
+	case "task_logs":
+		if !panel || m == nil {
 			break
 		}
-		if panel && action == "task_logs" {
-			return m.logPage(input.TaskID, input.Offset)
+		return m.logPage(input.TaskID, input.Offset)
+	case "task", "cancel":
+		if m == nil {
+			break
 		}
 		task, err := m.getTask(input.TaskID)
 		if err != nil {
@@ -300,14 +298,6 @@ func (a *AgentFacade) Call(ctx context.Context, action string, raw json.RawMessa
 		}
 		if action == "task" {
 			return agentTaskDetail(task), nil
-		}
-		if action == "task_logs" {
-			page, err := shared.AgentLogPage([]any{map[string]any{"timestamp": task.CreatedAt, "stream": "status", "state": "queued"}, map[string]any{"timestamp": task.UpdatedAt, "stream": "status", "state": task.State, "testResult": task.TestResult}}, input.Cursor, input.Limit)
-			if err != nil {
-				return nil, err
-			}
-			page["id"], page["rawWithheld"], page["reason"] = task.ID, true, "构建自由日志可能包含源码秘密；仅返回持久化结构化状态"
-			return page, nil
 		}
 		if err := m.cancelTask(task); err != nil {
 			return nil, err

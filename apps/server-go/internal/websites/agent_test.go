@@ -20,13 +20,28 @@ func TestAgentWebsiteTaskProjectionAndTargetIsolation(t *testing.T) {
 	task := deploymentTask{ID: newDeploymentID(), Name: "new-site", ProjectID: "created-project", State: "failed", Error: "SECRET_RAW", CreatedAt: "created", UpdatedAt: "updated", Input: deploymentInput{RequestID: newDeploymentID()}, Config: buildConfig{Command: "TOKEN=SECRET_RAW"}}
 	m.tasks[task.ID] = &task
 	facade := &AgentFacade{service: f.service, authorize: func(context.Context) error { return nil }}
-	value, err := facade.Call(context.Background(), "task_logs", json.RawMessage(`{"id":"new-site","taskId":"`+task.ID+`"}`))
+	args := json.RawMessage(`{"id":"new-site","taskId":"` + task.ID + `"}`)
+	value, err := facade.Call(t.Context(), "task", args)
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(value)
-	if strings.Contains(string(raw), "SECRET_RAW") || !strings.Contains(string(raw), "rawWithheld") {
+	if strings.Contains(string(raw), "SECRET_RAW") || !strings.Contains(string(raw), `"phases"`) {
 		t.Fatalf("unsafe projection %s", raw)
+	}
+	if _, err := facade.Call(t.Context(), "task_logs", args); err == nil {
+		t.Fatal("Agent 不应读取面板部署日志")
+	}
+	if err := os.WriteFile(filepath.Join(m.logRoot, task.ID+".log"), []byte("test:panel log"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	page, err := facade.Call(seam.WithPanelScope(t.Context(), "web"), "task_logs", json.RawMessage(`{"taskId":"`+task.ID+`","offset":5}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(page)
+	if !strings.Contains(string(body), `"lines":["panel log"]`) {
+		t.Fatalf("网站页未从指定偏移读取日志：%s", body)
 	}
 	if _, err = facade.Call(context.Background(), "task", json.RawMessage(`{"id":"other","taskId":"`+task.ID+`"}`)); err == nil {
 		t.Fatal("foreign project task accepted")

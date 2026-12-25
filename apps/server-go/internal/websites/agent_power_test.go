@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"elysian/server/internal/seam"
 )
 
 // staticPowerRecord 造一条没有容器的静态站登记。版本目录指向不存在的路径：
@@ -144,5 +146,25 @@ func TestAgentFacadePowerRejectsUnknownAction(t *testing.T) {
 	}
 	if calls := f.docker.snapshotCalls(); len(calls) != 0 {
 		t.Fatalf("未知动作触发了引擎调用：%v", calls)
+	}
+}
+
+func TestWebsiteStartStopActionsArePanelOnly(t *testing.T) {
+	registry := NewMemoryWebsiteRegistry()
+	_, facade := powerFacade(t, registry)
+	row := staticPowerRecord(true)
+	if err := registry.Put(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	args, _ := json.Marshal(AgentRequest{ID: row.ID})
+	for _, action := range []string{"start", "stop"} {
+		if _, err := facade.Call(t.Context(), action, args); err == nil || !registeredRow(t, registry, row.ID).Enabled {
+			t.Fatalf("Agent 不能直接执行 %s：%v", action, err)
+		}
+	}
+	value, err := facade.Call(seam.WithPanelScope(t.Context(), "web"), "stop", args)
+	project, ok := value.(websiteProject)
+	if err != nil || !ok || project.ID != row.ID || registeredRow(t, registry, row.ID).Enabled {
+		t.Fatalf("网站页停止操作失败：%v %v", value, err)
 	}
 }

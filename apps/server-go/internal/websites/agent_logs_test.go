@@ -96,15 +96,10 @@ func TestAgentStaticEventsHonorCursorAndLimit(t *testing.T) {
 	}
 }
 
-func TestAgentStaticLogsLegacySummaryWithholdsEvents(t *testing.T) {
+func TestAgentWebsiteLogsRejectsRemovedSummaryAction(t *testing.T) {
 	facade, row := logsFacade(t)
 	raw, _ := json.Marshal(AgentRequest{ID: row.ID})
-	value, err := facade.Call(t.Context(), "logs_summary", raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	page := value.(map[string]any)
-	if page["rawWithheld"] != true || page["events"] != nil {
-		t.Fatalf("冻结 v1 只允许返回统计：%v", page)
+	if value, err := facade.Call(t.Context(), "logs_summary", raw); err == nil || value != nil {
+		t.Fatalf("不应提供旧版日志统计入口：%v %v", value, err)
 	}
 }

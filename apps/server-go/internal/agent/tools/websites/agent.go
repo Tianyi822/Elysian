@@ -41,20 +41,19 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 		{"website_runtimes", "runtimes", "读取官方精确版本运行时目录", false, false, nil},
 		{"website_sources_list", "sources", "列出网站页已上传或拉取、仍在保留期内的来源，用于取得 sourceId；不含来源地址与凭据，Agent 不获取新来源", false, false, nil},
 		{"website_source_get", "source", "读取已准备来源及其完整分析报告，不含来源地址或凭据", false, false, []string{"sourceId"}},
-		{"website_source_analysis", "source", "读取已准备来源的候选项目、入口、测试和构建建议；不获取新来源", false, false, []string{"sourceId"}},
 		{"website_deployment_submit", "deploy", "审批后提交网站部署；已有项目使用精确项目ID，新项目使用精确授权名称且仅直连；源码、构建和启动命令固定在本次审批中", true, true, []string{"id", "deployment"}},
 		{"website_deployment_resume", "resume", "审批后让等待补充配置的部署任务按确认的产物、入口与启动命令继续；续跑同一任务，不重新构建", true, true, []string{"id", "taskId", "requestId", "config"}},
 		{"website_deployments_list", "tasks", "读取网站项目的部署任务摘要；省略项目时跨项目读取最近 100 条", false, false, nil},
 		{"website_deployment_get", "task", "读取指定网站项目的部署任务状态", false, false, []string{"id", "taskId"}},
 		{"website_deployment_cancel", "cancel", "审批后请求取消指定网站部署，回执不代表清理已经结束", true, true, []string{"id", "taskId"}},
-		{"website_deployment_logs", "task_logs", "读取部署阶段、时间与测试结果的有界结构化日志，秘密风险自由输出不进入模型", false, false, []string{"id", "taskId"}},
+		{"website_deployment_logs", "task_logs", "在网站页读取部署日志", false, false, []string{"taskId"}},
 		{"website_logs", "logs", "读取网站当前与上一版本的日志状态：静态站返回面板自写的运行事件原文，容器站只返回日志行数与级别统计；应用自由输出不进入模型", false, false, []string{"id"}},
 		{"website_access_logs", "access_logs", "读取静态站点的访问记录：原始路径、状态码与耗时，按时间倒序分页；不含查询串与请求头，内部探测已省略", false, false, []string{"id"}},
 		{"website_access_set", "access", "审批后切换直连或域名访问；切回直连时省略域名，静态域名站还须给出端口；只复用管理员已配置且适用于目标域名的证书，不接受密钥原文", true, false, []string{"id", "mode"}},
 		{"website_rollback", "rollback", "审批后将指定网站回滚到精确上一成功版本，稳定请求标识防止重复回滚", true, true, []string{"id", "requestId", "releaseId"}},
 		{"website_power", "power", "审批后按项目启动、停止或重启已有网站；静态站点由宿主 Caddy 提供文件，不支持重启", true, false, []string{"id", "action"}},
-		{"website_start", "start", "审批后启动已有网站项目", true, false, []string{"id"}},
-		{"website_stop", "stop", "审批后停止已有网站项目", true, false, []string{"id"}},
+		{"website_start", "start", "在网站页启动项目", true, false, []string{"id"}},
+		{"website_stop", "stop", "在网站页停止项目", true, false, []string{"id"}},
 		{"website_remove", "remove", "审批后删除已有网站及数据", true, false, []string{"id"}},
 	} {
 		spec := spec
@@ -71,7 +70,7 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 		if spec.action == "power" {
 			properties["action"] = tools.Schema{Type: tools.SchemaString, Enum: tools.EnumOf("start", "stop", "restart")}
 		}
-		if spec.action == "logs" || spec.action == "task_logs" {
+		if spec.action == "logs" {
 			properties["cursor"] = text
 			properties["limit"] = tools.Schema{Type: tools.SchemaInteger}
 		}
@@ -84,24 +83,23 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 			effect = "write"
 		}
 		metadata := tools.Metadata{Domain: "website", Backend: "domain", Action: spec.action, Effect: effect, Exposure: "agent", ReadOnly: !spec.write, Async: spec.async, Version: "1", ResourceType: "website", ResourceKeyArgument: "id"}
-		if spec.action == "access" {
+		switch spec.action {
+		case "start", "stop":
+			metadata.Exposure = "panel"
+		case "task_logs":
+			metadata.Exposure, metadata.ResourceKeyArgument = "panel", ""
+			properties["offset"] = tools.Schema{Type: tools.SchemaInteger}
+		case "access":
 			metadata.Version = "3"
 			properties["domain"] = text
 			properties["port"] = tools.Schema{Type: tools.SchemaInteger, Description: "静态域名站切换到直连时填写端口 1–65535"}
-		}
-		if spec.action == "tasks" {
+		case "tasks":
 			metadata.Action, metadata.TaskDomain, metadata.Version = "task_list", "website", "2"
 			properties["id"] = text
-		}
-		if spec.action == "logs" {
+		case "logs":
 			metadata.Version = "2"
-		}
-		if spec.action == "task" || spec.action == "task_logs" {
-			metadata.Action = "task_status"
-			if spec.action == "task_logs" {
-				metadata.Action = "task_logs"
-			}
-			metadata.TaskDomain, metadata.TaskIDArgument = "website", "taskId"
+		case "task":
+			metadata.Action, metadata.TaskDomain, metadata.TaskIDArgument = "task_status", "website", "taskId"
 		}
 		if spec.async {
 			metadata.TaskDomain = "website"
@@ -127,10 +125,8 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 		case "website_sources_list":
 			searchNames = []string{"来源列表", "已上传的源码"}
 		case "website_source_get":
-			// 承接已退役 website_source_analysis 的搜索意图；返回体本就内嵌完整分析报告。
 			searchNames = []string{"来源分析", "构建建议"}
 		case "website_deployment_get":
-			// 承接已退役 website_deployment_logs 的搜索意图；任务投影已含阶段、时间与测试结果。
 			searchNames = []string{"部署日志", "部署阶段"}
 		}
 		descriptors = append(descriptors, tools.Descriptor{Name: spec.name, Description: spec.description, SearchNames: searchNames, Parameters: tools.Schema{Type: tools.SchemaObject, Required: spec.required, Properties: properties}, Metadata: metadata, Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
@@ -139,17 +135,7 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 				return nil, err
 			}
 			ctx := tools.Lifetime(c)
-			action := spec.action
-			if tools.FrozenMetadata(ctx).Version == "1" {
-				// 旧 Run 只能看日志统计，且任务列表必须绑定项目。
-				if action == "logs" {
-					action = "logs_summary"
-				}
-				if id, _ := args["id"].(string); action == "tasks" && id == "" {
-					return nil, &tools.BusinessError{Code: "website-project-required", Message: "需要指定项目"}
-				}
-			}
-			value, err := s.deps.Facade.Call(ctx, action, raw)
+			value, err := s.deps.Facade.Call(ctx, spec.action, raw)
 			if rejected, ok := err.(*domain.AgentPreflightError); ok {
 				return nil, &tools.BusinessError{Code: "website-" + spec.action + "-rejected", Message: rejected.Message, NotDispatched: true}
 			}
