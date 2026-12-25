@@ -69,7 +69,7 @@ describe('路由表', () => {
   it('账号安全页签渲染密码表单和设置导航', async () => {
     renderApp('/settings?tab=account')
     expect(await screen.findByRole('heading', { level: 1, name: '设置' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 2, name: '修改面板密码' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: '修改面板密码' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '外观' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: '面板信息' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: '活跃会话表' })).not.toBeInTheDocument()

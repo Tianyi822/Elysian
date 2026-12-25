@@ -13,7 +13,9 @@ import { formatDateTimeWithYear } from '../../components/format'
 import { History, Inbox, RefreshCw, Tag, TriangleAlert } from '../../components/icons'
 import { useFeedbackMessage } from '../../components/useFeedbackMessage'
 import { messageOf } from '../../utils/errorMessage'
-import { PanelReleaseNotes } from './PanelReleaseNotes'
+import { deferredView } from '../../components/deferredView'
+
+const PanelReleaseNotes = deferredView(() => import('./PanelReleaseNotes').then(m => m.PanelReleaseNotes))
 
 type ReleaseState =
   | { status: 'loading' }

@@ -551,7 +551,7 @@ describe('端口与更新设置', () => {
     expect(older).not.toHaveAttribute('data-press-button')
     expect(latest).toHaveAttribute('aria-expanded', 'true')
     expect(older).toHaveAttribute('aria-expanded', 'false')
-    expect(within(dialog).getByText('防火墙按运行模式保护实际入口').tagName).toBe('LI')
+    expect((await within(dialog).findByText('防火墙按运行模式保护实际入口')).tagName).toBe('LI')
     expect(within(dialog).queryByText('部署任务标注项目状态')).not.toBeInTheDocument()
     await user.click(older)
     expect(older).toHaveAttribute('aria-expanded', 'true')

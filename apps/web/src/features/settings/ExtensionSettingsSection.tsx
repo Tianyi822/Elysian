@@ -6,8 +6,10 @@ import { ErrorState, LoadingState } from '../../components/states/StateViews'
 import { useSessionStore } from '../../stores/sessionStore'
 import { AgentUnavailableState } from './AgentUnavailableState'
 import { useSilentPolling } from '../../components/useSilentPolling'
-import { McpSection } from './McpSection'
-import { SkillsSection } from './SkillsSection'
+import { deferredView } from '../../components/deferredView'
+
+const McpSection = deferredView(() => import('./McpSection').then(m => m.McpSection))
+const SkillsSection = deferredView(() => import('./SkillsSection').then(m => m.SkillsSection))
 
 /** 设置区的扩展入口复用内核门禁，域级故障由各分区独立显示。 */
 export function ExtensionSettingsSection({ kind, active }: { kind: 'mcp' | 'skills'; active: boolean }) {
