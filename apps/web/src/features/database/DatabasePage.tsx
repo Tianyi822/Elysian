@@ -13,13 +13,15 @@ import { useDatabaseStore } from '../../stores/databaseStore'
 import { useDependencyProbeStore } from '../../stores/dependencyProbeStore'
 import { DatabaseContainerCard } from './DatabaseContainerCard'
 import { DatabaseContainerEmptyState } from './DatabaseContainerEmptyState'
-import { DatabaseCreateDialog } from './DatabaseCreateDialog'
 import { DatabaseEngineSwitch } from './DatabaseEngineSwitch'
-import { DatabaseLogicalCreateDialog } from './DatabaseLogicalCreateDialog'
 import { createTaskReader, DatabaseLogicalTasks } from './DatabaseLogicalTasks'
 import { projectDatabaseCards } from './projectDatabaseCard'
 import { SqliteFileCard } from './SqliteFileCard'
-import { RealDatabaseCreateDialog } from './RealDatabaseCreateDialog'
+import { deferredView } from '../../components/deferredView'
+
+const RealDatabaseCreateDialog = deferredView(() => import('./RealDatabaseCreateDialog').then(m => m.RealDatabaseCreateDialog))
+const DatabaseCreateDialog = deferredView(() => import('./databaseEditors').then(m => m.DatabaseCreateDialog))
+const DatabaseLogicalCreateDialog = deferredView(() => import('./databaseEditors').then(m => m.DatabaseLogicalCreateDialog))
 
 export function DatabasePage() {
   const gateway = useGateway()
@@ -137,9 +139,9 @@ export function DatabasePage() {
           </>
         )}
       </section>
-      <DatabaseCreateDialog />
-      {!sqlite && createOpen && createKind === 'container' && <RealDatabaseCreateDialog key={engine} engine={engine} />}
-      {logicalEngine === engine && <DatabaseLogicalCreateDialog instances={filtered} onClose={() => setLogicalEngine(undefined)}
+      {createOpen && createKind === 'file' && <DatabaseCreateDialog closeLoading={useDatabaseStore.getState().closeCreate} />}
+      {!sqlite && createOpen && createKind === 'container' && <RealDatabaseCreateDialog closeLoading={useDatabaseStore.getState().closeCreate} key={engine} engine={engine} />}
+      {logicalEngine === engine && <DatabaseLogicalCreateDialog closeLoading={() => setLogicalEngine(undefined)} instances={filtered} onClose={() => setLogicalEngine(undefined)}
         onAccepted={() => { setLogicalEngine(undefined); setTaskRevision(revision => revision + 1) }} />}
     </>
   )

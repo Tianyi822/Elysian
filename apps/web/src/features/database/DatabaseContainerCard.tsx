@@ -12,9 +12,11 @@ import { useDatabaseStore } from '../../stores/databaseStore'
 import { useMessageStore } from '../../stores/messageStore'
 import { captureAuthGeneration } from '../../utils/authGeneration'
 import { messageOf } from '../../utils/errorMessage'
-import { DatabaseAdoptDialog } from './DatabaseAdoptDialog'
+import { deferredView } from '../../components/deferredView'
 import { DatabaseCardHeader, FileStat } from './databaseCardParts'
 import { isSQLSystemDatabase } from './projectDatabaseCard'
+
+const DatabaseAdoptDialog = deferredView(() => import('./databaseEditors').then(m => m.DatabaseAdoptDialog))
 
 const CONTAINER_STATUS_TONE: Record<DatabaseContainerStatus, StatusTone> = {
   running: 'success',
@@ -259,7 +261,7 @@ export function DatabaseContainerCard({
       {confirmDelete && <ConfirmDialog title={`删除数据库「${name}」？`} danger describe confirmLabel="确认删除数据库" busy={!canDelete}
         description={<p className="mt-2 text-sm text-fg-muted wrap-anywhere">将永久删除 {row.name} 中的 {name}、库内数据及该库的专属账号。</p>}
         onClose={() => setConfirmDelete(false)} onConfirm={() => { setConfirmDelete(false); void manageSQL('delete-database') }} />}
-      {adopting ? <DatabaseAdoptDialog containerId={row.id} name={row.name} engine={row.engine} onClose={() => setAdopting(false)} /> : null}
+      {adopting ? <DatabaseAdoptDialog closeLoading={() => setAdopting(false)} containerId={row.id} name={row.name} engine={row.engine} onClose={() => setAdopting(false)} /> : null}
       {confirmRelease ? (
         <ConfirmDialog
           title="解除接管？"

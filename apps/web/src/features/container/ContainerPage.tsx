@@ -22,13 +22,15 @@ import { useContainersStore } from '../../stores/containersStore'
 import { useDatabaseStore } from '../../stores/databaseStore'
 import { useDependencyProbeStore } from '../../stores/dependencyProbeStore'
 import { ContainerCard } from './ContainerCard'
-import { ContainerCreateDialog } from './ContainerCreateDialog'
 import { ContainerDetailSheet } from '../../components/ContainerDetailSheet'
-import { ImagePullDialog } from './ImagePullDialog'
 import { ImageTable } from './ImageTable'
 import { TerminalWindow } from './TerminalWindow'
-import { RealDatabaseCreateDialog } from '../database/RealDatabaseCreateDialog'
 import './containerToolbar.css'
+import { deferredView } from '../../components/deferredView'
+
+const ContainerCreateDialog = deferredView(() => import('./ContainerCreateDialog').then(m => m.ContainerCreateDialog))
+const RealDatabaseCreateDialog = deferredView(() => import('../database/RealDatabaseCreateDialog').then(m => m.RealDatabaseCreateDialog))
+const ImagePullDialog = deferredView(() => import('./ImagePullDialog').then(m => m.ImagePullDialog))
 
 const STATUS_FILTERS: ReadonlyArray<{ value: ContainerStatus | 'all'; label: string }> = [
   { value: 'all', label: '全部' },
@@ -75,6 +77,7 @@ export function ContainerPage() {
   const databaseRows = useDatabaseStore(s => s.databases)
   const loadDatabases = useDatabaseStore(s => s.load)
   const openDatabaseCreate = useDatabaseStore(s => s.openCreate)
+  const createOpen = useContainersStore(s => s.createOpen)
   const databaseCreateOpen = useDatabaseStore(s => s.createOpen && s.createKind === 'container')
   const removeDatabase = useDatabaseStore(s => s.removeContainer)
   const removingDatabaseIds = useDatabaseStore(s => s.removingContainerIds)
@@ -218,9 +221,9 @@ export function ContainerPage() {
         {cleanupChanged && <p role="status" className="text-xs text-warning">登记已变化，请关闭后重新核对。</p>}
       </ConfirmDialog>}
 
-      <ContainerCreateDialog />
-      {databaseCreateOpen && <RealDatabaseCreateDialog engine="MySQL" chooseEngine />}
-      {pullOpen ? <ImagePullDialog onClose={() => setPullOpen(false)} /> : null}
+      {createOpen && <ContainerCreateDialog closeLoading={useContainersStore.getState().closeCreate} />}
+      {databaseCreateOpen && <RealDatabaseCreateDialog closeLoading={useDatabaseStore.getState().closeCreate} engine="MySQL" chooseEngine />}
+      {pullOpen ? <ImagePullDialog closeLoading={() => setPullOpen(false)} onClose={() => setPullOpen(false)} /> : null}
       <ContainerDetailSheet />
       <TerminalWindow />
     </div>

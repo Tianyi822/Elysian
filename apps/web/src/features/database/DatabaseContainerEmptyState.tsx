@@ -3,8 +3,10 @@ import { useNavigate } from 'react-router'
 import type { DatabaseContainerEngine, DatabaseContainerInstance } from '@elysian/contracts'
 import { Button } from '../../components/Button'
 import { EmptyState } from '../../components/states/StateViews'
-import { DatabaseAdoptDialog } from './DatabaseAdoptDialog'
+import { deferredView } from '../../components/deferredView'
 import { canCreateLogicalDatabase } from './projectDatabaseCard'
+
+const DatabaseAdoptDialog = deferredView(() => import('./databaseEditors').then(m => m.DatabaseAdoptDialog))
 
 export function DatabaseContainerEmptyState({ engine, instances, onInstall, onCreateDatabase }: {
   engine: DatabaseContainerEngine
@@ -55,6 +57,6 @@ export function DatabaseContainerEmptyState({ engine, instances, onInstall, onCr
         {existing.length > 0 && (ready || adoptable) && <Button type="button" variant="outline" size="sm" onClick={() => navigate(containerLink)}>查看容器</Button>}
         {existing.length === 0 && instances.length > 0 && <Button type="button" variant="outline" size="sm" onClick={() => navigate('/docker?view=containers')}>查看残留登记</Button>}
       </div>} />
-    {adopting && <DatabaseAdoptDialog containerId={adopting.id} name={adopting.name} engine={adopting.engine} onClose={() => setAdopting(undefined)} />}
+    {adopting && <DatabaseAdoptDialog closeLoading={() => setAdopting(undefined)} containerId={adopting.id} name={adopting.name} engine={adopting.engine} onClose={() => setAdopting(undefined)} />}
   </>
 }
