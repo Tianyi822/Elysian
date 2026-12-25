@@ -47,7 +47,7 @@ export function WebsitesCreateDialog({ project, existingTask, retry, history, on
   history?: readonly WebsiteDeploymentTask[]
   onOpenTask?: OpenDeployment
   onClose?: () => void
-} = {}) {
+}) {
   const gateway = useGateway()
   const api = gateway.websites.deployment
   const close = onClose ?? useWebsitesStore.getState().closeCreate

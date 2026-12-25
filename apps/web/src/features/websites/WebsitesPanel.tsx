@@ -14,9 +14,7 @@ import { CTL_CARD_GRID, CTL_TOOLBAR } from '../../components/formControl'
 import { GooeySelect } from '../../components/GooeySelect'
 import { WebsiteDetailSheet } from './WebsiteDetailSheet'
 import { WebsitesCard } from './WebsitesCard'
-import { WebsitesCreateDialog } from './WebsitesCreateDialog'
 import { WebsitesRemoveDialog } from './WebsitesRemoveDialog'
-import { WebsitesSettingsDialog } from './WebsitesSettingsDialog'
 import { TemporaryProjectCard, type OpenDeployment } from './WebsiteDeploymentViews'
 import { filterWebsiteProjects, projectDeployments } from './websitesListing'
 import { useFeedbackMessage } from '../../components/useFeedbackMessage'
@@ -25,6 +23,10 @@ import { useMessageStore } from '../../stores/messageStore'
 import { Button, ButtonPressFeedback } from '../../components/Button'
 import { messageOf } from '../../utils/errorMessage'
 import { captureAuthGeneration } from '../../utils/authGeneration'
+import { deferredView } from '../../components/deferredView'
+
+const WebsitesSettingsDialog = deferredView(() => import('./websiteEditors').then(m => m.WebsitesSettingsDialog))
+const WebsitesCreateDialog = deferredView(() => import('./websiteEditors').then(m => m.WebsitesCreateDialog))
 
 /**
  * 网站项目面板：工具栏（搜索、分类、刷新与项目操作）、代理通道横幅、Docker 区
@@ -241,12 +243,12 @@ export function WebsitesPanel() {
         </ul>
       )}
 
-      {createDialogOpen && <WebsitesCreateDialog history={history} onOpenTask={openTask} />}
-      {dialog && <WebsitesCreateDialog project={dialog.project} existingTask={dialog.task}
+      {createDialogOpen && <WebsitesCreateDialog closeLoading={useWebsitesStore.getState().closeCreate} history={history} onOpenTask={openTask} />}
+      {dialog && <WebsitesCreateDialog closeLoading={() => setDialog(undefined)} project={dialog.project} existingTask={dialog.task}
         retry={dialog.retry} onClose={() => setDialog(undefined)} />}
       {/* 设置弹窗的表单初始值取自 settingsTarget，必须条件挂载：
           常驻挂载时 useState 惰性初始化只跑一次（目标是 undefined），预填会永久失效。 */}
-      {settingsTarget ? <WebsitesSettingsDialog key={settingsTarget.id} project={settingsTarget} /> : null}
+      {settingsTarget ? <WebsitesSettingsDialog closeLoading={useWebsitesStore.getState().closeSettings} key={settingsTarget.id} project={settingsTarget} /> : null}
       <WebsitesRemoveDialog />
       <WebsiteDetailSheet tasks={tasks} onOpenTask={openTask} isBusy={isBusy}
         onUpdate={project => {
