@@ -11,9 +11,6 @@ import (
 	"elysian/server/internal/shared"
 )
 
-// 当前聊天使用实例发现、创建、部署与删除。13 个退役的 database_*
-// 仍留在 database.go 里供旧 Run 派发。
-
 func (s *Service) agentDescriptors() []tools.Descriptor {
 	requestID := tools.Schema{Type: tools.SchemaString, Pattern: "^[a-f0-9]{64}$", Description: "64 位小写十六进制稳定请求标识；同请求重试必须复用原值与完整参数"}
 	descriptors := []tools.Descriptor{
