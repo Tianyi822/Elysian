@@ -403,3 +403,71 @@ func TestUpdate的错误分类(t *testing.T) {
 		t.Errorf("保护边界应 400：%T", err)
 	}
 }
+
+func TestPanelAccountsListAndProtection(t *testing.T) {
+	svc, fake, _ := newTestUsersService()
+	svc.deps.docker = false
+	fake.passwd = []string{
+		"root:x:0:0::/root:/bin/bash",
+		"svc:x:999:999::/var/lib/svc:/usr/sbin/nologin",
+		"ely-agent:x:997:997::/nonexistent:/usr/sbin/nologin",
+		"elysian:x:998:998::/var/lib/elysian:/usr/sbin/nologin",
+	}
+	check := func(names, kinds string) {
+		t.Helper()
+		users, err := svc.List()
+		mustUserNoError(t, "List", err)
+		var gotNames, gotKinds []string
+		for _, user := range users {
+			gotNames = append(gotNames, user.Name)
+			gotKinds = append(gotKinds, user.AccountType)
+			if user.UID == 0 || user.ReadOnly != (user.AccountType != "regular") || user.ReadOnly != (user.ReadOnlyReason != "") {
+				t.Fatalf("账号身份字段不符：%+v", user)
+			}
+		}
+		if strings.Join(gotNames, ",") != names || strings.Join(gotKinds, ",") != kinds {
+			t.Fatalf("账号范围或顺序错误：%+v", users)
+		}
+		total, err := svc.SyncFromSystem()
+		if err != nil || total != len(users) {
+			t.Fatalf("同步计数不一致：%d %v", total, err)
+		}
+	}
+	check("ely-agent,elysian", "ely-agent,panel")
+	fake.passwd = append(fake.passwd, fake.passwd[2],
+		"elysian-sqlite:x:2001:2001::/home/elysian-sqlite:/usr/sbin/nologin",
+		"elysian-build:x:996:996::/var/lib/elysian-build:/usr/sbin/nologin",
+		"ely-ops:x:1001:1001::/home/ely-ops:/bin/bash")
+	check("ely-agent,ely-ops,elysian,elysian-build,elysian-sqlite", "ely-agent,regular,panel,build,sqlite")
+	input := HostUserInput{LoginMethod: "none", Status: "active"}
+	records := fake.passwd
+	for name := range reservedAccounts {
+		fake.passwd = records
+		if _, err := svc.Update(name, input); err == nil {
+			t.Fatalf("允许修改 %s", name)
+		}
+		if err := svc.Remove(name); err == nil {
+			t.Fatalf("允许删除 %s", name)
+		}
+		fake.passwd = []string{name + ":x:1010:1010::/home/other:/bin/bash"}
+		check(name, "conflict")
+		if _, err := svc.Update(name, input); err == nil {
+			t.Fatalf("允许修改冲突账号 %s", name)
+		}
+		if err := svc.Remove(name); err == nil {
+			t.Fatalf("允许删除冲突账号 %s", name)
+		}
+		fake.passwd = nil
+		if _, err := svc.Create(name, input); err == nil {
+			t.Fatalf("允许创建 %s", name)
+		}
+	}
+	if writeCommandCount(fake) != 0 {
+		t.Fatalf("保护账号或读列表触发了写命令：%v", fake.commandsSnapshot())
+	}
+	user, err := svc.Create("panelops", input)
+	if err != nil || user.UID != 1100 || user.AccountType != "regular" || user.ReadOnly {
+		t.Fatalf("普通账号回读：%+v %v", user, err)
+	}
+	check("panelops", "regular")
+}

@@ -97,7 +97,7 @@ func TestUsersRouter不可用整片503(t *testing.T) {
 func TestUsersRouter根路径双形与形状(t *testing.T) {
 	note := "值班账号"
 	fake := &fakeUsersAPI{
-		users: []HostUser{{ID: "elysian", Name: "elysian", IsAdmin: true, LoginMethod: "password", Status: "active", Note: &note, CreatedAt: nil}},
+		users: []HostUser{{UID: 1000, AccountType: "regular", ID: "elysian", Name: "elysian", IsAdmin: true, LoginMethod: "password", Status: "active", Note: &note, CreatedAt: nil}},
 		total: 1,
 	}
 	parent := mountUsers(newWorkingUsersDeps(fake))
@@ -107,7 +107,7 @@ func TestUsersRouter根路径双形与形状(t *testing.T) {
 		if rec.Code != 200 {
 			t.Errorf("%s 应命中列表端点（尾斜杠宽容），得 %d", path, rec.Code)
 		}
-		want := `{"users":[{"id":"elysian","name":"elysian","isAdmin":true,"loginMethod":"password","status":"active","note":"值班账号","createdAt":null}]}`
+		want := `{"users":[{"uid":1000,"accountType":"regular","readOnly":false,"readOnlyReason":"","id":"elysian","name":"elysian","isAdmin":true,"loginMethod":"password","status":"active","note":"值班账号","createdAt":null}]}`
 		if bodyOf(rec) != want {
 			t.Errorf("%s 形状不符：\n got %s\nwant %s", path, bodyOf(rec), want)
 		}
@@ -140,6 +140,7 @@ func TestUsersRouterPOST透传含密码(t *testing.T) {
 	}
 
 	// 不携带 password 时透传对象也没有该键（nil）。
+	fake.user = HostUser{ID: "newops2", Name: "newops2", UID: 1002, AccountType: "regular", LoginMethod: "none", Status: "active"}
 	rec = doReq(parent, http.MethodPost, "/api/security/users",
 		`{"name":"newops2","loginMethod":"none","status":"active","isAdmin":false,"note":null}`, false)
 	if rec.Code != 200 || len(fake.capturedCreates) != 2 || fake.capturedCreates[1].input.Password != nil {
@@ -147,7 +148,7 @@ func TestUsersRouterPOST透传含密码(t *testing.T) {
 	}
 
 	// 响应 {user:...}。
-	if bodyOf(rec) != `{"user":{"id":"","name":"","isAdmin":false,"loginMethod":"","status":"","note":null,"createdAt":null}}` {
+	if bodyOf(rec) != `{"user":{"uid":1002,"accountType":"regular","readOnly":false,"readOnlyReason":"","id":"newops2","name":"newops2","isAdmin":false,"loginMethod":"none","status":"active","note":null,"createdAt":null}}` {
 		t.Errorf("POST 响应形状不符：%s", bodyOf(rec))
 	}
 }

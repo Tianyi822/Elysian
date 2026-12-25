@@ -507,7 +507,7 @@ func newFakeUsersDeps() (*usersHostDeps, *fakeUsersDeps) {
 		nowIsoValue: "2026-09-20T10:00:00.000Z",
 		nextUID:     1100,
 	}
-	deps := &usersHostDeps{}
+	deps := &usersHostDeps{docker: true}
 	deps.runGetent = func(args []string) (string, error) {
 		fake.mu.Lock()
 		fake.getentCalls = append(fake.getentCalls, append([]string{}, args...))
