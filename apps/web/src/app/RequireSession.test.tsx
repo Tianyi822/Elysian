@@ -29,6 +29,19 @@ beforeEach(() => {
 })
 
 describe('RequireSession 后台会话检查', () => {
+  it('业务装配失败只在闸门内重试，就绪后才挂载受保护页面', async () => {
+    const full = gatewayWithSession({ status: async () => ({ mode: 'real', authenticated: true, devAccount: false }) })
+    const loadGateway = vi.fn(async () => full).mockRejectedValueOnce(new Error('网络暂不可用'))
+    render(<GatewayProvider gateway={{ session: full.session, loadGateway }}>
+      <MemoryRouter><RequireSession><p>受保护的页面</p></RequireSession></MemoryRouter>
+    </GatewayProvider>)
+    expect(await screen.findByText('工作台加载失败')).toBeInTheDocument()
+    expect(screen.queryByText('受保护的页面')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /重试/ }))
+    expect(await screen.findByText('受保护的页面')).toBeInTheDocument()
+    expect(loadGateway).toHaveBeenCalledTimes(2)
+  })
+
   afterEach(() => {
     cleanup()
     vi.useRealTimers()

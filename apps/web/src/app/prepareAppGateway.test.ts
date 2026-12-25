@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMockGateway } from '../adapters/mock/gateway'
 import { useAgentRuntimeStore } from '../stores/agentRuntimeStore'
 import { useSessionStore } from '../stores/sessionStore'
-import { prepareAppGateway } from './prepareAppGateway'
+import { prepareAppGateway, prepareGatewayEntry } from './prepareAppGateway'
 
 beforeEach(() => {
   vi.stubEnv('ELYSIAN_DOCKER', '1')
@@ -69,6 +69,20 @@ describe('Agent 不可用接线', () => {
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 describe('应用会话初始化', () => {
+  it('正式入口按登录代次共享业务装配，丢弃过期结果并复用会话适配器', async () => {
+    const entry = await prepareGatewayEntry()
+    if (!('loadGateway' in entry)) throw new Error('未拆分正式入口')
+    expect(Object.keys(entry).sort()).toEqual(['loadGateway', 'session'])
+    const stale = entry.loadGateway()
+    expect(entry.loadGateway()).toBe(stale)
+    useSessionStore.getState().expire()
+    const current = entry.loadGateway()
+    expect(current).not.toBe(stale)
+    await expect(stale).rejects.toThrow('登录已变更')
+    expect((await current).session).toBe(entry.session)
+    expect(entry.loadGateway()).toBe(current)
+  })
+
   it('构造演示 Gateway 不写会话，启动入口在渲染前经 adapter 读取演示身份', async () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)

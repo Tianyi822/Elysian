@@ -5,6 +5,7 @@ import { createMockGateway } from '../../adapters/mock/gateway'
 import { useEventStreamStore } from '../../stores/eventStreamStore'
 import { useSessionStore } from '../../stores/sessionStore'
 import { renderApp } from '../../test/renderApp'
+import { importers } from '../../test/lazyRoutesStatic'
 import { NAV_ITEMS } from '../navigation'
 import { moveNavItem } from '../navigationOrder'
 import { writeStoredNavOrder } from '../theme/themePreferences'
@@ -18,6 +19,34 @@ beforeEach(() => {
 })
 
 describe('模板外壳', () => {
+  it('导航预取等待鼠标停留，离开取消，键盘与触摸立即预取', () => {
+    renderApp('/')
+    const link = screen.getByRole('link', { name: 'Docker' })
+    const load = vi.spyOn(importers, 'container')
+    vi.useFakeTimers()
+    try {
+      fireEvent.pointerOver(link, { pointerType: 'mouse' })
+      act(() => vi.advanceTimersByTime(119))
+      expect(load).not.toHaveBeenCalled()
+      fireEvent.pointerOut(link)
+      act(() => vi.advanceTimersByTime(130))
+      expect(load).not.toHaveBeenCalled()
+      fireEvent.pointerOver(link, { pointerType: 'mouse' })
+      act(() => vi.advanceTimersByTime(120))
+      expect(load).toHaveBeenCalledOnce()
+      fireEvent.focus(link)
+      fireEvent.pointerDown(link, { pointerType: 'touch' })
+      expect(load).toHaveBeenCalledTimes(3)
+      vi.stubGlobal('navigator', { ...navigator, connection: { saveData: true } })
+      fireEvent.focus(link)
+      expect(load).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.unstubAllGlobals()
+      load.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('真实用户名同时用于展开侧栏、折叠按钮与窄屏抽屉', async () => {
     const base = createMockGateway({ eventIntervalMs: 60_000, eventStream: 'memory' })
     const name = 'Operations_User-With-A-Long-Name'
