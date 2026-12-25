@@ -72,14 +72,7 @@ func (r *Registry) register(owner *kardia.Context, descriptor Descriptor) (kardi
 		return nil, err
 	}
 	descriptor = descriptor.clone()
-	if descriptor.Metadata.Exposure == "agent" {
-		if descriptor.Metadata.Version == "" {
-			descriptor.Metadata.Version = "1"
-		}
-		if descriptor.Metadata.Backend == "" {
-			descriptor.Metadata.Backend = "domain"
-		}
-	}
+	descriptor.Metadata = descriptor.Metadata.WithDefaults()
 	handler := descriptor.Handler
 	var done atomic.Bool
 	registrationCtx, revoke := context.WithCancel(owner.Lifetime())

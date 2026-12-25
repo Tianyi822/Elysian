@@ -23,8 +23,7 @@
 // 引用也不可继续执行。已经进入域对象的请求依靠调用方 Lifetime 协作取消。
 // 参数与模式以独立快照传递；JSON Schema 显式导出 additionalProperties=false。
 // Registry 描述符是原生工具公开 schema 的来源。Harness 按可见性筛选，
-// 在接受 Run 时固定定义和摘要，并据此核验派发。已发布定义的兼容规则由
-// harness/catalogfrozen 保存。
+// 在接受 Run 时固定定义和摘要，并据此核验派发。harness/catalogfrozen 只接受当前定义。
 // 装配层持有 Runtime 和 Authority。宿主机工具通过 hostexec 插件注册，
 // 由 Harness 裁决权限并绑定执行计划，后端消费单次授权。
 // MCP stdio 继续使用 execution.Executor 管理容器。

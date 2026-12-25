@@ -47,3 +47,8 @@ func (s *Service) agentDescriptors() []tools.Descriptor {
 	}
 	return descriptors
 }
+
+// AgentSchemas 按正式装配的默认配置返回当前工具定义，不连接业务服务。
+func AgentSchemas() []tools.PublicSchema {
+	return tools.AgentSchemas((&Service{}).agentDescriptors())
+}

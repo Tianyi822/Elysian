@@ -113,6 +113,31 @@ type Metadata struct {
 	Default             bool   `json:"default,omitempty"`
 }
 
+// WithDefaults 补齐注册表的 Agent 工具缺省值，供登记与公开目录共用。
+func (m Metadata) WithDefaults() Metadata {
+	if m.Exposure == "agent" {
+		if m.Version == "" {
+			m.Version = "1"
+		}
+		if m.Backend == "" {
+			m.Backend = "domain"
+		}
+	}
+	return m
+}
+
+// AgentSchemas 在不启动业务服务的情况下按注册表规则提取模型可见的定义。
+func AgentSchemas(descriptors []Descriptor) []PublicSchema {
+	var schemas []PublicSchema
+	for _, d := range descriptors {
+		if d.Metadata.Exposure == "agent" {
+			d.Metadata = d.Metadata.WithDefaults()
+			schemas = append(schemas, d.Public())
+		}
+	}
+	return schemas
+}
+
 // Descriptor 声明一条工具。
 type Descriptor struct {
 	// SearchNames 仅用于服务端目录检索，不发送为模型工具定义。

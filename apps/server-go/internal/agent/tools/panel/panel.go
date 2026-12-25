@@ -218,3 +218,8 @@ func (s *Service) handleHistory(access *kardia.Context, args tools.Arguments) (a
 	}
 	return releases, nil
 }
+
+// AgentSchemas 按正式装配的默认配置返回当前工具定义，不连接业务服务。
+func AgentSchemas() []tools.PublicSchema {
+	return tools.AgentSchemas((&Service{cfg: Config{HistoryLimit: DefaultHistoryLimit}}).descriptors())
+}
