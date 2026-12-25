@@ -19,7 +19,6 @@ func (s *Service) imageDescriptors() []tools.Descriptor {
 		{"tags", "查询 Docker 镜像仓库的可用版本标签，可指定镜像源；只读，不拉取镜像。searchable=false 不表示镜像不存在；查询失败可用 docker_registry_list 换源，不重复已失败的源"},
 		{"pull", "审批后按精确镜像名称和标签提交异步拉取任务；需精确资源授权，可指定 registry。相同请求重试复用原 requestId；仅任务 failed 且已结束可选其他源及新 requestId；running 或 unknown 禁止换源重投，逐次等待结果，受本轮预算限制"},
 		{"pull_get", "只读查询指定 Docker 镜像拉取任务的状态和结果；结果未知不代表可以重新拉取"},
-		{"pull_logs", "分页读取 Docker 镜像拉取任务的结构化状态日志和时间；只读，不提供 Docker 原始输出"},
 		{"pull_cancel", "审批后请求取消指定 Docker 镜像拉取任务；需精确资源授权，回执不代表任务已停止或变更已回滚"},
 		{"remove", "审批后删除本地指定 ID 的 Docker 镜像；需精确资源授权"},
 	} {
@@ -47,24 +46,16 @@ func (s *Service) imageDescriptors() []tools.Descriptor {
 			required = []string{"id"}
 			properties["id"] = text
 			metadata.Effect, metadata.ResourceType, metadata.ResourceKeyArgument, metadata.ReadOnly, metadata.Default = "write", "docker-image", "id", false, false
-		case "pull_get", "pull_logs", "pull_cancel":
+		case "pull_get", "pull_cancel":
 			required = []string{"id", "taskId"}
 			properties["id"], properties["taskId"] = text, text
 			if action == "pull_get" {
-				// 承接已退役 docker_image_pull_logs 的搜索意图；任务回执本身已含日志页全部事实。
 				searchNames = []string{"拉取日志", "拉取任务日志", "拉取状态", "拉取任务状态", "pull status"}
-			}
-			if action == "pull_logs" {
-				properties["cursor"] = text
-				properties["limit"] = tools.Schema{Type: tools.SchemaInteger}
 			}
 			metadata.ResourceType, metadata.ResourceKeyArgument, metadata.Default = "docker-image", "id", false
 			metadata.TaskDomain, metadata.TaskIDArgument = "docker-image-pull", "taskId"
 			if action == "pull_get" {
 				metadata.Action = "task_status"
-			}
-			if action == "pull_logs" {
-				metadata.Action = "task_logs"
 			}
 			if action == "pull_cancel" {
 				metadata.Action, metadata.Effect, metadata.ReadOnly, metadata.Async, metadata.TaskDomain, metadata.TaskIDArgument = "cancel", "write", false, true, "docker-image-pull", "taskId"
@@ -75,7 +66,7 @@ func (s *Service) imageDescriptors() []tools.Descriptor {
 			id, _ := tools.StringArg(args, "id")
 			registry, _ := tools.StringArg(args, "registry")
 			switch action {
-			case "pull_get", "pull_logs", "pull_cancel":
+			case "pull_get", "pull_cancel":
 				taskID, _ := tools.StringArg(args, "taskId")
 				task, err := s.deps.Agent.PullStatus(ctx, id, taskID, action == "pull_cancel")
 				if err != nil {
@@ -83,11 +74,6 @@ func (s *Service) imageDescriptors() []tools.Descriptor {
 				}
 				if action == "pull_cancel" {
 					return tools.Submission{Value: map[string]any{"id": task.ID, "cancelRequested": true}, Task: tools.TaskReference{Domain: "docker-image-pull", ID: task.ID, RequestID: task.RequestID}}, nil
-				}
-				if action == "pull_logs" {
-					cursor, _ := tools.StringArg(args, "cursor")
-					limit, _ := tools.IntArg(args, "limit")
-					return domaindocker.AgentPullLogPage(task, cursor, limit)
 				}
 				return task, nil
 			case "search":
@@ -158,7 +144,6 @@ func (s *Service) registryDescriptors() []tools.Descriptor {
 		}
 		searchNames := []string{"镜像源", "镜像加速", "换源", "registry mirror"}
 		if action == "probe" {
-			// 承接已退役 registry_host_check 的搜索意图；探测前先执行同一套镜像源校验。
 			searchNames = append(append([]string{}, searchNames...), "校验镜像源", "镜像源地址")
 		}
 		descriptors = append(descriptors, tools.Descriptor{Name: "docker_registry_" + action, Description: description, SearchNames: searchNames, Parameters: tools.Schema{Type: tools.SchemaObject, Required: required, Properties: properties}, Metadata: tools.Metadata{Domain: "docker", Action: "registry_" + action, Effect: "read", Exposure: "agent", ReadOnly: true, Default: true, Version: "1"}, Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {

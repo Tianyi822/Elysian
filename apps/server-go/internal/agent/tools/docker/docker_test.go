@@ -74,7 +74,7 @@ func TestPluginRegistersBaseDescriptors(t *testing.T) {
 	for _, schema := range registry.Schemas() {
 		names = append(names, schema.Name)
 	}
-	want := []string{"docker_containers_list", "docker_context_view", "docker_images_list", "docker_policy_view", "docker_self_container", "registry_host_check"}
+	want := []string{"docker_containers_list", "docker_context_view", "docker_images_list"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("描述符不符：%v", names)
 	}
@@ -160,7 +160,7 @@ func TestListImagesAndPolicyAndSelfContainer(t *testing.T) {
 		t.Fatalf("镜像视图不符：%v", images)
 	}
 
-	policy, err := registry.Execute(root, "docker_policy_view", nil)
+	policy, err := registry.Execute(root, "docker_context_view", nil)
 	if err != nil {
 		t.Fatalf("执行失败：%v", err)
 	}
@@ -169,12 +169,8 @@ func TestListImagesAndPolicyAndSelfContainer(t *testing.T) {
 		t.Fatalf("策略视图不符：%v", policy)
 	}
 
-	self, err := registry.Execute(root, "docker_self_container", nil)
-	if err != nil {
-		t.Fatalf("执行失败：%v", err)
-	}
-	if fields, ok := self.(map[string]any); !ok || fields["id"] != "abc123" || fields["identified"] != true {
-		t.Fatalf("自容器视图不符：%v", self)
+	if fields["self_container_id"] != "abc123" || fields["identified"] != true {
+		t.Fatalf("自容器视图不符：%v", fields)
 	}
 }
 
@@ -224,12 +220,12 @@ func TestContainerSecretsNeverEnterToolEvents(t *testing.T) {
 
 func TestSelfContainerReportsUnidentified(t *testing.T) {
 	root, registry := install(t, Deps{Views: &fakeViews{}}, Config{})
-	self, err := registry.Execute(root, "docker_self_container", nil)
+	self, err := registry.Execute(root, "docker_context_view", nil)
 	if err != nil {
 		t.Fatalf("执行失败：%v", err)
 	}
 	fields := self.(map[string]any)
-	if fields["identified"] != false || fields["id"] != "" {
+	if fields["identified"] != false || fields["self_container_id"] != "" {
 		t.Fatalf("未识别时应显式标注：%v", self)
 	}
 }
@@ -244,22 +240,6 @@ func TestDomainErrorsPropagate(t *testing.T) {
 	}
 	if _, err := registry.Execute(root, "docker_images_list", nil); !errors.Is(err, sentinel) {
 		t.Fatalf("域错误应原样穿透：%v", err)
-	}
-}
-
-func TestRegistryHostCheckRejectsMalformedInput(t *testing.T) {
-	root, registry := install(t, Deps{Views: &fakeViews{}}, Config{})
-
-	// 两个用例都在语法阶段失败，不触发 DNS 解析。
-	for _, host := range []string{"", "http://registry.example.com"} {
-		_, err := registry.Execute(root, "registry_host_check", tools.Arguments{"host": host})
-		if err == nil {
-			t.Fatalf("镜像源 %q 应被拒", host)
-		}
-	}
-	if _, err := registry.Execute(root, "registry_host_check", nil); err == nil ||
-		!strings.Contains(err.Error(), "缺少必填参数") {
-		t.Fatalf("缺 host 应被参数模式拒绝：%v", err)
 	}
 }
 

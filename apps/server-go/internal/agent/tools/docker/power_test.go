@@ -7,7 +7,7 @@ import (
 	domaindocker "elysian/server/internal/docker"
 )
 
-// docker_container_power 是生命周期收敛后的唯一新增入口；三个旧名仅为旧快照恢复保留注册。
+// docker_container_power 是唯一的容器启停工具。
 func TestPowerDescriptorConvergesLifecycleActions(t *testing.T) {
 	_, registry := install(t, Deps{Views: &fakeViews{}, Agent: &domaindocker.AgentFacade{}}, Config{})
 	schemas := map[string]tools.PublicSchema{}
@@ -27,9 +27,9 @@ func TestPowerDescriptorConvergesLifecycleActions(t *testing.T) {
 	if len(values) != 3 || values[0] != "start" || values[1] != "stop" || values[2] != "restart" {
 		t.Fatalf("action 枚举不符：%v", values)
 	}
-	for _, legacy := range []string{"docker_container_start", "docker_container_stop", "docker_container_restart"} {
-		if _, kept := schemas[legacy]; !kept {
-			t.Fatalf("旧工具 %s 必须保留注册供旧快照恢复", legacy)
+	for _, legacy := range []string{"docker_container_start", "docker_container_stop", "docker_container_restart", "registry_host_check", "docker_image_pull_logs", "docker_self_container", "docker_policy_view"} {
+		if _, kept := schemas[legacy]; kept {
+			t.Fatalf("旧工具 %s 不应保留注册", legacy)
 		}
 	}
 }

@@ -163,17 +163,6 @@ func (s *Service) SelfContainerID(access *kardia.Context) string {
 	return s.deps.Views.SelfContainerID()
 }
 
-// CheckRegistryHost 校验镜像源主机名是否合法且解析为公网地址。它会做一次 DNS
-// 解析（上游自带 3 秒超时），因此不是纯本地调用。
-func (s *Service) CheckRegistryHost(access *kardia.Context, raw string) error {
-	if s.deps.Agent != nil {
-		if err := s.deps.Agent.Authorize(tools.Lifetime(access)); err != nil {
-			return err
-		}
-	}
-	return domaindocker.CheckRegistryHost(tools.Lifetime(access), raw)
-}
-
 func (s *Service) descriptors() []tools.Descriptor {
 	empty := tools.Schema{Type: tools.SchemaObject}
 	descriptors := []tools.Descriptor{
@@ -190,32 +179,6 @@ func (s *Service) descriptors() []tools.Descriptor {
 			Handler:     s.handleListImages,
 		},
 		{
-			Name:        "docker_policy_view",
-			Description: "返回挂载根与保留端口这两条策略事实",
-			Parameters:  empty,
-			Handler:     s.handlePolicy,
-		},
-		{
-			Name:        "docker_self_container",
-			Description: "返回面板自身所在容器的 ID，未识别时 identified 为 false",
-			Parameters:  empty,
-			Handler:     s.handleSelfContainer,
-		},
-		{
-			Name:        "registry_host_check",
-			Description: "校验镜像源主机名是否合法并解析为公网地址；会发起一次 DNS 解析",
-			Parameters: tools.Schema{
-				Type:     tools.SchemaObject,
-				Required: []string{"host"},
-				Properties: map[string]tools.Schema{
-					"host": {Type: tools.SchemaString, Description: "镜像源主机名，可含端口"},
-				},
-			},
-			Handler: s.handleRegistryHostCheck,
-		},
-		{
-			// 收敛 docker_policy_view 与 docker_self_container 的两条常量事实；
-			// 两旧名保留注册与 legacy tool-batch 契约（allowed()／RUNTIME_TOOL_NAMES）。
 			Name:        "docker_context_view",
 			Description: "返回面板 Docker 运行上下文事实：挂载根、保留端口与面板自身所在容器 ID（未识别时 identified 为 false）",
 			Parameters:  empty,
@@ -237,45 +200,24 @@ func (s *Service) descriptors() []tools.Descriptor {
 		return descriptors
 	}
 	text := tools.Schema{Type: tools.SchemaString}
-	for _, action := range []string{"start", "stop", "restart", "remove"} {
-		action := action
-		description := "历史兼容入口（已退役）：仅供旧 Run 按冻结目录派发 " + action + "；当前入口为 docker_container_power"
-		version := "3"
-		if action == "remove" {
-			description = "按本轮授权删除指定本机容器；通用容器须已停止，保留卷；受管数据库经登记、兄弟库和专属卷身份核验；面板自身与内部容器拒绝"
-			version = "4"
-		}
-		descriptors = append(descriptors, tools.Descriptor{Name: "docker_container_" + action, Description: description, Parameters: tools.Schema{Type: tools.SchemaObject, Required: []string{"id"}, Properties: map[string]tools.Schema{"id": text}}, Metadata: tools.Metadata{Domain: "docker", Action: action, Effect: "write", Exposure: "agent", ResourceType: "docker-container", ResourceKeyArgument: "id", Version: version}, Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
+	descriptors = append(descriptors, tools.Descriptor{
+		Name:        "docker_container_remove",
+		Description: "按本轮授权删除指定本机容器；通用容器须已停止，保留卷；受管数据库经登记、兄弟库和专属卷身份核验；面板自身与内部容器拒绝",
+		Parameters:  tools.Schema{Type: tools.SchemaObject, Required: []string{"id"}, Properties: map[string]tools.Schema{"id": text}},
+		Metadata:    tools.Metadata{Domain: "docker", Action: "remove", Effect: "write", Exposure: "agent", ResourceType: "docker-container", ResourceKeyArgument: "id", Version: "4"},
+		Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
 			id, _ := tools.StringArg(args, "id")
-			lifetime := tools.Lifetime(c)
-			frozen := tools.FrozenMetadata(lifetime)
-			if action == "remove" {
-				if seam.PanelScope(lifetime) != "" {
-					return map[string]bool{"removed": true}, s.deps.Agent.Remove(lifetime, id)
-				}
-				remove := s.deps.Agent.LegacyRemove
-				switch frozen.Version {
-				case "2", "3":
-					remove = s.deps.Agent.ManagedRemove
-				case "4":
-					remove = s.deps.Agent.Remove
-				}
-				if err := remove(lifetime, id); err != nil {
-					return nil, agentBusinessError(err)
-				}
-				return map[string]bool{"removed": true}, nil
+			ctx := tools.Lifetime(c)
+			err := s.deps.Agent.Remove(ctx, id)
+			if seam.PanelScope(ctx) != "" {
+				return map[string]bool{"removed": true}, err
 			}
-			perform := s.deps.Agent.ManagedAction
-			if frozen.Version == "1" {
-				perform = s.deps.Agent.LegacyAction
-			}
-			container, err := perform(lifetime, id, action)
 			if err != nil {
 				return nil, agentBusinessError(err)
 			}
-			return containerSummary(container), nil
-		}})
-	}
+			return map[string]bool{"removed": true}, nil
+		},
+	})
 	descriptors = append(descriptors, tools.Descriptor{Name: "docker_container_create_restricted", Description: "审批后用固定安全模板创建容器：非 root、无网络、只读根、无宿主挂载、无额外权限；镜像必须已存在且固定摘要", Parameters: tools.Schema{Type: tools.SchemaObject, Required: []string{"name", "image", "requestId"}, Properties: map[string]tools.Schema{"name": text, "image": text, "requestId": text}}, Metadata: tools.Metadata{Domain: "docker", Action: "create", Effect: "write", Exposure: "agent", ResourceType: "docker-container", ResourceKeyArgument: "name", Version: "1"}, Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
 		name, _ := tools.StringArg(args, "name")
 		image, _ := tools.StringArg(args, "image")
@@ -334,10 +276,6 @@ func (s *Service) descriptors() []tools.Descriptor {
 				*field.dest = values
 			}
 			ctx := tools.Lifetime(c)
-			if tools.FrozenMetadata(ctx).Version == "1" {
-				value, err := s.deps.Agent.CreateService(ctx, input)
-				return value, agentBusinessError(err)
-			}
 			task, err := s.deps.Agent.SubmitService(ctx, input)
 			if err != nil {
 				return nil, agentBusinessError(err)
@@ -358,11 +296,7 @@ func (s *Service) descriptors() []tools.Descriptor {
 			id, _ := tools.StringArg(args, "id")
 			tail, _ := tools.IntArg(args, "tail")
 			ctx := tools.Lifetime(c)
-			read := s.deps.Agent.LegacyLogs
-			if tools.FrozenMetadata(ctx).Version == "2" {
-				read = s.deps.Agent.Logs
-			}
-			value, err := read(ctx, id, tail)
+			value, err := s.deps.Agent.Logs(ctx, id, tail)
 			return value, agentBusinessError(err)
 		},
 	})
@@ -396,13 +330,6 @@ func (s *Service) powerDescriptor() tools.Descriptor {
 			ctx := tools.Lifetime(c)
 			if seam.PanelScope(ctx) != "" {
 				return s.deps.Agent.Action(ctx, id, action)
-			}
-			if tools.FrozenMetadata(ctx).Version != "2" {
-				container, err := s.deps.Agent.ManagedAction(ctx, id, action)
-				if err != nil {
-					return nil, agentBusinessError(err)
-				}
-				return containerSummary(container), nil
 			}
 			container, notes, err := s.deps.Agent.ActionWithNotes(ctx, id, action)
 			if err != nil {
@@ -446,29 +373,6 @@ func (s *Service) handleListImages(access *kardia.Context, _ tools.Arguments) (a
 	return summaries, nil
 }
 
-func (s *Service) handlePolicy(access *kardia.Context, _ tools.Arguments) (any, error) {
-	if s.deps.Agent != nil {
-		if err := s.deps.Agent.Authorize(tools.Lifetime(access)); err != nil {
-			return nil, err
-		}
-	}
-	policy := s.Policy(access)
-	return map[string]any{
-		"mount_root":     policy.MountRoot,
-		"reserved_ports": append([]int{}, policy.ReservedPorts...),
-	}, nil
-}
-
-func (s *Service) handleSelfContainer(access *kardia.Context, _ tools.Arguments) (any, error) {
-	if s.deps.Agent != nil {
-		if err := s.deps.Agent.Authorize(tools.Lifetime(access)); err != nil {
-			return nil, err
-		}
-	}
-	id := s.SelfContainerID(access)
-	return map[string]any{"id": id, "identified": id != ""}, nil
-}
-
 func (s *Service) handleContextView(access *kardia.Context, _ tools.Arguments) (any, error) {
 	if s.deps.Agent != nil {
 		if err := s.deps.Agent.Authorize(tools.Lifetime(access)); err != nil {
@@ -502,17 +406,6 @@ func (s *Service) handleContextView(access *kardia.Context, _ tools.Arguments) (
 	}, nil
 }
 
-func (s *Service) handleRegistryHostCheck(access *kardia.Context, args tools.Arguments) (any, error) {
-	host, ok := tools.StringArg(args, "host")
-	if !ok {
-		return nil, errors.New("镜像源参数不是字符串")
-	}
-	if err := s.CheckRegistryHost(access, host); err != nil {
-		return nil, err
-	}
-	return map[string]any{"host": host, "allowed": true}, nil
-}
-
 // limitList 按上限截断，避免工具结果无界增长。
 func limitList[T any](values []T, limit int) []T {
 	if limit <= 0 || len(values) <= limit {
@@ -533,11 +426,7 @@ func (s *Service) execDescriptor() tools.Descriptor {
 			return nil, err
 		}
 		ctx := tools.Lifetime(c)
-		submit := s.deps.Agent.ManagedSubmitExec
-		if tools.FrozenMetadata(ctx).Version == "4" {
-			submit = s.deps.Agent.SubmitExec
-		}
-		task, err := submit(ctx, input)
+		task, err := s.deps.Agent.SubmitExec(ctx, input)
 		if err != nil {
 			return nil, agentBusinessError(err)
 		}
