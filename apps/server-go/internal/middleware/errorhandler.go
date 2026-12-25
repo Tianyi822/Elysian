@@ -2,9 +2,7 @@ package middleware
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
-	"runtime/debug"
 
 	"elysian/server/internal/applog"
 	"elysian/server/internal/shared"
@@ -15,9 +13,9 @@ import (
 //（服务端故障不伪装成 400）；响应体统一 {"error":"<中文消息>"}。每域路由器统一走
 // EndpointErrorHandler，panic 经 recover 兜底同路径。
 
-// EndpointErrorHandler 错误映射中间件：拦截 handler panic，按错误类型映射响应；
-// 正常路径直接放行（handler 侧主动写错误用 WriteError）。panic 栈落进程文本日志
-// panel.log（applog 未打开时 no-op），给面板故障留磁盘证据。
+// EndpointErrorHandler 错误映射中间件：拦截 handler panic，受控业务/守卫错误按原类型
+// 映射响应，未知 panic 一律脱敏回固定 500 并将值与堆栈落 panel.log；http.ErrAbortHandler
+// 遵循 net/http 契约原样重新抛出。
 func EndpointErrorHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
@@ -25,14 +23,19 @@ func EndpointErrorHandler(next http.Handler) http.Handler {
 			if rec == nil {
 				return
 			}
-			applog.Default().PanicStack(debug.Stack())
-			var err error
-			if e, ok := rec.(error); ok {
-				err = e
-			} else {
-				err = fmt.Errorf("%v", rec)
+			if rec == http.ErrAbortHandler {
+				panic(rec)
 			}
-			WriteError(w, err)
+			applog.Default().RecoveredPanic(r.Method+" "+r.URL.Path, rec)
+			if err, ok := rec.(error); ok {
+				var guard *shared.EndpointGuardError
+				var invalid *shared.InvalidRequestError
+				if errors.As(err, &guard) || errors.As(err, &invalid) {
+					WriteError(w, err)
+					return
+				}
+			}
+			shared.SendError(w, http.StatusInternalServerError, "服务内部错误")
 		}()
 		next.ServeHTTP(w, r)
 	})

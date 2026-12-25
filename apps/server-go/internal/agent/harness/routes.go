@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"strconv"
 	"strings"
 
@@ -17,6 +18,7 @@ import (
 	"elysian/server/internal/agent/harness/workspace"
 	"elysian/server/internal/agent/mcp"
 	"elysian/server/internal/agent/tools"
+	"elysian/server/internal/applog"
 	"elysian/server/internal/middleware"
 	"elysian/server/internal/shared"
 
@@ -282,6 +284,10 @@ func panicGuard(next http.Handler) http.Handler {
 			if rec == nil {
 				return
 			}
+			if rec == http.ErrAbortHandler {
+				panic(rec)
+			}
+			applog.Default().PanicStack(debug.Stack())
 			log.Printf("任务运行路由 panic：%s %s — %v", req.Method, req.URL.Path, rec)
 			writeRuntimeError(w, &Error{Status: http.StatusInternalServerError, Code: "internal", Message: "任务运行服务发生错误"})
 		}()

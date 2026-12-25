@@ -310,6 +310,35 @@ func TestEndpointErrorHandlerRecoversPanic(t *testing.T) {
 	}
 }
 
+func TestEndpointErrorHandlerRePanicsErrAbortHandler(t *testing.T) {
+	defer func() {
+		rec := recover()
+		if rec != http.ErrAbortHandler {
+			t.Fatalf("期望原样 re-panic http.ErrAbortHandler，实际 %v", rec)
+		}
+	}()
+	abort := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		panic(http.ErrAbortHandler)
+	})
+	EndpointErrorHandler(abort).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/x", nil))
+}
+
+func TestEndpointErrorHandlerSanitizesUnexpectedPanic(t *testing.T) {
+	for _, payload := range []any{
+		errString("sql: /var/lib/elysian/secret.db locked"),
+		"runtime error: nil pointer in /srv/internal",
+	} {
+		boom := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			panic(payload)
+		})
+		rec := httptest.NewRecorder()
+		EndpointErrorHandler(boom).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/x", nil))
+		if rec.Code != http.StatusInternalServerError || rec.Body.String() != `{"error":"服务内部错误"}` {
+			t.Fatalf("未知 panic 应脱敏为固定 500：状态 %d 响应 %q", rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func assertGuardError(t *testing.T, err error, wantStatus int, wantMessage string) {
 	t.Helper()
 	if err == nil {
