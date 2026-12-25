@@ -48,7 +48,7 @@ func TestWorkflowStateCancelWaitingAndQueuedClosesAttemptAndSession(t *testing.T
 						}
 					}
 					m.mu.Unlock()
-					blocker = runtimeSubmit(t, m, "cancel-workflow-blocker", "docker_policy_view")
+					blocker = runtimeSubmit(t, m, "cancel-workflow-blocker", "docker_context_view")
 					select {
 					case <-entered:
 					case <-time.After(5 * time.Second):

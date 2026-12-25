@@ -11,71 +11,24 @@ import (
 	"elysian/server/internal/agent/tools"
 )
 
-func TestRetiredToolsUseExactRegisteredReplacements(t *testing.T) {
-	for _, test := range []struct{ old, current string }{
-		{"docker_container_start", "docker_container_power"},
-		{"docker_container_stop", "docker_container_power"},
-		{"docker_container_restart", "docker_container_power"},
-		{"docker_policy_view", "docker_context_view"},
-		{"docker_self_container", "docker_context_view"},
-		{"website_start", "docker_container_power"},
-		{"website_stop", "docker_container_power"},
-		{"website_source_analysis", "website_source_get"},
-		{"website_deployment_logs", "website_deployment_get"},
-		{"docker_image_pull_logs", "docker_image_pull_get"},
-		{"registry_host_check", "docker_registry_probe"},
-		{"platform_memory", "platform_sample"},
-		{"platform_metrics", "platform_sample"},
-	} {
-		t.Run(test.old, func(t *testing.T) {
-			m := &Manager{deps: Deps{Tools: &dockerSelectionTools{schemas: []tools.PublicSchema{
-				{Name: test.current, Metadata: tools.Metadata{Exposure: "agent"}},
-			}}}}
-			env := Environment{Tools: []string{test.old}, TrustedReadOnly: []string{test.old}}
-			got := m.withCurrentAgentTools(env)
-			if !reflect.DeepEqual(got.Tools, []string{test.current}) || len(got.TrustedReadOnly) != 0 {
-				t.Fatalf("退役工具未精确承接或继承了旧授权：%+v", got)
-			}
-			if env.Tools[0] != test.old || env.TrustedReadOnly[0] != test.old {
-				t.Fatalf("派生改写了原环境：%+v", env)
-			}
-		})
-	}
-}
-
-func TestRetiredToolReplacementRespectsRegistrationAndExistingSelections(t *testing.T) {
-	for _, exposure := range []string{"", "human"} {
-		m := &Manager{deps: Deps{Tools: &dockerSelectionTools{schemas: []tools.PublicSchema{
-			{Name: "platform_sample", Metadata: tools.Metadata{Exposure: exposure}},
-		}}}}
-		got := m.withCurrentAgentTools(Environment{Tools: []string{"platform_memory", "registry_host_check"}})
-		if len(got.Tools) != 0 {
-			t.Fatalf("承接了未装配的 Agent 工具：%+v", got)
-		}
-	}
+func TestFilterSavedToolsDoesNotConvertRetiredNames(t *testing.T) {
 	m := &Manager{deps: Deps{Tools: &dockerSelectionTools{schemas: []tools.PublicSchema{
 		{Name: "platform_sample", Metadata: tools.Metadata{Exposure: "agent"}},
+		{Name: "website_power", Metadata: tools.Metadata{Exposure: "agent"}},
+		{Name: "website_start", Metadata: tools.Metadata{Exposure: "human"}},
 	}}}}
-	env := Environment{
-		Tools:           []string{"platform_memory", "platform_metrics", "platform_sample", "unchanged", "unchanged", "docker_container_start_extra", "website_start_extra", "platform_memory_extra", "database_list"},
-		TrustedReadOnly: []string{"platform_memory", "platform_metrics", "database_list", "unchanged"},
-	}
-	got := m.withCurrentAgentTools(env)
-	want := []string{"platform_sample", "unchanged", "unchanged", "docker_container_start_extra", "website_start_extra", "platform_memory_extra"}
-	if !reflect.DeepEqual(got.Tools, want) || !reflect.DeepEqual(got.TrustedReadOnly, []string{"unchanged"}) {
-		t.Fatalf("承接合并改变了原选择或匹配了非精确名称：%+v", got)
-	}
-	merged := m.withCurrentAgentTools(Environment{Tools: []string{"platform_memory", "platform_metrics"}})
-	if !reflect.DeepEqual(merged.Tools, []string{"platform_sample"}) {
-		t.Fatalf("多个旧工具的承接应只选择一次：%v", merged.Tools)
+	env := Environment{Tools: []string{"platform_metrics", "website_start", "database_create", "mcp_example", "skill_example", TaskWorkspaceRead}, TrustedReadOnly: []string{"platform_metrics", "mcp_example"}}
+	m.filterSavedTools(&env)
+	if !reflect.DeepEqual(env.Tools, []string{"mcp_example", "skill_example", TaskWorkspaceRead}) || !reflect.DeepEqual(env.TrustedReadOnly, []string{"mcp_example"}) {
+		t.Fatalf("失效选择不应转换或影响其他能力：%+v", env)
 	}
 }
 
-func TestRetiredToolsRemainUsableThroughNewContinuedAndEditedRuns(t *testing.T) {
+func TestSavedSelectionDropsRetiredNamesOnNewContinuedAndEditedRuns(t *testing.T) {
 	legacy := []string{"platform_memory", "platform_metrics", "website_source_analysis", "website_deployment_logs"}
 	current := []string{"platform_sample", "website_source_get", "website_deployment_get"}
 	var schemas []tools.PublicSchema
-	for _, name := range append(append([]string{}, legacy...), current...) {
+	for _, name := range current {
 		schemas = append(schemas, tools.PublicSchema{
 			Name: name, Description: "读取平台状态", Parameters: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 			Metadata: tools.Metadata{Exposure: "agent", ReadOnly: true, Version: "1"},
@@ -104,7 +57,7 @@ func TestRetiredToolsRemainUsableThroughNewContinuedAndEditedRuns(t *testing.T) 
 	if !reflect.DeepEqual(env.Tools, current) {
 		t.Fatalf("新环境应只选择现行工具：%v", env.Tools)
 	}
-	env.Tools, env.TrustedReadOnly = legacy, append([]string{}, legacy...)
+	env.Tools, env.TrustedReadOnly = append(legacy, "platform_sample"), append([]string{}, legacy...)
 	env, err = m.PutEnvironment(ctx, session.ID, env.Revision, env)
 	if err != nil {
 		t.Fatal(err)
@@ -123,26 +76,26 @@ func TestRetiredToolsRemainUsableThroughNewContinuedAndEditedRuns(t *testing.T) 
 	}
 	selected := map[string]bool{}
 	for _, entry := range catalog.Items {
-		if retiredFromNewChats(entry.Name) {
+		if contains(legacy, entry.Name) {
 			t.Fatalf("目录仍包含退役工具：%s", entry.Name)
 		}
 		selected[entry.Name] = entry.Selected
 	}
 	for _, name := range current {
-		if !selected[name] {
-			t.Fatalf("目录未选择承接工具：%s", name)
+		if selected[name] != (name == "platform_sample") {
+			t.Fatalf("目录选择不符：%s", name)
 		}
 	}
 	first := submitAgentTest(t, m, session, "replacement-new", "读取平台采样")
 	if got := runtimeFinished(t, m, first.ID); got.Status != StateSucceeded {
-		t.Fatalf("新运行无法使用承接工具：%+v", got)
+		t.Fatalf("新运行无法使用当前工具：%+v", got)
 	}
 	continued, _, err := m.ContinueTask(ctx, first.TaskID, AgentInput{RequestID: "replacement-continue", Content: "再读取一次"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := runtimeFinished(t, m, continued.ID); got.Status != StateSucceeded {
-		t.Fatalf("续聊无法使用承接工具：%+v", got)
+		t.Fatalf("续聊无法使用当前工具：%+v", got)
 	}
 	messages, err := m.Messages(ctx, session.ID, "", 100)
 	if err != nil {
@@ -159,24 +112,32 @@ func TestRetiredToolsRemainUsableThroughNewContinuedAndEditedRuns(t *testing.T) 
 		t.Fatal(err)
 	}
 	if got := runtimeFinished(t, m, edited.ID); got.Status != StateSucceeded {
-		t.Fatalf("编辑重发无法使用承接工具：%+v", got)
+		t.Fatalf("编辑重发无法使用当前工具：%+v", got)
 	}
 	for _, run := range []Run{first, continued, edited} {
-		if !reflect.DeepEqual(run.Snapshot.Environment.Tools, current) || len(run.Snapshot.Environment.TrustedReadOnly) != 0 {
-			t.Fatalf("运行承接选择或信任错误：%+v", run.Snapshot.Environment)
+		if !reflect.DeepEqual(run.Snapshot.Environment.Tools, []string{"platform_sample"}) || len(run.Snapshot.Environment.TrustedReadOnly) != 0 {
+			t.Fatalf("运行有效选择或信任错误：%+v", run.Snapshot.Environment)
 		}
 		for _, name := range current {
-			if _, ok := dockerSnapshotTool(*run.Snapshot, name); !ok {
-				t.Fatalf("运行 %s 缺少承接工具 %s", run.ID, name)
+			if _, ok := dockerSnapshotTool(*run.Snapshot, name); ok != (name == "platform_sample") {
+				t.Fatalf("运行 %s 工具选择不符 %s", run.ID, name)
 			}
 		}
 	}
 	if got := invoker.count.Load(); got != 3 {
-		t.Fatalf("三类运行应各执行一次承接工具，实际 %d 次", got)
+		t.Fatalf("三类运行应各执行一次当前工具，实际 %d 次", got)
 	}
 	saved, err := m.GetEnvironment(ctx, session.ID)
-	if err != nil || !reflect.DeepEqual(saved, env) {
-		t.Fatalf("已保存环境被改写：%+v %v", saved, err)
+	if err != nil || !reflect.DeepEqual(saved.Tools, []string{"platform_sample"}) || len(saved.TrustedReadOnly) != 0 {
+		t.Fatalf("会话过滤结果不符：%+v %v", saved, err)
+	}
+	var raw string
+	if err := m.store.EnvironmentSnapshot(ctx, session.ID, &raw); err != nil {
+		t.Fatal(err)
+	}
+	var original Environment
+	if json.Unmarshal([]byte(raw), &original) != nil || !reflect.DeepEqual(original, env) {
+		t.Fatal("改写了持久化的工具选择")
 	}
 	stillOld, err := json.Marshal(oldSnapshot)
 	if err != nil || string(stillOld) != string(oldBytes) {

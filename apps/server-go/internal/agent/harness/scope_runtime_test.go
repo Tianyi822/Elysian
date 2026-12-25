@@ -20,7 +20,7 @@ import (
 
 func workflowV2LeafBody() WorkflowBody {
 	finish := workflowTestOutput("read", "")
-	return WorkflowBody{Entry: "read", OutputSchemaJSON: `{"type":"object"}`, Steps: []WorkflowStepDefinition{{ID: "read", Kind: "operation", Capability: "test_read", Input: workflowTestInput(""), OutputSchemaJSON: `{"type":"object"}`, Finish: &finish}}}
+	return WorkflowBody{Entry: "read", OutputSchemaJSON: `{"type":"object"}`, Steps: []WorkflowStepDefinition{{ID: "read", Kind: "operation", Capability: "mcp_test_read", Input: workflowTestInput(""), OutputSchemaJSON: `{"type":"object"}`, Finish: &finish}}}
 }
 
 func workflowV2CompositeDefinition(kind string) WorkflowDefinition {

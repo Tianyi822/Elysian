@@ -112,7 +112,7 @@ func TestWorkflowDurabilityQueuedAndApprovedResumeOnce(t *testing.T) {
 			}})
 			name := "test_write"
 			if state == "queued" {
-				name = "test_read"
+				name = "mcp_test_read"
 				m.mu.Lock()
 				fixture(m).beforeWrite = func(op string) error {
 					if op == "start" {
