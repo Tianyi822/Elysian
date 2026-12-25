@@ -168,7 +168,7 @@
   width: 100%; max-width: 848px; max-height: calc(100% - var(--shell-header-height) - 16px);
   overflow-y: auto; margin: 0 auto; padding: 0 24px 20px; flex-shrink: 0;
 }
-.chat-editor-frame { min-width: 0; }
+.chat-editor-frame { position: relative; min-width: 0; }
 .chat-editor-frame > .panel-surface { border-radius: inherit; }
 .chat-composer { overflow: clip; }
 .chat-editor-frame[data-chat-static][data-chat-highlighted] > form { border-color: var(--t-focus); }
