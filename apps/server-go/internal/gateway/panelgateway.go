@@ -44,6 +44,7 @@ func NewPanelGateway(backend http.Handler, frontendPort, backendPort int) (http.
 	}, FlushInterval: -1}
 	securityProxy := boundedSecurityProxy(proxy, 65*time.Second)
 	public := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		shared.ApplySecurityHeadersForRequest(w.Header(), r)
 		if !panelIPHost(r.Host, frontendPort) {
 			shared.SendError(w, 403, "面板仅允许通过 IP 地址或本机地址访问")
 			return

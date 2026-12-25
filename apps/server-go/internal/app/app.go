@@ -434,6 +434,7 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
+	r.Use(shared.SecurityHeadersMiddleware)
 	r.Use(middleware.StripTailSlash)
 	// 失败请求（/api/* 且 ≥400）落进程文本日志 panel.log：面板自身故障时（页面不可用、
 	// 端点 404/5xx）运维能在文件系统上直接定位，不依赖面板页面与 journalctl。
