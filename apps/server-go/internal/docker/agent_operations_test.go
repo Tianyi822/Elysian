@@ -395,8 +395,8 @@ func (b *lifecycleDatabaseBridge) Lifecycle(context.Context, string, string) (bo
 	return true, nil
 }
 
-func TestLegacyDockerLifecycleDoesNotGainDatabaseTargets(t *testing.T) {
-	body := strings.Replace(serviceContainerInspectBody(), `"elysian.managed":"true"`, `"elysian.managed":"true","elysian.database":"true"`, 1)
+func TestAgentDockerLifecycleRoutesDatabaseTargets(t *testing.T) {
+	body := hostScopeInspect(strings.Repeat("c", 64), map[string]string{labelManaged: labelTrueValue, labelDatabase: "true"}, nil)
 	facade := newServiceFacade(t, func(call engineCall) (int, string, bool) {
 		if call.Method == http.MethodGet && call.Path == "/containers/"+strings.Repeat("c", 64)+"/json" {
 			return http.StatusOK, body, true
@@ -406,13 +406,10 @@ func TestLegacyDockerLifecycleDoesNotGainDatabaseTargets(t *testing.T) {
 	facade.operationRoot = filepath.Join(t.TempDir(), "tasks")
 	bridge := &lifecycleDatabaseBridge{}
 	facade.SetDatabaseContainers(bridge)
-	if _, err := facade.LegacyAction(context.Background(), strings.Repeat("c", 64), "stop"); err == nil {
-		t.Fatal("legacy stop gained database permission")
+	if _, err := facade.Action(t.Context(), strings.Repeat("c", 64), "stop"); err != nil || bridge.calls != 1 {
+		t.Fatalf("停止受管数据库未按登记路由：%v", err)
 	}
-	if err := facade.LegacyRemove(context.Background(), strings.Repeat("c", 64)); err == nil || bridge.calls != 0 {
-		t.Fatal("legacy removal used new database bridge")
-	}
-	if err := facade.ManagedRemove(context.Background(), strings.Repeat("c", 64)); err != nil || bridge.calls != 1 {
-		t.Fatalf("version-2 removal did not use shared database implementation: %v", err)
+	if err := facade.Remove(t.Context(), strings.Repeat("c", 64)); err != nil || bridge.calls != 2 {
+		t.Fatalf("删除受管数据库未按登记路由：%v", err)
 	}
 }

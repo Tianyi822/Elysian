@@ -24,26 +24,6 @@ func agentObjectID(raw string, image bool) (string, error) {
 	return id, nil
 }
 
-// InspectContainer 在消费派发授权后读取一个精确的本地身份。
-func (a *AgentFacade) InspectContainer(ctx context.Context, raw string) (contract.Container, error) {
-	if err := a.check(ctx); err != nil {
-		return contract.Container{}, err
-	}
-	id, err := agentObjectID(raw, false)
-	if err != nil {
-		return contract.Container{}, err
-	}
-	value, err := a.service.inspectContainerByID(ctx, id, actionTimeout)
-	if err != nil {
-		return contract.Container{}, err
-	}
-	result, err := mapContainer(value)
-	if err == nil && result.ID != id {
-		return contract.Container{}, errors.New("容器详情与请求 ID 不匹配")
-	}
-	return result, err
-}
-
 // InspectImage 读取已安装镜像的元数据，不暴露原始 Engine 配置。
 func (a *AgentFacade) InspectImage(ctx context.Context, raw string) (contract.ContainerImage, error) {
 	if err := a.check(ctx); err != nil {

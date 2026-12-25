@@ -26,8 +26,7 @@ const ContainerOperationDomain = "docker-container-operation"
 
 var agentOperationIDPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-// ContainerExecInput 仅承载 argv 命令执行；databaseChange 参数已随数据库逻辑库
-// 退役（docker_container_exec 升 v3），旧冻结派发的该参数在解码时被忽略。
+// ContainerExecInput 按 argv 执行命令，工作目录可选。
 type ContainerExecInput struct {
 	ID        string   `json:"id"`
 	RequestID string   `json:"requestId"`
@@ -299,22 +298,10 @@ func (a *AgentFacade) SubmitService(ctx context.Context, input AgentServiceCreat
 }
 
 func (a *AgentFacade) SubmitExec(ctx context.Context, input ContainerExecInput) (ContainerOperationTask, error) {
-	return a.submitExec(ctx, input, scopeHost)
-}
-
-// ManagedSubmitExec 保留 exec v1–v3 的目标范围：只认 Agent 模板容器。
-func (a *AgentFacade) ManagedSubmitExec(ctx context.Context, input ContainerExecInput) (ContainerOperationTask, error) {
-	return a.submitExec(ctx, input, scopeManaged)
-}
-
-func (a *AgentFacade) submitExec(ctx context.Context, input ContainerExecInput, scope agentScope) (ContainerOperationTask, error) {
 	if err := a.check(ctx); err != nil {
 		return ContainerOperationTask{}, agentSubmitRejected(err)
 	}
-	identity := any(input)
-	if scope == scopeHost {
-		identity = ScopedContainerOperationInput("exec/v4", input)
-	}
+	identity := ScopedContainerOperationInput("exec/v4", input)
 	if prior, found, err := a.existingContainerOperation(input.RequestID, input.ID, identity); found || err != nil {
 		return prior, agentSubmitRejected(err)
 	}
@@ -338,24 +325,18 @@ func (a *AgentFacade) submitExec(ctx context.Context, input ContainerExecInput, 
 	if len(input.Argv) == 0 || input.Argv[0] == "" {
 		return ContainerOperationTask{}, agentSubmitRejected(shared.InvalidRequest("容器命令不能为空"))
 	}
-	if scope == scopeHost {
-		if err := a.checkDomainExecOrUpdate(ctx, input.ID, true); err != nil {
-			return ContainerOperationTask{}, agentSubmitRejected(err)
-		}
-	} else if a.databaseContainers != nil {
-		registered, err := a.databaseContainers.Registered(ctx, input.ID)
-		if err != nil {
-			return ContainerOperationTask{}, agentSubmitRejected(err)
-		}
-		if registered {
-			return ContainerOperationTask{}, agentSubmitRejected(shared.InvalidRequest("数据库容器不支持执行任意命令；接管的容器需要任意命令时请先在数据库页解除接管"))
-		}
+	if err := a.checkDomainExecOrUpdate(ctx, input.ID, true); err != nil {
+		return ContainerOperationTask{}, agentSubmitRejected(err)
 	}
-	if _, err := a.targetForScope(ctx, input.ID, scope); err != nil {
+	value, err := a.inspectHostTarget(ctx, input.ID)
+	if err != nil {
+		return ContainerOperationTask{}, agentSubmitRejected(err)
+	}
+	if _, err := a.operableTargetInspect(value); err != nil {
 		return ContainerOperationTask{}, agentSubmitRejected(err)
 	}
 	return a.submitContainerOperation(input.RequestID, input.ID, identity, func(ctx context.Context, id string) (any, error) {
-		return a.executeContainerCommand(ctx, id, input, scope)
+		return a.executeContainerCommand(ctx, id, input)
 	})
 }
 

@@ -104,26 +104,16 @@ func (a *AgentFacade) check(ctx context.Context) error {
 }
 
 func (a *AgentFacade) Action(ctx context.Context, id, action string) (contract.Container, error) {
-	return a.action(ctx, id, action, scopeHost, nil)
-}
-
-// ManagedAction 保留 power v1 的目标范围：Agent 模板容器与按登记路由的数据库、网站容器。
-func (a *AgentFacade) ManagedAction(ctx context.Context, id, action string) (contract.Container, error) {
-	return a.action(ctx, id, action, scopeManaged, nil)
-}
-
-// LegacyAction 保留已受理版本 1 工具的目标限制。
-func (a *AgentFacade) LegacyAction(ctx context.Context, id, action string) (contract.Container, error) {
-	return a.action(ctx, id, action, scopeTemplates, nil)
+	return a.action(ctx, id, action, nil)
 }
 
 func (a *AgentFacade) ActionWithNotes(ctx context.Context, id, action string) (contract.Container, AgentTargetNotes, error) {
 	var notes AgentTargetNotes
-	container, err := a.action(ctx, id, action, scopeHost, &notes)
+	container, err := a.action(ctx, id, action, &notes)
 	return container, notes, err
 }
 
-func (a *AgentFacade) action(ctx context.Context, id, action string, scope agentScope, notes *AgentTargetNotes) (contract.Container, error) {
+func (a *AgentFacade) action(ctx context.Context, id, action string, notes *AgentTargetNotes) (contract.Container, error) {
 	if err := a.check(ctx); err != nil {
 		return contract.Container{}, err
 	}
@@ -136,21 +126,14 @@ func (a *AgentFacade) action(ctx context.Context, id, action string, scope agent
 	if err := a.CheckContainerMutation(ctx, id, "", ""); err != nil {
 		return contract.Container{}, agentRejected(err)
 	}
-	var inspected any
-	if scope == scopeHost {
-		value, err := a.inspectHostTarget(ctx, id)
-		if err != nil {
-			return contract.Container{}, agentRejected(err)
-		}
-		if err := readableAgentTarget(value, a.service.deps.selfContainerID); err != nil {
-			return contract.Container{}, agentRejected(err)
-		}
-		inspected = value
-		if notes != nil {
-			*notes = describeAgentTarget(value, a.service.deps.selfContainerID)
-		}
+	inspected, err := a.readHostTarget(ctx, id)
+	if err != nil {
+		return contract.Container{}, err
 	}
-	if scope >= scopeManaged && a.databaseContainers != nil {
+	if notes != nil {
+		*notes = describeAgentTarget(inspected, a.service.deps.selfContainerID)
+	}
+	if a.databaseContainers != nil {
 		handled, err := a.databaseContainers.Lifecycle(ctx, id, action)
 		if handled || err != nil {
 			if err != nil {
@@ -163,9 +146,7 @@ func (a *AgentFacade) action(ctx context.Context, id, action string, scope agent
 			return mapContainer(value)
 		}
 	}
-	// 网站容器与数据库容器同法：v2 生命周期按所属领域登记核验后路由；
-	// v1 旧快照保持原有受限目标语义，不获得网站路由。
-	if scope >= scopeManaged && a.websiteContainers != nil {
+	if a.websiteContainers != nil {
 		handled, err := a.websiteContainers.Lifecycle(ctx, id, action)
 		if handled || err != nil {
 			if err != nil {
@@ -178,21 +159,11 @@ func (a *AgentFacade) action(ctx context.Context, id, action string, scope agent
 			return mapContainer(value)
 		}
 	}
-	var target string
-	var err error
-	if scope == scopeHost {
-		target, err = a.operableTargetInspect(inspected)
-	} else {
-		target, err = a.safeTarget(ctx, id)
-	}
+	target, err := a.operableTargetInspect(inspected)
 	if err != nil {
 		return contract.Container{}, agentRejected(err)
 	}
-	var guard seam.ContainerOperationGuard
-	if scope == scopeHost {
-		guard = a.CheckContainerMutation
-	}
-	container, err := a.service.actionWithGuard(ctx, target, action, guard)
+	container, err := a.service.actionWithGuard(ctx, target, action, a.CheckContainerMutation)
 	if err != nil {
 		return contract.Container{}, agentRejected(err)
 	}
@@ -200,19 +171,6 @@ func (a *AgentFacade) action(ctx context.Context, id, action string, scope agent
 }
 
 func (a *AgentFacade) Remove(ctx context.Context, id string) error {
-	return a.remove(ctx, id, scopeHost)
-}
-
-// ManagedRemove 保留 remove v2/v3 的目标范围，v4 起放开到非面板容器。
-func (a *AgentFacade) ManagedRemove(ctx context.Context, id string) error {
-	return a.remove(ctx, id, scopeManaged)
-}
-
-func (a *AgentFacade) LegacyRemove(ctx context.Context, id string) error {
-	return a.remove(ctx, id, scopeTemplates)
-}
-
-func (a *AgentFacade) remove(ctx context.Context, id string, scope agentScope) error {
 	if err := a.check(ctx); err != nil {
 		return agentRejected(err)
 	}
@@ -222,38 +180,21 @@ func (a *AgentFacade) remove(ctx context.Context, id string, scope agentScope) e
 	if err := a.CheckContainerMutation(ctx, id, "", ""); err != nil {
 		return agentRejected(err)
 	}
-	var inspected any
-	if scope == scopeHost {
-		value, err := a.inspectHostTarget(ctx, id)
-		if err != nil {
-			return agentRejected(err)
-		}
-		if err := readableAgentTarget(value, a.service.deps.selfContainerID); err != nil {
-			return agentRejected(err)
-		}
-		inspected = value
+	inspected, err := a.readHostTarget(ctx, id)
+	if err != nil {
+		return err
 	}
-	if scope >= scopeManaged && a.databaseContainers != nil {
+	if a.databaseContainers != nil {
 		handled, err := a.databaseContainers.Lifecycle(ctx, id, "remove")
 		if handled || err != nil {
 			return err
 		}
 	}
-	var target string
-	var err error
-	if scope == scopeHost {
-		target, err = a.operableTargetInspect(inspected)
-	} else {
-		target, err = a.safeTarget(ctx, id)
-	}
+	target, err := a.operableTargetInspect(inspected)
 	if err != nil {
 		return agentRejected(err)
 	}
-	var guard seam.ContainerOperationGuard
-	if scope == scopeHost {
-		guard = a.CheckContainerMutation
-	}
-	return agentRejected(a.service.removeWithGuard(ctx, target, guard))
+	return agentRejected(a.service.removeWithGuard(ctx, target, a.CheckContainerMutation))
 }
 
 func (a *AgentFacade) safeTarget(ctx context.Context, id string) (string, error) {

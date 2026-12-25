@@ -35,18 +35,6 @@ func ownershipOf(class agentTargetClass) string {
 	return string(class)
 }
 
-// agentScope 是一次容器操作的目标范围，按工具冻结版本选定；旧快照不因升级扩权。
-type agentScope int
-
-const (
-	// scopeTemplates 只认 Agent 模板容器，不路由网站域（已退役 start/stop/restart 与 remove 的 v1）。
-	scopeTemplates agentScope = iota + 1
-	// scopeManaged 再加按登记路由的数据库与网站容器（power v1、remove v2/v3、exec 与 logs 的旧版本）。
-	scopeManaged
-	// scopeHost 再加非面板容器与面板网页创建的容器。
-	scopeHost
-)
-
 func classifyAgentTarget(inspect any, selfID string) agentTargetClass {
 	if selfInspectCheck(inspect, selfID) {
 		return targetSelf
@@ -243,18 +231,6 @@ func (a *AgentFacade) DescribeContainer(ctx context.Context, id string) (AgentTa
 	return AgentTargetDescription{
 		Name: strings.TrimPrefix(name, "/"), Ownership: notes.Ownership, Exposure: notes.Exposure, Notes: notes.Notes(),
 	}, nil
-}
-
-// targetForScope 按冻结范围核验变更目标。
-func (a *AgentFacade) targetForScope(ctx context.Context, id string, scope agentScope) (string, error) {
-	if scope != scopeHost {
-		return a.safeTarget(ctx, id)
-	}
-	value, err := a.inspectHostTarget(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	return a.operableTargetInspect(value)
 }
 
 // operableTargetInspect 是通用范围的变更核验：面板自身、执行环境与内部容器硬拒绝，
