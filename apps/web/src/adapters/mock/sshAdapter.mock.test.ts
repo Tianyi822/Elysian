@@ -137,7 +137,7 @@ describe('SSH mock adapter', () => {
 
   it('keyAccounts 回退账号数据集的种子账号，与真实实现同形（id 加展示名）', async () => {
     const accounts = await ssh.keyAccounts()
-    expect(accounts).toEqual(SEED_HOST_USERS.map((user) => ({ id: user.id, name: user.name })))
+    expect(accounts).toEqual(SEED_HOST_USERS.filter(user => !user.readOnly).map((user) => ({ id: user.id, name: user.name })))
     expect(accounts).toContainEqual({ id: 'user-wangwu', name: 'wangwu' })
     // id 就是 createKey 的归属账号：清单里的账号都能创建到
     const created = await ssh.createKey({ name: '按清单归属', userId: accounts[0]!.id })

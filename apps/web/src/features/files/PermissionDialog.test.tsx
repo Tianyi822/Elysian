@@ -47,10 +47,11 @@ describe('权限对话框的属主候选', () => {
     const loading = useUsersStore.getState().load(gateway)
     renderDialog('deploy', gateway)
     expect(list).toHaveBeenCalledOnce()
-    await act(async () => { resolve([account]); await loading })
+    await act(async () => { resolve([account, ...SEED_HOST_USERS.filter(user => user.readOnly)]); await loading })
 
     await userEvent.click(screen.getByRole('button', { name: /所有者/ }))
     expect(await screen.findByRole('menuitemradio', { name: 'shared-account' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitemradio', { name: /^ely/ })).toBeNull()
     expect(screen.getByRole('menuitemradio', { name: 'root' })).toBeInTheDocument()
     expect(screen.getByRole('menuitemradio', { name: 'deploy' })).toBeInTheDocument()
   })

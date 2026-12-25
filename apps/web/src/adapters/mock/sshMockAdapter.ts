@@ -80,7 +80,7 @@ export class MockSshAdapter implements SshAdapter {
 
   async keyAccounts(): Promise<readonly SshKeyAccount[]> {
     // mock 侧的归属清单就是账号数据集：id 回传给 createKey，与真实实现回传登录名同形。
-    return getHostUsers().map((user) => ({ id: user.id, name: user.name }))
+    return getHostUsers().filter(user => !user.readOnly).map((user) => ({ id: user.id, name: user.name }))
   }
 
   async listLoginRecords(): Promise<readonly SshLoginRecord[]> {
@@ -93,7 +93,7 @@ export class MockSshAdapter implements SshAdapter {
     if (!isValidSshKeyName(name)) throw new Error(`密钥名称需为 1-${SSH_KEY_NAME_MAX_LENGTH} 个字符`)
     if (findSshLoginKeyByName(name)) throw new Error(`密钥名称已存在：${name}`)
     const owner = findHostUserById(input.userId)
-    if (!owner) throw new Error(`归属账号不存在：${input.userId}`)
+    if (!owner || owner.readOnly) throw new Error(`归属账号不存在：${input.userId}`)
     return addSshLoginKey(name, owner.id, new Date().toISOString())
   }
 

@@ -101,7 +101,9 @@ export function PermissionDialog({
   const ownersLoaded = ownersLoadedFor?.gateway === gateway && ownersLoadedFor.auth === captureAuthGeneration()
   const ownerOptions = useMemo(() => {
     const names = new Set(['root', ...(currentOwnerSelectable ? [entry.owner] : [])])
-    if (ownersLoaded) for (const user of users) names.add(user.name)
+    if (ownersLoaded) for (const user of users) {
+      if (!user.readOnly) names.add(user.name)
+    }
     return [...names].sort((a, b) => (a === 'root' ? -1 : b === 'root' ? 1 : a.localeCompare(b)))
   }, [ownersLoaded, users, entry.owner, currentOwnerSelectable])
 
