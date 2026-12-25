@@ -39,5 +39,3 @@ func (m *Manager) withDatabaseTools(env Environment) Environment {
 	env.Tools = append(append([]string(nil), env.Tools...), names...)
 	return env
 }
-
-func retiredDatabaseTool(name string) bool { return toolmeta.RetiredDatabase(name) }

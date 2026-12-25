@@ -2,16 +2,16 @@ package harness
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
+	"slices"
 
 	"elysian/server/internal/agent/harness/catalogfrozen"
-	hstate "elysian/server/internal/agent/harness/state"
-	"elysian/server/internal/agent/mcp"
 	"elysian/server/internal/agent/tools"
 )
 
-const catalogChangedCode = "tool-catalog-changed"
+const (
+	catalogChangedCode    = "tool-catalog-changed"
+	catalogChangedMessage = "工具已更新或停用，本次操作未执行，请重新发送指令"
+)
 
 // 此门禁的拒绝可证明所选 handler 从未被进入。
 type catalogRejection struct{ cause *Error }
@@ -19,20 +19,32 @@ type catalogRejection struct{ cause *Error }
 func (e *catalogRejection) Error() string { return e.cause.Error() }
 func (e *catalogRejection) Unwrap() error { return e.cause }
 
-func rejectCatalog(name string) error {
-	return &catalogRejection{&Error{
-		Status: 400, Code: catalogChangedCode,
-		Message: "工具 " + name + " 与已登记的派发目录不符，本次未执行",
-	}}
+func rejectCatalog() error {
+	return &catalogRejection{&Error{Status: 400, Code: catalogChangedCode, Message: catalogChangedMessage}}
+}
+
+// 旧 Run 可以继续使用仍有效的能力。只缩小模型可见范围，保留原始快照、摘要和回执。
+func (m *Manager) discoverable(s CapabilitySnapshot) CapabilitySnapshot {
+	if m == nil || !m.deps.EnforceFrozenCatalog {
+		return s
+	}
+	stale := func(c Capability) bool {
+		return c.Source == "builtin" && !catalogfrozen.Published(c.Name, c.CatalogDigest)
+	}
+	if slices.ContainsFunc(s.Tools, stale) {
+		s.Tools = slices.DeleteFunc(slices.Clone(s.Tools), stale)
+	}
+	return s
+}
+
+func (m *Manager) currentBuiltin(schema tools.PublicSchema) bool {
+	return schema.Metadata.Exposure == "agent" && (!m.deps.EnforceFrozenCatalog || catalogfrozen.ValidateCurrent(schema) == nil)
 }
 
 func (m *Manager) checkLiveBuiltin(name string) error {
-	if !m.deps.EnforceFrozenCatalog || !catalogfrozen.Governed(name) {
-		return nil
-	}
 	current, found := m.builtinSchema(name)
-	if !found || catalogfrozen.ValidateCurrent(current) != nil {
-		return rejectCatalog(name)
+	if !found || !m.currentBuiltin(current) {
+		return rejectCatalog()
 	}
 	return nil
 }
@@ -48,78 +60,23 @@ func (m *Manager) builtinSchema(name string) (tools.PublicSchema, bool) {
 	return tools.PublicSchema{}, false
 }
 
-func (m *Manager) checkBuiltinCatalog(snapshot CapabilitySnapshot, o Operation) error {
-	c := o.Capability
-	if c.Source != "builtin" {
+// 只核验将要派发的操作。已完成的调用直接回放原回执，在途任务由所属域核实。
+func (m *Manager) checkBuiltinCatalog(o Operation) error {
+	if o.Capability.Source != "builtin" {
 		return nil
 	}
-	enforced := m.deps.EnforceFrozenCatalog && catalogfrozen.Governed(c.Name)
-	if !enforced && c.CatalogDigest == "" {
-		return nil
-	}
-	current, found := m.builtinSchema(c.Name)
-	if !found || enforced && catalogfrozen.ValidateCurrent(current) != nil ||
-		!matchesBuiltinCatalog(snapshot, o, current, enforced) {
-		return rejectCatalog(c.Name)
+	current, found := m.builtinSchema(o.Capability.Name)
+	if !found || !m.currentBuiltin(current) || !catalogfrozen.MatchesCurrent(o, current) {
+		return rejectCatalog()
 	}
 	return nil
 }
 
-func matchesBuiltinCatalog(snapshot CapabilitySnapshot, o Operation, current tools.PublicSchema, enforced bool) bool {
-	digest := o.Capability.CatalogDigest
-	if digest == "" || digest == hstate.DigestJSON(current) {
-		return !enforced || catalogfrozen.MatchesCurrent(o, current)
-	}
-	if compatibleLegacyPanelHistory(o, current) {
-		return true
-	}
-	return catalogfrozen.Compatible(o, current, snapshot.AuthorizationMode != AuthorizationOnDemand)
-}
-
-// v1 与当前版本均只读 GitHub。带来源选择的 v2 由目录变更门禁拒绝。
-func compatibleLegacyPanelHistory(operation Operation, current tools.PublicSchema) bool {
-	if current.Name != "panel_update_history" || current.Metadata.Version != "3" || current.Metadata.ReadOnly != true {
-		return false
-	}
-	legacy := tools.PublicSchema{
-		Name:        "panel_update_history",
-		Description: fmt.Sprintf("列出所选策略下的上游提交标题，缺省 %d 条", 20),
-		Parameters: tools.Schema{
-			Type:     tools.SchemaObject,
-			Required: []string{"channel"},
-			Properties: map[string]tools.Schema{
-				"channel": {Type: tools.SchemaString, Enum: tools.EnumOf("commit", "release"), Description: "更新策略"},
-				"limit":   {Type: tools.SchemaInteger, Description: "条数上限，缺省用配置值"},
-			},
-		}.JSONSchema(),
-		Metadata: tools.Metadata{Domain: "panel", Action: "panel_update_history", Effect: "read", Exposure: "agent", ReadOnly: true, Default: true, Version: "1"},
-	}
-	if operation.Capability.CatalogDigest != hstate.DigestJSON(legacy) ||
-		legacyOperationDigest(operation) != operation.Capability.CatalogDigest ||
-		operation.Capability.Metadata != legacy.Metadata || operation.Capability.Description != legacy.Description {
-		return false
-	}
-	if err := mcp.Validate(operation.Capability.Parameters, json.RawMessage(operation.ArgumentsJSON)); err != nil {
-		return false
-	}
-	return true
-}
-
-func legacyOperationDigest(operation Operation) string {
-	frozen := tools.PublicSchema{Name: operation.Capability.Name, Description: operation.Capability.Description, Metadata: operation.Capability.Metadata}
-	if json.Unmarshal(operation.Capability.Parameters, &frozen.Parameters) != nil || frozen.Parameters == nil {
-		return ""
-	}
-	return hstate.DigestJSON(frozen)
-}
-
-func (m *Manager) bindBuiltinDescriptor(ctx context.Context, name string, matches func(tools.PublicSchema) bool) context.Context {
-	if !m.deps.EnforceFrozenCatalog || !catalogfrozen.Governed(name) {
-		return ctx
-	}
+// 注册表选定真实描述符后再核对一次，避免检查与执行之间工具被替换。
+func (m *Manager) bindBuiltinDescriptor(ctx context.Context, name string, op *Operation) context.Context {
 	return tools.WithDispatchDescriptorCheck(ctx, func(schema tools.PublicSchema, native bool) error {
-		if !native || schema.Name != name || catalogfrozen.ValidateCurrent(schema) != nil || matches != nil && !matches(schema) {
-			return rejectCatalog(name)
+		if !native || schema.Name != name || !m.currentBuiltin(schema) || op != nil && !catalogfrozen.MatchesCurrent(*op, schema) {
+			return rejectCatalog()
 		}
 		return nil
 	})
