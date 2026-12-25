@@ -23,8 +23,8 @@ type agentContainerMount struct {
 	Type        string `json:"type"`
 	Name        string `json:"name,omitempty"`
 	Destination string `json:"destination"`
-	Source      string `json:"source,omitempty"`
-	Writable    bool   `json:"writable"`
+
+	Writable bool `json:"writable"`
 }
 
 type ContainerDetail struct {
@@ -161,9 +161,6 @@ func projectContainerDetail(value any, selfID string) ContainerDetail {
 		item := agentContainerMount{
 			Type: agentText(mount, "Type"), Name: agentText(mount, "Name"), Destination: agentText(mount, "Destination"),
 			Writable: agentField(mount, "RW") == true,
-		}
-		if result.Ownership == string(targetUser) || result.Ownership == string(targetPanel) {
-			item.Source = agentText(mount, "Source")
 		}
 		result.Mounts = append(result.Mounts, item)
 	}

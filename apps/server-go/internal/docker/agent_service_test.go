@@ -52,7 +52,7 @@ func TestCreateServiceResolvesMirrorPulledImageByLocalList(t *testing.T) {
 	imageID := strings.Repeat("b", 64)
 	var createBody string
 	facade := newServiceFacade(t, mirrorImageScript(t, &createBody, imageID, `"mysql:8.4"`), &recordingPortOpener{})
-	result, err := facade.CreateService(context.Background(), AgentServiceCreateInput{
+	result, err := runServiceWorker(t, facade, AgentServiceCreateInput{
 		Name: "mysql-main", Image: "mysql:8.4@sha256:" + strings.Repeat("a", 64), RequestID: "req-1",
 		ResourceTier: "medium", NetworkScope: "any-host", Port: 3306, HostPort: 13306,
 		Credentials: []string{"MYSQL_ROOT_PASSWORD"}, Volumes: []string{"/var/lib/mysql"},
@@ -75,7 +75,8 @@ func TestCreateServiceRejectsUnknownDigestViaLocalList(t *testing.T) {
 	imageID := strings.Repeat("b", 64)
 	var createBody string
 	facade := newServiceFacade(t, mirrorImageScript(t, &createBody, imageID, `"mysql:8.4"`), &recordingPortOpener{})
-	_, err := facade.CreateService(context.Background(), AgentServiceCreateInput{
+	facade.operationRoot = t.TempDir()
+	_, err := facade.SubmitService(t.Context(), AgentServiceCreateInput{
 		Name: "mysql-main", Image: "mysql:8.4@sha256:" + strings.Repeat("e", 64), RequestID: "req-1",
 		ResourceTier: "medium", NetworkScope: "container-net", Port: 3306,
 		Credentials: []string{"MYSQL_ROOT_PASSWORD"}, Volumes: []string{"/var/lib/mysql"},
@@ -226,7 +227,7 @@ func scriptServiceCreate(call engineCall) (int, string, bool) {
 func TestCreateServiceAnyHostCreatesVolumeNetworkCredentialsAndOpensFirewall(t *testing.T) {
 	opener := &recordingPortOpener{}
 	facade := newServiceFacade(t, scriptServiceCreate, opener)
-	result, err := facade.CreateService(context.Background(), AgentServiceCreateInput{
+	result, err := runServiceWorker(t, facade, AgentServiceCreateInput{
 		Name: "mysql-main", Image: agentServiceImage, RequestID: "req-1",
 		ResourceTier: "medium", NetworkScope: "any-host", Port: 3306, HostPort: 13306,
 		Credentials: []string{"MYSQL_ROOT_PASSWORD"}, Volumes: []string{"/var/lib/mysql"},
@@ -275,7 +276,7 @@ func TestCreateServiceRejectsBadInputs(t *testing.T) {
 	for name, mutate := range cases {
 		input := base
 		mutate(&input)
-		if _, err := facade.CreateService(context.Background(), input); err == nil {
+		if _, err := runServiceWorker(t, facade, input); err == nil {
 			t.Fatalf("%s：应被拒绝", name)
 		}
 	}
@@ -307,7 +308,7 @@ func TestCreateServiceAdoptReusesCredentialsWithoutRegeneration(t *testing.T) {
 		ResourceTier: "medium", NetworkScope: "container-net", Port: 3306,
 		Credentials: []string{"MYSQL_ROOT_PASSWORD"}, Volumes: []string{"/var/lib/mysql"},
 	}
-	if _, err := created.CreateService(context.Background(), input); err != nil {
+	if _, err := runServiceWorker(t, created, input); err != nil {
 		t.Fatal(err)
 	}
 	first, _ := created.credentials.find("mysql-main")
@@ -322,7 +323,7 @@ func TestCreateServiceAdoptReusesCredentialsWithoutRegeneration(t *testing.T) {
 		return 0, "", false
 	}
 	retry := newServiceFacadeWithStore(t, script, created.credentials.path, &recordingPortOpener{})
-	result, err := retry.CreateService(context.Background(), input)
+	result, err := runServiceWorker(t, retry, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +396,7 @@ func TestCreateServiceStartFailureRemovesContainerAndVolumes(t *testing.T) {
 		portOpener:   &recordingPortOpener{},
 		hostCapacity: ampleHostCapacity(),
 	}
-	if _, err := facade.CreateService(context.Background(), input); err == nil {
+	if _, err := runServiceWorker(t, facade, input); err == nil {
 		t.Fatal("启动失败应返回错误")
 	}
 	containerDeleteAt, volumeDeleteAt := -1, -1
@@ -442,7 +443,7 @@ func TestCreateServiceFillsMissingCredentialsPerName(t *testing.T) {
 		portOpener:   &recordingPortOpener{},
 		hostCapacity: ampleHostCapacity(),
 	}
-	if _, err := facade.CreateService(context.Background(), AgentServiceCreateInput{
+	if _, err := runServiceWorker(t, facade, AgentServiceCreateInput{
 		Name: "mysql-main", Image: agentServiceImage, RequestID: "req-1",
 		ResourceTier: "medium", NetworkScope: "container-net", Port: 3306,
 		Credentials: []string{"OLD_VAR", "NEW_VAR"}, Volumes: []string{"/var/lib/mysql"},
@@ -535,4 +536,13 @@ func TestSafeTargetKeepsRestrictedPath(t *testing.T) {
 	if _, err := facade.Action(context.Background(), strings.Repeat("c", 64), "stop"); err != nil {
 		t.Fatalf("restricted-v1 核验不应被破坏：%v", err)
 	}
+}
+
+// 直接测试已受理任务的创建、回滚和凭据复用，使用独立的临时任务账本。
+func runServiceWorker(t *testing.T, facade *AgentFacade, input AgentServiceCreateInput) (map[string]any, error) {
+	t.Helper()
+	id := strings.Repeat("1", 64)
+	facade.operationRoot = t.TempDir()
+	facade.operations = map[string]ContainerOperationTask{id: {ID: id, RequestID: input.RequestID, Target: "name:" + input.Name}}
+	return facade.createServiceAuthorized(t.Context(), input, id)
 }

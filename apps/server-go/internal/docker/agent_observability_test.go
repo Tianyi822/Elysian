@@ -24,7 +24,7 @@ func TestAgentDetailOnlyProjectsSelectedFields(t *testing.T) {
 	container, detail, err := facade.InspectHostContainer(t.Context(), hostScopeID, true)
 	raw, _ := json.Marshal(detail)
 	if err != nil || container.ID != hostScopeID || detail.Program != "server" || detail.ArgumentCount != 2 ||
-		detail.Health != "healthy" || detail.Ownership != "user" || len(detail.Mounts) != 1 || detail.Mounts[0].Source != "/srv/frp" ||
+		detail.Health != "healthy" || detail.Ownership != "user" || len(detail.Mounts) != 1 || detail.Mounts[0].Destination != "/config" || strings.Contains(string(raw), "/srv/frp") ||
 		strings.Join(detail.EnvKeys, ",") != "TOKEN,TZ" || !strings.Contains(string(raw), "edge") || strings.Contains(string(raw), "secret") {
 		t.Fatalf("unexpected inspect projection: %s, %v", raw, err)
 	}

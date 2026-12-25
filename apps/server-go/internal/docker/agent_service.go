@@ -236,28 +236,6 @@ func agentRefHasTag(image contract.ContainerImage, name, tag string) bool {
 	return false
 }
 
-// CreateService 审批后用 service-v1 模板创建并启动服务容器；凭据后端生成、专属卷托管。
-// 输入预检拒绝转未派发业务错误交回模型纠正；执行中失败原样上抛。
-func (a *AgentFacade) CreateService(ctx context.Context, input AgentServiceCreateInput) (map[string]any, error) {
-	value, err := a.createService(ctx, input)
-	if err != nil {
-		return nil, agentRejected(err)
-	}
-	return value, nil
-}
-
-func (a *AgentFacade) createService(ctx context.Context, input AgentServiceCreateInput) (map[string]any, error) {
-	if err := a.check(ctx); err != nil {
-		return nil, err
-	}
-	release, err := a.service.beginDatabaseMutation(ctx, "", input.Name)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	return a.createServiceAuthorized(ctx, input, "")
-}
-
 // createServiceAuthorized 在已受理的任务里创建并启动服务容器。首个变更之前的失败一律
 // 声明 NotDispatched；变更之后的失败先回滚，只有回读确认本次创建的容器与卷都已消失才
 // 声明 NoBusinessEffect，回读不确认时保留结果未知。
@@ -323,12 +301,10 @@ func (a *AgentFacade) createServiceAuthorized(ctx context.Context, input AgentSe
 	for range input.Volumes {
 		volumeName := agentVolumePrefix + strconv.Itoa(len(createdVolumes)) + "-" + input.RequestID
 		attemptedVolumes = append(attemptedVolumes, volumeName)
-		if taskID != "" {
-			if err := a.updateContainerOperation(taskID, func(task *ContainerOperationTask) {
-				task.AttemptedVolumes = append([]string(nil), attemptedVolumes...)
-			}); err != nil {
-				return nil, err
-			}
+		if err := a.updateContainerOperation(taskID, func(task *ContainerOperationTask) {
+			task.AttemptedVolumes = append([]string(nil), attemptedVolumes...)
+		}); err != nil {
+			return nil, err
 		}
 		body, _ := json.Marshal(map[string]any{"Name": volumeName, "Labels": map[string]string{labelManaged: labelTrueValue, "elysian.agent": "true", "elysian.agent.create-digest": digest}})
 		volumeStatus, _, volumeErr := s.engineJSON(ctx, http.MethodPost, "/volumes/create", nil, body, actionTimeout)
