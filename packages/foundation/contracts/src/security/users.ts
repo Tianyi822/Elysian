@@ -33,12 +33,30 @@ export const HOST_USER_LOGIN_METHOD_LABELS: Record<HostUserLoginMethod, string> 
   none: '禁止登录',
 }
 
+export const HOST_USER_ACCOUNT_TYPE_LABELS = {
+  regular: '普通用户',
+  'ely-agent': 'Ely 专用',
+  panel: '面板服务',
+  sqlite: 'SQLite 专用',
+  build: '构建专用',
+  conflict: '身份异常',
+} as const
+export type HostUserAccountType = keyof typeof HOST_USER_ACCOUNT_TYPE_LABELS
+
+export function isReservedHostUserName(name: string): boolean {
+  return ['root', 'ely-agent', 'elysian', 'elysian-sqlite', 'elysian-build'].includes(name)
+}
+
 /**
  * 主机账号。状态与登录方式是两个层面的事实：状态说这个账号还能不能使用，
  * 登录方式说允许用哪种方式认证。账号停用后，无论登录方式如何都登录不了。
  */
 export type HostUser = {
   id: string
+  uid: number
+  accountType: HostUserAccountType
+  readOnly: boolean
+  readOnlyReason: string
   /** 用户名，同时是主组名——Linux 不指定 -g 时就是这么建的。 */
   name: string
   /** 是否属于管理员组，决定能不能提权。 */
@@ -87,8 +105,8 @@ export function isValidHostUserName(name: string): boolean {
  */
 export interface UserAdapter {
   /**
-   * 主机账号列表。id 即用户名（Linux 账号名就是它的唯一标识）；真实实现只含
-   * uid 1000-60000 的系统账号——root 不在其中（它的登录策略在 SSH 页 Root 设置里单独管），
+   * 主机账号列表。id 即用户名（Linux 账号名就是它的唯一标识）；真实实现展示普通账号和实际存在的面板专用账号。
+   * root 不在其中（它的登录策略在 SSH 页 Root 设置里单独管），
    * nobody 等高 uid 保留账号同样不在。mock 按创建时间倒序，真实实现按名字升序返回。
    */
   list(): Promise<readonly HostUser[]>
@@ -99,7 +117,7 @@ export interface UserAdapter {
   create(input: { name: string } & HostUserInput): Promise<HostUser>
   /**
    * 修改账号：只改认证方式、状态、管理员归属与备注，用户名不动（id 即用户名）；
-   * 服务端按 id 反查系统账号，反查不到或 uid 越出 1000-60000 一律拒绝。
+   * 服务端按 id 反查系统账号，专用账号、反查不到或 uid 越出 1000-60000 一律拒绝。
    */
   update(userId: string, input: HostUserInput): Promise<HostUser>
   /** 删除账号：真实实现执行 userdel 且不带 -r（主目录保留，删除弹窗文案注明）。 */
