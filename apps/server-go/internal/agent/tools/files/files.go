@@ -29,10 +29,6 @@ func New(c *kardia.Context, deps Deps, _ Config) (*Service, error) {
 	}
 	s.Service = base
 	text := tools.Schema{Type: tools.SchemaString}
-	root := tools.Schema{Type: tools.SchemaString}
-	if !deps.Facade.DynamicRoots() {
-		root.Enum = tools.EnumOf(deps.Facade.Roots()...)
-	}
 	var descriptors []tools.Descriptor
 	for _, spec := range []struct {
 		name, action, description string
@@ -46,7 +42,7 @@ func New(c *kardia.Context, deps Deps, _ Config) (*Service, error) {
 		{"file_delete", "delete", "审批后删除一个受限文本文件；要求精确内容版本，禁止递归和目录删除", true},
 	} {
 		spec := spec
-		properties := map[string]tools.Schema{"root": root, "path": text}
+		properties := map[string]tools.Schema{"root": text, "path": text}
 		required := []string{"root", "path"}
 		effect := "read"
 		if spec.write {

@@ -61,7 +61,7 @@ func rootContext(t *testing.T, root string, write bool) context.Context {
 func TestDynamicAgentRootWorksImmediatelyWithoutGlobalGrant(t *testing.T) {
 	root := trustedAgentRoot(t)
 	f := dynamicAgentFiles(t)
-	if !f.Available() || !f.DynamicRoots() || len(f.Roots()) != 0 {
+	if !f.Available() || f.resolveRoot == nil || len(f.roots) != 0 {
 		t.Fatal("dynamic capability must be available with an empty static root list")
 	}
 	if _, err := f.Write(context.Background(), root, "record.txt", "denied", "missing"); err == nil {
@@ -85,7 +85,7 @@ func TestDynamicAgentRootWorksImmediatelyWithoutGlobalGrant(t *testing.T) {
 	if _, err := f.Read(context.Background(), root, "record.txt"); err == nil {
 		t.Fatal("an earlier dispatch leaked authority to a later call")
 	}
-	if len(f.Roots()) != 0 {
+	if len(f.roots) != 0 {
 		t.Fatal("per-operation root was added to the global root list")
 	}
 }

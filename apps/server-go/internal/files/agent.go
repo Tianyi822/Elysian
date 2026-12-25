@@ -35,9 +35,9 @@ type AgentRootAuthorization struct {
 	Writable bool   `json:"writable"`
 	Device   uint64 `json:"device"`
 	Inode    uint64 `json:"inode"`
-	// 只有 ConfiguredRoot 可以标记显式的旧版启动路径。由 app 重建的
+	// 只有 ConfiguredRoot 可以标记启动时核验的固定目录。由 app 重建的
 	// 动态派发事实始终会重新核对受信任的祖先目录。
-	legacy bool
+	configured bool
 }
 
 type AgentOptions struct {
@@ -141,31 +141,16 @@ func (f *AgentFacade) Available() bool {
 	return f != nil && f.service != nil && (len(f.roots) > 0 || f.resolveRoot != nil) && f.authorize != nil
 }
 
-// DynamicRoots 报告根目录是否由当前派发选择。
-// 它只影响工具发现，从不授予对任何路径的访问权限。
-func (f *AgentFacade) DynamicRoots() bool { return f != nil && f.resolveRoot != nil }
-
-// ConfiguredRoot 为 app 的显式旧版派发路径暴露不可变的启动身份。
+// ConfiguredRoot 为使用固定目录授权的派发提供启动时核验过的身份。
 // 动态授权绝不会回退到此映射表。
 func (f *AgentFacade) ConfiguredRoot(root string, write bool) (AgentRootAuthorization, error) {
 	if f != nil {
 		if grant, ok := f.roots[root]; ok && (!write || grant.Writable) {
-			return AgentRootAuthorization{Path: root, Writable: grant.Writable, Device: uint64(grant.identity.Dev), Inode: uint64(grant.identity.Ino), legacy: true}, nil
+			return AgentRootAuthorization{Path: root, Writable: grant.Writable, Device: uint64(grant.identity.Dev), Inode: uint64(grant.identity.Ino), configured: true}, nil
 		}
 	}
 	return AgentRootAuthorization{}, errors.New("业务目录未授权")
 }
-func (f *AgentFacade) Roots() []string {
-	roots := []string{}
-	if f != nil {
-		for root := range f.roots {
-			roots = append(roots, root)
-		}
-	}
-	sort.Strings(roots)
-	return roots
-}
-
 func agentRelative(path string, directory bool) ([]string, error) {
 	if directory && (path == "" || path == ".") {
 		return nil, nil
@@ -277,7 +262,7 @@ func (f *AgentFacade) openRoot(ctx context.Context, root string, write bool) (*a
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	fd, err := openAgentRootDirectory(root, f.resolveRoot != nil && !grant.legacy)
+	fd, err := openAgentRootDirectory(root, f.resolveRoot != nil && !grant.configured)
 	if err != nil {
 		return nil, errors.New("业务目录不可访问")
 	}
