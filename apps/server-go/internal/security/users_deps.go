@@ -19,17 +19,19 @@ import (
 
 // usersHostDeps 服务编排的全部宿主访问面（函数字段全部可注入）。
 type usersHostDeps struct {
-	docker      bool
-	runGetent   func(args []string) (string, error)
-	runUseradd  func(args []string) (string, error)
-	runUsermod  func(args []string) (string, error)
-	runUserdel  func(args []string) (string, error)
-	runGpasswd  func(args []string) (string, error)
-	runChpasswd func(input string) (string, error)
-	readText    func(path string) (string, error)
-	exists      func(path string) bool
-	remove      func(path string) error
-	nowIso      func() string
+	docker               bool
+	runGetent            func(args []string) (string, error)
+	runUseradd           func(args []string) (string, error)
+	runUsermod           func(args []string) (string, error)
+	runUserdel           func(args []string) (string, error)
+	runGpasswd           func(args []string) (string, error)
+	runChpasswd          func(input string) (string, error)
+	readText             func(path string) (string, error)
+	exists               func(path string) bool
+	remove               func(path string) error
+	readAuthorizedKeys   func(entry PasswdRecord) *string
+	removeAuthorizedKeys func(entry PasswdRecord, includeBackup bool) error
+	nowIso               func() string
 }
 
 // ExecFileLike execFile 的最小形状：runGetentViaExecFile 注入 fake exec 用。
@@ -93,6 +95,16 @@ func newRealUsersDeps(options Deps) *usersHostDeps {
 		},
 		exists: func(path string) bool { _, err := os.Stat(path); return err == nil },
 		remove: os.Remove,
+		readAuthorizedKeys: func(entry PasswdRecord) *string {
+			text, err := readAuthorizedKeysFD(entry.Home)
+			if err != nil {
+				return nil
+			}
+			return text
+		},
+		removeAuthorizedKeys: func(entry PasswdRecord, includeBackup bool) error {
+			return removeAuthorizedKeysFD(entry.Home, includeBackup)
+		},
 		nowIso: func() string {
 			t := time.Now()
 			if now != nil {

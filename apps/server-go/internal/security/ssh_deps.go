@@ -84,6 +84,8 @@ type sshHostDeps struct {
 	chown               func(path string, uid, gid int) error
 	mkdir               func(path string) error
 	remove              func(path string) error
+	readAuthorizedKeys  func(entry PasswdEntry) (*string, error)
+	writeAuthorizedKeys func(entry PasswdEntry, original *string, next string) error
 	nowIso              func() string
 	pathsOverride       *sshPaths
 }
@@ -285,22 +287,38 @@ func textTailOf(tail string, truncated bool) string {
 // ---------- O_NOFOLLOW 文件原语 ----------
 
 // writeTextNoFollow 写文件且不跟随最终组件的符号链接：链接占位即失败（ELOOP），
-// 绝不写穿到链接目标。
+// 绝不写穿到链接目标；加 O_NONBLOCK 并在截断前核验普通文件，避免被 FIFO 阻塞。
 func writeTextNoFollow(path, content string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = f.Close()
+		}
+	}()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return nonRegularRefuseError("目标文件", path)
+	}
+	if err := f.Truncate(0); err != nil {
+		return err
+	}
 	if _, err := io.WriteString(f, content); err != nil {
 		return err
 	}
+	closed = true
 	return f.Close()
 }
 
 // chmodNoFollow 以句柄收紧权限且不跟随最终组件的符号链接：权限绝不落到链接目标上。
 func chmodNoFollow(path string, mode uint32) error {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
@@ -310,7 +328,7 @@ func chmodNoFollow(path string, mode uint32) error {
 
 // chownNoFollow 以句柄落属主且不跟随最终组件的符号链接：属主绝不落到链接目标上。
 func chownNoFollow(path string, uid, gid int) error {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
@@ -528,6 +546,12 @@ func newRealSshDeps(now func() time.Time, override *sshPaths) *sshHostDeps {
 				return err
 			}
 			return nil
+		},
+		readAuthorizedKeys: func(entry PasswdEntry) (*string, error) {
+			return readAuthorizedKeysFD(entry.Home)
+		},
+		writeAuthorizedKeys: func(entry PasswdEntry, original *string, next string) error {
+			return writeAuthorizedKeysFD(entry.Home, entry.UID, entry.GID, original, next)
 		},
 		nowIso: func() string {
 			t := time.Now()

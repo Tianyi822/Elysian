@@ -46,7 +46,7 @@ func newConfiguredSshDeps(options Deps) *sshHostDeps {
 }
 
 func copySshMetadata(source, target string) error {
-	f, err := os.OpenFile(source, os.O_RDONLY, 0)
+	f, err := os.OpenFile(source, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -57,6 +57,9 @@ func copySshMetadata(source, target string) error {
 	info, err := f.Stat()
 	if err != nil {
 		return err
+	}
+	if !info.Mode().IsRegular() {
+		return nonRegularRefuseError("权限元数据源文件", source)
 	}
 	if err = chmodNoFollow(target, uint32(info.Mode().Perm())); err != nil {
 		return err

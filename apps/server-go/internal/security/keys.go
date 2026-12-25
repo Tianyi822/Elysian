@@ -162,7 +162,10 @@ func (s *sshService) CreateRootKey() (SshRootAuth, error) {
 		return SshRootAuth{}, err
 	}
 	if err := s.serializeKeysWrite(func() error {
-		original := s.authorizedKeysText(root)
+		original, err := s.authorizedKeysTextStrict(root)
+		if err != nil {
+			return err
+		}
 		next := ReplaceFirstKeyLine("", publicKey)
 		if original != nil {
 			next = ReplaceFirstKeyLine(*original, publicKey)
@@ -255,7 +258,10 @@ func (s *sshService) CreateKey(name string, userId string) (SshLoginKey, error) 
 		if err != nil {
 			return err
 		}
-		original := s.authorizedKeysText(*account)
+		original, err := s.authorizedKeysTextStrict(*account)
+		if err != nil {
+			return err
+		}
 		next := AppendKeyLine("", publicKey)
 		if original != nil {
 			next = AppendKeyLine(*original, publicKey)
@@ -296,7 +302,10 @@ func (s *sshService) RemoveKey(keyId string) error {
 			return err
 		}
 		for _, entry := range accounts {
-			text := s.authorizedKeysText(entry)
+			text, err := s.authorizedKeysTextStrict(entry)
+			if err != nil {
+				return err
+			}
 			if text == nil {
 				continue
 			}

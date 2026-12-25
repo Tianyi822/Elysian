@@ -164,6 +164,9 @@ func (s *usersService) authorizedKeysText(entry PasswdRecord) *string {
 	if IsNoLoginShell(entry.Shell) {
 		return nil
 	}
+	if s.deps.readAuthorizedKeys != nil {
+		return s.deps.readAuthorizedKeys(entry)
+	}
 	path := authorizedKeysPath(entry.Home)
 	if !s.deps.exists(path) {
 		return nil
@@ -454,7 +457,11 @@ func (s *usersService) Update(userId string, input HostUserInput) (HostUser, err
 	// 不动密钥文件。
 	if input.LoginMethod == "password" {
 		keysPath := authorizedKeysPath(entry.Home)
-		if s.deps.exists(keysPath) {
+		if s.deps.removeAuthorizedKeys != nil {
+			if err := s.deps.removeAuthorizedKeys(*entry, false); err != nil {
+				return HostUser{}, s.commandError("unlink", []string{keysPath}, err)
+			}
+		} else if s.deps.exists(keysPath) {
 			if err := s.deps.remove(keysPath); err != nil {
 				return HostUser{}, s.commandError("unlink", []string{keysPath}, err)
 			}
@@ -507,6 +514,12 @@ func (s *usersService) Remove(userId string) error {
 	}
 
 	keysPath := authorizedKeysPath(entry.Home)
+	if s.deps.removeAuthorizedKeys != nil {
+		if err := s.deps.removeAuthorizedKeys(*entry, true); err != nil {
+			return s.commandError("unlink", []string{keysPath}, err)
+		}
+		return nil
+	}
 	for _, path := range []string{keysPath, keysPath + ".bak"} {
 		if !s.deps.exists(path) {
 			continue

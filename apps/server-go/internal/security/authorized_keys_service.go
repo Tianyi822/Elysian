@@ -5,17 +5,30 @@ import (
 	"strings"
 )
 
-// authorizedKeysText 账号的 authorized_keys 内容；无文件为 nil。
+// authorizedKeysText 只读列表路径取账号 authorized_keys 内容；无文件或读不到为 nil。
 func (s *sshService) authorizedKeysText(entry PasswdEntry) *string {
-	path := authorizedKeysPath(entry.Home)
-	if !s.deps.exists(path) {
-		return nil
-	}
-	text, err := s.deps.readText(path)
+	text, err := s.authorizedKeysTextStrict(entry)
 	if err != nil {
 		return nil
 	}
-	return &text
+	return text
+}
+
+// authorizedKeysTextStrict 写路径严格读取既有 authorized_keys：除文件不存在外任何读取
+// 故障均原样返回错误（fail-closed），避免把读错当成空文件静默覆盖原有密钥。
+func (s *sshService) authorizedKeysTextStrict(entry PasswdEntry) (*string, error) {
+	if s.deps.readAuthorizedKeys != nil {
+		return s.deps.readAuthorizedKeys(entry)
+	}
+	path := authorizedKeysPath(entry.Home)
+	if !s.deps.exists(path) {
+		return nil, nil
+	}
+	text, err := s.deps.readText(path)
+	if err != nil {
+		return nil, err
+	}
+	return &text, nil
 }
 
 // verifyPublicKey 公钥行经 ssh-keygen -lf 验证并取指纹：非法行在这里被拒，永远
@@ -77,6 +90,9 @@ func (s *sshService) checkAuthorizedKeys(entry PasswdEntry) error {
 func (s *sshService) writeAuthorizedKeys(entry PasswdEntry, original *string, next string) error {
 	if err := s.checkAuthorizedKeys(entry); err != nil {
 		return err
+	}
+	if s.deps.writeAuthorizedKeys != nil {
+		return s.deps.writeAuthorizedKeys(entry, original, next)
 	}
 	dir := sshDirPath(entry.Home)
 	target := authorizedKeysPath(entry.Home)
