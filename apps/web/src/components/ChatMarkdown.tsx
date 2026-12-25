@@ -3,10 +3,25 @@ import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { ChatCodeBlock } from './ChatCodeBlock'
 
+function isSafeHttpUrl(href?: string): href is string {
+  if (!href) return false
+  const trimmed = href.trim()
+  if (!/^https?:\/\//i.test(trimmed)) return false
+  try {
+    const url = new URL(trimmed)
+    return url.protocol === 'http:' || url.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
 // 保持渲染器引用稳定，增量更新时不重新挂载代码块和表格。
 const plugins = [remarkGfm]
 const components: Components = {
-  a: ({ children, href, title }) => <a href={href} title={title} target="_blank" rel="noopener noreferrer">{children}</a>,
+  a: ({ children, href, title }) => isSafeHttpUrl(href)
+    ? <a href={href} title={title} target="_blank" rel="noopener noreferrer">{children}</a>
+    : <>{children}</>,
+  img: ({ alt }) => alt || null,
   pre: ({ children, node }) => {
     const code = node?.children.find(child => child.type === 'element' && child.tagName === 'code')
     if (code?.type !== 'element') return <pre className="hover-scrollbar" tabIndex={0}>{children}</pre>
