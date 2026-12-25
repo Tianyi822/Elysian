@@ -376,16 +376,30 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 		appLogs.Runtime("error", "server.agent", "Agent 任务运行服务不可用："+agentErr.Error())
 		agentRouter = harness.UnavailableRouter("Agent 任务存储或工具装配不可用，请查看面板运行日志")
 	}
-	runtime := &Runtime{closeDone: make(chan struct{}), closeFuncs: make([]func(context.Context) error, 0, 8)}
-	// 终端会话的清理排在运行服务停止（closeAgent）之前：面板优雅退出结束全部会话，
-	// 接管连接以 4004「面板正在关闭，终端会话已结束」关闭，进程并行回收，最多等 3 秒；
-	// 超时的清理如实落运行日志，不阻塞其余关闭函数。
-	runtime.closeFuncs = append(runtime.closeFuncs, func(context.Context) error {
+	runtime := &Runtime{
+		closeDone:  make(chan struct{}),
+		drainFuncs: make([]func(context.Context) error, 0, 5),
+		closeFuncs: make([]func(context.Context) error, 0, 10),
+	}
+	// 阶段 A（DrainConnections）：先以 4004 优雅结束终端会话，再吊销全部会话流、关闭
+	// SSE hub 与在途文件传输，让 HTTP Server 快速排空常规请求后再进入阶段 C 关闭 Agent 与 SQLite。
+	// 终端会话清理必须排在 sessionConns.RevokeAll 之前，确保接管连接收到 4004 而非 1008。
+	runtime.drainFuncs = append(runtime.drainFuncs, func(context.Context) error {
 		if err := terminalRegistry.Close("面板正在关闭，终端会话已结束", 3*time.Second); err != nil {
 			appLogs.Runtime("error", "server.terminals", "面板关闭时终端会话清理未确认："+err.Error())
 		}
 		return nil
 	})
+	runtime.drainFuncs = append(runtime.drainFuncs, func(context.Context) error {
+		sessionConns.RevokeAll()
+		return nil
+	})
+	if stack.CloseEventsHub != nil {
+		runtime.drainFuncs = append(runtime.drainFuncs, func(context.Context) error {
+			stack.CloseEventsHub()
+			return nil
+		})
+	}
 	if cfg.BareMetal {
 		runtime.closeFuncs = append(runtime.closeFuncs, panelManager.StartCLIRegistration())
 	}
@@ -412,7 +426,7 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 	var fileTransfers *files.TransferManager
 	if cfg.HostOpsAvailable() {
 		fileTransfers = files.NewTransferManager(paths.TmpDir+"/files-downloads", security.NewSystemAccounts())
-		runtime.closeFuncs = append(runtime.closeFuncs, fileTransfers.Close)
+		runtime.drainFuncs = append(runtime.drainFuncs, fileTransfers.Close)
 	}
 	filesDeps.Transfers = fileTransfers
 
@@ -426,6 +440,10 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 	metricsService := metrics.NewService(metrics.Deps{
 		Store: metricsStore,
 		Warn:  func(message string) { applog.Default().Printf("server.metrics: %s", message) },
+	})
+	runtime.drainFuncs = append(runtime.drainFuncs, func(context.Context) error {
+		metricsService.CloseStreams()
+		return nil
 	})
 	runtime.closeFuncs = append(runtime.closeFuncs, metricsService.Close)
 	if ownedLogs != nil {
@@ -443,7 +461,7 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 	// /api/*：审计先于鉴权（401 也落审计），鉴权先于全部域挂载（401 先于 503/403/404）。
 	r.Group(func(api chi.Router) {
 		api.Use(logs.OperationAuditMiddleware(appLogs))
-		api.Use(panelSessionGuard(authDeps))
+		api.Use(panelSessionGuardWithDrain(authDeps, runtime.isDraining))
 		api.Use(panelManager.WriteGuard)
 		api.Use(panelTools(bridge.Runtime(), authority))
 		api.Mount("/api/panel", panelManager.Router())

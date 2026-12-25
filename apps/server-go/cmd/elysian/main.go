@@ -242,6 +242,9 @@ func run() (runErr error) {
 	}
 	runtime, err := app.NewWithTerminal(cfg, appLogs, terminal)
 	if err != nil {
+		if terminal != nil {
+			_ = terminal.Close(context.Background())
+		}
 		return fmt.Errorf("装配 HTTP 服务失败：%w", err)
 	}
 	var shutdownStarted atomic.Bool
@@ -308,25 +311,27 @@ func run() (runErr error) {
 		}
 		log.Print("收到退出信号，开始优雅关闭")
 		shutdownStarted.Store(true)
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		// 同时停止任务派发与 HTTP 接收，不能等长请求占满关闭时限后才回收 Worker。
-		agentClosed := make(chan error, 1)
-		go func() { agentClosed <- runtime.Close(ctx) }()
-		if publicServer != nil {
-			_ = publicServer.Shutdown(ctx)
+		// 两阶段优雅关闭并分配独立预算：先排空长连接（拒收新重连并断开 SSE/终端/传输），
+		// 再限时排空 HTTP（最多占总预算一半，防止慢请求饿死存储收尾），最后确保给 Agent 与
+		// SQLite 留出独立收尾窗口。
+		drainCtx, cancelDrain := context.WithTimeout(context.Background(), 4*time.Second)
+		if err := runtime.DrainConnections(drainCtx); err != nil {
+			log.Printf("长连接排空未完全确认：%v", err)
 		}
-		if err := srv.Shutdown(ctx); err != nil {
+		cancelDrain()
+		httpCtx, cancelHTTP := context.WithTimeout(context.Background(), shutdownTimeout/2)
+		if publicServer != nil {
+			_ = publicServer.Shutdown(httpCtx)
+		}
+		if err := srv.Shutdown(httpCtx); err != nil {
 			log.Printf("优雅关闭未在时限内完成：%v", err)
 		}
-		select {
-		case err := <-agentClosed:
-			if err != nil {
-				log.Printf("Agent 任务收尾未在时限内完成：%v", err)
-			}
-		case <-ctx.Done():
-			log.Print("Agent 任务收尾已达到关闭时限")
+		cancelHTTP()
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), shutdownTimeout/2)
+		if err := runtime.Close(closeCtx); err != nil {
+			log.Printf("Agent 与后台存储收尾未在时限内完成：%v", err)
 		}
+		cancelClose()
 		close(idleClosed)
 	}()
 

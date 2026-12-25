@@ -149,3 +149,107 @@ func TestRuntimeDrainConnectionsBeforeCloseIsIdempotent(t *testing.T) {
 		t.Fatalf("执行顺序不符：%v", order)
 	}
 }
+
+func TestEventsSSERevokedOnLogoutAndDrainUnblocksServerShutdown(t *testing.T) {
+	store := auth.NewMemorySessionStore(nil)
+	session, _, err := store.Create("none", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connections := auth.NewSessionConnections()
+	factory := func(*config.Config, seam.DockerViews) (http.Handler, func(context.Context) error, error) {
+		return http.NotFoundHandler(), nil, nil
+	}
+	runtime, err := newAssembly(&config.Config{}, &fakeLogsService{}, auth.Deps{
+		Enabled:      true,
+		Credentials:  fakeCredentialsStore{},
+		Sessions:     store,
+		SessionConns: connections,
+	}, factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+
+	// 1. 登出应立即中断 /api/events 长连接
+	srv := httptest.NewServer(runtime)
+	defer srv.Close()
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Cookie", "elysian_session="+session.ID)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("连接 /api/events 失败：%v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("期望 200，实际 %d", resp.StatusCode)
+	}
+	eof := make(chan struct{})
+	go func() {
+		defer close(eof)
+		buf := make([]byte, 256)
+		for {
+			if _, readErr := resp.Body.Read(buf); readErr != nil {
+				return
+			}
+		}
+	}()
+	logout := sameOriginRequest(http.MethodPost, "/api/auth/logout", "")
+	logout.Header.Set("Cookie", "elysian_session="+session.ID)
+	rec := httptest.NewRecorder()
+	runtime.ServeHTTP(rec, logout)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("登出失败：%d", rec.Code)
+	}
+	select {
+	case <-eof:
+	case <-time.After(2 * time.Second):
+		t.Fatal("登出未中断 /api/events SSE 连接")
+	}
+
+	// 2. DrainConnections 应立即结束活跃 /api/events 连接，使 HTTP Server 毫秒级关停
+	session2, _, err := store.Create("none", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req2, err := http.NewRequest(http.MethodGet, srv.URL+"/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req2.Header.Set("Cookie", "elysian_session="+session2.ID)
+	resp2, err := srv.Client().Do(req2)
+	if err != nil {
+		t.Fatalf("二次连接 /api/events 失败：%v", err)
+	}
+	defer resp2.Body.Close()
+	eof2 := make(chan struct{})
+	go func() {
+		defer close(eof2)
+		buf := make([]byte, 256)
+		for {
+			if _, readErr := resp2.Body.Read(buf); readErr != nil {
+				return
+			}
+		}
+	}()
+	if err := runtime.DrainConnections(context.Background()); err != nil {
+		t.Fatalf("DrainConnections 失败：%v", err)
+	}
+	select {
+	case <-eof2:
+	case <-time.After(2 * time.Second):
+		t.Fatal("DrainConnections 未中断 /api/events SSE 连接")
+	}
+
+	// 3. DrainConnections 后迟到重连的 Agent SSE 应立即 503，不再被重新接受
+	req3 := httptest.NewRequest(http.MethodGet, "/api/agent/runs/run-1/output", nil)
+	req3.Header.Set("Cookie", "elysian_session="+session2.ID)
+	rec3 := httptest.NewRecorder()
+	runtime.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusServiceUnavailable {
+		t.Fatalf("关停排空期间新 SSE 重连应回 503，实际 %d %s", rec3.Code, rec3.Body.String())
+	}
+}
