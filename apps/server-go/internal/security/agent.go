@@ -23,7 +23,7 @@ func NewAgentFacade(deps Deps) *AgentFacade {
 		f.ssh = newSshService(newConfiguredSshDeps(deps))
 	}
 	if f.users == nil {
-		f.users = newUsersService(newRealUsersDeps(deps.Now))
+		f.users = newUsersService(newRealUsersDeps(deps))
 	}
 	return f
 }
@@ -89,14 +89,29 @@ func (f *AgentFacade) Users(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, errors.New("读取托管账号失败")
 	}
-	truncated := len(rows) > 200
-	if truncated {
-		rows = rows[:200]
+	// 冻结工具仅投影原 UID 范围与字段。先过滤再计数，不把面板新增的身份信息交给模型。
+	type agentUser struct {
+		ID          string  `json:"id"`
+		Name        string  `json:"name"`
+		IsAdmin     bool    `json:"isAdmin"`
+		LoginMethod string  `json:"loginMethod"`
+		Status      string  `json:"status"`
+		Note        *string `json:"note"`
+		CreatedAt   *string `json:"createdAt"`
 	}
-	for i := range rows {
-		rows[i].Note = nil
+	users := make([]agentUser, 0, min(len(rows), 200))
+	truncated := false
+	for _, row := range rows {
+		if !IsManagedUid(row.UID) {
+			continue
+		}
+		if len(users) == 200 {
+			truncated = true
+			break
+		}
+		users = append(users, agentUser{ID: row.ID, Name: row.Name, IsAdmin: row.IsAdmin, LoginMethod: row.LoginMethod, Status: row.Status, CreatedAt: row.CreatedAt})
 	}
-	return map[string]any{"users": rows, "truncated": truncated}, ctx.Err()
+	return map[string]any{"users": users, "truncated": truncated}, ctx.Err()
 }
 
 func (f *AgentFacade) LoginRecords(ctx context.Context) (any, error) {
