@@ -90,12 +90,10 @@ type State = {
   openSession(gateway: ElysianGateway): Promise<void>
   /** 程序性选中（进页默认选中、恢复选中）：不申请输入权。 */
   selectSession(id: string): void
-  /** 用户点击标签切换：视为要操作该会话，非本次登录创建的会话不响应。 */
+  /** 用户点击标签切换：视为要操作该会话，未持有输入权时申请接管输入。 */
   selectAndClaim(gateway: ElysianGateway, id: string): void
-  /** 用户手势（点击、用户聚焦、窗口回到前台）与本次登录会话的「接管输入」按钮。 */
+  /** 用户手势（点击、用户聚焦、窗口回到前台）与「接管输入」按钮。 */
   requestClaim(gateway: ElysianGateway, id: string): void
-  /** 非本次登录创建的会话经确认后的「接管输入」。 */
-  claimForeign(gateway: ElysianGateway, id: string): void
   /** 已断开后的手动重试：重新接管同一会话；从未打开成功的标签改为新建。 */
   retry(gateway: ElysianGateway, id: string): Promise<void>
   /** 关闭标签（确认后的动作）：endSession 成功才移除；ended 标签直接移除。 */
@@ -328,15 +326,7 @@ export const useTerminalsStore = create<State>((set, get) => {
     requestClaim(gateway, id) {
       activeGateway = gateway
       const session = get().sessions.find(candidate => candidate.id === id)
-      // 非本次登录创建的会话不响应点击、聚焦与切换标签这三类触发（9.2）。
-      if (!session || session.status !== 'connected' || !session.own || session.hasInput || session.claiming) return
-      patch(id, { claiming: true })
-      void gateway.terminals.claimInput(id).catch(() => patch(id, { claiming: false }))
-    },
-    claimForeign(gateway, id) {
-      activeGateway = gateway
-      const session = get().sessions.find(candidate => candidate.id === id)
-      if (!session || session.status !== 'connected' || session.own || session.hasInput || session.claiming) return
+      if (!session || session.status !== 'connected' || session.hasInput || session.claiming) return
       patch(id, { claiming: true })
       void gateway.terminals.claimInput(id).catch(() => patch(id, { claiming: false }))
     },

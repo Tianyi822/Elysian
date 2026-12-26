@@ -180,24 +180,25 @@ describe('输入权', () => {
     expect(runtime.setInput).toHaveBeenLastCalledWith(true)
   })
 
-  it('点击标签切换才发 claim，进页默认选中不发；非本次登录创建的会话不响应切换', async () => {
+  it('点击标签切换发 claim，进页默认选中不发；跨登录会话同样直接响应切换', async () => {
     const { adapter } = fakePtyTerminal()
     const gateway = { ...createMockGateway(), terminals: adapter }
-    adapter.listSessions.mockResolvedValue([SUMMARY({ id: 'mine' }), SUMMARY({ id: 'foreign', own: false })])
+    adapter.listSessions.mockResolvedValue([SUMMARY({ id: 'mine' }), SUMMARY({ id: 'other', own: false })])
     adapter.attach.mockImplementation(async (sessionId: string) => ({
       id: sessionId, kind: 'host', user: 'root', hostLabel: 'linux', from: 0, end: 0, truncated: false,
       prefixBytes: 0, cols: 100, rows: 30, attached: 1, input: false, own: sessionId === 'mine',
     }))
     await useTerminalsStore.getState().loadSessions(gateway)
     expect(adapter.claimInput).not.toHaveBeenCalled()
-    useTerminalsStore.getState().selectAndClaim(gateway, 'foreign')
-    expect(adapter.claimInput).not.toHaveBeenCalled()
+    useTerminalsStore.getState().selectAndClaim(gateway, 'other')
+    expect(adapter.claimInput).toHaveBeenCalledExactlyOnceWith('other')
+    expect(sessionOf('other').claiming).toBe(true)
     useTerminalsStore.getState().selectAndClaim(gateway, 'mine')
-    expect(adapter.claimInput).toHaveBeenCalledExactlyOnceWith('mine')
+    expect(adapter.claimInput).toHaveBeenCalledWith('mine')
     expect(sessionOf('mine').claiming).toBe(true)
   })
 
-  it('申请输入权的守卫：只对已连接、本次登录创建且未持有输入权的会话发送', async () => {
+  it('申请输入权的守卫：只对已连接且未持有输入权的会话发送', async () => {
     const { adapter, handlers, gateway, id } = await openPtySession()
     // 已持有输入权：不再申请。
     useTerminalsStore.getState().requestClaim(gateway, id)
@@ -215,21 +216,6 @@ describe('输入权', () => {
     adapter.claimInput.mockClear()
     useTerminalsStore.getState().requestClaim(gateway, id)
     expect(adapter.claimInput).not.toHaveBeenCalled()
-  })
-
-  it('非本次登录创建的会话只能经确认后的 claimForeign 申请输入权', async () => {
-    const { adapter } = fakePtyTerminal()
-    const gateway = { ...createMockGateway(), terminals: adapter }
-    adapter.listSessions.mockResolvedValue([SUMMARY({ id: 'foreign', own: false })])
-    adapter.attach.mockResolvedValue({
-      id: 'foreign', kind: 'host', user: 'root', hostLabel: 'linux', from: 0, end: 0, truncated: false,
-      prefixBytes: 0, cols: 100, rows: 30, attached: 1, input: false, own: false,
-    })
-    await useTerminalsStore.getState().loadSessions(gateway)
-    useTerminalsStore.getState().requestClaim(gateway, 'foreign')
-    expect(adapter.claimInput).not.toHaveBeenCalled()
-    useTerminalsStore.getState().claimForeign(gateway, 'foreign')
-    expect(adapter.claimInput).toHaveBeenCalledExactlyOnceWith('foreign')
   })
 })
 

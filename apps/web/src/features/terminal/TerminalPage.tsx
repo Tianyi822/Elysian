@@ -19,8 +19,7 @@ import { Button } from '../../components/Button'
 /**
  * 本机多标签终端。会话归面板持有：进页先列出面板上全部仍在进行的会话并逐条接管，
  * 屏幕由服务端重放补全；登出、刷新不再丢失会话，关闭标签即结束会话。
- * 接管本身不抢占输入权：进页的默认选中是程序性的，点击、聚焦与「接管输入」才申请；
- * 非本次登录创建的会话一律只读接管，经确认后才能接管输入。
+ * 接管本身不抢占输入权：进页的默认选中是程序性的，点击、聚焦与「接管输入」才申请。
  * 字号是页面级视图偏好，按钮与 Ctrl/Cmd+滚轮共用一份。
  */
 export function TerminalPage() {
@@ -34,12 +33,10 @@ export function TerminalPage() {
   const loadSessions = useTerminalsStore((state) => state.loadSessions)
   const openSession = useTerminalsStore((state) => state.openSession)
   const selectAndClaim = useTerminalsStore((state) => state.selectAndClaim)
-  const claimForeign = useTerminalsStore((state) => state.claimForeign)
   const retry = useTerminalsStore((state) => state.retry)
   const closeSession = useTerminalsStore((state) => state.closeSession)
   const clearRedraw = useTerminalsStore((state) => state.clearRedraw)
   const [closingId, setClosingId] = useState<string | undefined>(undefined)
-  const [claimConfirmId, setClaimConfirmId] = useState<string | undefined>(undefined)
   const [fontSize, setFontSize] = useState(TERMINAL_FONT_SIZE_DEFAULT)
   const zoomFont = useCallback(
     (deltaPx: number) =>
@@ -59,7 +56,6 @@ export function TerminalPage() {
 
   const active = sessions.find((session) => session.id === activeId)
   const closing = sessions.find((session) => session.id === closingId)
-  const claimTarget = sessions.find((session) => session.id === claimConfirmId)
   const isPty = gateway.terminals.mode === 'pty'
 
   const closeRequest = (id: string) => {
@@ -160,10 +156,10 @@ export function TerminalPage() {
               {active.status === 'connected' && !active.hasInput && (
                 <div className="flex items-center gap-2">
                   <p className="min-w-0 flex-1 wrap-anywhere text-fg-muted">
-                    {active.own ? '这条会话正在另一个连接上接受输入，当前为只读。' : '这条会话不是本次登录创建的，屏幕内容来自上一次登录，当前为只读。'}
+                    这条会话正在另一个连接上接受输入，当前为只读。
                   </p>
                   <Button variant="outline" type="button" disabled={active.claiming}
-                    onClick={() => active.own ? selectAndClaim(gateway, active.id) : setClaimConfirmId(active.id)}
+                    onClick={() => selectAndClaim(gateway, active.id)}
                     className="shrink-0 rounded-lg border border-line bg-surface-raised px-2 py-1 text-xs text-fg">
                     {active.claiming ? '正在接管输入…' : '接管输入'}
                   </Button>
@@ -210,21 +206,6 @@ export function TerminalPage() {
           const id = closing.id
           setClosingId(undefined)
           void closeSession(gateway, id)
-        }}
-      />
-
-      <ConfirmCloseDialog
-        open={Boolean(claimTarget)}
-        title="接管输入"
-        description="这条会话不是本次登录创建的。接管输入后，你输入的内容会交给其中正在运行的程序，请不要在其中输入密码。"
-        cancelLabel="继续使用"
-        acceptLabel="接管输入"
-        onCancel={() => setClaimConfirmId(undefined)}
-        onConfirm={() => {
-          if (!claimTarget) return
-          const id = claimTarget.id
-          setClaimConfirmId(undefined)
-          claimForeign(gateway, id)
         }}
       />
     </section>

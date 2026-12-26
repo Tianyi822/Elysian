@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CommandTerminalProps } from '../../components/terminal/CommandTerminal'
@@ -127,43 +127,24 @@ describe('终端页面集成', () => {
     expect(screen.getByTestId('raw-terminal')).toHaveTextContent('host:foreign')
   })
 
-  it('只读会话显示只读提示与「接管输入」，申请后等待、授予后提示消失', async () => {
+  it('只读会话显示只读提示与「接管输入」，跨登录会话也直接申请无需额外确认', async () => {
     const user = userEvent.setup()
-    const { gateway, adapter, handlers } = ptyGateway([SUMMARY({ id: 'busy' })], {
+    const { gateway, adapter, handlers } = ptyGateway([SUMMARY({ id: 'busy', own: false })], {
       attach: async (sessionId: string) => ({
         id: sessionId, kind: 'host', user: 'root', hostLabel: 'linux', from: 0, end: 0, truncated: false,
-        prefixBytes: 0, cols: 100, rows: 30, attached: 2, input: false, own: true,
+        prefixBytes: 0, cols: 100, rows: 30, attached: 2, input: false, own: false,
       }),
     })
     renderApp('/terminals', { gateway })
     expect(await screen.findByText('这条会话正在另一个连接上接受输入，当前为只读。')).toBeInTheDocument()
     expect(screen.getByText('另有 1 个连接正在查看这条会话')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '接管输入' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(adapter.claimInput).toHaveBeenCalledExactlyOnceWith('busy')
     expect(screen.getByRole('button', { name: '正在接管输入…' })).toBeDisabled()
     act(() => handlers('busy')!.onFrame('busy', { type: 'control', input: true }))
     expect(screen.queryByText('这条会话正在另一个连接上接受输入，当前为只读。')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /接管输入/ })).not.toBeInTheDocument()
-  })
-
-  it('非本次登录创建的会话显示专用只读提示，「接管输入」先弹确认再申请', async () => {
-    const user = userEvent.setup()
-    const { gateway, adapter } = ptyGateway([SUMMARY({ id: 'left', own: false })])
-    adapter.attach.mockResolvedValue({
-      id: 'left', kind: 'host', user: 'root', hostLabel: 'linux', from: 0, end: 0, truncated: false,
-      prefixBytes: 0, cols: 100, rows: 30, attached: 1, input: false, own: false,
-    })
-    renderApp('/terminals', { gateway })
-    expect(await screen.findByText('这条会话不是本次登录创建的，屏幕内容来自上一次登录，当前为只读。')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '接管输入' }))
-    expect(adapter.claimInput).not.toHaveBeenCalled()
-    const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByText('这条会话不是本次登录创建的。接管输入后，你输入的内容会交给其中正在运行的程序，请不要在其中输入密码。')).toBeInTheDocument()
-    await user.click(within(dialog).getByRole('button', { name: '继续使用' }))
-    expect(adapter.claimInput).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: '接管输入' }))
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '接管输入' }))
-    expect(adapter.claimInput).toHaveBeenCalledExactlyOnceWith('left')
   })
 
   it('截断提示提供「重绘」与「不再提示」，重绘发送 0x0C 且只读时不可用', async () => {
