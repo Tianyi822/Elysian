@@ -439,3 +439,47 @@ func TestSourceKeyDedup(t *testing.T) {
 		t.Errorf("应有 2 行：%d", len(page.Entries))
 	}
 }
+
+func TestSweepLargeTiedTimestamps(t *testing.T) {
+	s := openTestStore(t, map[string]logRetentionPolicy{categoryRuntime: {retentionDays: 7, maxTotalBytes: 30}})
+	_, err := s.db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100000)
+ INSERT INTO runtime_logs(at,level,source,message,bytes)
+ SELECT '2026-12-25T00:00:00.000Z','info','test',i,10 FROM n`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	r := s.Sweep(categoryRuntime, now)
+	if r.DeletedBySize != 99997 || r.DeletedByAge != 0 || r.FreedBytes != 999970 || !r.TrimmedBySize || r.TotalBytes != 30 {
+		t.Fatal(r)
+	}
+	var oldest int64
+	if err := s.db.QueryRow("SELECT MIN(id) FROM runtime_logs").Scan(&oldest); err != nil || oldest != 99998 {
+		t.Fatal(oldest, err)
+	}
+	if again := s.Sweep(categoryRuntime, now); again.DeletedBySize != 0 || again.TrimmedBySize || again.TotalBytes != 30 {
+		t.Fatal(again)
+	}
+}
+
+func TestSweepRollbackRestoresExpiredRows(t *testing.T) {
+	s := openTestStore(t, map[string]logRetentionPolicy{categoryRuntime: {retentionDays: 7, maxTotalBytes: 1}})
+	_, err := s.db.Exec(`INSERT INTO runtime_logs(at,level,source,message,bytes) VALUES
+ ('2026-12-01T00:00:00.000Z','info','test','old',5),('2026-12-25T00:00:00.000Z','info','test','new',1000000);
+ CREATE TRIGGER fail_trim BEFORE DELETE ON runtime_logs WHEN OLD.message='new' BEGIN SELECT RAISE(ABORT,'test'); END;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	r := s.Sweep(categoryRuntime, now)
+	if r.Failed != 1 || r.TotalBytes != 1000005 || r.DeletedByAge != 0 || r.FreedBytes != 0 {
+		t.Fatal(r)
+	}
+	if _, err := s.db.Exec("DROP TRIGGER fail_trim"); err != nil {
+		t.Fatal(err)
+	}
+	r = s.Sweep(categoryRuntime, now)
+	if r.FreedBytes != 1000005 || r.TotalBytes != 0 || r.DeletedByAge != 1 || r.DeletedBySize != 1 {
+		t.Fatal(r)
+	}
+}

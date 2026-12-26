@@ -527,84 +527,78 @@ func (s *sqliteStore) Sweep(category string, now time.Time) logSweepResult {
 
 // sweepLocked 一次巡检（调用方持锁）。
 func (s *sqliteStore) sweepLocked(table string, policy logRetentionPolicy, now time.Time) (logSweepResult, error) {
-	var freedBytes int64
+	tx, err := s.db.Begin()
+	if err != nil {
+		return logSweepResult{}, err
+	}
+	defer tx.Rollback()
 	cutoff := isoTime(now.Add(-time.Duration(policy.retentionDays) * dayDuration))
-
-	var ageBytes int64
-	if err := s.db.QueryRow(
-		"SELECT COALESCE(SUM(bytes), 0) FROM "+table+" WHERE at < ?", cutoff,
-	).Scan(&ageBytes); err != nil {
-		return emptySweep(0), err
+	var result logSweepResult
+	if err := tx.QueryRow("SELECT COALESCE(SUM(bytes),0) FROM "+table+" WHERE at < ?", cutoff).Scan(&result.FreedBytes); err != nil {
+		return logSweepResult{}, err
 	}
-	ageDelete, err := s.db.Exec("DELETE FROM "+table+" WHERE at < ?", cutoff)
+	deletion, err := tx.Exec("DELETE FROM "+table+" WHERE at < ?", cutoff)
 	if err != nil {
-		return emptySweep(0), err
+		return logSweepResult{}, err
 	}
-	deletedByAge, err := ageDelete.RowsAffected()
+	n, err := deletion.RowsAffected()
 	if err != nil {
-		deletedByAge = 0
+		return logSweepResult{}, err
 	}
-	freedBytes += ageBytes
-
-	rows, err := s.db.Query("SELECT id, bytes FROM " + table + " ORDER BY at ASC, id ASC")
-	if err != nil {
-		return emptySweep(0), err
+	result.DeletedByAge = int(n)
+	if err := tx.QueryRow("SELECT COALESCE(SUM(bytes),0) FROM " + table).Scan(&result.TotalBytes); err != nil {
+		return logSweepResult{}, err
 	}
-	var all []logRowSize
-	var total int64
-	for rows.Next() {
-		var row logRowSize
-		if err := rows.Scan(&row.id, &row.bytes); err != nil {
-			_ = rows.Close()
-			return emptySweep(0), err
-		}
-		all = append(all, row)
-		total += row.bytes
-	}
-	_ = rows.Close()
-
-	var deleteIDs []int64
-	deletedBySize := 0
-	for _, row := range all {
-		if total <= policy.maxTotalBytes {
-			break
-		}
-		deleteIDs = append(deleteIDs, row.id)
-		total -= row.bytes
-		freedBytes += row.bytes
-		deletedBySize++
-	}
-	if len(deleteIDs) > 0 {
-		placeholder := ""
-		args := make([]any, 0, len(deleteIDs))
-		for i, id := range deleteIDs {
-			if i > 0 {
-				placeholder += ", "
-			}
-			placeholder += "?"
-			args = append(args, id)
-		}
-		if _, err := s.db.Exec("DELETE FROM "+table+" WHERE id IN ("+placeholder+")", args...); err != nil {
-			return emptySweep(0), err
+	if result.TotalBytes > policy.maxTotalBytes {
+		if err := trimOldest(tx, table, policy.maxTotalBytes, &result); err != nil {
+			return logSweepResult{}, err
 		}
 	}
-
-	totalBytes, err := s.sumBytes(table)
-	if err != nil {
-		return emptySweep(0), err
+	if err := tx.Commit(); err != nil {
+		return logSweepResult{}, err
 	}
-	return logSweepResult{
-		DeletedByAge:  int(deletedByAge),
-		DeletedBySize: deletedBySize,
-		FreedBytes:    freedBytes,
-		TotalBytes:    totalBytes,
-		TrimmedBySize: deletedBySize > 0,
-	}, nil
+	return result, nil
 }
 
-type logRowSize struct {
-	id    int64
-	bytes int64
+// 保留按时间、同刻按自增 ID 的顺序。游标只读到满足预算的第一条边界。
+func trimOldest(tx *sql.Tx, table string, limit int64, result *logSweepResult) error {
+	rows, err := tx.Query("SELECT at,id,bytes FROM " + table + " ORDER BY at,id")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var at string
+	var id, size int64
+	for result.TotalBytes > limit && rows.Next() {
+		if err := rows.Scan(&at, &id, &size); err != nil {
+			return err
+		}
+		result.TotalBytes -= size
+		result.FreedBytes += size
+		result.DeletedBySize++
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if result.DeletedBySize == 0 {
+		return nil
+	}
+	deletion, err := tx.Exec("DELETE FROM "+table+" WHERE (at,id) <= (?,?)", at, id)
+	if err != nil {
+		return err
+	}
+	n, err := deletion.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != int64(result.DeletedBySize) {
+		return fmt.Errorf("日志清理数量与边界不符")
+	}
+	result.TrimmedBySize = true
+	return nil
 }
 
 // sumBytes 表内字节合计。
