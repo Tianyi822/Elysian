@@ -131,7 +131,7 @@ func (s *databaseService) instancesReport(ctx context.Context, engine, version s
 		if engine != engineMySQL && engine != engineMariaDB && engine != engineRedis {
 			return report, shared.InvalidRequest("数据库引擎不受支持")
 		}
-		plan, err := s.PlanProvision(ctx, engine, version, "", false)
+		plan, err := s.planFromInstances(ctx, instances, engine, version, "", false)
 		if err != nil {
 			return report, err
 		}

@@ -102,7 +102,7 @@ func versionMatches(instanceTag, wanted string) bool {
 
 // ListInstances 列出本机全部数据库实例的 Agent 投影。
 func (s *databaseService) ListInstances(ctx context.Context) ([]InstanceView, error) {
-	rows, err := s.List(ctx)
+	rows, err := s.discover(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +124,13 @@ func (s *databaseService) PlanProvision(ctx context.Context, engine, version, in
 	if err != nil {
 		return plan, err
 	}
+	return s.planFromInstances(ctx, instances, engine, version, instanceID, newInstance)
+}
+
+// 仅复用一次只读发现的事实，实际部署仍经 PlanProvision 重新读取。
+func (s *databaseService) planFromInstances(ctx context.Context, instances []InstanceView, engine, version, instanceID string, newInstance bool) (ProvisionPlan, error) {
+	plan := ProvisionPlan{Engine: engine, Version: version}
+	var err error
 	if instanceID != "" {
 		if !validDatabaseVersion(version) {
 			return plan, shared.InvalidRequest("必须指定明确的数据库版本，不能使用 latest")

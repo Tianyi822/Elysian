@@ -143,7 +143,7 @@ func (s *databaseService) executeInstanceCreate(ctx context.Context, spec provis
 		return instanceCreateReceipt{}, err
 	}
 	row.State = stateActive
-	instance, ok := s.projectContainer(ctx, info, []databaseRecord{row}, "")
+	instance, ok := s.projectContainer(ctx, info, []databaseRecord{row}, "", true)
 	if !ok {
 		return instanceCreateReceipt{}, shared.Conflict("数据库实例回读失败")
 	}

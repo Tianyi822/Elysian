@@ -321,17 +321,7 @@ type listEntry struct {
 	summary any
 }
 
-// listWithInspect 列表 + 逐项 inspect 映射（容器/镜像共用；列表与全部 inspect 共享
-// 10s 预算，超时报「Docker 列表请求超时」）。
-func (s *dockerService) listWithInspect(
-	ctx context.Context,
-	listPath string,
-	listQuery url.Values,
-	inspectPath func(id string) string,
-	label string,
-	mapItem func(summary, inspect any) (any, error),
-) ([]any, error) {
-	deadline := &listDeadline{deadlineAt: s.deps.now().Add(listTimeout), now: s.deps.now}
+func (s *dockerService) listEntries(ctx context.Context, listPath string, listQuery url.Values, label string, deadline *listDeadline) ([]listEntry, error) {
 
 	if deadline.expired() {
 		return nil, errors.New(listTimeoutMessage)
@@ -361,6 +351,42 @@ func (s *dockerService) listWithInspect(
 	}
 	if deadline.expired() {
 		return nil, errors.New(listTimeoutMessage)
+	}
+	return entries, nil
+}
+
+// ListContainerSummaries 避免数据库发现为全部非候选容器获取详情。
+func (s *dockerService) ListContainerSummaries(ctx context.Context) ([]contract.Container, error) {
+	deadline := &listDeadline{deadlineAt: s.deps.now().Add(listTimeout), now: s.deps.now}
+	entries, err := s.listEntries(ctx, "/containers/json", url.Values{"all": {"1"}}, "容器", deadline)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]contract.Container, len(entries))
+	for i, entry := range entries {
+		record, _ := asRecord(entry.summary)
+		ref, _ := asString(mustGet(record, "Image"))
+		imageID, _ := asString(mustGet(record, "ImageID"))
+		result[i] = contract.Container{ID: entry.id, ImageRef: ref, ImageID: imageID}
+	}
+	return result, nil
+}
+
+// listWithInspect 列表 + 逐项 inspect 映射（容器/镜像共用；列表与全部 inspect 共享
+// 10s 预算，超时报「Docker 列表请求超时」）。
+func (s *dockerService) listWithInspect(
+	ctx context.Context,
+	listPath string,
+	listQuery url.Values,
+	inspectPath func(id string) string,
+	label string,
+	mapItem func(summary, inspect any) (any, error),
+) ([]any, error) {
+	deadline := &listDeadline{deadlineAt: s.deps.now().Add(listTimeout), now: s.deps.now}
+
+	entries, err := s.listEntries(ctx, listPath, listQuery, label, deadline)
+	if err != nil {
+		return nil, err
 	}
 
 	return mapWithConcurrency(entries, inspectConcurrency, func(entry listEntry, _ int) (any, error) {

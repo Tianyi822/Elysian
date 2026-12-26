@@ -59,7 +59,7 @@ func (s *databaseService) Adopt(ctx context.Context, containerID, username, pass
 		CreatedAt: isoNow(s.deps.now), ContainerName: strings.TrimPrefix(asString(field(info, "Name")), "/"),
 	}
 	// 先投影再落登记：投影失败时不留下孤儿行。
-	instance, ok := s.projectContainer(ctx, info, []databaseRecord{row}, ref)
+	instance, ok := s.projectContainer(ctx, info, []databaseRecord{row}, ref, true)
 	if !ok {
 		return containerInstance{}, shared.Conflict("未能确认该容器的数据库引擎，请检查镜像")
 	}

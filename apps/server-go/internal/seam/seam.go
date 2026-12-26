@@ -126,6 +126,12 @@ type DockerPolicy struct {
 	ReservedPorts []int // [22, 48100, 48101]
 }
 
+// DockerContainerSummaries 仅供只读候选筛选。每项只有 ID、ImageID、ImageRef，
+// 使用者须经完整 ID 读取详情核实，不能代替变更预检。
+type DockerContainerSummaries interface {
+	ListContainerSummaries(context.Context) ([]contract.Container, error)
+}
+
 // DockerViews 镜像与容器视图（docker 域实现；database/websites 消费）。
 type DockerViews interface {
 	ListImages(ctx context.Context) ([]contract.ContainerImage, error)

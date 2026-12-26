@@ -45,6 +45,9 @@ func NewAgentFacade(deps Deps) *AgentFacade {
 			hostCapacity:    deps.HostCapacity,
 			reservedPorts:   deps.Views.Policy().ReservedPorts,
 		})
+		if summaries, ok := deps.Views.(seam.DockerContainerSummaries); ok {
+			f.service.deps.listSummaries = summaries.ListContainerSummaries
+		}
 		f.authorize = deps.AgentAuthorize
 		// 容器级操作与解除接管前核对该实例的在途部署；账本在 facade 上，经回调给服务层。
 		f.service.deps.provisionMutation = f.BeginContainerMutation

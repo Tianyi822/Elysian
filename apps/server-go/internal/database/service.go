@@ -67,6 +67,7 @@ type dockerBackend interface {
 type serviceDeps struct {
 	registry        databaseRegistry
 	docker          dockerBackend
+	listSummaries   func(ctx context.Context) ([]contract.Container, error)
 	listContainers  func(ctx context.Context) ([]contract.Container, error)
 	listImages      func(ctx context.Context) ([]contract.ContainerImage, error)
 	selfContainerID string
@@ -301,7 +302,7 @@ func containerCreatedAt(info map[string]any, now func() time.Time) string {
 // projectContainer 容器 inspect 事实 + 聚合登记行 → 容器实例行。
 // 引擎无法判定时返回 ok=false（调用方跳过该容器）；其余事实均尽力投影，
 // memory 读不到时以 omitempty 消隐，不补零、不失败。
-func (s *databaseService) projectContainer(ctx context.Context, info map[string]any, rows []databaseRecord, taggedRef string) (containerInstance, bool) {
+func (s *databaseService) projectContainer(ctx context.Context, info map[string]any, rows []databaseRecord, taggedRef string, includeMemory bool) (containerInstance, bool) {
 	id := asString(field(info, "Id"))
 	labels := obj(field(obj(field(info, "Config")), "Labels"))
 	ref := inspectImageRef(info)
@@ -394,8 +395,10 @@ func (s *databaseService) projectContainer(ctx context.Context, info map[string]
 			break
 		}
 	}
-	if memory, err := s.deps.docker.memory(ctx, id); err == nil {
-		instance.Memory = memory
+	if includeMemory && instance.Status == statusRunning {
+		if memory, err := s.deps.docker.memory(ctx, id); err == nil {
+			instance.Memory = memory
+		}
 	}
 	return instance, true
 }
@@ -428,6 +431,15 @@ func missingContainer(rows []databaseRecord) containerInstance {
 
 // List 全部数据库容器实例（Docker 清单筛选 + 登记行聚合注入）。
 func (s *databaseService) List(ctx context.Context) ([]containerInstance, error) {
+	return s.discover(ctx, true)
+}
+
+type databaseCandidate struct {
+	id, taggedRef string
+	group         []databaseRecord
+}
+
+func (s *databaseService) discover(ctx context.Context, includeMemory bool) ([]containerInstance, error) {
 	rows, err := s.deps.registry.list()
 	if err != nil {
 		return nil, err
@@ -439,11 +451,15 @@ func (s *databaseService) List(ctx context.Context) ([]containerInstance, error)
 			registered[row.ContainerID] = append(registered[row.ContainerID], row)
 		}
 	}
-	listed, err := s.deps.listContainers(ctx)
+	list := s.deps.listSummaries
+	if list == nil {
+		list = s.deps.listContainers
+	}
+	listed, err := list(ctx)
 	if err != nil {
 		return nil, err
 	}
-	instances := []containerInstance{}
+	var candidates []databaseCandidate
 	var imageRefs map[string]string
 	for _, container := range listed {
 		if container.ID == s.deps.selfContainerID {
@@ -452,7 +468,7 @@ func (s *databaseService) List(ctx context.Context) ([]containerInstance, error)
 		refName, _ := splitImageRef(container.ImageRef)
 		group := registered[container.ID]
 		var taggedRef string
-		if !imageMatchesAny(refName) && len(group) == 0 {
+		if container.ImageRef != "" && !imageMatchesAny(refName) && len(group) == 0 {
 			if !shaRefPattern.MatchString(container.ImageRef) {
 				continue
 			}
@@ -468,22 +484,57 @@ func (s *databaseService) List(ctx context.Context) ([]containerInstance, error)
 				continue
 			}
 		}
-		info, err := s.deps.docker.inspect(ctx, container.ID)
-		if err != nil {
+		candidates = append(candidates, databaseCandidate{container.ID, taggedRef, group})
+	}
+	// 独立槽位保留 Docker 顺序，归并时再修改登记表。
+	type result struct {
+		instance containerInstance
+		matched  bool
+		err      error
+	}
+	results := make([]result, len(candidates))
+	var wg sync.WaitGroup
+	jobs := make(chan int)
+	for range min(4, len(candidates)) {
+		wg.Go(func() {
+			for i := range jobs {
+				c := candidates[i]
+				info, err := s.deps.docker.inspect(ctx, c.id)
+				results[i].err = err
+				if err == nil {
+					results[i].instance, results[i].matched = s.projectContainer(ctx, info, c.group, c.taggedRef, includeMemory)
+				}
+			}
+		})
+	}
+dispatch:
+	for i := range candidates {
+		select {
+		case <-ctx.Done():
+			break dispatch
+		case jobs <- i:
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	instances := make([]containerInstance, 0, len(candidates))
+	for i, result := range results {
+		if result.err != nil {
 			var invalid *shared.InvalidRequestError
-			// 容器在清单与详情之间消失：有登记的留给下面的清理列表。
-			if errors.As(err, &invalid) && invalid.Status == 404 {
+			if errors.As(result.err, &invalid) && invalid.Status == 404 {
 				continue
 			}
-			return nil, err
+			return nil, result.err
 		}
-		delete(registered, container.ID)
-		instance, ok := s.projectContainer(ctx, info, group, taggedRef)
-		if !ok {
-			continue
+		delete(registered, candidates[i].id)
+		if result.matched {
+			instances = append(instances, result.instance)
 		}
-		instances = append(instances, instance)
 	}
+
 	for _, row := range rows {
 		if group := registered[row.ContainerID]; len(group) > 0 {
 			instances = append(instances, missingContainer(group))
@@ -591,7 +642,7 @@ func (s *databaseService) Reconcile(ctx context.Context, id string) (containerIn
 	if err != nil {
 		return containerInstance{}, err
 	}
-	instance, ok := s.projectContainer(ctx, info, refreshed, "")
+	instance, ok := s.projectContainer(ctx, info, refreshed, "", true)
 	if !ok {
 		return containerInstance{}, errors.New("数据库容器投影失败")
 	}

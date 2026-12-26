@@ -1100,3 +1100,20 @@ func TestImageTagsTokenFailureSurfaces(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestContainerSummariesUseOnlyList(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	calls := 0
+	engine := newFakeEngine(func(call engineCall) (int, string, bool) {
+		calls++
+		if call.Path != "/containers/json" || call.Method != "GET" {
+			return 0, "", false
+		}
+		return 200, fmt.Sprintf(`[{"Id":"%s","Image":"mysql:8.4","ImageID":"sha256:%s"}]`, id, imageIDConst), true
+	})
+	var summaries seam.DockerContainerSummaries = newService(engine, nil)
+	rows, err := summaries.ListContainerSummaries(t.Context())
+	if err != nil || calls != 1 || len(rows) != 1 || rows[0].ID != id || rows[0].ImageRef != "mysql:8.4" || rows[0].ImageID != "sha256:"+imageIDConst {
+		t.Fatal(rows, calls, err)
+	}
+}
