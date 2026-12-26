@@ -87,18 +87,31 @@ func (c *httpClient) stream(ctx context.Context, req *http.Request, format strin
 	return decode(raw)
 }
 
+type streamCallBuilder struct {
+	id   string
+	typ  string
+	name strings.Builder
+	args strings.Builder
+}
+
 type streamResponse struct {
 	format         string
 	emit           func(string)
 	emitContent    func(string)
 	done           bool
 	message        map[string]any
-	calls          []wireCall
+	contentBuf     strings.Builder
+	reasoningBuf   strings.Builder
+	hasReasoning   bool
+	calls          []*streamCallBuilder
 	finish         string
 	usage          json.RawMessage
 	final          json.RawMessage
 	blocks         []map[string]any
-	blockInput     string
+	blockTextBuf   strings.Builder
+	blockHasText   bool
+	blockTextKey   string
+	blockInputBuf  strings.Builder
 	openBlock      int
 	anthropic      map[string]any
 	anthropicUsage map[string]any
@@ -165,9 +178,13 @@ func (s *streamResponse) consume(data string) error {
 		if choice.Index != 0 || s.finish != "" || (choice.Delta.Role != "" && choice.Delta.Role != "assistant") {
 			return responseProblem("model-stream-invalid")
 		}
-		s.message["content"] = s.message["content"].(string) + choice.Delta.Content
-		previous, _ := s.message["reasoning_content"].(string)
-		s.message["reasoning_content"] = previous + choice.Delta.Reasoning
+		if choice.Delta.Content != "" {
+			s.contentBuf.WriteString(choice.Delta.Content)
+		}
+		if choice.Delta.Reasoning != "" {
+			s.reasoningBuf.WriteString(choice.Delta.Reasoning)
+			s.hasReasoning = true
+		}
 		s.text(choice.Delta.Reasoning)
 		s.content(choice.Delta.Content)
 		for _, delta := range choice.Delta.Calls {
@@ -175,23 +192,27 @@ func (s *streamResponse) consume(data string) error {
 				return responseProblem("model-stream-invalid")
 			}
 			if delta.Index == len(s.calls) {
-				s.calls = append(s.calls, wireCall{})
+				s.calls = append(s.calls, &streamCallBuilder{})
 			}
-			call := &s.calls[delta.Index]
+			call := s.calls[delta.Index]
 			if delta.ID != "" {
-				if call.ID != "" && call.ID != delta.ID {
+				if call.id != "" && call.id != delta.ID {
 					return responseProblem("model-stream-invalid")
 				}
-				call.ID = delta.ID
+				call.id = delta.ID
 			}
 			if delta.Type != "" {
 				if delta.Type != "function" {
 					return responseProblem("model-stream-invalid")
 				}
-				call.Type = delta.Type
+				call.typ = delta.Type
 			}
-			call.Function.Name += delta.Function.Name
-			call.Function.Arguments += delta.Function.Arguments
+			if delta.Function.Name != "" {
+				call.name.WriteString(delta.Function.Name)
+			}
+			if delta.Function.Arguments != "" {
+				call.args.WriteString(delta.Function.Arguments)
+			}
 		}
 		if choice.Finish != nil {
 			s.finish = *choice.Finish
@@ -255,14 +276,24 @@ func (s *streamResponse) consume(data string) error {
 				return responseProblem("model-stream-invalid")
 			}
 			s.blocks = append(s.blocks, event.Block)
-			s.openBlock, s.blockInput = event.Index, ""
+			s.openBlock = event.Index
+			s.blockTextBuf.Reset()
+			s.blockHasText = false
+			s.blockTextKey = ""
+			s.blockInputBuf.Reset()
 			if event.Block["type"] == "text" {
+				s.blockTextKey = "text"
 				if value, ok := event.Block["text"].(string); ok {
+					s.blockTextBuf.WriteString(value)
+					s.blockHasText = true
 					s.content(value)
 				}
 			}
 			if event.Block["type"] == "thinking" {
+				s.blockTextKey = "thinking"
 				if value, ok := event.Block["thinking"].(string); ok {
+					s.blockTextBuf.WriteString(value)
+					s.blockHasText = true
 					s.text(value)
 				}
 			}
@@ -276,21 +307,21 @@ func (s *streamResponse) consume(data string) error {
 				if block["type"] != "text" {
 					return responseProblem("model-stream-invalid")
 				}
-				previous, _ := block["text"].(string)
-				block["text"] = previous + event.Delta.Text
+				s.blockTextBuf.WriteString(event.Delta.Text)
+				s.blockHasText = true
 				s.content(event.Delta.Text)
 			case "thinking_delta":
 				if block["type"] != "thinking" {
 					return responseProblem("model-stream-invalid")
 				}
-				previous, _ := block["thinking"].(string)
-				block["thinking"] = previous + event.Delta.Thinking
+				s.blockTextBuf.WriteString(event.Delta.Thinking)
+				s.blockHasText = true
 				s.text(event.Delta.Thinking)
 			case "input_json_delta":
 				if block["type"] != "tool_use" {
 					return responseProblem("model-stream-invalid")
 				}
-				s.blockInput += event.Delta.JSON
+				s.blockInputBuf.WriteString(event.Delta.JSON)
 			case "signature_delta": // 签名不显示，也不保存。
 				if block["type"] != "thinking" {
 					return responseProblem("model-stream-invalid")
@@ -302,14 +333,21 @@ func (s *streamResponse) consume(data string) error {
 			if s.openBlock == -1 || event.Index != s.openBlock {
 				return responseProblem("model-stream-invalid")
 			}
-			if s.blockInput != "" {
-				canonical, err := jsonvalue.Canonical([]byte(s.blockInput))
+			if s.blockHasText && s.blockTextKey != "" {
+				s.blocks[event.Index][s.blockTextKey] = s.blockTextBuf.String()
+			}
+			if s.blockInputBuf.Len() > 0 {
+				canonical, err := jsonvalue.Canonical([]byte(s.blockInputBuf.String()))
 				if err != nil {
 					return responseProblem("model-stream-invalid")
 				}
 				s.blocks[event.Index]["input"] = json.RawMessage(canonical)
 			}
-			s.openBlock, s.blockInput = -1, ""
+			s.openBlock = -1
+			s.blockTextBuf.Reset()
+			s.blockHasText = false
+			s.blockTextKey = ""
+			s.blockInputBuf.Reset()
 		case "message_delta":
 			if s.anthropic == nil || s.openBlock != -1 || s.finish != "" {
 				return responseProblem("model-stream-invalid")
@@ -336,8 +374,23 @@ func (s *streamResponse) consume(data string) error {
 func (s *streamResponse) body() ([]byte, error) {
 	switch s.format {
 	case FormatChatCompletions:
+		s.message["content"] = s.contentBuf.String()
+		if s.hasReasoning {
+			s.message["reasoning_content"] = s.reasoningBuf.String()
+		}
 		if len(s.calls) > 0 {
-			s.message["tool_calls"] = s.calls
+			calls := make([]wireCall, len(s.calls))
+			for i := range s.calls {
+				calls[i] = wireCall{
+					ID:   s.calls[i].id,
+					Type: s.calls[i].typ,
+					Function: wireFunction{
+						Name:      s.calls[i].name.String(),
+						Arguments: s.calls[i].args.String(),
+					},
+				}
+			}
+			s.message["tool_calls"] = calls
 		}
 		return json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "message": s.message, "finish_reason": s.finish}}, "usage": s.usage})
 	case FormatResponses:

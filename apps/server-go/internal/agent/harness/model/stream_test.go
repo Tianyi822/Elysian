@@ -274,3 +274,27 @@ func TestReasoningRequestPreservesDeepSeekToolContinuationOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamInterleavedToolCallsDoNotPanic(t *testing.T) {
+	body := eventFrames(
+		`{"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"docker_","arguments":"{\"a\":"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"c2","type":"function","function":{"name":"docker_","arguments":"{\"b\":"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"containers_list","arguments":"1}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"name":"containers_list","arguments":"2}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		"[DONE]",
+	)
+	response, err := completeStream(t, FormatChatCompletions, body)
+	if err != nil {
+		t.Fatalf("交错并行工具流式调用失败：%v", err)
+	}
+	if len(response.ToolCalls) != 2 {
+		t.Fatalf("工具调用数不符：%d", len(response.ToolCalls))
+	}
+	if response.ToolCalls[0].ID != "c1" || response.ToolCalls[0].Name != "docker_containers_list" || string(response.ToolCalls[0].Arguments) != `{"a":1}` {
+		t.Fatalf("工具调用 0 解码异常：%+v", response.ToolCalls[0])
+	}
+	if response.ToolCalls[1].ID != "c2" || response.ToolCalls[1].Name != "docker_containers_list" || string(response.ToolCalls[1].Arguments) != `{"b":2}` {
+		t.Fatalf("工具调用 1 解码异常：%+v", response.ToolCalls[1])
+	}
+}
