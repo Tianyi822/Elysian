@@ -446,8 +446,8 @@ func (s *session) removeLocked(sub *subscriber) {
 	s.cond.Broadcast()
 }
 
-// afterRemoveLocked 订阅者离开后的收尾：它若持有输入权，移交给最近接入的、本次登录创建
-// 的其余连接（没有则空置；非本次登录创建的连接不接手），并向其余连接扇出 peers。
+// afterRemoveLocked 订阅者离开后的收尾：它若持有输入权，移交给最近接入的其余有效连接
+// （没有则空置），并向其余连接扇出 peers。
 // 返回因控制队列已满而须断开的连接。调用方持会话锁。
 func (s *session) afterRemoveLocked(sub *subscriber) []*subscriber {
 	var overflow []*subscriber
@@ -455,7 +455,7 @@ func (s *session) afterRemoveLocked(sub *subscriber) []*subscriber {
 		s.inputHolder = nil
 		sub.ownsInput = false
 		for i := len(s.subs) - 1; i >= 0; i-- {
-			if cand := s.subs[i]; cand.tag == s.creator && cand.ctx.Err() == nil {
+			if cand := s.subs[i]; cand.ctx.Err() == nil {
 				s.inputHolder = cand
 				cand.ownsInput = true
 				if s.enqueueControlLocked(cand, claimGrantedFrame) {
@@ -592,7 +592,7 @@ func (s *session) attach(events sessionEvents, opts attachOptions) (*subscriber,
 	sub := s.registerLocked(opts.ctx, events, opts.tag)
 	sub.sent, sub.acked = from, from // 游标从重放起点开始，由写出循环推到 end 再继续实时输出
 	sub.replayEnd = frame.End
-	if frame.Own && s.inputHolder == nil {
+	if s.inputHolder == nil {
 		s.inputHolder = sub
 		sub.ownsInput = true
 		frame.Input = true

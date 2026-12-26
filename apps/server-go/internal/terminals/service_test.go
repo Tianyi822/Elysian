@@ -1711,11 +1711,11 @@ func TestInputRoleGrantedToOpenerAndFirstAttacher(t *testing.T) {
 		t.Fatalf("输入权空置时本次登录创建的接管者应直接持有：%+v", frameC)
 	}
 	s.unsubscribe(s.inputHolderSnapshot())
-	// 非本次登录创建的接管者在输入权空置时仍是只读。
+	// 输入权空置时，跨登录的接管者同样直接持有输入权（单管理员无跨登录隔离阻断）。
 	d := &frameRecorder{}
-	_, frameD := attachSub(t, s, d, 0, loginTagOf("login-other"))
-	if frameD.Input || s.inputHolderSnapshot() != nil {
-		t.Fatalf("输入权空置时非本次登录创建的接管者不应持有：%+v", frameD)
+	subD, frameD := attachSub(t, s, d, 0, loginTagOf("login-other"))
+	if !frameD.Input || !s.holderIs(subD) {
+		t.Fatalf("输入权空置时跨登录接管者应直接持有：%+v", frameD)
 	}
 }
 
@@ -1814,57 +1814,52 @@ func TestControlTransferDropsQueuedAndLateInput(t *testing.T) {
 	}
 }
 
-func TestForeignSessionAttachIsReadOnly(t *testing.T) {
+func TestCrossLoginAttachGrantsInputWhenIdle(t *testing.T) {
 	f := fixture(t)
 	s := f.sess
-	foreign := loginTagOf("login-other")
-	// 非本次登录创建的会话：接管一律只读，own 为假。
+	otherLogin := loginTagOf("login-other")
+	// 仍有连接持有输入权时，新连接接管为只读（避免多连接同时响应终端查询），own 仍反映来源。
 	x := &frameRecorder{}
-	subX, frameX := attachSub(t, s, x, 0, foreign)
+	subX, frameX := attachSub(t, s, x, 0, otherLogin)
 	if frameX.Input || frameX.Own {
-		t.Fatalf("其他登录的接管者应只读：%+v", frameX)
+		t.Fatalf("已有输入持有者时接管应只读：%+v", frameX)
 	}
 	if _, _, _, owns := subX.state(); owns {
-		t.Fatal("其他登录的接管者被记为输入连接")
+		t.Fatal("已有输入持有者时新接管者不应被记为输入连接")
 	}
-	// 输入权空置时也不向它移交。
+	// 原持有者离开后，输入权自动移交给现存有效连接（不因跨登录阻断管理员继续操作）。
 	s.unsubscribe(f.opener)
-	time.Sleep(15 * time.Millisecond)
-	if len(x.typedFrames[frameControl]()) != 0 || s.inputHolderSnapshot() != nil {
-		t.Fatal("输入权空置时移交给了其他登录的连接")
+	waitFor(t, func() bool { return len(x.typedFrames[frameControl]()) == 1 }, "输入权未移交给跨登录连接")
+	if control := x.typedFrames[frameControl]()[0]; !control.Input || !s.holderIs(subX) {
+		t.Fatalf("移交后控制帧与持有者不符：%+v", control)
 	}
-	// 本次登录的连接接管：own 为真，输入权空置时直接持有。
-	o := &frameRecorder{}
-	_, frameO := attachSub(t, s, o, 0, f.tag)
-	if !frameO.Own || !frameO.Input {
-		t.Fatalf("本次登录的接管者：%+v", frameO)
+	// 全部连接断开、输入权空置后，任意登录的新接管者直接取得输入权。
+	s.unsubscribe(subX)
+	x2 := &frameRecorder{}
+	_, frameX2 := attachSub(t, s, x2, 0, otherLogin)
+	if !frameX2.Input || frameX2.Own {
+		t.Fatalf("输入权空置时跨登录接管应直接获得输入权：%+v", frameX2)
 	}
 }
 
-func TestForeignSessionNeverPromotesOnHolderDetach(t *testing.T) {
+func TestCrossLoginPromotesLatestSubscriberOnHolderDetach(t *testing.T) {
 	f := fixture(t)
 	s := f.sess
-	foreign := loginTagOf("login-other")
+	otherLogin := loginTagOf("login-other")
 	x := &frameRecorder{}
-	subX, frameX := attachSub(t, s, x, 0, foreign)
+	subX, frameX := attachSub(t, s, x, 0, otherLogin)
 	o := &frameRecorder{}
 	subO, _ := attachSub(t, s, o, 0, f.tag)
+	// 最近接入的 o 先接手，o 离开后继续移交给现存的 x。
 	s.unsubscribe(f.opener)
-	waitFor(t, func() bool { return len(o.typedFrames[frameControl]()) == 1 }, "输入权没有移交给本次登录的连接")
+	waitFor(t, func() bool { return len(o.typedFrames[frameControl]()) == 1 }, "输入权没有移交给最近接入的连接")
 	if _, _, _, owns := subX.state(); owns || len(x.typedFrames[frameControl]()) != 0 {
-		t.Fatal("持有者离开时向其他登录的连接移交了输入权")
+		t.Fatal("不应同时向两个连接授予输入权")
 	}
 	s.unsubscribe(subO)
-	time.Sleep(15 * time.Millisecond)
-	if _, _, _, owns := subX.state(); owns || len(x.typedFrames[frameControl]()) != 0 || s.inputHolderSnapshot() != nil {
-		t.Fatal("输入权空置后被其他登录的连接取得")
-	}
-	// 重新接管也不改变：仍只读。
-	s.unsubscribe(subX)
-	x2 := &frameRecorder{}
-	_, frameX2 := attachSub(t, s, x2, 0, foreign)
-	if frameX2.Input || frameX.Input {
-		t.Fatal("其他登录的连接经重新接管取得了输入权")
+	waitFor(t, func() bool { return len(x.typedFrames[frameControl]()) == 1 }, "输入权没有继续移交给剩余的跨登录连接")
+	if control := x.typedFrames[frameControl]()[0]; !control.Input || !s.holderIs(subX) || frameX.Input {
+		t.Fatalf("跨登录接手后状态不符：%+v", control)
 	}
 }
 

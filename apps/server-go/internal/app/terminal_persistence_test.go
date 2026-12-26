@@ -443,16 +443,15 @@ func TestAssemblyTerminalSessionPersistsAcrossLogoutAndLogin(t *testing.T) {
 		t.Fatalf("重新登录后的列表：%v（期望 %s）", list, sessionID)
 	}
 
-	// attach 偏移 0：重放里有登出前的标记。
+	// attach 偏移 0：重放里有登出前的标记，且无人持输入时重登直接获得输入权。
 	conn2 := dialTerminal(t, f, cookie2)
 	conn2.attachTerminal(t, sessionID)
+	conn2.waitFrame(`"input":true`)
 	conn2.waitBinaryUntil(10*time.Second, func(out string) bool {
 		return strings.Contains(out, mark) && strings.Contains(out, mark2)
 	}, "重放缺少登出前的标记")
 
-	// 再发一条输入读到回显。
-	conn2.sendText(`{"type":"claim"}`)
-	conn2.waitFrame(`{"type":"control","input":true}`)
+	// 直接发一条输入读到回显，无需额外 claim。
 	mark3 := fmt.Sprintf("__PERSIST3_%d__", time.Now().UnixNano())
 	conn2.sendBinary([]byte("echo " + mark3 + "\r"))
 	conn2.waitBinaryUntil(10*time.Second, func(out string) bool { return strings.Contains(out, mark3) }, "接管后的输入没有回显")
@@ -591,16 +590,20 @@ func TestAssemblyAllTerminalSessionsSurviveLogout(t *testing.T) {
 	for _, task := range tasks {
 		viewer := dialTerminal(t, f, next)
 		viewer.attachTerminal(t, task.id)
-		viewer.waitFrame(`"input":false,"own":false`)
+		viewer.waitFrame(`"input":true,"own":false`)
 		viewer.waitBinaryUntil(3*time.Second, func(out string) bool {
 			return strings.Contains(out, "TEST-PID:"+task.pid+":DONE\r\n")
 		}, "无人接管时的任务输出未恢复")
-		viewer.sendBinary([]byte("blocked=1\r"))
-		viewer.sendText(`{"type":"resize","cols":222,"rows":77}`)
-		viewer.sendText(`{"type":"claim"}`)
-		viewer.waitFrame(`{"type":"control","input":true}`)
-		viewer.sendBinary([]byte("printf 'TEST-RESUME:%s:%s\\n' \"$$\" \"${blocked:-0}\"; stty size\r"))
-		viewer.waitBinaryUntil(3*time.Second, func(out string) bool {
+		// 第二个并发连接接管同一会话时为只读，不得写入或改尺寸，经 claim 后才可接管。
+		second := dialTerminal(t, f, next)
+		second.attachTerminal(t, task.id)
+		second.waitFrame(`"input":false,"own":false`)
+		second.sendBinary([]byte("blocked=1\r"))
+		second.sendText(`{"type":"resize","cols":222,"rows":77}`)
+		second.sendText(`{"type":"claim"}`)
+		second.waitFrame(`{"type":"control","input":true}`)
+		second.sendBinary([]byte("printf 'TEST-RESUME:%s:%s\\n' \"$$\" \"${blocked:-0}\"; stty size\r"))
+		second.waitBinaryUntil(3*time.Second, func(out string) bool {
 			return strings.Contains(out, "TEST-RESUME:"+task.pid+":0\r\n30 100\r\n")
 		}, "只读连接改变了 Shell 或尺寸，或重新接管的进程不同")
 	}
