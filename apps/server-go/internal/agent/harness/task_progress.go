@@ -41,12 +41,14 @@ func (m *Manager) observeTaskProgress(expected Operation, progress *tools.TaskPr
 	}
 	if progress == nil {
 		delete(m.taskProgress, expected.ID)
+		m.notifyChatRun(expected.RunID)
 		return
 	}
 	if m.taskProgress == nil {
 		m.taskProgress = make(map[string]taskProgressObservation)
 	}
 	m.taskProgress[expected.ID] = taskProgressObservation{Task: *expected.Task, Progress: cloneTaskProgress(progress)}
+	m.notifyChatRun(expected.RunID)
 }
 
 // 复用已有进度表标记本轮仍在监控的任务，无需另建 ID 索引。调用方持有 m.mu。

@@ -27,6 +27,7 @@ type store struct {
 	freezeContinuous bool
 	sessionstore.SessionStore
 	sessionstore.CommitNotifier
+	sessionstore.CommitObserver
 	path                              string
 	db                                *sql.DB
 	now                               func() time.Time
@@ -103,6 +104,7 @@ func (s *store) open(connector driver.Connector) error {
 	}
 	s.SessionStore = backend
 	s.CommitNotifier = backend
+	s.CommitObserver = backend
 	s.db, e = sql.Open("sqlite", "file:"+s.path+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
 	if e != nil {
 		backend.Close(context.Background())

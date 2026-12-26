@@ -9,11 +9,14 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"elysian/server/internal/agent/harness/model"
 	hstate "elysian/server/internal/agent/harness/state"
+
+	"github.com/go-chi/chi/v5"
 )
 
 func TestChatOutputStreamBeforePublicMessageAndReconnect(t *testing.T) {
@@ -134,6 +137,101 @@ func TestChatOutputCanceledBeforeOpeningDoesNotReadOrWrite(t *testing.T) {
 	streamChatOutput(nil, nil, rec, httptest.NewRequest(http.MethodGet, "/runs/r/output", nil).WithContext(ctx))
 	if rec.Body.Len() != 0 || rec.Header().Get("Content-Type") != "" {
 		t.Fatal("已撤销的输出流仍写入响应")
+	}
+}
+
+type countedChatAgent struct {
+	*Manager
+	reads atomic.Int32
+}
+
+func (c *countedChatAgent) ChatSnapshot(ctx context.Context, id string) (hstate.ChatOutput, error) {
+	c.reads.Add(1)
+	return c.Manager.ChatSnapshot(ctx, id)
+}
+
+func TestChatOutputStreamEventDrivenAvoidsIdle100msPolling(t *testing.T) {
+	emitted, sendMore, resume := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(resume) }) }
+	defer release()
+	m, session, _ := agentManager(t, func(ctx context.Context, _ model.Profile, r model.Request) (model.Response, error) {
+		if r.ToolChoice == "store_working_memory" {
+			return memoryReply(r), nil
+		}
+		r.OnContent("首段")
+		close(emitted)
+		select {
+		case <-sendMore:
+			r.OnContent("续段")
+		case <-ctx.Done():
+			return model.Response{}, ctx.Err()
+		}
+		select {
+		case <-resume:
+			return finalReply("首段续段"), nil
+		case <-ctx.Done():
+			return model.Response{}, ctx.Err()
+		}
+	}, nil)
+	run := submitAgentTest(t, m, session, "stream-event-driven", "测试")
+	select {
+	case <-emitted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("未收到初始增量")
+	}
+
+	counted := &countedChatAgent{Manager: m}
+	router := chi.NewRouter()
+	router.Get("/runs/{id}/output", func(w http.ResponseWriter, req *http.Request) {
+		streamChatOutput(m, counted, w, req)
+	})
+	server := httptest.NewServer(router)
+	defer server.Close()
+
+	resp, err := http.Get(server.URL + "/runs/" + run.ID + "/output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	frames := make(chan hstate.ChatOutput, 8)
+	go func() {
+		scanner := bufio.NewScanner(resp.Body)
+		for scanner.Scan() {
+			if strings.HasPrefix(scanner.Text(), "data: ") {
+				var out hstate.ChatOutput
+				if json.Unmarshal([]byte(strings.TrimPrefix(scanner.Text(), "data: ")), &out) == nil && out.RunID != "" {
+					frames <- out
+				}
+			}
+		}
+	}()
+
+	select {
+	case first := <-frames:
+		if first.Content != "首段" {
+			t.Fatalf("首帧内容不符：%q", first.Content)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("未收到首帧")
+	}
+
+	readsAfterFirst := counted.reads.Load()
+	time.Sleep(550 * time.Millisecond)
+	readsDuringIdle := counted.reads.Load() - readsAfterFirst
+	if readsDuringIdle > 1 {
+		t.Fatalf("空闲等待 550ms 期间不应 100ms 轮询 ChatSnapshot：新增读取=%d", readsDuringIdle)
+	}
+
+	close(sendMore)
+	select {
+	case second := <-frames:
+		if second.Content != "首段续段" {
+			t.Fatalf("增量唤醒内容不符：%q", second.Content)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("新增量到达后未及时推送 SSE")
 	}
 }
 
