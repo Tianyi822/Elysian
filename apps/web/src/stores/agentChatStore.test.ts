@@ -2171,3 +2171,41 @@ it('历史时间线每批最多读取三轮，切换会话后停止派发后续�
   expect(backend.api.timeline).toHaveBeenCalledTimes(3)
   expect(store.getState().timelines).toEqual({})
 })
+
+it.each([10, 100, 1000])('有 %i 条本地会话时，连续输入即时保存且不重扫目录', async count => {
+  const local = localMemory()
+  const store = local.makeStore()
+  await store.getState().ensureSession()
+  const session = store.getState().session!
+  for (let i = 1; i < count; i++) local.adapter.write({ ...session, id: 'draft:other-' + i }, false)
+  local.publish()
+  const previous = store.getState().localSessions
+  const list = vi.spyOn(local.adapter, 'list')
+  const write = vi.spyOn(local.adapter, 'write')
+  for (let i = 1; i <= 100; i++) store.getState().setDraft('字'.repeat(i))
+  expect(list).not.toHaveBeenCalled()
+  expect(write).toHaveBeenCalledTimes(100)
+  expect(store.getState().localSessions).toHaveLength(count)
+  expect(store.getState().localSessions[1]).toBe(previous[1])
+  expect(store.getState().localSessions[0]?.draft).toBe('字'.repeat(100))
+  const restored = local.makeStore()
+  await restored.getState().ensureSession()
+  expect(restored.getState().session?.draft).toBe('字'.repeat(100))
+})
+
+it('本地草稿迁至远程会话后，只更新远程键并保留跨标签同步', async () => {
+  const local = localMemory()
+  const store = local.makeStore()
+  await store.getState().ensureSession()
+  const oldKey = store.getState().session!.id
+  await store.getState().prepareRemoteSession(chatTestApi().api, chatTestModel)
+  const list = vi.spyOn(local.adapter, 'list')
+  store.getState().setDraft('当前标签')
+  expect(list).not.toHaveBeenCalled()
+  expect(local.adapter.read(oldKey)).toBeNull()
+  expect(local.adapter.read('server-session')?.draft).toBe('当前标签')
+  local.adapter.write({ ...store.getState().session!, draft: '其他标签' }, false)
+  local.publish()
+  expect(list).toHaveBeenCalledOnce()
+  expect(store.getState().session?.draft).toBe('其他标签')
+})

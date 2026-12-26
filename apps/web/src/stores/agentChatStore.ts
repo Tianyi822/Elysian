@@ -78,10 +78,22 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
       id: `draft:${id()}`, createdAt: now(), draft: '', messages: [], attachments: [],
       permissionMode: 'ask', permissionVersion: 1, modelId: null, reasoningLevel: null,
     })
-    const persist = (session: AgentChatSession) => {
-      set({ session })
+    // 目录保留 adapter 生成的持久化投影，输入时只更新草稿，不重新解析其他会话或复制附件。
+    const persist = (session: AgentChatSession, draftOnly = false) => {
       const saved = adapter.write(session)
-      set({ localSessions: adapter.list() })
+      const rows = get().localSessions
+      const key = agentChatSessionKey(session)
+      const index = draftOnly ? rows.findIndex(row => agentChatSessionKey(row) === key) : -1
+      if (index >= 0) {
+        const localSessions = rows.slice()
+        localSessions[index] = { ...rows[index]!, draft: session.draft }
+        set({ session, localSessions })
+      } else if (draftOnly) {
+        set({ session, localSessions: [...rows, adapter.read(key) ?? session] })
+      } else {
+        // 新建、发送回执和本地键迁移需要同步完整目录。
+        set({ session, localSessions: adapter.list() })
+      }
       if (!saved) reportInput(persistenceNotice)
       else if (get().inputError === persistenceNotice) set({ inputError: null })
       return saved
@@ -282,7 +294,11 @@ export function createAgentChatStore(adapter: AgentChatAdapter, now: () => strin
         } catch (cause) { if (lifetime === lifecycle && stillCurrent(session.id)) reportInput(failureMessage(cause)) }
         finally { if (lifetime === lifecycle && stillCurrent(session.id)) set({ sending: false }) }
       },
-      setDraft: draft => { set({ inputError: null }); if (!current().pending) update({ draft }) },
+      setDraft(draft) {
+        if (get().inputError) set({ inputError: null })
+        const session = current()
+        if (!session.pending) persist({ ...session, draft }, true)
+      },
       setUserInputAnswer(request, questionId, answer) {
         if (get().sending || get().stopping || get().run?.id !== request.runId || get().run?.status !== 'waiting-input' || request.status !== 'pending') return
         const draft = current().userInput
