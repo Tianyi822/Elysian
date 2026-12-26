@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"elysian/server/internal/agent/harness/model"
@@ -18,12 +19,19 @@ import (
 	"elysian/server/internal/applog"
 )
 
+// agentStreamBuffer 独立持有单次流式推理的增量缓冲与锁，避免 agentExecution 内嵌
+// sync.Mutex 妨碍值拷贝，也避免每个 token 争抢全局 Manager.mu 与 O(N^2) 字符串拼接。
+type agentStreamBuffer struct {
+	mu           sync.Mutex
+	requestID    string
+	reasoningBuf strings.Builder
+	contentBuf   strings.Builder
+}
+
 // agentExecution 只保存本次运行的控制状态；事实均先写入父进程数据库。
-// 字段由 Manager.mu 保护，外部操作串行推进。
+// 控制字段由 Manager.mu 保护；流式增量缓冲由独立的 stream 指针保护。
 type agentExecution struct {
-	reasoningRequestID string
-	reasoning          string
-	content            string
+	stream             *agentStreamBuffer
 	currentImages      []model.ImagePart
 	manager            *Manager
 	run                Run
@@ -436,6 +444,7 @@ func (a *agentExecution) requestModel(ctx context.Context, purpose string, reque
 	defer cancel()
 	if purpose == "inference" {
 		a.bindModelStreamLocked(callCtx, run, execution, record.ID, &request)
+		defer a.stopStream(record.ID)
 	}
 	m.mu.Unlock()
 	result, streamErr := m.consumeModelStream(callCtx, profile, request, execution, run.Limits.CancelGraceSeconds)
@@ -548,9 +557,12 @@ func (a *agentExecution) requestModel(ctx context.Context, purpose string, reque
 		if r.Status != StateRunning {
 			return context.Canceled
 		}
-		if record.Response == nil && purpose == "inference" && a.reasoningRequestID == record.ID {
-			record.Reasoning, record.Content = a.reasoning, a.content
+		if record.Response == nil && purpose == "inference" {
+			if reasoning, content, ok := a.snapshotStream(record.ID); ok {
+				record.Reasoning, record.Content = reasoning, content
+			}
 		}
+		a.stopStream(record.ID)
 		workflowCharge := estimate + request.MaxTokens
 		if record.Response != nil {
 			normalized, _ := json.Marshal(record.Response)
@@ -652,21 +664,91 @@ func (a *agentExecution) modelBudgetGate(run Run, purpose string, estimate, maxT
 	return nil
 }
 
-func (a *agentExecution) bindModelStreamLocked(callCtx context.Context, run Run, execution *executionState, requestID string, request *model.Request) {
+func (a *agentExecution) ensureStreamLocked() *agentStreamBuffer {
+	if a.stream == nil {
+		a.stream = &agentStreamBuffer{}
+	}
+	return a.stream
+}
+
+func (b *agentStreamBuffer) reset(requestID string) {
+	b.mu.Lock()
+	b.requestID = requestID
+	b.reasoningBuf.Reset()
+	b.contentBuf.Reset()
+	b.mu.Unlock()
+}
+
+func (b *agentStreamBuffer) stop(requestID string) {
+	b.mu.Lock()
+	if b.requestID == requestID {
+		b.requestID = ""
+		b.reasoningBuf.Reset()
+		b.contentBuf.Reset()
+	}
+	b.mu.Unlock()
+}
+
+func (b *agentStreamBuffer) appendReasoning(requestID, delta string, limit int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.requestID != requestID || b.reasoningBuf.Len()+b.contentBuf.Len()+len(delta) > limit {
+		return false
+	}
+	b.reasoningBuf.WriteString(delta)
+	return true
+}
+
+func (b *agentStreamBuffer) appendContent(requestID, delta string, limit int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.requestID != requestID || b.reasoningBuf.Len()+b.contentBuf.Len()+len(delta) > limit {
+		return false
+	}
+	b.contentBuf.WriteString(delta)
+	return true
+}
+
+func (b *agentStreamBuffer) snapshot(requestID string) (string, string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.requestID != requestID {
+		return "", "", false
+	}
+	return b.reasoningBuf.String(), b.contentBuf.String(), true
+}
+
+func (a *agentExecution) stopStream(requestID string) {
+	if a.stream != nil {
+		a.stream.stop(requestID)
+	}
+}
+
+func (a *agentExecution) snapshotStream(requestID string) (string, string, bool) {
+	if a == nil || a.stream == nil {
+		return "", "", false
+	}
+	return a.stream.snapshot(requestID)
+}
+
+func (a *agentExecution) bindModelStreamLocked(callCtx context.Context, run Run, _ *executionState, requestID string, request *model.Request) {
 	m := a.manager
-	a.reasoningRequestID, a.reasoning, a.content = requestID, "", ""
+	buf := a.ensureStreamLocked()
+	buf.reset(requestID)
 	request.OnReasoning = func(delta string) {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		if callCtx.Err() == nil && !m.closed && m.executionLocked(run.ID) == execution && a.reasoningRequestID == requestID && len(a.reasoning)+len(a.content)+len(delta) <= run.Limits.ModelResponseBytes {
-			a.reasoning += delta
+		if delta == "" || callCtx.Err() != nil {
+			return
+		}
+		if buf.appendReasoning(requestID, delta, run.Limits.ModelResponseBytes) {
+			m.notifyChatRun(run.ID)
 		}
 	}
 	request.OnContent = func(delta string) {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		if callCtx.Err() == nil && !m.closed && m.executionLocked(run.ID) == execution && a.reasoningRequestID == requestID && len(a.reasoning)+len(a.content)+len(delta) <= run.Limits.ModelResponseBytes {
-			a.content += delta
+		if delta == "" || callCtx.Err() != nil {
+			return
+		}
+		if buf.appendContent(requestID, delta, run.Limits.ModelResponseBytes) {
+			m.notifyChatRun(run.ID)
 		}
 	}
 }

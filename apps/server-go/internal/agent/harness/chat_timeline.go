@@ -27,8 +27,10 @@ func (m *Manager) ChatSnapshot(ctx context.Context, id string) (hstate.ChatOutpu
 		if execution := m.executionLocked(id); execution != nil && execution.agent != nil {
 			a := execution.agent
 			for i := range records {
-				if records[i].ID == a.reasoningRequestID && records[i].Status == StateRunning {
-					records[i].Reasoning, records[i].Content = a.reasoning, a.content
+				if records[i].Status == StateRunning {
+					if reasoning, content, ok := a.snapshotStream(records[i].ID); ok {
+						records[i].Reasoning, records[i].Content = reasoning, content
+					}
 				}
 			}
 		}

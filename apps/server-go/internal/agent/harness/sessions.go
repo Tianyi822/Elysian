@@ -404,9 +404,11 @@ func (m *Manager) ModelRequests(ctx context.Context, id, cursor string, limit in
 		if execution := m.executionLocked(id); err == nil && execution != nil && execution.agent != nil {
 			agent := execution.agent
 			for i := range page.Items {
-				if page.Items[i].ID == agent.reasoningRequestID && page.Items[i].Status == StateRunning {
-					page.Items[i].Reasoning = agent.reasoning
-					page.Items[i].Content = agent.content
+				if page.Items[i].Status == StateRunning {
+					if reasoning, content, ok := agent.snapshotStream(page.Items[i].ID); ok {
+						page.Items[i].Reasoning = reasoning
+						page.Items[i].Content = content
+					}
 				}
 			}
 		}

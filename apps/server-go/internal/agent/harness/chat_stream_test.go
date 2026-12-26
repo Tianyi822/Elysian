@@ -136,3 +136,27 @@ func TestChatOutputCanceledBeforeOpeningDoesNotReadOrWrite(t *testing.T) {
 		t.Fatal("已撤销的输出流仍写入响应")
 	}
 }
+
+func TestAgentStreamCallbacksDoNotBlockOnManagerMu(t *testing.T) {
+	m := &Manager{}
+	exec := &executionState{}
+	a := &agentExecution{manager: m}
+	req := model.Request{}
+	run := Run{ID: "r1", Limits: DefaultAgentLimits()}
+	a.bindModelStreamLocked(context.Background(), run, exec, "req-1", &req)
+
+	m.mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		req.OnReasoning("思")
+		req.OnContent("答")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(200 * time.Millisecond):
+		m.mu.Unlock()
+		t.Fatal("流式 token 回调不应争抢全局 Manager.mu")
+	}
+	m.mu.Unlock()
+}
