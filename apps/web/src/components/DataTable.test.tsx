@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DataTable, type Id } from './DataTable'
 import { TableBatchActions } from './TableBatchActions'
 import { advanceAuthGeneration } from '../utils/authGeneration'
-import { scrollTablesToEnd } from '../test/tableRows'
+import { scrollTableBatch, scrollTablesToEnd } from '../test/tableRows'
 
 const render = (ui: ReactNode) => baseRender(ui, {
   wrapper: ({ children }: { children: ReactNode }) => <Tooltip.Provider>{children}</Tooltip.Provider>,
@@ -17,6 +17,19 @@ const rows: Row[] = Array.from({ length: 25 }, (_, index) => ({ key: String(inde
 const columns = [{ key: 'name', header: '名称', primary: true, accessor: (row: Row) => row.name }, { key: 'value', header: '数值', accessor: (row: Row) => row.value }]
 const getRowId = (row: Row) => row.key
 const getRowLabel = (row: Row) => row.name
+
+it('千行表格按批挂载，搜索仍覆盖未挂载的行', async () => {
+  const many = Array.from({ length: 1000 }, (_, value) => ({ key: String(value), name: `条目${value}`, value }))
+  render(<DataTable rows={many} columns={columns} getRowId={getRowId} />)
+  const table = within(screen.getByRole('table'))
+  expect(table.getAllByRole('row')).toHaveLength(21)
+  await scrollTableBatch()
+  expect(table.getAllByRole('row')).toHaveLength(41)
+  expect(table.queryByText('条目999')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '条目999' } })
+  expect(await table.findByText('条目999')).toBeInTheDocument()
+  await waitFor(() => expect(table.getAllByRole('row')).toHaveLength(2))
+})
 
 it('首批20条无追加页脚，滚到底自动补行，全选覆盖尚未挂载行', async () => {
   const user = userEvent.setup()
