@@ -100,10 +100,7 @@ func (h *chatChangeHub) close() {
 	h.closed = true
 	for runID, set := range h.subs {
 		for ch := range set {
-			select {
-			case ch <- struct{}{}:
-			default:
-			}
+			close(ch)
 		}
 		delete(h.subs, runID)
 	}

@@ -24,6 +24,7 @@ func (v *view) Continuation(ctx context.Context, r Run) (*Continuation, error) {
 }
 
 func (v *transaction) SaveBarrier(ctx context.Context, b ExecutionBarrier) error {
+	v.touch(b.RunID)
 	err := saveBarrier(ctx, v.tx, b)
 	return normalizeError("SaveBarrier", err, true)
 }
@@ -34,6 +35,7 @@ func (v *transaction) ReadApprovalTx(ctx context.Context, runID string) ([]Appro
 }
 
 func (v *transaction) SaveApproval(ctx context.Context, a Approval) error {
+	v.touch(a.RunID)
 	err := saveApproval(ctx, v.tx, a)
 	return normalizeError("SaveApproval", err, true)
 }
@@ -43,21 +45,25 @@ func (v *view) ReadOperation(ctx context.Context, id string) (Operation, error) 
 }
 
 func (v *transaction) SaveOperation(ctx context.Context, o Operation) error {
+	v.touch(o.RunID)
 	err := saveOperation(ctx, v.tx, o)
 	return normalizeError("SaveOperation", err, true)
 }
 
 func (v *transaction) ThawContinuousRuns(ctx context.Context) error {
+	v.touch("")
 	err := v.store.thawContinuousRuns(ctx, v.tx)
 	return normalizeError("ThawContinuousRuns", err, true)
 }
 
 func (v *transaction) FreezeContinuousRuns(ctx context.Context) error {
+	v.touch("")
 	err := v.store.freezeContinuousRuns(ctx, v.tx)
 	return normalizeError("FreezeContinuousRuns", err, true)
 }
 
 func (v *transaction) RecoverContinuous(ctx context.Context, r *Run) (bool, error) {
+	v.touch(r.ID)
 	value0, err := v.store.recoverContinuous(ctx, v.tx, r)
 	return value0, normalizeError("RecoverContinuous", err, true)
 }
@@ -67,6 +73,7 @@ func (v *view) UnsettledRun(ctx context.Context, id string) (bool, error) {
 }
 
 func (v *transaction) ReplaceLastMessage(ctx context.Context, task *Task, run *Run, replacement *Message) error {
+	v.touch(run.ID)
 	err := v.store.replaceLastMessage(ctx, v.tx, task, run, replacement)
 	return normalizeError("ReplaceLastMessage", err, true)
 }
@@ -124,6 +131,7 @@ func (v *transaction) SaveResourceLease(ctx context.Context, lease ResourceLease
 }
 
 func (v *transaction) InterruptResourceWaiter(ctx context.Context, r *Run, o Operation, now string) error {
+	v.touch(r.ID)
 	err := interruptResourceWaiter(ctx, v.tx, v.store, r, o, now)
 	return normalizeError("InterruptResourceWaiter", err, true)
 }
@@ -140,6 +148,7 @@ func (v *transaction) ResourceWaitReason(ctx context.Context, o Operation, now s
 }
 
 func (v *transaction) RecoverRuntimePreparations(ctx context.Context) error {
+	v.touch("")
 	err := v.store.recoverRuntimePreparations(ctx, v.tx)
 	return normalizeError("RecoverRuntimePreparations", err, true)
 }
@@ -248,6 +257,7 @@ func (v *view) Sessions(ctx context.Context, cursorRaw string, n int) (Page[Sess
 }
 
 func (v *transaction) FinalizeAgent(ctx context.Context, r *Run, answer string, memory *WorkingMemory) error {
+	v.touch(r.ID)
 	err := v.store.finalizeAgent(ctx, v.tx, r, answer, memory)
 	return normalizeError("FinalizeAgent", err, true)
 }
@@ -258,21 +268,25 @@ func (v *transaction) SaveWorkingMemory(ctx context.Context, memory WorkingMemor
 }
 
 func (v *transaction) InterruptModelRequests(ctx context.Context, runID string, now time.Time) error {
+	v.touch(runID)
 	err := interruptModelRequests(ctx, v.tx, runID, now)
 	return normalizeError("InterruptModelRequests", err, true)
 }
 
 func (v *transaction) SaveStoppedReply(ctx context.Context, run Run) error {
+	v.touch(run.ID)
 	err := v.store.saveStoppedReply(ctx, v.tx, run)
 	return normalizeError("SaveStoppedReply", err, true)
 }
 
 func (v *transaction) SaveModelRequest(ctx context.Context, record ModelRequestRecord) error {
+	v.touch(record.RunID)
 	err := saveModelRequest(ctx, v.tx, record)
 	return normalizeError("SaveModelRequest", err, true)
 }
 
 func (v *transaction) SweepSessions(ctx context.Context, cutoff string) error {
+	v.touch("")
 	err := v.store.sweepSessions(ctx, v.tx, cutoff)
 	return normalizeError("SweepSessions", err, true)
 }
@@ -288,6 +302,7 @@ func (v *Store) RenameSession(ctx context.Context, id string, title string) (Ses
 }
 
 func (v *transaction) ReleaseSession(ctx context.Context, r *Run) error {
+	v.touch(r.ID)
 	err := v.store.releaseSession(ctx, v.tx, r)
 	return normalizeError("ReleaseSession", err, true)
 }
@@ -298,6 +313,7 @@ func (v *Store) AcceptAgent(ctx context.Context, task Task, run Run, canonical s
 }
 
 func (v *transaction) AppendMessage(ctx context.Context, msg *Message) error {
+	v.touch(msg.RunID)
 	err := v.store.appendMessage(ctx, v.tx, msg)
 	return normalizeError("AppendMessage", err, true)
 }
@@ -331,6 +347,7 @@ func (v *transaction) EnqueueTaskCancellation(ctx context.Context, ref tools.Tas
 }
 
 func (v *transaction) InterruptCalls(ctx context.Context, id string, now time.Time) error {
+	v.touch(id)
 	err := interruptCalls(ctx, v.tx, id, now)
 	return normalizeError("InterruptCalls", err, true)
 }
@@ -348,6 +365,7 @@ func (v *view) Queued(ctx context.Context) ([]string, error) {
 }
 
 func (v *transaction) SaveCall(ctx context.Context, c Call) error {
+	v.touch(c.RunID)
 	err := saveCall(ctx, v.tx, c)
 	return normalizeError("SaveCall", err, true)
 }
@@ -373,11 +391,13 @@ func (v *view) Get(ctx context.Context, id string) (Run, error) {
 }
 
 func (v *transaction) Event(ctx context.Context, r *Run, kind string, callID string, index *int, data any) error {
+	v.touch(r.ID)
 	err := v.store.event(ctx, v.tx, r, kind, callID, index, data)
 	return normalizeError("Event", err, true)
 }
 
 func (v *transaction) SaveRun(ctx context.Context, r *Run) error {
+	v.touch(r.ID)
 	err := saveRun(ctx, v.tx, r)
 	return normalizeError("SaveRun", err, true)
 }
@@ -391,6 +411,7 @@ func (v *view) ReadBarrier(ctx context.Context, id string) (ExecutionBarrier, er
 }
 
 func (v *transaction) SaveTerminalResult(ctx context.Context, r *Run) error {
+	v.touch(r.ID)
 	err := v.store.saveTerminalResult(ctx, v.tx, r)
 	return normalizeError("SaveTerminalResult", err, true)
 }
@@ -402,11 +423,13 @@ func (v *view) TerminalResult(ctx context.Context, r Run) (*TerminalResult, erro
 }
 
 func (v *transaction) CancelUserInputs(ctx context.Context, runID string, endedAt string) error {
+	v.touch(runID)
 	err := cancelUserInputs(ctx, v.tx, runID, endedAt)
 	return normalizeError("CancelUserInputs", err, true)
 }
 
 func (v *transaction) SaveUserInput(ctx context.Context, q UserInputRequest) error {
+	v.touch(q.RunID)
 	err := saveUserInput(ctx, v.tx, q)
 	return normalizeError("SaveUserInput", err, true)
 }

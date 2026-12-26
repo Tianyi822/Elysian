@@ -258,3 +258,50 @@ func TestAgentStreamCallbacksDoNotBlockOnManagerMu(t *testing.T) {
 	}
 	m.mu.Unlock()
 }
+
+func TestChatRunCommitFanoutAndClose(t *testing.T) {
+	m := &Manager{chatHub: newChatChangeHub(), unsubCommits: func() {}}
+	first, off := m.SubscribeChatRun("first")
+	second, off2 := m.SubscribeChatRun("first")
+	other, off3 := m.SubscribeChatRun("other")
+	defer off2()
+	defer off3()
+	check := func(ch <-chan struct{}, want bool) {
+		t.Helper()
+		select {
+		case _, ok := <-ch:
+			if !ok || !want {
+				t.Fatal("意外通知或关闭")
+			}
+		default:
+			if want {
+				t.Fatal("遗漏提交通知")
+			}
+		}
+	}
+	m.notifyStoreCommit([]string{"first"})
+	m.notifyStoreCommit([]string{"first"})
+	check(first, true)
+	check(second, true)
+	check(other, false)
+	check(first, false)
+	off()
+	off()
+	m.notifyStoreCommit([]string{})
+	check(second, false)
+	m.notifyStoreCommit(nil)
+	check(first, false)
+	check(second, true)
+	check(other, true)
+	m.chatHub.close()
+	for _, ch := range []<-chan struct{}{second, other} {
+		select {
+		case _, ok := <-ch:
+			if ok {
+				t.Fatal("关闭时收到额外通知")
+			}
+		default:
+			t.Fatal("订阅未关闭")
+		}
+	}
+}

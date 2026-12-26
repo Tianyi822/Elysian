@@ -1146,17 +1146,17 @@ func (m *Manager) notifyChatRun(runID string) {
 	}
 }
 
-func (m *Manager) notifyStoreCommit() {
+func (m *Manager) notifyStoreCommit(runIDs []string) {
 	if m == nil {
 		return
 	}
 	m.maintenanceCommitSeq.Add(1)
-	m.notifyChatAll()
-}
-
-func (m *Manager) notifyChatAll() {
-	if m != nil && m.chatHub != nil {
+	if runIDs == nil {
 		m.chatHub.notifyAll()
+		return
+	}
+	for _, id := range runIDs {
+		m.notifyChatRun(id)
 	}
 }
 

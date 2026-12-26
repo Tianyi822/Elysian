@@ -30,9 +30,9 @@ type CommitNotifier interface {
 }
 
 // CommitObserver 可选。允许在不争抢 CommitNotifier 单通道的前提下订阅事务确认通知；
-// 回调须非阻塞且不得重入存储。
+// 回调须非阻塞且不得重入存储。runIDs 只读，nil 表示无法界定影响范围，空切片表示无运行变更。
 type CommitObserver interface {
-	ObserveCommits(fn func()) (unsubscribe func())
+	ObserveCommits(fn func(runIDs []string)) (unsubscribe func())
 }
 
 type SessionStore interface {

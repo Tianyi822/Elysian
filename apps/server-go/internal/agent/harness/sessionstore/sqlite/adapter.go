@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -35,7 +36,33 @@ type view struct {
 	tx    *sql.Tx
 }
 
-type transaction struct{ *view }
+type transaction struct {
+	*view
+	*runChanges
+}
+
+// 只记录事务内写入的身份，不为通知增加查询。未识别的写入保留全量唤醒。
+type runChanges struct {
+	runs    []string
+	unknown bool
+}
+
+func (c *runChanges) touch(id string) {
+	if id == "" {
+		c.unknown = true
+		return
+	}
+	if !slices.Contains(c.runs, id) {
+		c.runs = append(c.runs, id)
+	}
+}
+
+func (c *runChanges) ids() []string {
+	if c == nil || c.unknown {
+		return nil
+	}
+	return c.runs
+}
 
 func (v *view) query(ctx context.Context) storeQuery {
 	if v.tx != nil {
@@ -76,8 +103,9 @@ func (v *Store) View(ctx context.Context, op string, fn func(context.Context, se
 
 func (v *Store) Update(ctx context.Context, op string, fn func(sessionstore.Tx) error) (sessionstore.CommitReceipt, error) {
 	receipt := sessionstore.CommitReceipt{State: sessionstore.NotCommitted}
-	err := v.store.write(ctx, op, func(tx *sql.Tx) error {
-		if err := fn(&transaction{&view{store: v.store, tx: tx}}); err != nil {
+	scope := &runChanges{}
+	err := v.store.writeScoped(ctx, op, scope, func(tx *sql.Tx) error {
+		if err := fn(&transaction{&view{store: v.store, tx: tx}, scope}); err != nil {
 			return err
 		}
 		var seq int64
@@ -153,9 +181,9 @@ func (v *Store) DispatchError() error {
 	}
 	return nil
 }
-func (v *Store) Commits() <-chan struct{}        { return v.store.commits }
-func (v *Store) ObserveCommits(fn func()) func() { return v.store.observeCommits(fn) }
-func (v *Store) Changes() <-chan struct{}        { return v.changes }
+func (v *Store) Commits() <-chan struct{}                { return v.store.commits }
+func (v *Store) ObserveCommits(fn func([]string)) func() { return v.store.observeCommits(fn) }
+func (v *Store) Changes() <-chan struct{}                { return v.changes }
 func (v *Store) Close(ctx context.Context) error {
 	v.closeOnce.Do(func() { go func() { v.closeErr = v.store.close(); close(v.closeDone) }() })
 	select {

@@ -34,7 +34,7 @@ type store struct {
 	commits          chan struct{}
 	commitObsMu      sync.Mutex
 	commitObsSeq     uint64
-	commitObs        map[uint64]func()
+	commitObs        map[uint64]func([]string)
 	recordHookMu     sync.RWMutex
 	recordsStateMu   sync.RWMutex
 	readErr          error
@@ -177,13 +177,13 @@ func (s *store) close() error {
 	return errors.Join(errs...)
 }
 
-func (s *store) observeCommits(fn func()) func() {
+func (s *store) observeCommits(fn func([]string)) func() {
 	if fn == nil {
 		return func() {}
 	}
 	s.commitObsMu.Lock()
 	if s.commitObs == nil {
-		s.commitObs = make(map[uint64]func())
+		s.commitObs = make(map[uint64]func([]string))
 	}
 	s.commitObsSeq++
 	id := s.commitObsSeq
@@ -196,19 +196,19 @@ func (s *store) observeCommits(fn func()) func() {
 	}
 }
 
-func (s *store) notifyCommitObservers() {
+func (s *store) notifyCommitObservers(runIDs []string) {
 	s.commitObsMu.Lock()
 	if len(s.commitObs) == 0 {
 		s.commitObsMu.Unlock()
 		return
 	}
-	callbacks := make([]func(), 0, len(s.commitObs))
+	callbacks := make([]func([]string), 0, len(s.commitObs))
 	for _, fn := range s.commitObs {
 		callbacks = append(callbacks, fn)
 	}
 	s.commitObsMu.Unlock()
 	for _, fn := range callbacks {
-		fn()
+		fn(runIDs)
 	}
 }
 
@@ -216,6 +216,11 @@ func (s *store) notifyCommitObservers() {
 // 已回滚、数据库不引用任何候选；Commit 失败则提交结果未确认，数据库可能已经
 // 引用候选版本，错误以 unconfirmedCommit 包装返回，清理路径必须保留候选。
 func (s *store) write(ctx context.Context, op string, fn func(*sql.Tx) error) error {
+	return s.writeScoped(ctx, op, nil, fn)
+}
+
+// 提交确认前不发布。调用方可在事务闭包内补齐涉及的 Run。
+func (s *store) writeScoped(ctx context.Context, op string, scope *runChanges, fn func(*sql.Tx) error) error {
 	if err := s.writeTransaction(ctx, op, true, fn); err != nil {
 		return err
 	}
@@ -223,7 +228,7 @@ func (s *store) write(ctx context.Context, op string, fn func(*sql.Tx) error) er
 	case s.commits <- struct{}{}:
 	default:
 	}
-	s.notifyCommitObservers()
+	s.notifyCommitObservers(scope.ids())
 	return nil
 }
 
@@ -411,7 +416,7 @@ func (s *store) event(ctx context.Context, tx *sql.Tx, r *Run, kind, callID stri
 
 func (s *store) change(ctx context.Context, id, op string, fn func(*sql.Tx, *Run) error) (Run, error) {
 	var r Run
-	err := s.write(ctx, op, func(tx *sql.Tx) error {
+	err := s.writeScoped(ctx, op, &runChanges{runs: []string{id}}, func(tx *sql.Tx) error {
 		var err error
 		r, err = readRun(ctx, tx, id)
 		if err != nil {
@@ -467,7 +472,7 @@ func (s *store) create(ctx context.Context, t Task, r Run, input string) error {
 	if r.RunNumber == 0 {
 		r.RunNumber = 1
 	}
-	return s.write(ctx, "submit", func(tx *sql.Tx) error {
+	return s.writeScoped(ctx, "submit", &runChanges{runs: []string{r.ID}}, func(tx *sql.Tx) error {
 		tb, err := json.Marshal(t)
 		if err != nil {
 			return err

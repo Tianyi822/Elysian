@@ -65,7 +65,7 @@ func saveSession(ctx context.Context, tx *sql.Tx, session Session) error {
 }
 
 func (s *store) createSession(ctx context.Context, session Session) error {
-	return s.write(ctx, "create-session", func(tx *sql.Tx) error {
+	return s.writeScoped(ctx, "create-session", &runChanges{runs: []string{}}, func(tx *sql.Tx) error {
 		return saveSession(ctx, tx, session)
 
 	})
@@ -73,7 +73,7 @@ func (s *store) createSession(ctx context.Context, session Session) error {
 
 func (s *store) switchModel(ctx context.Context, id, profile string, revision int) (Session, error) {
 	var session Session
-	err := s.write(ctx, "switch-model", func(tx *sql.Tx) error {
+	err := s.writeScoped(ctx, "switch-model", &runChanges{runs: []string{}}, func(tx *sql.Tx) error {
 		var err error
 		session, err = readSession(ctx, tx, id)
 		if err != nil {
@@ -123,7 +123,8 @@ func (s *store) appendMessage(ctx context.Context, tx *sql.Tx, msg *Message) err
 // acceptAgent 同一事务内去重、分配轮次、占用会话并追加用户消息。
 func (s *store) acceptAgent(ctx context.Context, task Task, run Run, canonical, messageID string, newTask bool) (Run, bool, error) {
 	duplicate := false
-	err := s.write(ctx, "submit-agent", func(tx *sql.Tx) error {
+	scope := &runChanges{runs: []string{}}
+	err := s.writeScoped(ctx, "submit-agent", scope, func(tx *sql.Tx) error {
 		var prior, priorInput string
 		err := tx.QueryRowContext(ctx, "SELECT document,canonical_input FROM runs WHERE request_id=?", run.RequestID).Scan(&prior, &priorInput)
 		if err == nil {
@@ -143,9 +144,11 @@ func (s *store) acceptAgent(ctx context.Context, task Task, run Run, canonical, 
 				return err
 			}
 			run.Task = &oldTask
+			scope.touch(run.ID)
 			duplicate = true
 			return nil
 		}
+		scope.touch(run.ID)
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -314,7 +317,7 @@ func occupiedRunSQL() (string, []any) {
 
 func (s *store) renameSession(ctx context.Context, id, title string) (Session, error) {
 	var session Session
-	err := s.write(ctx, "rename-session", func(tx *sql.Tx) error {
+	err := s.writeScoped(ctx, "rename-session", &runChanges{runs: []string{}}, func(tx *sql.Tx) error {
 		var err error
 		session, err = readSession(ctx, tx, id)
 		if err != nil {

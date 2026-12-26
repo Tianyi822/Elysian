@@ -2,6 +2,7 @@ package harness
 
 import (
 	"context"
+	"reflect"
 
 	"elysian/server/internal/agent/tools"
 )
@@ -39,9 +40,16 @@ func (m *Manager) observeTaskProgress(expected Operation, progress *tools.TaskPr
 	if err != nil || current.Task == nil || *current.Task != *expected.Task || (current.Status != StateWaitingTask && current.Status != "unknown") {
 		return // 删除或完成期间迟到的观察结果不得复活任务。
 	}
+	previous, exists := m.taskProgress[expected.ID]
 	if progress == nil {
+		if !exists {
+			return
+		}
 		delete(m.taskProgress, expected.ID)
 		m.notifyChatRun(expected.RunID)
+		return
+	}
+	if exists && previous.Task == *expected.Task && reflect.DeepEqual(previous.Progress, progress) {
 		return
 	}
 	if m.taskProgress == nil {

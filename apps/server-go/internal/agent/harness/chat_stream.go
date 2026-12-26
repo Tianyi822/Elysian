@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -56,81 +57,71 @@ func streamChatOutput(_ runtimeService, agent agentRuntimeService, w http.Respon
 	if changes != nil {
 		pollInterval = chatStreamFallbackInterval
 	}
-	fallbackTick := time.NewTicker(pollInterval)
-	defer fallbackTick.Stop()
+	timer := time.NewTimer(pollInterval)
+	defer timer.Stop()
 	heartbeat := time.NewTicker(10 * time.Second)
 	defer heartbeat.Stop()
 	deadline := time.NewTimer(30 * time.Second)
 	defer deadline.Stop()
 
-	var coalesceTimer *time.Timer
-	var coalesceC <-chan time.Time
-	stopCoalesce := func() {
-		if coalesceTimer != nil {
-			if !coalesceTimer.Stop() {
-				select {
-				case <-coalesceTimer.C:
-				default:
-				}
-			}
-			coalesceTimer = nil
-			coalesceC = nil
-		}
-	}
-	defer stopCoalesce()
-
-	previous := ""
+	var previous []byte
+	// 只在首帧和重新读取后编码。等待合并时让容量为 1 的通知通道吸收后续增量。
 	for {
-		data, _ := json.Marshal(output)
-		if string(data) != previous {
+		data, err := json.Marshal(output)
+		if err != nil {
+			return
+		}
+		if !bytes.Equal(data, previous) {
 			if !send("output", data) {
 				return
 			}
-			previous = string(data)
+			previous = data
 		}
 		if output.Done {
 			return
 		}
-		select {
-		case <-req.Context().Done():
-			return
-		case <-deadline.C:
-			return
-		case <-heartbeat.C:
-			if !send("ping", []byte("{}")) {
+		wake := changes
+	wait:
+		for {
+			select {
+			case <-req.Context().Done():
 				return
-			}
-		case _, ok := <-changes:
-			if !ok {
-				changes = nil
-			}
-			elapsed := time.Since(lastRead)
-			if elapsed >= chatStreamCoalesceInterval {
-				stopCoalesce()
-				output, err = read()
-				if err != nil {
+			case <-deadline.C:
+				return
+			case <-heartbeat.C:
+				if !send("ping", []byte("{}")) {
 					return
 				}
-				lastRead = time.Now()
-			} else if coalesceTimer == nil {
-				coalesceTimer = time.NewTimer(chatStreamCoalesceInterval - elapsed)
-				coalesceC = coalesceTimer.C
+			case _, ok := <-wake:
+				if !ok {
+					return
+				}
+				remaining := chatStreamCoalesceInterval - time.Since(lastRead)
+				if remaining <= 0 {
+					break wait
+				}
+				timer.Reset(remaining)
+				wake = nil
+			case <-timer.C:
+				// 读取前清掉已合并的提示，读取期间的新变更留给下一轮。
+				select {
+				case _, ok := <-changes:
+					if !ok {
+						return
+					}
+				default:
+				}
+				break wait
 			}
-		case <-coalesceC:
-			coalesceTimer = nil
-			coalesceC = nil
-			output, err = read()
-			if err != nil {
-				return
-			}
-			lastRead = time.Now()
-		case <-fallbackTick.C:
-			stopCoalesce()
-			output, err = read()
-			if err != nil {
-				return
-			}
-			lastRead = time.Now()
 		}
+		if req.Context().Err() != nil {
+			return
+		}
+		output, err = read()
+		if err != nil {
+			return
+		}
+		lastRead = time.Now()
+		timer.Reset(pollInterval)
 	}
 }
