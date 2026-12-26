@@ -23,24 +23,25 @@ import (
 const HarnessSQLiteFilename = "harness.sqlite"
 
 var (
-	// ElysianHome 面板自管数据根：~/.Elysian。
-	ElysianHome = filepath.Join(mustHome(), ".Elysian")
+	resolvedHome, homeErr = resolveHome()
+	// ElysianHome 面板自管数据根：~/.Elysian。$HOME 未定义时保持空串，由入口在需要时经 RequireHome 报错。
+	ElysianHome = joinIfHome(resolvedHome, ".Elysian")
 	// DataDir 数据库：metrics 指标库、防火墙规则时间账本与 Agent 任务事实库。
-	DataDir = filepath.Join(ElysianHome, "data")
+	DataDir = joinIfHome(ElysianHome, "data")
 	// LogsDir 日志：面板托管的 sshd 定向日志。
-	LogsDir = filepath.Join(ElysianHome, "logs")
+	LogsDir = joinIfHome(ElysianHome, "logs")
 	// platformLogsDir 平台日志根：面板自己写、自己管的运行日志与操作日志（不含 sshd.log）。
-	platformLogsDir = filepath.Join(LogsDir, "platform")
+	platformLogsDir = joinIfHome(LogsDir, "platform")
 	// StateDir 状态：面板自己记录的事实时间戳（启停、密码重置）。
-	StateDir = filepath.Join(ElysianHome, "state")
+	StateDir = joinIfHome(ElysianHome, "state")
 	// BackupsDir 备份：写系统文件前的应用侧备份（如 before.rules）。
-	BackupsDir = filepath.Join(ElysianHome, "backups")
+	BackupsDir = joinIfHome(ElysianHome, "backups")
 	// TmpDir 临时：密钥生成等工作区，即生即灭。
-	TmpDir = filepath.Join(ElysianHome, "tmp")
+	TmpDir = joinIfHome(ElysianHome, "tmp")
 	// ConfigDir 配置：面板自管的配置文件（凭据、数据库与网站登记）。
-	ConfigDir = filepath.Join(ElysianHome, "config")
+	ConfigDir = joinIfHome(ElysianHome, "config")
 	// agentConfigDir Agent 独立配置目录。
-	agentConfigDir = filepath.Join(ConfigDir, "agent")
+	agentConfigDir = joinIfHome(ConfigDir, "agent")
 )
 
 // ElysianPaths ~/.Elysian 下的具体文件路径表（TS 侧 ELYSIAN_PATHS 的等价物）。
@@ -88,6 +89,9 @@ type ElysianPaths struct {
 var Default = buildPaths()
 
 func buildPaths() ElysianPaths {
+	if ElysianHome == "" {
+		return ElysianPaths{}
+	}
 	return ElysianPaths{
 		MetricsSqlite:          filepath.Join(DataDir, "metrics.sqlite"),
 		FirewallSqlite:         filepath.Join(DataDir, "firewall.sqlite"),
@@ -113,11 +117,33 @@ func buildPaths() ElysianPaths {
 	}
 }
 
-// mustHome 解析当前用户主目录；面板一切自管路径都挂在它下面，解析失败即无法工作。
-func mustHome() string {
+func resolveHome() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		panic(fmt.Sprintf("无法解析用户主目录：%v", err))
+		return "", err
 	}
-	return home
+	if home == "" {
+		return "", fmt.Errorf("$HOME 为空")
+	}
+	return home, nil
+}
+
+func joinIfHome(base string, elem ...string) string {
+	if base == "" {
+		return ""
+	}
+	return filepath.Join(append([]string{base}, elem...)...)
+}
+
+// RequireHome 核实当前进程已解析到有效用户主目录；依赖 ~/.Elysian 路径表的入口
+// 必须先调用，避免把面板数据误写到相对路径或默认 /root。无状态子命令（如 release-info、
+// docker-firewall-*）不调用本检查，可在未注入 $HOME 的 systemd 临时单元中正常运行。
+func RequireHome() error {
+	if homeErr != nil {
+		return fmt.Errorf("无法解析用户主目录：%w", homeErr)
+	}
+	if ElysianHome == "" {
+		return fmt.Errorf("无法解析用户主目录：$HOME 为空")
+	}
+	return nil
 }

@@ -18,4 +18,7 @@ func TestAgentConfigurationPathsShareDedicatedDirectory(t *testing.T) {
 			t.Errorf("Agent 配置 %s 路径 = %q", name, path)
 		}
 	}
+	if err := RequireHome(); err != nil {
+		t.Fatalf("已设置主目录时 RequireHome 不应失败：%v", err)
+	}
 }

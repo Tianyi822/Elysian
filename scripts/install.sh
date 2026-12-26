@@ -1216,7 +1216,7 @@ prepare_release() {
   fi
   chmod 0755 "$BUILD_DIR/elysian" "$BUILD_DIR/platform-helper"
   local actual
-  actual="$("$BUILD_DIR/elysian" release-info)" || die "预编译面板无法在当前机器运行。"
+  actual="$(HOME="$STATE_DIR" "$BUILD_DIR/elysian" release-info)" || die "预编译面板无法在当前机器运行。"
   [ "$(printf '%s' "$actual" | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"])')" = "$BUILD_COMMIT" ] || die "面板内嵌提交与发布清单不一致。"
   ok "预编译安装包已验证：${BUILD_COMMIT}（linux/${GO_ARCH}）；不需要 Go 或 Bun"
 }
@@ -1815,8 +1815,8 @@ main() {
     section "检测并安装平台依赖"
     acquire_install_locks || die "无法取得平台依赖安装维护锁。"
     install_platform_deps
-    if "$BUILD_DIR/elysian" release-info | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("dockerFirewall") != "v1")'; then
-      "$BUILD_DIR/elysian" docker-firewall-check "$DOCKER_ENGINE_SOCKET" \
+    if HOME="$STATE_DIR" "$BUILD_DIR/elysian" release-info | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("dockerFirewall") != "v1")'; then
+      HOME="$STATE_DIR" "$BUILD_DIR/elysian" docker-firewall-check "$DOCKER_ENGINE_SOCKET" \
         || die "Docker 发布端口防火墙预检未通过，保留正在运行的面板版本。"
     fi
     section "安装并切换版本"

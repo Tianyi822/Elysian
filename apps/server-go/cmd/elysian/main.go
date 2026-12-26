@@ -136,6 +136,9 @@ func run() (runErr error) {
 		}
 		return worker.Serve(os.Stdin, os.Stdout, os.Stderr)
 	}
+	if err := paths.RequireHome(); err != nil {
+		return err
+	}
 	cfg := config.Load()
 	// 运行模式互斥（go-plan §3.1）：Docker 与裸机直执同设即配置错误，启动即失败。
 	if cfg.Docker && cfg.BareMetal {

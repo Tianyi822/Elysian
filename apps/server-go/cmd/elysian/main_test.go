@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -162,5 +164,68 @@ func TestElyAliasUnknownArgReturnsExitCode(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "用法") || strings.Contains(string(raw), "Agent 终端") {
 		t.Fatalf("错误帮助应只列出现有命令：%s", raw)
+	}
+}
+
+func envWithoutHome(extra ...string) []string {
+	var out []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "HOME=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, extra...)
+}
+
+func TestReleaseInfoRunsWithoutHomeAndServerFailsCleanly(t *testing.T) {
+	switch os.Getenv("ELYSIAN_TEST_UNSET_HOME_MODE") {
+	case "release-info":
+		os.Args = []string{"elysian", "release-info"}
+		if err := run(); err != nil {
+			t.Fatalf("无 HOME 时 release-info 应成功：%v", err)
+		}
+		return
+	case "server":
+		os.Args = []string{"elysian"}
+		err := run()
+		if err == nil || !strings.Contains(err.Error(), "无法解析用户主目录") {
+			t.Fatalf("无 HOME 启动主服务应明确报错：%v", err)
+		}
+		return
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	releaseCmd := exec.Command(exe, "-test.run=^TestReleaseInfoRunsWithoutHomeAndServerFailsCleanly$")
+	releaseCmd.Env = envWithoutHome("ELYSIAN_TEST_UNSET_HOME_MODE=release-info")
+	releaseOut, err := releaseCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("无 HOME 执行 release-info 失败：%v\n%s", err, releaseOut)
+	}
+	var payload map[string]string
+	foundJSON := false
+	for _, line := range strings.Split(string(releaseOut), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "{") && json.Unmarshal([]byte(line), &payload) == nil && payload["runtime"] == "go" {
+			foundJSON = true
+			break
+		}
+	}
+	if !foundJSON {
+		t.Fatalf("无 HOME 执行 release-info 未输出合法 JSON：%s", releaseOut)
+	}
+
+	serverCmd := exec.Command(exe, "-test.run=^TestReleaseInfoRunsWithoutHomeAndServerFailsCleanly$")
+	serverCmd.Env = envWithoutHome("ELYSIAN_TEST_UNSET_HOME_MODE=server")
+	serverOut, err := serverCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("无 HOME 主服务断言失败：%v\n%s", err, serverOut)
+	}
+	if strings.Contains(string(serverOut), "panic:") {
+		t.Fatalf("无 HOME 时不得触发 init panic：%s", serverOut)
 	}
 }
