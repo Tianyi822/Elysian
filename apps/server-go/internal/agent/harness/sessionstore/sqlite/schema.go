@@ -230,6 +230,22 @@ func migrateStore(db *sql.DB) error {
 	return tx.Commit()
 }
 
+// queryIndexesSchema 针对 EXPLAIN QUERY PLAN 实证全表扫描的高频运行态查询补充最小索引，
+// 均使用 CREATE INDEX IF NOT EXISTS 幂等落库，不抬升 schemaVersion、不影响降级兼容。
+const queryIndexesSchema = `
+CREATE INDEX IF NOT EXISTS operations_active_state ON operations(state) WHERE state IN ('waiting-task','unknown');
+CREATE INDEX IF NOT EXISTS execution_barriers_state ON execution_barriers(state);
+CREATE INDEX IF NOT EXISTS execution_barriers_run ON execution_barriers(run_id);
+CREATE INDEX IF NOT EXISTS approvals_run ON approvals(run_id);
+CREATE INDEX IF NOT EXISTS context_items_run ON context_items(run_id);
+CREATE INDEX IF NOT EXISTS context_items_task ON context_items(task_id);
+`
+
+func ensureQueryIndexes(db *sql.DB) error {
+	_, err := db.Exec(queryIndexesSchema)
+	return err
+}
+
 const workflowSchema = `
 CREATE TABLE workflow_definitions(id TEXT NOT NULL, revision INTEGER NOT NULL, document TEXT NOT NULL, PRIMARY KEY(id,revision));
 CREATE TABLE workflow_instances(id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, canonical_input TEXT NOT NULL,

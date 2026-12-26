@@ -149,6 +149,10 @@ func openStore(path string, now func() time.Time, connectors ...driver.Connector
 		s.close()
 		return nil, err
 	}
+	if err = ensureQueryIndexes(s.db); err != nil {
+		s.close()
+		return nil, err
+	}
 	if err = s.prepareRecords(); err == nil {
 		err = s.reconcileRecords(true)
 	}

@@ -170,7 +170,7 @@ func (v *view) MonitoredOperations(ctx context.Context) ([]Operation, error) {
 	var values []Operation
 	err := v.read(ctx, "MonitoredOperations", func(ctx context.Context) error {
 		var err error
-		values, err = readDocuments[Operation](ctx, v.query(ctx), "SELECT o.document FROM operations o WHERE (o.state='waiting-task' OR (o.state='unknown' AND (json_extract(o.document,'$.task') IS NOT NULL OR json_extract(o.document,'$.recovery') IS NOT NULL))) AND NOT EXISTS (SELECT 1 FROM execution_barriers b WHERE b.operation_id=o.id AND (b.state='reconciled' OR json_extract(b.document,'$.reconciliation') IS NOT NULL)) ORDER BY o.rowid")
+		values, err = readDocuments[Operation](ctx, v.query(ctx), "SELECT o.document FROM operations o WHERE o.state IN ('waiting-task','unknown') AND (o.state='waiting-task' OR (o.state='unknown' AND (json_extract(o.document,'$.task') IS NOT NULL OR json_extract(o.document,'$.recovery') IS NOT NULL))) AND NOT EXISTS (SELECT 1 FROM execution_barriers b WHERE b.operation_id=o.id AND (b.state='reconciled' OR json_extract(b.document,'$.reconciliation') IS NOT NULL)) ORDER BY o.rowid")
 		return err
 	})
 	return values, normalizeError("MonitoredOperations", err, v.tx != nil)

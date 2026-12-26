@@ -165,9 +165,15 @@ func (s *store) awaitRecords(ctx context.Context, target int64) error {
 		}
 		pending, err := storeRead(ctx, s, "replica-watermark", func(ctx context.Context) (bool, error) {
 			var pending bool
-			err := s.reader(ctx).QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_record_outbox o
- LEFT JOIN agent_record_watermarks w ON w.owner_kind=o.owner_kind AND w.owner_id=o.owner_id
- WHERE o.seq<=? AND o.seq>COALESCE(w.last_seq,0))`, target).Scan(&pending)
+			err := s.reader(ctx).QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM agent_record_dirty d
+ LEFT JOIN agent_record_watermarks w ON w.owner_kind=d.owner_kind AND w.owner_id=d.owner_id
+ WHERE EXISTS(
+  SELECT 1 FROM agent_record_outbox o
+  WHERE o.owner_kind=d.owner_kind AND o.owner_id=d.owner_id
+   AND o.seq>COALESCE(w.last_seq,0) AND o.seq<=?
+ )
+)`, target).Scan(&pending)
 			return pending, err
 		})
 		if err != nil {
