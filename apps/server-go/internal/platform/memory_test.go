@@ -138,3 +138,33 @@ func TestRuntimeMemoryMetricsPartition(t *testing.T) {
 		t.Fatal("不可用来源不能带伪造常驻数值")
 	}
 }
+
+func TestComputeProcessCPU(t *testing.T) {
+	first := processCPUCounter{user: 1200 * time.Millisecond, system: 300 * time.Millisecond}
+	second := processCPUCounter{user: 1300 * time.Millisecond, system: 350 * time.Millisecond}
+	sample, ok := computeProcessCPU(first, second, 200*time.Millisecond, 4)
+	if !ok {
+		t.Fatal("有效窗口应计算出进程 CPU 采样")
+	}
+	if sample.UsagePercent != 75 || sample.HostSharePercent != 18.8 || sample.Cores != 4 || sample.SampleWindowMs != 200 {
+		t.Fatalf("进程 CPU 占比计算错误：%+v", sample)
+	}
+	if sample.UserSeconds != 1.3 || sample.SystemSeconds != 0.35 {
+		t.Fatalf("进程累计 CPU 秒数错误：%+v", sample)
+	}
+
+	// 多核并行场景：单核口径可超过 100%，整机占比按核心数折算并封顶 100%。
+	burst := processCPUCounter{user: 1700 * time.Millisecond, system: 400 * time.Millisecond}
+	sample, ok = computeProcessCPU(first, burst, 200*time.Millisecond, 2)
+	if !ok || sample.UsagePercent != 300 || sample.HostSharePercent != 100 {
+		t.Fatalf("多核并行与封顶计算错误：%+v (ok=%v)", sample, ok)
+	}
+
+	// 零窗口或计数倒退必须拒绝，不得伪造读数。
+	if _, ok := computeProcessCPU(first, second, 0, 2); ok {
+		t.Fatal("零时长窗口不应产出读数")
+	}
+	if _, ok := computeProcessCPU(second, first, 200*time.Millisecond, 2); ok {
+		t.Fatal("CPU 计数倒退不应产出读数")
+	}
+}

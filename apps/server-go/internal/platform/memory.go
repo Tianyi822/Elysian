@@ -3,28 +3,100 @@ package platform
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"runtime/metrics"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 // 平台内存只采样当前 Go 后端进程。RSS 是系统读数，Go 各项来自同批 runtime/metrics；
 // 采样不触发 GC。Mb 字段保留契约名称，数值与界面单位均为 MiB。
+// CPU 仅在 Agent 显式请求进程采样时填充（GET /api/platform/memory 保持零阻塞并省略该字段）。
 type platformMemorySample struct {
-	RSSMb          *float64 `json:"rssMb"`
-	RSSSource      string   `json:"rssSource"`
-	SystemTotalMb  *float64 `json:"systemTotalMb"`
-	SampledAt      string   `json:"sampledAt"`
-	HeapUsedMb     float64  `json:"heapUsedMb"`
-	HeapTotalMb    float64  `json:"heapTotalMb"`
-	HeapUnusedMb   float64  `json:"heapUnusedMb"`
-	HeapRetainedMb float64  `json:"heapRetainedMb"`
-	HeapReleasedMb float64  `json:"heapReleasedMb"`
-	RuntimeOtherMb float64  `json:"runtimeOtherMb"`
-	HeapLiveMb     float64  `json:"heapLiveMb"`
-	GCCount        uint64   `json:"gcCount"`
+	RSSMb          *float64          `json:"rssMb"`
+	RSSSource      string            `json:"rssSource"`
+	SystemTotalMb  *float64          `json:"systemTotalMb"`
+	SampledAt      string            `json:"sampledAt"`
+	HeapUsedMb     float64           `json:"heapUsedMb"`
+	HeapTotalMb    float64           `json:"heapTotalMb"`
+	HeapUnusedMb   float64           `json:"heapUnusedMb"`
+	HeapRetainedMb float64           `json:"heapRetainedMb"`
+	HeapReleasedMb float64           `json:"heapReleasedMb"`
+	RuntimeOtherMb float64           `json:"runtimeOtherMb"`
+	HeapLiveMb     float64           `json:"heapLiveMb"`
+	GCCount        uint64            `json:"gcCount"`
+	CPU            *processCPUSample `json:"cpu,omitempty"`
+}
+
+// processCPUSample 面板当前 Go 进程的窗口 CPU 采样：
+// UsagePercent 为单核口径（与 ps/top 一致，多核并行时可大于 100%）；
+// HostSharePercent 折合全部逻辑核心（0–100%，与 host.cpu.usagePercent 同基准）。
+type processCPUSample struct {
+	UsagePercent     float64 `json:"usagePercent"`
+	HostSharePercent float64 `json:"hostSharePercent"`
+	Cores            int     `json:"cores"`
+	SampleWindowMs   int64   `json:"sampleWindowMs"`
+	UserSeconds      float64 `json:"userSeconds"`
+	SystemSeconds    float64 `json:"systemSeconds"`
+}
+
+type processCPUCounter struct {
+	user   time.Duration
+	system time.Duration
+}
+
+func (c processCPUCounter) total() time.Duration {
+	return c.user + c.system
+}
+
+func readProcessCPUCounter() (processCPUCounter, bool) {
+	var ru syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
+		return processCPUCounter{}, false
+	}
+	user := time.Duration(ru.Utime.Sec)*time.Second + time.Duration(ru.Utime.Usec)*time.Microsecond
+	system := time.Duration(ru.Stime.Sec)*time.Second + time.Duration(ru.Stime.Usec)*time.Microsecond
+	if user < 0 || system < 0 {
+		return processCPUCounter{}, false
+	}
+	return processCPUCounter{user: user, system: system}, true
+}
+
+func computeProcessCPU(first, second processCPUCounter, wall time.Duration, cores int) (processCPUSample, bool) {
+	if wall <= 0 {
+		return processCPUSample{}, false
+	}
+	if second.user < first.user || second.system < first.system {
+		return processCPUSample{}, false
+	}
+	if cores < 1 {
+		cores = 1
+	}
+	delta := second.total() - first.total()
+	usage := float64(delta) / float64(wall) * 100
+	share := usage / float64(cores)
+	if share > 100 {
+		share = 100
+	}
+	windowMs := wall.Milliseconds()
+	if windowMs < 1 {
+		windowMs = 1
+	}
+	return processCPUSample{
+		UsagePercent:     roundPercent(usage),
+		HostSharePercent: roundPercent(share),
+		Cores:            cores,
+		SampleWindowMs:   windowMs,
+		UserSeconds:      roundSeconds(second.user),
+		SystemSeconds:    roundSeconds(second.system),
+	}, true
+}
+
+func roundSeconds(d time.Duration) float64 {
+	return math.Round(d.Seconds()*1000) / 1000
 }
 
 type memoryUsage struct {
