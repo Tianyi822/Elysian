@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"elysian/server/internal/paths"
+	"elysian/server/internal/seam"
 )
 
 func metricsTestSource(stat func(string) (diskUsage, error)) hostMetricsSource {
@@ -197,5 +198,77 @@ func TestAgentFacadeMetricsRequiresAuthorization(t *testing.T) {
 	}
 	if sample, ok := value.(platformMetricsSample); !ok || sample.SampledAt != "fixed" {
 		t.Fatalf("已授权时 Metrics 必须返回采样：%+v", value)
+	}
+}
+
+func TestAgentFacadeSampleProcessCPUAndPanelScope(t *testing.T) {
+	base := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
+	now := base
+	waitCount := 0
+	procReads := 0
+	src := metricsTestSource(metricsTestStatfs(map[string]diskUsage{
+		"/": {TotalBytes: 100 * bytesPerMiB, UsedBytes: 40 * bytesPerMiB, FreeBytes: 50 * bytesPerMiB, Device: "1"},
+	}))
+	src.now = func() time.Time { return now }
+	src.waitCtx = func(ctx context.Context, d time.Duration) error {
+		waitCount++
+		now = now.Add(d)
+		return ctx.Err()
+	}
+	src.numCPU = func() int { return 2 }
+	src.readProcessCPU = func() (processCPUCounter, bool) {
+		procReads++
+		if procReads%2 == 1 {
+			return processCPUCounter{user: 1000 * time.Millisecond, system: 200 * time.Millisecond}, true
+		}
+		return processCPUCounter{user: 1030 * time.Millisecond, system: 210 * time.Millisecond}, true
+	}
+
+	facade := &AgentFacade{
+		usage:     testMemoryUsage,
+		source:    &src,
+		authorize: func(context.Context) error { return nil },
+	}
+
+	// 面板顶栏 GET /api/platform/memory 携带 PanelScope：零阻塞且不附带 cpu 字段。
+	panelProc, _, err := facade.Sample(seam.WithPanelScope(context.Background(), "session-1"), true, false)
+	if err != nil {
+		t.Fatalf("面板内存路径采样失败：%v", err)
+	}
+	if waitCount != 0 {
+		t.Fatalf("面板内存路径不应阻塞等待：waitCount=%d", waitCount)
+	}
+	if sample, ok := panelProc.(platformMemorySample); !ok || sample.CPU != nil {
+		t.Fatalf("面板内存路径应省略 cpu：%+v", panelProc)
+	}
+
+	// Agent scope=both：单次 200ms 窗口同时采集进程 CPU 与宿主 CPU。
+	agentProc, agentHost, err := facade.Sample(context.Background(), true, true)
+	if err != nil {
+		t.Fatalf("Agent both 采样失败：%v", err)
+	}
+	if waitCount != 1 {
+		t.Fatalf("scope=both 应共用一次采样等待：waitCount=%d", waitCount)
+	}
+	memSample, ok := agentProc.(platformMemorySample)
+	if !ok || memSample.CPU == nil {
+		t.Fatalf("Agent 进程采样缺少 CPU：%+v", agentProc)
+	}
+	if memSample.CPU.UsagePercent != 20 || memSample.CPU.HostSharePercent != 10 || memSample.CPU.Cores != 2 || memSample.CPU.SampleWindowMs != 200 {
+		t.Fatalf("Agent 进程 CPU 读数错误：%+v", memSample.CPU)
+	}
+	hostSample, ok := agentHost.(platformMetricsSample)
+	if !ok || hostSample.CPU == nil || hostSample.CPU.UsagePercent == nil || *hostSample.CPU.UsagePercent != 40 {
+		t.Fatalf("Agent 宿主 CPU 读数错误：%+v", agentHost)
+	}
+
+	// 上下文取消时应立刻终止等待并返回取消错误。
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	src.waitCtx = func(ctx context.Context, _ time.Duration) error {
+		cancel()
+		return ctx.Err()
+	}
+	if _, _, err := facade.Sample(canceledCtx, true, true); !errors.Is(err, context.Canceled) {
+		t.Fatalf("取消上下文应返回 context.Canceled：%v", err)
 	}
 }

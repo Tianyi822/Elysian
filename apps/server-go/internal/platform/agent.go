@@ -11,6 +11,7 @@ type AgentFacade struct {
 	prober    probeService
 	usage     func() memoryUsage
 	metrics   func() platformMetricsSample
+	source    *hostMetricsSource
 	authorize func(context.Context) error
 }
 
@@ -27,20 +28,20 @@ func NewAgentFacade(deps Deps) *AgentFacade {
 	if deps.CaddySocket == "" {
 		deps.CaddySocket = defaultCaddySocketPath
 	}
-	f := &AgentFacade{prober: deps.prober, usage: deps.readUsage, metrics: deps.readMetrics, authorize: deps.AgentAuthorize}
+	src := defaultHostMetricsSource()
+	f := &AgentFacade{prober: deps.prober, usage: deps.readUsage, metrics: deps.readMetrics, source: &src, authorize: deps.AgentAuthorize}
 	if f.prober == nil {
 		f.prober = prober{createTransport: deps.Transports.New, createCaddy: deps.CaddyAdmins.New, dockerSocket: deps.DockerSocket, caddySocket: deps.CaddySocket}
 	}
 	if f.usage == nil {
 		f.usage = processMemoryUsage
 	}
-	if f.metrics == nil {
-		f.metrics = func() platformMetricsSample { return readHostMetrics(defaultHostMetricsSource()) }
-	}
 	return f
 }
 
 // Sample 在一次授权内读取进程和宿主采样。
+// 面板顶栏 GET /api/platform/memory 携带 PanelScope，仅采进程内存以保持零阻塞；
+// Agent 调用在 scope=process 或 scope=both 时补采面板进程 CPU，both 共用同一次 200ms 窗口。
 func (f *AgentFacade) Sample(ctx context.Context, wantProcess, wantHost bool) (process any, host any, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
@@ -51,11 +52,34 @@ func (f *AgentFacade) Sample(ctx context.Context, wantProcess, wantHost bool) (p
 	if err := f.authorize(ctx); err != nil {
 		return nil, nil, err
 	}
+	wantProcessCPU := wantProcess && seam.PanelScope(ctx) == ""
+	src := defaultHostMetricsSource()
+	if f.source != nil {
+		src = *f.source
+	}
+	var procCPU *processCPUSample
+	var hostSample *platformMetricsSample
+	if wantProcessCPU || (wantHost && f.metrics == nil) {
+		procCPU, hostSample, err = samplePlatformWindow(ctx, src, wantProcessCPU, wantHost && f.metrics == nil)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	if wantProcess {
-		process = sampleFromUsage(f.usage())
+		usageFn := f.usage
+		if usageFn == nil {
+			usageFn = processMemoryUsage
+		}
+		sample := sampleFromUsage(usageFn())
+		sample.CPU = procCPU
+		process = sample
 	}
 	if wantHost {
-		host = f.metrics()
+		if f.metrics != nil {
+			host = f.metrics()
+		} else if hostSample != nil {
+			host = *hostSample
+		}
 	}
 	return process, host, ctx.Err()
 }
