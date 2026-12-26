@@ -27,7 +27,7 @@ const STATUS_TEXT: Record<HostTerminalSession['status'], string | undefined> = {
 }
 const STATUS_DANGER: ReadonlySet<HostTerminalSession['status']> = new Set(['disconnected', 'ended'])
 
-const TAB_CLOSE_SIZE = 'size-6 shrink-0'
+const TAB_CLOSE_SIZE = 'size-6 shrink-0 rounded-full'
 const FONT_BUTTON_SIZE = 'size-7 px-0 sm:size-[var(--message-button-size)]'
 
 /**
@@ -211,15 +211,15 @@ function TabItems({
     return (
       <div
         key={session.id}
-        className={`relative isolate flex h-[var(--message-button-size)] shrink-0 items-center rounded-lg pr-1 motion-safe:transition-colors ${selected ? '' : 'hover:bg-nav-hover'}`}
+        className={`relative isolate flex h-[var(--message-button-size)] shrink-0 items-center rounded-full pr-1.5 motion-safe:transition-colors ${selected ? '' : 'hover:bg-nav-hover'}`}
       >
-        {/* EasyUI Animated Tabs 的共享选中底板只用于页签，终端内容由会话自身持有。 */}
+        {/* EasyUI Animated Tabs 的共享选中底板只用于页签，外形与收起后的 GooeySelect 胶囊一致。 */}
         {selected && indicatorId && (
           <motion.span
             aria-hidden="true"
             layoutId={reducedMotion ? undefined : indicatorId}
             transition={motionTransitions.springMorph}
-            className="pointer-events-none absolute inset-0 -z-10 rounded-lg border border-line bg-surface-raised"
+            className="pointer-events-none absolute inset-0 -z-10 rounded-full bg-[var(--t-gooey-bg)]"
           />
         )}
         <Button unstyled
@@ -231,8 +231,8 @@ function TabItems({
           aria-controls={indicatorId && selected ? `terminal-panel-${session.id}` : undefined}
           title={indicatorId ? label : undefined}
           onClick={() => onSelect?.(session.id)}
-          className={`focus-ring flex h-full max-w-[19rem] items-center gap-2 rounded-lg pl-2.5 pr-1.5 text-[13px] font-medium ${
-            selected ? 'text-fg' : 'text-fg-muted hover:text-fg'
+          className={`focus-ring flex h-full max-w-[19rem] items-center gap-2 rounded-full pl-3 pr-1.5 text-sm font-medium ${
+            selected ? 'text-[var(--t-gooey-fg)]' : 'text-fg-muted hover:text-fg'
           }`}
         >
           <Terminal aria-hidden size={15} className="shrink-0" />
