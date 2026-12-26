@@ -46,22 +46,14 @@ export function tabLabel(session: Pick<HostTerminalSession, 'id' | 'user' | 'hos
   return same.length <= 1 ? base : `${base} ${same.findIndex(candidate => candidate.id === session.id) + 1}`
 }
 
-/** 标签文字：容器会话加「容器 」前缀，非本次登录创建的会话加「（非本次登录）」后缀（9.2、9.4）。 */
+/** 标签文字：容器会话加「容器 」前缀。 */
 export function sessionTabLabel(session: HostTerminalSession, sessions: readonly HostTerminalSession[]): string {
-  return `${session.kind === 'container' ? '容器 ' : ''}${tabLabel(session, sessions)}${session.own ? '' : '（非本次登录）'}`
-}
-
-/** 页首提示与批量结束统计的是仍在运行（未结束）的非本次登录会话。 */
-export function foreignSessionCount(sessions: readonly HostTerminalSession[]): number {
-  return sessions.filter(session => !session.own && session.status !== 'ended').length
+  return `${session.kind === 'container' ? '容器 ' : ''}${tabLabel(session, sessions)}`
 }
 
 /** 结束与接管的超额失败映射为可操作文案（9.4）；其余原因原样透传。 */
-export function composeSessionFailure(message: string, foreignCount: number): string {
-  if (message.includes('并发终端会话已达上限')) {
-    const base = '并发终端会话已达上限（5），请先结束不再使用的会话'
-    return foreignCount > 0 ? `${base}，其中 ${foreignCount} 条不是本次登录创建的` : base
-  }
+export function composeSessionFailure(message: string): string {
+  if (message.includes('并发终端会话已达上限')) return '并发终端会话已达上限（5），请先结束不再使用的会话'
   if (message.includes('同时接管的连接数已达上限')) return '同时接管的连接数已达上限（8），请先在其他设备上离开这条会话'
   return message
 }
@@ -108,8 +100,6 @@ type State = {
   retry(gateway: ElysianGateway, id: string): Promise<void>
   /** 关闭标签（确认后的动作）：endSession 成功才移除；ended 标签直接移除。 */
   closeSession(gateway: ElysianGateway, id: string): Promise<void>
-  /** 「结束这些会话」：逐条结束仍在运行的非本次登录会话。 */
-  endForeignSessions(gateway: ElysianGateway): Promise<void>
   markRedrawNeeded(id: string): void
   clearRedraw(id: string): void
   applyFrame(id: string, frame: HostTerminalFrame): void
@@ -229,7 +219,7 @@ export const useTerminalsStore = create<State>((set, get) => {
       // 服务端的关闭码随拒绝带回（terminalWsAdapter 结算前的 close）：以重新 attach 的结果为准。
       const closeCode = (error as { code?: number }).code
       const raw = messageOf(error, '接管终端失败')
-      const composed = composeSessionFailure(raw, foreignSessionCount(get().sessions))
+      const composed = composeSessionFailure(raw)
       const message = composed === raw ? `接管终端失败：${raw}` : composed
       if (closeCode === 4004) {
         // 会话已结束：无论手动重试还是自动重新接管，都立即转已结束（9.2）。
@@ -397,7 +387,7 @@ export const useTerminalsStore = create<State>((set, get) => {
         void get().loadSessions(gateway)
       } catch (error) {
         if (operation !== revision || generation !== captureAuthGeneration() || !get().sessions.some(session => session.id === pendingId)) return
-        const message = composeSessionFailure(messageOf(error, '连接本机终端失败'), foreignSessionCount(get().sessions))
+        const message = composeSessionFailure(messageOf(error, '连接本机终端失败'))
         set(state => ({ opening: false, sessions: state.sessions.map(session => session.id === pendingId ? { ...session, status: 'disconnected', errorMessage: message } : session) }))
       }
     },
@@ -415,10 +405,6 @@ export const useTerminalsStore = create<State>((set, get) => {
       await attachSession(gateway, id)
     },
     closeSession(gateway, id) { return closeSessions(gateway, [id]) },
-    endForeignSessions(gateway) {
-      const targets = get().sessions.filter(session => !session.own && session.status !== 'ended')
-      return closeSessions(gateway, targets.map(session => session.id))
-    },
     markRedrawNeeded(id) { patch(id, { needsRedraw: true }) },
     clearRedraw(id) { patch(id, { needsRedraw: false }) },
     applyFrame(id, frame) {
@@ -451,7 +437,7 @@ export const useTerminalsStore = create<State>((set, get) => {
       deactivateRawTerminal(runtimeKey(id))
       if (session.status === 'ended') return
       const raw = info.reason || hostTerminalCloseMessage(info.code, info.reason)
-      const reason = composeSessionFailure(raw, foreignSessionCount(get().sessions))
+      const reason = composeSessionFailure(raw)
       if (info.code === 4004) { patch(id, { status: 'ended', errorMessage: reason }); return }
       if (isTransientTerminalClose(info.code)) {
         // 退出码未知、画面可恢复：自动重新接管，间隔 0.5、1、2、4、8、15 秒。

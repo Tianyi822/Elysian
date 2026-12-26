@@ -98,7 +98,7 @@ describe('终端页面集成', () => {
     expect(await screen.findByText('还没有终端会话')).toBeInTheDocument()
   })
 
-  it('列出并非本页打开的会话：容器前缀、非本次登录标记与默认选中', async () => {
+  it('列出并非本页打开的会话：容器前缀与默认选中，不显示非本次登录横幅或后缀', async () => {
     const rows = [
       SUMMARY({ id: 'mine', user: 'root', hostLabel: 'linux-a', lastActivityAt: 10 }),
       SUMMARY({ id: 'foreign', user: 'root', hostLabel: 'linux-b', own: false, lastActivityAt: 30 }),
@@ -111,42 +111,20 @@ describe('终端页面集成', () => {
           id: sessionId, kind: row.kind, user: row.user, hostLabel: row.hostLabel,
           ...(row.containerId ? { containerId: row.containerId } : {}),
           from: 0, end: 0, truncated: false, prefixBytes: 0, cols: 100, rows: 30, attached: 1,
-          input: sessionId !== 'foreign', own: sessionId !== 'foreign',
+          input: true, own: sessionId !== 'foreign',
         }
       },
     })
     renderApp('/terminals', { gateway })
-    await screen.findByRole('tab', { name: 'root@linux-b（非本次登录）' })
-    expect(screen.getByRole('tab', { name: 'root@linux-b（非本次登录）' })).toBeInTheDocument()
+    await screen.findByRole('tab', { name: 'root@linux-b' })
+    expect(screen.getByRole('tab', { name: 'root@linux-b' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: '容器 ops@node-a' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'root@linux-a' })).toBeInTheDocument()
+    expect(screen.queryByText(/不是本次登录创建的/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '结束这些会话' })).not.toBeInTheDocument()
     expect(adapter.claimInput).not.toHaveBeenCalled()
     expect(useTerminalsStore.getState().activeId).toBe('foreign')
     expect(screen.getByTestId('raw-terminal')).toHaveTextContent('host:foreign')
-  })
-
-  it('存在非本次登录创建的会话时显示页首提示，批量结束先确认再逐条结束', async () => {
-    const user = userEvent.setup()
-    const { gateway, adapter } = ptyGateway([
-      SUMMARY({ id: 'mine', lastActivityAt: 10 }),
-      SUMMARY({ id: 'left', own: false, lastActivityAt: 30 }),
-    ])
-    adapter.attach.mockImplementation(async (sessionId: string) => ({
-      id: sessionId, kind: 'host', user: 'root', hostLabel: 'linux', from: 0, end: 0, truncated: false,
-      prefixBytes: 0, cols: 100, rows: 30, attached: 1, input: false, own: sessionId === 'mine',
-    }))
-    renderApp('/terminals', { gateway })
-    expect(await screen.findByText(/有 1 条终端会话不是本次登录创建的，仍在运行并占用名额。/)).toBeInTheDocument()
-    expect(screen.getByText(/修改密码或在面板所在机器执行 ely resetpwd 会结束全部终端会话。/)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '结束这些会话' }))
-    expect(screen.getByRole('dialog', { name: '结束这 1 条不是本次登录创建的会话？' })).toBeInTheDocument()
-    expect(screen.getByText('它们正在运行的命令会立即中断。')).toBeInTheDocument()
-    // 结束之后服务端列表里不再有它（真实服务端如此；静态假列表同步更新）。
-    adapter.listSessions.mockResolvedValue([SUMMARY({ id: 'mine', lastActivityAt: 10 })])
-    await user.click(screen.getByRole('button', { name: '全部结束' }))
-    expect(adapter.endSession).toHaveBeenCalledExactlyOnceWith('left')
-    await waitFor(() => expect(useTerminalsStore.getState().sessions.map(session => session.id)).toEqual(['mine']))
-    expect(screen.queryByText(/不是本次登录创建的，仍在运行并占用名额/)).not.toBeInTheDocument()
   })
 
   it('只读会话显示只读提示与「接管输入」，申请后等待、授予后提示消失', async () => {
@@ -222,19 +200,19 @@ describe('终端页面集成', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('新建超额文案带非本次登录创建的条数', async () => {
+  it('新建超额显示可操作提示', async () => {
     const user = userEvent.setup()
     const { gateway, adapter } = ptyGateway([SUMMARY({ id: 'left', own: false })])
     adapter.attach.mockResolvedValue({
       id: 'left', kind: 'host', user: 'root', hostLabel: 'linux', from: 0, end: 0, truncated: false,
-      prefixBytes: 0, cols: 100, rows: 30, attached: 1, input: false, own: false,
+      prefixBytes: 0, cols: 100, rows: 30, attached: 1, input: true, own: false,
     })
     adapter.connect.mockRejectedValue(new Error('并发终端会话已达上限（5）'))
     renderApp('/terminals', { gateway })
-    await screen.findByRole('tab', { name: /（非本次登录）/ })
+    await screen.findByRole('tab', { name: 'root@linux' })
     await user.click(screen.getByRole('button', { name: '新建终端' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      '并发终端会话已达上限（5），请先结束不再使用的会话，其中 1 条不是本次登录创建的',
+      '并发终端会话已达上限（5），请先结束不再使用的会话',
     )
   })
 

@@ -9,7 +9,6 @@ import { RawTerminalViewport } from '../../components/terminal/RawTerminalViewpo
 import { CommandTerminal } from '../../components/terminal/CommandTerminal'
 import { EmptyState, LoadingState } from '../../components/states/StateViews'
 import {
-  foreignSessionCount,
   hostTerminalEmptyDescription,
   sessionTabLabel,
   useTerminalsStore,
@@ -38,11 +37,9 @@ export function TerminalPage() {
   const claimForeign = useTerminalsStore((state) => state.claimForeign)
   const retry = useTerminalsStore((state) => state.retry)
   const closeSession = useTerminalsStore((state) => state.closeSession)
-  const endForeignSessions = useTerminalsStore((state) => state.endForeignSessions)
   const clearRedraw = useTerminalsStore((state) => state.clearRedraw)
   const [closingId, setClosingId] = useState<string | undefined>(undefined)
   const [claimConfirmId, setClaimConfirmId] = useState<string | undefined>(undefined)
-  const [batchEndOpen, setBatchEndOpen] = useState(false)
   const [fontSize, setFontSize] = useState(TERMINAL_FONT_SIZE_DEFAULT)
   const zoomFont = useCallback(
     (deltaPx: number) =>
@@ -63,7 +60,6 @@ export function TerminalPage() {
   const active = sessions.find((session) => session.id === activeId)
   const closing = sessions.find((session) => session.id === closingId)
   const claimTarget = sessions.find((session) => session.id === claimConfirmId)
-  const foreignCount = foreignSessionCount(sessions)
   const isPty = gateway.terminals.mode === 'pty'
 
   const closeRequest = (id: string) => {
@@ -122,17 +118,6 @@ export function TerminalPage() {
         onCreate={() => void openSession(gateway)}
       />
 
-      {foreignCount > 0 && (
-        <div role="status" className="flex shrink-0 items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
-          <p className="min-w-0 flex-1 wrap-anywhere text-fg">
-            {`有 ${foreignCount} 条终端会话不是本次登录创建的，仍在运行并占用名额。修改密码或在面板所在机器执行 ely resetpwd 会结束全部终端会话。`}
-          </p>
-          <Button variant="outline" type="button" onClick={() => setBatchEndOpen(true)}
-            className="shrink-0 rounded-lg border border-danger/50 bg-danger/10 px-2 py-1 text-xs font-medium text-danger">
-            结束这些会话
-          </Button>
-        </div>
-      )}
       {listError && (
         <div role="alert" className="flex shrink-0 items-center gap-2 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs">
           <p className="min-w-0 flex-1 wrap-anywhere">{listError}</p>
@@ -240,19 +225,6 @@ export function TerminalPage() {
           const id = claimTarget.id
           setClaimConfirmId(undefined)
           claimForeign(gateway, id)
-        }}
-      />
-
-      <ConfirmCloseDialog
-        open={batchEndOpen}
-        title={`结束这 ${foreignCount} 条不是本次登录创建的会话？`}
-        description="它们正在运行的命令会立即中断。"
-        cancelLabel="继续使用"
-        acceptLabel="全部结束"
-        onCancel={() => setBatchEndOpen(false)}
-        onConfirm={() => {
-          setBatchEndOpen(false)
-          void endForeignSessions(gateway)
         }}
       />
     </section>

@@ -69,7 +69,7 @@ const sessionOf = (id: string): HostTerminalSession => {
 }
 
 describe('会话标签与装饰', () => {
-  it('容器会话加「容器 」前缀，非本次登录创建的会话加「（非本次登录）」后缀', () => {
+  it('容器会话加「容器 」前缀，跨登录会话不附加来源后缀', () => {
     const sessions = [
       SUMMARY({ id: 'a' }),
       SUMMARY({ id: 'b', kind: 'container', containerId: 'ctr-1', user: 'ops', hostLabel: 'node-a' }),
@@ -77,7 +77,7 @@ describe('会话标签与装饰', () => {
     ] as unknown as readonly HostTerminalSession[]
     expect(sessionTabLabel(sessions[0]!, sessions)).toBe('root@linux')
     expect(sessionTabLabel(sessions[1]!, sessions)).toBe('容器 ops@node-a')
-    expect(sessionTabLabel(sessions[2]!, sessions)).toBe('root@host-b（非本次登录）')
+    expect(sessionTabLabel(sessions[2]!, sessions)).toBe('root@host-b')
   })
 })
 
@@ -264,32 +264,18 @@ describe('关闭与结束', () => {
     expect(useTerminalsStore.getState().sessions).toEqual([])
   })
 
-  async function openWithForeignSessions() {
+  it('关闭前的慢列表不能补接已关会话，也不能提前结束关闭后的刷新', async () => {
     const { adapter } = fakePtyTerminal()
     const gateway = { ...createMockGateway(), terminals: adapter }
-    const rows = [SUMMARY({ id: 'mine' }), SUMMARY({ id: 'left-1', own: false, lastActivityAt: 9 }), SUMMARY({ id: 'left-2', own: false, lastActivityAt: 5 })]
+    const rows = [SUMMARY({ id: 'mine' }), SUMMARY({ id: 'left-1', own: false, lastActivityAt: 9 })]
     adapter.listSessions.mockResolvedValue(rows)
     adapter.attach.mockImplementation(async (sessionId: string) => ({
       id: sessionId, kind: 'host', user: 'root', hostLabel: 'linux', from: 0, end: 0, truncated: false,
-      prefixBytes: 0, cols: 100, rows: 30, attached: 1, input: false, own: sessionId === 'mine',
+      prefixBytes: 0, cols: 100, rows: 30, attached: 1, input: true, own: sessionId === 'mine',
     }))
     await useTerminalsStore.getState().loadSessions(gateway)
     adapter.listSessions.mockClear()
     adapter.attach.mockClear()
-    return { adapter, gateway, rows }
-  }
-
-  it('逐条结束非本次登录创建的会话，最后只刷新一次并保留本次登录的会话', async () => {
-    const { adapter, gateway } = await openWithForeignSessions()
-    adapter.listSessions.mockResolvedValue([SUMMARY({ id: 'mine' })])
-    await useTerminalsStore.getState().endForeignSessions(gateway)
-    expect(adapter.endSession.mock.calls.map(call => call[0])).toEqual(['left-1', 'left-2'])
-    expect(adapter.listSessions).toHaveBeenCalledTimes(1)
-    expect(useTerminalsStore.getState().sessions.map(session => session.id)).toEqual(['mine'])
-  })
-
-  it('关闭前的慢列表不能补接已关会话，也不能提前结束关闭后的刷新', async () => {
-    const { adapter, gateway, rows } = await openWithForeignSessions()
     let old!: (items: TerminalSessionSummary[]) => void
     let latest!: (items: TerminalSessionSummary[]) => void
     adapter.listSessions
@@ -297,7 +283,7 @@ describe('关闭与结束', () => {
       .mockImplementationOnce(() => new Promise(resolve => { latest = resolve }))
     const store = useTerminalsStore.getState()
     const pending = store.loadSessions(gateway)
-    await store.endForeignSessions(gateway)
+    await store.closeSession(gateway, 'left-1')
     expect(adapter.listSessions).toHaveBeenCalledTimes(2)
     old(rows)
     await pending
@@ -306,36 +292,6 @@ describe('关闭与结束', () => {
     latest([SUMMARY({ id: 'mine', attached: 4 })])
     await vi.waitFor(() => expect(useTerminalsStore.getState().listing).toBe(false))
     expect(useTerminalsStore.getState().sessions).toMatchObject([{ id: 'mine', attached: 4 }])
-  })
-
-  it('批量结束遇到失败仍继续，保留失败标签供单独重试', async () => {
-    const { adapter, gateway } = await openWithForeignSessions()
-    adapter.endSession.mockRejectedValueOnce(new Error('面板正忙'))
-    adapter.listSessions.mockResolvedValueOnce([SUMMARY({ id: 'mine' }), SUMMARY({ id: 'left-1', own: false })])
-      .mockResolvedValue([SUMMARY({ id: 'mine' })])
-    const store = useTerminalsStore.getState()
-    await store.endForeignSessions(gateway)
-    expect(adapter.endSession.mock.calls.flat()).toEqual(['left-1', 'left-2'])
-    expect(adapter.listSessions).toHaveBeenCalledTimes(1)
-    expect(sessionOf('left-1')).toMatchObject({ status: 'disconnected', endError: '结束终端会话失败：面板正忙' })
-    await store.closeSession(gateway, 'left-1')
-    expect(useTerminalsStore.getState().sessions).toMatchObject([{ id: 'mine' }])
-  })
-
-  it('切换登录后旧批次不继续结束会话、移除同名标签或触发刷新', async () => {
-    const { adapter, gateway, rows } = await openWithForeignSessions()
-    let finish!: () => void
-    adapter.endSession.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
-    const store = useTerminalsStore.getState()
-    const closing = store.endForeignSessions(gateway)
-    advanceAuthGeneration()
-    store.resetLocal()
-    await store.loadSessions(gateway)
-    finish()
-    await closing
-    expect(adapter.endSession).toHaveBeenCalledExactlyOnceWith('left-1')
-    expect(adapter.listSessions).toHaveBeenCalledTimes(1)
-    expect(useTerminalsStore.getState().sessions).toHaveLength(rows.length)
   })
 
   it('登出只断开连接不结束会话', async () => {
@@ -532,26 +488,18 @@ describe('新建与帧', () => {
     expect(runtime.setInput).toHaveBeenCalledWith(true)
   })
 
-  it('打开超额显示可操作文案，存在非本次登录创建的会话时追加条数', async () => {
+  it('打开超额显示可操作文案', async () => {
     const { adapter } = fakePtyTerminal()
     adapter.listSessions.mockResolvedValue([SUMMARY({ id: 'left', own: false })])
     adapter.attach.mockResolvedValue({
       id: 'left', kind: 'host', user: 'root', hostLabel: 'linux', from: 0, end: 0, truncated: false,
-      prefixBytes: 0, cols: 100, rows: 30, attached: 1, input: false, own: false,
+      prefixBytes: 0, cols: 100, rows: 30, attached: 1, input: true, own: false,
     })
     adapter.connect.mockRejectedValue(new Error('并发终端会话已达上限（5）'))
     const gateway = { ...createMockGateway(), terminals: adapter }
     await useTerminalsStore.getState().loadSessions(gateway)
     await useTerminalsStore.getState().openSession(gateway)
     expect(useTerminalsStore.getState().sessions.at(-1)).toMatchObject({
-      status: 'disconnected',
-      errorMessage: '并发终端会话已达上限（5），请先结束不再使用的会话，其中 1 条不是本次登录创建的',
-    })
-    adapter.listSessions.mockResolvedValue([])
-    adapter.connect.mockRejectedValue(new Error('并发终端会话已达上限（5）'))
-    useTerminalsStore.getState().resetLocal()
-    await useTerminalsStore.getState().openSession({ ...createMockGateway(), terminals: adapter })
-    expect(useTerminalsStore.getState().sessions[0]).toMatchObject({
       status: 'disconnected',
       errorMessage: '并发终端会话已达上限（5），请先结束不再使用的会话',
     })
