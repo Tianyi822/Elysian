@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"elysian/server/internal/agent/harness/model"
@@ -96,6 +97,10 @@ type Manager struct {
 	maintenanceDone       chan struct{}
 	taskProgress          map[string]taskProgressObservation
 	reconciliationRetryAt time.Time
+	chatHub               *chatChangeHub
+	unsubCommits          func()
+	maintenanceCommitSeq  atomic.Uint64
+	maintenanceCheckedSeq uint64
 	// tokenEstimates 保存每模型 token 比例与官方分词器缓存；重启丢弃，只影响估算精度，不影响保守回退。
 	tokenEstimates tokenEstimateStore
 }
@@ -169,10 +174,17 @@ func New(deps Deps) (*Manager, error) {
 		return nil, fmt.Errorf("恢复运行记录失败：%w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Manager{store: s, deps: deps, ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1), done: make(chan struct{}), taskDone: make(chan struct{}), closeDone: make(chan struct{}), workerState: "ready", executions: make(map[string]*executionState)}
+	m := &Manager{store: s, deps: deps, ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1), done: make(chan struct{}), taskDone: make(chan struct{}), closeDone: make(chan struct{}), workerState: "ready", executions: make(map[string]*executionState), chatHub: newChatChangeHub()}
+	m.maintenanceCommitSeq.Store(1)
+	if observer, ok := s.(sessionstore.CommitObserver); ok {
+		m.unsubCommits = observer.ObserveCommits(m.notifyStoreCommit)
+	}
 	m.toolRuntime = runtime
 	m.toolAuthority = deps.ToolAuthority
 	if err = m.restoreExecutionRevocations(ctx); err != nil {
+		if m.unsubCommits != nil {
+			m.unsubCommits()
+		}
 		cancel()
 		return nil, fmt.Errorf("恢复执行授权撤销状态失败：%w", err)
 	}
@@ -1121,6 +1133,33 @@ func (m *Manager) finishLocked(id, state, reason, message string) {
 	}
 }
 
+func (m *Manager) SubscribeChatRun(runID string) (<-chan struct{}, func()) {
+	if m.chatHub == nil || m.unsubCommits == nil {
+		return nil, func() {}
+	}
+	return m.chatHub.subscribe(runID)
+}
+
+func (m *Manager) notifyChatRun(runID string) {
+	if m != nil && m.chatHub != nil {
+		m.chatHub.notifyRun(runID)
+	}
+}
+
+func (m *Manager) notifyStoreCommit() {
+	if m == nil {
+		return
+	}
+	m.maintenanceCommitSeq.Add(1)
+	m.notifyChatAll()
+}
+
+func (m *Manager) notifyChatAll() {
+	if m != nil && m.chatHub != nil {
+		m.chatHub.notifyAll()
+	}
+}
+
 // Close 可重复调用；调用者的 deadline 只限制等待，后台清理仍完整进行。
 func (m *Manager) Close(ctx context.Context) error {
 	m.closeOnce.Do(func() {
@@ -1135,6 +1174,10 @@ func (m *Manager) Close(ctx context.Context) error {
 			execution.cancel()
 		}
 		m.mu.Unlock()
+		if m.unsubCommits != nil {
+			m.unsubCommits()
+		}
+		m.chatHub.close()
 		go func() {
 			<-m.storageDone
 			<-m.done

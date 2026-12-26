@@ -32,6 +32,9 @@ type store struct {
 	recordsMu        sync.Mutex
 	writeMu          sync.Mutex
 	commits          chan struct{}
+	commitObsMu      sync.Mutex
+	commitObsSeq     uint64
+	commitObs        map[uint64]func()
 	recordHookMu     sync.RWMutex
 	recordsStateMu   sync.RWMutex
 	readErr          error
@@ -170,6 +173,41 @@ func (s *store) close() error {
 	return errors.Join(errs...)
 }
 
+func (s *store) observeCommits(fn func()) func() {
+	if fn == nil {
+		return func() {}
+	}
+	s.commitObsMu.Lock()
+	if s.commitObs == nil {
+		s.commitObs = make(map[uint64]func())
+	}
+	s.commitObsSeq++
+	id := s.commitObsSeq
+	s.commitObs[id] = fn
+	s.commitObsMu.Unlock()
+	return func() {
+		s.commitObsMu.Lock()
+		delete(s.commitObs, id)
+		s.commitObsMu.Unlock()
+	}
+}
+
+func (s *store) notifyCommitObservers() {
+	s.commitObsMu.Lock()
+	if len(s.commitObs) == 0 {
+		s.commitObsMu.Unlock()
+		return
+	}
+	callbacks := make([]func(), 0, len(s.commitObs))
+	for _, fn := range s.commitObs {
+		callbacks = append(callbacks, fn)
+	}
+	s.commitObsMu.Unlock()
+	for _, fn := range callbacks {
+		fn()
+	}
+}
+
 // write 结束后调用方可能仍持有事务内准备的候选产物：fn 返回错误意味着事务
 // 已回滚、数据库不引用任何候选；Commit 失败则提交结果未确认，数据库可能已经
 // 引用候选版本，错误以 unconfirmedCommit 包装返回，清理路径必须保留候选。
@@ -181,6 +219,7 @@ func (s *store) write(ctx context.Context, op string, fn func(*sql.Tx) error) er
 	case s.commits <- struct{}{}:
 	default:
 	}
+	s.notifyCommitObservers()
 	return nil
 }
 

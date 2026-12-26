@@ -64,6 +64,15 @@ func TestUpdateInterruptsActiveAndQueuedChatsWithoutAutomaticResume(t *testing.T
 	}
 }
 
+func TestSubscribeChatRunReturnsNilWithoutCommitObserver(t *testing.T) {
+	m := &Manager{chatHub: newChatChangeHub(), unsubCommits: nil}
+	ch, unsub := m.SubscribeChatRun("run-1")
+	defer unsub()
+	if ch != nil {
+		t.Fatal("底层存储未实现 CommitObserver 时 SubscribeChatRun 应返回 nil 以保留 100ms 兜底轮询")
+	}
+}
+
 func TestUpdateCancelsAcceptedTaskAndPreservesBarrierUntilReceipt(t *testing.T) {
 	ctx := context.Background()
 	var updating, complete atomic.Bool

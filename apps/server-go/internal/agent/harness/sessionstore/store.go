@@ -29,6 +29,12 @@ type CommitNotifier interface {
 	Commits() <-chan struct{}
 }
 
+// CommitObserver 可选。允许在不争抢 CommitNotifier 单通道的前提下订阅事务确认通知；
+// 回调须非阻塞且不得重入存储。
+type CommitObserver interface {
+	ObserveCommits(fn func()) (unsubscribe func())
+}
+
 type SessionStore interface {
 	ReadView
 	Commands

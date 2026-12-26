@@ -153,8 +153,9 @@ func (v *Store) DispatchError() error {
 	}
 	return nil
 }
-func (v *Store) Commits() <-chan struct{} { return v.store.commits }
-func (v *Store) Changes() <-chan struct{} { return v.changes }
+func (v *Store) Commits() <-chan struct{}        { return v.store.commits }
+func (v *Store) ObserveCommits(fn func()) func() { return v.store.observeCommits(fn) }
+func (v *Store) Changes() <-chan struct{}        { return v.changes }
 func (v *Store) Close(ctx context.Context) error {
 	v.closeOnce.Do(func() { go func() { v.closeErr = v.store.close(); close(v.closeDone) }() })
 	select {
