@@ -7,6 +7,8 @@ import { useSilentPolling } from '../components/useSilentPolling'
 import { useSessionStore } from '../stores/sessionStore'
 import type { ElysianGateway, GatewayEntry } from '../contracts/adapters'
 import { captureAuthGeneration } from '../utils/authGeneration'
+import { ReloadButton } from './ErrorRecovery'
+import { Button } from '../components/Button'
 import { ShellBootFallback } from './layout/ShellBootFallback'
 import { importers } from './lazyRoutes'
 import { preloadDashboard, preloadRoute } from './preloadRoutes'
@@ -84,7 +86,10 @@ function BusinessGateway({ entry, children }: { entry: Extract<GatewayEntry, { l
     return () => { active = false }
   }, [entry, attempt])
   if (ready === null) return <ErrorState notify={false} title="工作台加载失败" description="请检查网络后重试。"
-    onRetry={() => { setReady(undefined); setAttempt(value => value + 1) }} />
+    action={<div className="mt-2 flex flex-wrap justify-center gap-2">
+      <Button type="button" onClick={() => { setReady(undefined); setAttempt(value => value + 1) }}>重试</Button>
+      <ReloadButton />
+    </div>} />
   if (!ready) return <ShellBootFallback />
   return <GatewayProvider gateway={ready}>{children}</GatewayProvider>
 }

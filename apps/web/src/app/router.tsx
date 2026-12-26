@@ -18,6 +18,7 @@ import {
 } from './lazyRoutes'
 import { ShellBootFallback } from './layout/ShellBootFallback'
 import { NotFoundPage } from './NotFoundPage'
+import { ErrorRecovery } from './ErrorRecovery'
 import { RequireArea } from './RequireArea'
 import { RequireSession } from './RequireSession'
 
@@ -57,9 +58,10 @@ function AgentCapabilitiesRoute() {
  * 不包 RequireArea）；其余全部子路由在会话闸门（RequireSession）之内。
  */
 export const routes: RouteObject[] = [
-  { path: '/login', element: <LoginPage /> },
+  { path: '/login', element: <LoginPage />, errorElement: <ErrorRecovery /> },
   {
     path: '/',
+    errorElement: <ErrorRecovery />,
     element: (
       <RequireSession>
         <Suspense fallback={<ShellBootFallback />}>
@@ -67,7 +69,7 @@ export const routes: RouteObject[] = [
         </Suspense>
       </RequireSession>
     ),
-    children: [
+    children: ([
       {
         index: true,
         handle: { hideHeader: true, flushMain: true } satisfies RouteHandle,
@@ -177,7 +179,7 @@ export const routes: RouteObject[] = [
         ),
       },
       { path: '*', element: <NotFoundPage /> },
-    ],
+    ] satisfies RouteObject[]).map(route => ({ ...route, errorElement: <ErrorRecovery page /> })),
   },
 ]
 
