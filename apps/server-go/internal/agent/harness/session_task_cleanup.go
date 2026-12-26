@@ -15,24 +15,34 @@ func isNotFound(err error) bool {
 	return errors.Is(err, sessionstore.ErrNotFound) || errors.As(err, &typed) && typed.Status == 404
 }
 
-func (m *Manager) cancelDeletedSessionTasks() {
+const futureTaskCancellationProbe = "9999-12-31T23:59:59.999Z"
+
+func (m *Manager) cancelDeletedSessionTasks() bool {
 	if m.deps.CancelTask == nil {
-		return
+		return false
 	}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
-		return
+		return false
 	}
 	refs, err := readView(m.ctx, m.store).PendingTaskCancellations(m.ctx, stamp(m.deps.Now()))
+	hasMore := false
+	if err == nil && len(refs) == 0 {
+		future, ferr := readView(m.ctx, m.store).PendingTaskCancellations(m.ctx, futureTaskCancellationProbe)
+		hasMore = ferr != nil || len(future) > 0
+	}
 	m.mu.Unlock()
 	if err != nil {
-		return
+		return true
+	}
+	if len(refs) == 0 {
+		return hasMore
 	}
 	// 每个接缝有独立时限；失败只重试取消，不阻塞会话删除或恢复原任务。
 	for _, original := range refs {
 		if m.ctx.Err() != nil {
-			return
+			return false
 		}
 		m.mu.Lock()
 		err = writeStore(m.store, m.ctx, "session-task-cancel-attempt", func(tx sessionstore.Tx) error {
@@ -64,19 +74,36 @@ func (m *Manager) cancelDeletedSessionTasks() {
 		})
 		m.mu.Unlock()
 	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return false
+	}
+	remaining, rerr := readView(m.ctx, m.store).PendingTaskCancellations(m.ctx, futureTaskCancellationProbe)
+	m.mu.Unlock()
+	return rerr != nil || len(remaining) > 0
 }
 
 func (m *Manager) taskCleanupLoop() {
 	defer close(m.taskCleanupDone)
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
 	for {
-		m.cancelDeletedSessionTasks()
+		hasPending := m.cancelDeletedSessionTasks()
+		if !hasPending {
+			select {
+			case <-m.ctx.Done():
+				return
+			case <-m.taskCancelWake:
+			}
+			continue
+		}
+		timer := time.NewTimer(5 * time.Second)
 		select {
 		case <-m.ctx.Done():
+			timer.Stop()
 			return
 		case <-m.taskCancelWake:
-		case <-ticker.C:
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
 }
