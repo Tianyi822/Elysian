@@ -9,9 +9,8 @@ import { Button } from '../../components/Button'
 
 /**
  * 容器终端窗口。会话归面板持有：容器页的「终端」按钮先刷新会话列表，
- * 该容器恰有一条会话就接管（本次登录创建的会话在 attached 之后立即申请输入权，
- * 非本次登录创建的只读接管），否则新建；标题栏可「另开一条」。
- * 「关闭」只离开（会话保留，不弹确认），「结束会话」走与终端页相同的确认。
+ * 该容器恰有一条会话就接管（attached 后未持输入权立即申请输入权），否则新建；
+ * 标题栏可「另开一条」。「关闭」只离开（会话保留，不弹确认），「结束会话」走与终端页相同的确认。
  */
 export function TerminalWindow() {
   const gateway = useGateway()
@@ -22,14 +21,11 @@ export function TerminalWindow() {
   const endTerminal = useContainersStore(state => state.endTerminal)
   const retryTerminal = useContainersStore(state => state.retryTerminal)
   const requestClaim = useContainersStore(state => state.requestClaim)
-  const claimForeign = useContainersStore(state => state.claimForeign)
   const [fontSize, setFontSize] = useState(TERMINAL_FONT_SIZE_DEFAULT)
   const [endConfirmOpen, setEndConfirmOpen] = useState(false)
-  const [claimConfirmOpen, setClaimConfirmOpen] = useState(false)
   const zoom = useCallback((delta: number) => setFontSize(size => clampTerminalFontSize(size + delta)), [])
   if (!terminal || !container) return null
   const real = gateway.containers.terminalMode === 'pty'
-  const foreign = !terminal.own
   return <>
     <TerminalShell
       title={`${container.name} 终端`}
@@ -54,10 +50,10 @@ export function TerminalWindow() {
         <div className="flex shrink-0 flex-col gap-1 border-b border-line px-4 py-2 text-xs">
           <div className="flex items-center gap-2">
             <p className="min-w-0 flex-1 wrap-anywhere text-fg-muted">
-              {foreign ? '这条会话不是本次登录创建的，屏幕内容来自上一次登录，当前为只读。' : '这条会话正在另一个连接上接受输入，当前为只读。'}
+              这条会话正在另一个连接上接受输入，当前为只读。
             </p>
             <Button variant="outline" type="button" disabled={terminal.claiming}
-              onClick={() => foreign ? setClaimConfirmOpen(true) : requestClaim(gateway)}
+              onClick={() => requestClaim(gateway)}
               className="shrink-0 rounded-lg border border-line bg-surface-raised px-2 py-1 text-xs text-fg">
               {terminal.claiming ? '正在接管输入…' : '接管输入'}
             </Button>
@@ -90,15 +86,6 @@ export function TerminalWindow() {
       acceptLabel="结束会话"
       onCancel={() => setEndConfirmOpen(false)}
       onConfirm={() => { setEndConfirmOpen(false); void endTerminal(gateway) }}
-    />
-    <ConfirmCloseDialog
-      open={claimConfirmOpen}
-      title="接管输入"
-      description="这条会话不是本次登录创建的。接管输入后，你输入的内容会交给其中正在运行的程序，请不要在其中输入密码。"
-      cancelLabel="继续使用"
-      acceptLabel="接管输入"
-      onCancel={() => setClaimConfirmOpen(false)}
-      onConfirm={() => { setClaimConfirmOpen(false); claimForeign(gateway) }}
     />
   </>
 }

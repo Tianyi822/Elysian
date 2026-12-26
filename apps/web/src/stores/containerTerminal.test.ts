@@ -172,21 +172,21 @@ describe('容器终端窗口的打开', () => {
     expect(runtime.setInput).toHaveBeenLastCalledWith(true)
   })
 
-  it('attached 已授予输入权时不再重复 claim；非本次登录创建的会话只读接管且不发 claim', async () => {
+  it('attached 已授予输入权时不再重复 claim；跨登录会话未持输入权时同样立即 claim', async () => {
     const granted = harness({}, async () => [SUMMARY({ id: 'ctr-term-1', own: true })])
     await granted.actions.state.openTerminal(granted.gateway, 'ctr-nginx-proxy')
     expect(granted.adapter.claimTerminalInput).not.toHaveBeenCalled()
     expect(granted.state()).toMatchObject({ hasInput: true, claiming: false })
 
-    const foreign = harness({}, async () => [SUMMARY({ id: 'ctr-term-2', own: false })])
-    foreign.adapter.attachTerminal.mockImplementation(async (sessionId: string) => ({
+    const other = harness({}, async () => [SUMMARY({ id: 'ctr-term-2', own: false })])
+    other.adapter.attachTerminal.mockImplementation(async (sessionId: string) => ({
       id: sessionId, kind: 'container', containerId: 'ctr-nginx-proxy', user: 'root', hostLabel: 'nginx-proxy',
-      from: 0, end: 0, truncated: false, prefixBytes: 0, cols: 100, rows: 30, attached: 1, input: false, own: false,
+      from: 0, end: 0, truncated: false, prefixBytes: 0, cols: 100, rows: 30, attached: 2, input: false, own: false,
     }))
-    await foreign.actions.state.openTerminal(foreign.gateway, 'ctr-nginx-proxy')
-    expect(foreign.adapter.attachTerminal).toHaveBeenCalledExactlyOnceWith('ctr-term-2', 0, expect.anything())
-    expect(foreign.adapter.claimTerminalInput).not.toHaveBeenCalled()
-    expect(foreign.state()).toMatchObject({ sessionId: 'ctr-term-2', status: 'connected', own: false, hasInput: false })
+    await other.actions.state.openTerminal(other.gateway, 'ctr-nginx-proxy')
+    expect(other.adapter.attachTerminal).toHaveBeenCalledExactlyOnceWith('ctr-term-2', 0, expect.anything())
+    expect(other.adapter.claimTerminalInput).toHaveBeenCalledExactlyOnceWith('ctr-term-2')
+    expect(other.state()).toMatchObject({ sessionId: 'ctr-term-2', status: 'connected', own: false, claiming: true })
   })
 
   it('恰有一条才接管：同一容器有两条会话时改为新建', async () => {
@@ -323,13 +323,13 @@ describe('容器终端窗口的帧与关闭码', () => {
 })
 
 describe('容器终端窗口的输入权申请', () => {
-  it('用户手势只对已连接、本次登录创建且未持有输入权的会话发送 claim', async () => {
+  it('用户手势对已连接且未持有输入权的会话发送 claim（含跨登录会话）', async () => {
     const { actions, state, gateway, adapter, handlers } = harness({
       attach: async (sessionId: string) => ({
         id: sessionId, kind: 'container', containerId: 'ctr-nginx-proxy', user: 'root', hostLabel: 'nginx-proxy',
-        from: 0, end: 0, truncated: false, prefixBytes: 0, cols: 100, rows: 30, attached: 2, input: false, own: true,
+        from: 0, end: 0, truncated: false, prefixBytes: 0, cols: 100, rows: 30, attached: 2, input: false, own: false,
       }),
-    }, async () => [SUMMARY({ id: 'ctr-term-1', own: true })])
+    }, async () => [SUMMARY({ id: 'ctr-term-1', own: false })])
     await actions.state.openTerminal(gateway, 'ctr-nginx-proxy')
     // attached 之后的立即 claim 已经发出一次。
     expect(adapter.claimTerminalInput).toHaveBeenCalledTimes(1)
@@ -343,20 +343,5 @@ describe('容器终端窗口的输入权申请', () => {
     handlers('ctr-term-1')!.onFrame('ctr-term-1', { type: 'control', input: true })
     actions.state.requestClaim(gateway)
     expect(adapter.claimTerminalInput).toHaveBeenCalledTimes(2)
-  })
-
-  it('非本次登录创建的会话不响应手势，只能经确认后的 claimForeign 申请', async () => {
-    const { actions, state, gateway, adapter } = harness({
-      attach: async (sessionId: string) => ({
-        id: sessionId, kind: 'container', containerId: 'ctr-nginx-proxy', user: 'root', hostLabel: 'nginx-proxy',
-        from: 0, end: 0, truncated: false, prefixBytes: 0, cols: 100, rows: 30, attached: 1, input: false, own: false,
-      }),
-    }, async () => [SUMMARY({ id: 'ctr-term-1', own: false })])
-    await actions.state.openTerminal(gateway, 'ctr-nginx-proxy')
-    actions.state.requestClaim(gateway)
-    expect(adapter.claimTerminalInput).not.toHaveBeenCalled()
-    actions.state.claimForeign(gateway)
-    expect(adapter.claimTerminalInput).toHaveBeenCalledExactlyOnceWith('ctr-term-1')
-    expect(state()!.claiming).toBe(true)
   })
 })

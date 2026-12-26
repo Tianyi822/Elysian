@@ -22,7 +22,7 @@ export type ContainerTerminalSession = {
   errorMessage?: string
   /** 结束请求失败的原因；显示「结束终端会话失败：{原因}」与重试，窗口保留。 */
   endError?: string
-  /** 会话是否由本次登录创建；为假的会话只读接管，只能经确认后接管输入。 */
+  /** 协议保留字段：创建会话时的登录来源标记。 */
   own: boolean
   /** 本连接是否持有输入权。 */
   hasInput: boolean
@@ -35,7 +35,7 @@ export type ContainerTerminalSession = {
 type TerminalDisplay = { terminal?: ContainerTerminalSession }
 
 export type ContainerTerminalState = TerminalDisplay & {
-  /** 容器页的「终端」按钮：先刷新会话列表，该容器恰有一条会话就接管（own 时 attached 后立即 claim），否则新建。 */
+  /** 容器页的「终端」按钮：先刷新会话列表，该容器恰有一条会话就接管（attached 后未持输入权立即 claim），否则新建。 */
   openTerminal(gateway: ElysianGateway, containerId: string): Promise<void>
   /** 窗口标题栏的「另开一条」：绕过列表在同一容器直接新建。 */
   openAnotherTerminal(gateway: ElysianGateway, containerId: string): Promise<void>
@@ -44,20 +44,15 @@ export type ContainerTerminalState = TerminalDisplay & {
   /** 窗口的「结束会话」（组件先弹与终端页相同的确认）：成功清空窗口，失败保留原因与重试。 */
   endTerminal(gateway: ElysianGateway): Promise<void>
   retryTerminal(gateway: ElysianGateway): Promise<void>
-  /** 用户手势（点击、聚焦）：只对已连接、本次登录创建且未持有输入权的会话申请。 */
+  /** 用户手势（点击、聚焦）与「接管输入」按钮：对已连接且未持有输入权的会话申请。 */
   requestClaim(gateway: ElysianGateway): void
-  /** 非本次登录创建的会话经确认后的「接管输入」。 */
-  claimForeign(gateway: ElysianGateway): void
   applyTerminalFrame(sessionId: string, frame: HostTerminalFrame): void
   handleTerminalClose(sessionId: string, info: HostTerminalCloseInfo): void
 }
 
 /** 结束与接管的超额失败映射为可操作文案（与终端页同一映射）。 */
-function composeSessionFailure(message: string, foreignCount: number): string {
-  if (message.includes('并发终端会话已达上限')) {
-    const base = '并发终端会话已达上限（5），请先结束不再使用的会话'
-    return foreignCount > 0 ? `${base}，其中 ${foreignCount} 条不是本次登录创建的` : base
-  }
+function composeSessionFailure(message: string): string {
+  if (message.includes('并发终端会话已达上限')) return '并发终端会话已达上限（5），请先结束不再使用的会话'
   if (message.includes('同时接管的连接数已达上限')) return '同时接管的连接数已达上限（8），请先在其他设备上离开这条会话'
   return message
 }
@@ -109,7 +104,7 @@ export function createContainerTerminal(
     cancelReconnect()
     deactivateRawTerminal(`container:${sessionId}`)
     const raw = info.reason || hostTerminalCloseMessage(info.code, info.reason, CONTAINER_TERMINAL_CLOSE_FALLBACK)
-    const reason = composeSessionFailure(raw, session.own ? 0 : 1)
+    const reason = composeSessionFailure(raw)
     if (info.code === 4004) { patch({ status: 'ended', errorMessage: reason }); return }
     if (activeGateway && isTransientTerminalClose(info.code)) {
       patch({ status: 'reconnecting', hasInput: false, claiming: false, errorMessage: reason })
@@ -179,21 +174,11 @@ export function createContainerTerminal(
     instance.setInput(hasInput)
   }
 
-  /** 用户手势（点击、聚焦）：只对已连接、本次登录创建且未持有输入权的会话申请。 */
+  /** 用户手势（点击、聚焦）与「接管输入」按钮：对已连接且未持有输入权的会话申请。 */
   function requestClaim(gateway: ElysianGateway): void {
     activeGateway = gateway
     const session = get().terminal
-    if (!session || session.status !== 'connected' || !session.own || session.hasInput || session.claiming) return
-    const attempt = connectionAttempt
-    patch({ claiming: true })
-    void gateway.containers.claimTerminalInput(session.sessionId).catch(() => { if (attempt === connectionAttempt) patch({ claiming: false }) })
-  }
-
-  /** 非本次登录创建的会话经确认后的「接管输入」。 */
-  function claimForeign(gateway: ElysianGateway): void {
-    activeGateway = gateway
-    const session = get().terminal
-    if (!session || session.status !== 'connected' || session.own || session.hasInput || session.claiming) return
+    if (!session || session.status !== 'connected' || session.hasInput || session.claiming) return
     const attempt = connectionAttempt
     patch({ claiming: true })
     void gateway.containers.claimTerminalInput(session.sessionId).catch(() => { if (attempt === connectionAttempt) patch({ claiming: false }) })
@@ -241,8 +226,8 @@ export function createContainerTerminal(
         hasInput: info.input, claiming: false, attached: info.attached, errorMessage: undefined, endError: undefined,
       } } : {})
       accepted = true
-      // 打开窗口是明确的用户动作：本次登录创建的会话在 attached 之后立即拿走输入权。
-      if (kind === 'open' && info.own && !info.input) {
+      // 打开窗口是明确的用户动作：若当前连接尚未持有输入权，attached 之后立即申请。
+      if (kind === 'open' && !info.input) {
         patch({ claiming: true })
         void gateway.containers.claimTerminalInput(info.id).catch(() => { if (current()) patch({ claiming: false }) })
       }
@@ -253,7 +238,7 @@ export function createContainerTerminal(
       // 服务端的关闭码随拒绝带回：4004 是会话已结束，立即转已结束（9.2）；1008 显示原因等待重开。
       const closeCode = (error as { code?: number }).code
       const raw = messageOf(error, '接管终端失败')
-      const composed = composeSessionFailure(raw, get().terminal?.own ? 0 : 1)
+      const composed = composeSessionFailure(raw)
       if (closeCode === 4004) { patch({ status: 'ended', errorMessage: raw }); return false }
       const retry = kind === 'automatic' && closeCode !== 1008
       patch({ status: retry ? 'reconnecting' : 'disconnected', errorMessage: composed === raw ? `接管终端失败：${raw}` : composed })
@@ -363,7 +348,6 @@ export function createContainerTerminal(
         await attachExisting(gateway, session.sessionId, session.openId, 'manual')
       },
       requestClaim,
-      claimForeign,
       applyTerminalFrame,
       handleTerminalClose,
     } as ContainerTerminalState,

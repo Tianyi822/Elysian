@@ -111,7 +111,7 @@ describe('容器终端弹窗', () => {
     expect(endTerminal).toHaveBeenCalledTimes(2)
   })
 
-  it('未持有输入权时显示只读提示与「接管输入」：本次登录创建的直接申请，非本次登录创建的先弹确认', async () => {
+  it('未持有输入权时显示只读提示与「接管输入」，跨登录会话也直接申请无需额外确认', async () => {
     const user = userEvent.setup()
     const claimTerminalInput = vi.fn(async () => {})
     const gateway = { ...createMockGateway(), containers: Object.assign(createMockGateway().containers, { claimTerminalInput }) } as unknown as ElysianGateway
@@ -126,16 +126,10 @@ describe('容器终端弹窗', () => {
     own.unmount()
     claimTerminalInput.mockClear()
 
-    mount({ status: 'connected', own: false, hasInput: false, attached: 1 }, gateway)
-    expect(screen.getByText('这条会话不是本次登录创建的，屏幕内容来自上一次登录，当前为只读。')).toBeInTheDocument()
-    // 非本次登录创建的会话：点击先弹确认，不直接发送 claim。
+    mount({ status: 'connected', own: false, hasInput: false, attached: 2 }, gateway)
+    expect(screen.getByText('这条会话正在另一个连接上接受输入，当前为只读。')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '接管输入' }))
-    expect(claimTerminalInput).not.toHaveBeenCalled()
-    expect(screen.getByText('这条会话不是本次登录创建的。接管输入后，你输入的内容会交给其中正在运行的程序，请不要在其中输入密码。')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '继续使用' }))
-    expect(claimTerminalInput).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: '接管输入' }))
-    await user.click(within(screen.getByRole('dialog', { name: '接管输入' })).getByRole('button', { name: '接管输入' }))
+    expect(screen.queryByRole('dialog', { name: '接管输入' })).not.toBeInTheDocument()
     expect(claimTerminalInput).toHaveBeenCalledExactlyOnceWith('sess-1')
   })
 })
