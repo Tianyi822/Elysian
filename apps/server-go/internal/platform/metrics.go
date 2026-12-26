@@ -1,8 +1,10 @@
 package platform
 
 import (
+	"context"
 	"math"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -60,26 +62,148 @@ type diskUsage struct {
 // hostMetricsSource 是采样用到的全部外部依赖；测试注入固定 /proc 内容与假 statfs，
 // wait 直接跳过两次 CPU 读数之间的间隔。
 type hostMetricsSource struct {
-	readFile func(string) ([]byte, error)
-	statfs   func(string) (diskUsage, error)
-	wait     func(time.Duration)
-	now      func() time.Time
+	readFile       func(string) ([]byte, error)
+	statfs         func(string) (diskUsage, error)
+	wait           func(time.Duration)
+	waitCtx        func(context.Context, time.Duration) error
+	now            func() time.Time
+	readProcessCPU func() (processCPUCounter, bool)
+	numCPU         func() int
 }
 
 func defaultHostMetricsSource() hostMetricsSource {
-	return hostMetricsSource{readFile: os.ReadFile, statfs: statfsUsage, wait: time.Sleep, now: time.Now}
+	return hostMetricsSource{
+		readFile:       os.ReadFile,
+		statfs:         statfsUsage,
+		wait:           time.Sleep,
+		waitCtx:        waitContext,
+		now:            time.Now,
+		readProcessCPU: readProcessCPUCounter,
+		numCPU:         runtime.NumCPU,
+	}
+}
+
+func waitContext(ctx context.Context, d time.Duration) error {
+	if ctx == nil {
+		time.Sleep(d)
+		return nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func (s hostMetricsSource) sleep(ctx context.Context, d time.Duration) error {
+	if s.waitCtx != nil {
+		return s.waitCtx(ctx, d)
+	}
+	if s.wait != nil {
+		s.wait(d)
+		if ctx != nil {
+			return ctx.Err()
+		}
+		return nil
+	}
+	return waitContext(ctx, d)
 }
 
 func readHostMetrics(src hostMetricsSource) platformMetricsSample {
-	sample := platformMetricsSample{SampledAt: src.now().UTC().Format(time.RFC3339Nano), Disks: []metricsDisk{}}
-	if memory, ok := readMetricsMemory(src.readFile); ok {
-		sample.Memory = &memory
+	_, host, _ := samplePlatformWindow(context.Background(), src, false, true)
+	if host == nil {
+		return platformMetricsSample{SampledAt: src.now().UTC().Format(time.RFC3339Nano), Disks: []metricsDisk{}}
 	}
-	if cpu, ok := readMetricsCPU(src.readFile, src.wait); ok {
-		sample.CPU = &cpu
+	return *host
+}
+
+// samplePlatformWindow 在单次 200ms 采样窗口内同步采集进程 CPU（可选）与宿主指标（可选）。
+// 两者同采时共用同一次等待，避免双倍阻塞并使时间窗口严格对齐。
+func samplePlatformWindow(ctx context.Context, src hostMetricsSource, wantProcessCPU, wantHost bool) (*processCPUSample, *platformMetricsSample, error) {
+	nowFn := src.now
+	if nowFn == nil {
+		nowFn = time.Now
 	}
-	sample.Disks = readMetricsDisks(src.statfs)
-	return sample
+	procRead := src.readProcessCPU
+	if procRead == nil {
+		procRead = readProcessCPUCounter
+	}
+	numCPU := src.numCPU
+	if numCPU == nil {
+		numCPU = runtime.NumCPU
+	}
+
+	var procFirst processCPUCounter
+	procOK := false
+	var procStarted time.Time
+	if wantProcessCPU {
+		procStarted = nowFn()
+		procFirst, procOK = procRead()
+	}
+
+	var hostFirst cpuCounter
+	var hostCores int
+	hostCPUOK := false
+	if wantHost && src.readFile != nil {
+		hostFirst, hostCores, hostCPUOK = parseCPUStat(src.readFile)
+	}
+
+	if procOK || hostCPUOK {
+		if err := src.sleep(ctx, cpuSampleInterval); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	var procSample *processCPUSample
+	if wantProcessCPU && procOK {
+		if procSecond, ok := procRead(); ok {
+			wall := nowFn().Sub(procStarted)
+			cores := numCPU()
+			if cores < 1 && hostCores > 0 {
+				cores = hostCores
+			}
+			if computed, ok := computeProcessCPU(procFirst, procSecond, wall, cores); ok {
+				procSample = &computed
+			}
+		}
+	}
+
+	var hostSample *platformMetricsSample
+	if wantHost {
+		sample := platformMetricsSample{SampledAt: nowFn().UTC().Format(time.RFC3339Nano), Disks: []metricsDisk{}}
+		if src.readFile != nil {
+			if memory, ok := readMetricsMemory(src.readFile); ok {
+				sample.Memory = &memory
+			}
+			if hostCPUOK {
+				if hostSecond, _, ok := parseCPUStat(src.readFile); ok {
+					out := metricsCPU{Cores: hostCores}
+					if load1, load5, load15, ok := readLoadAverage(src.readFile); ok {
+						out.Load1, out.Load5, out.Load15 = valuePtr(load1), valuePtr(load5), valuePtr(load15)
+					}
+					if hostSecond.total > hostFirst.total {
+						idle, total := hostSecond.idle-hostFirst.idle, hostSecond.total-hostFirst.total
+						if idle <= total {
+							out.UsagePercent = valuePtr(roundPercent((1 - float64(idle)/float64(total)) * 100))
+						}
+					}
+					sample.CPU = &out
+				}
+			}
+		}
+		if src.statfs != nil {
+			sample.Disks = readMetricsDisks(src.statfs)
+		}
+		hostSample = &sample
+	}
+
+	if ctx != nil && ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	return procSample, hostSample, nil
 }
 
 // 内存总量必读，可用量缺失或越界时只报总量；不用空闲量冒充可用量（与 memory.go 同源）。
@@ -113,30 +237,6 @@ func readMetricsMemory(readFile func(string) ([]byte, error)) (metricsMemory, bo
 	out.AvailableMb = valuePtr(roundMb(available))
 	out.UsedMb = valuePtr(roundMb(used))
 	out.UsedPercent = valuePtr(roundPercent(float64(used) / float64(total) * 100))
-	return out, true
-}
-
-// CPU 使用率取 /proc/stat 聚合行的两次差值，idle+iowait 视为空闲；差值无效时只报核心数与负载。
-func readMetricsCPU(readFile func(string) ([]byte, error), wait func(time.Duration)) (metricsCPU, bool) {
-	first, cores, ok := parseCPUStat(readFile)
-	if !ok {
-		return metricsCPU{}, false
-	}
-	wait(cpuSampleInterval)
-	second, _, ok := parseCPUStat(readFile)
-	if !ok {
-		return metricsCPU{}, false
-	}
-	out := metricsCPU{Cores: cores}
-	if load1, load5, load15, ok := readLoadAverage(readFile); ok {
-		out.Load1, out.Load5, out.Load15 = valuePtr(load1), valuePtr(load5), valuePtr(load15)
-	}
-	if second.total > first.total {
-		idle, total := second.idle-first.idle, second.total-first.total
-		if idle <= total {
-			out.UsagePercent = valuePtr(roundPercent((1 - float64(idle)/float64(total)) * 100))
-		}
-	}
 	return out, true
 }
 
