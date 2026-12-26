@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
+	"sync"
 	"syscall"
 	"time"
 
@@ -153,6 +155,85 @@ func (s Store) read(id string) (taskRecord, error) {
 	return r, nil
 }
 
+const panelFileCacheSafeAge = 50 * time.Millisecond
+
+type panelFileStamp struct {
+	modUnixNano int64
+	chgUnixNano int64
+	size        int64
+	ino         uint64
+}
+
+type panelFileCacheEntry struct {
+	stamp panelFileStamp
+	rec   taskRecord
+}
+
+var (
+	panelFileCacheMu  sync.Mutex
+	panelFileCache    = map[string]panelFileCacheEntry{}
+	panelFileCacheGen uint64
+)
+
+func statFileStamp(info os.FileInfo) panelFileStamp {
+	mod := info.ModTime().UnixNano()
+	st := panelFileStamp{modUnixNano: mod, chgUnixNano: mod, size: info.Size()}
+	if raw, ok := info.Sys().(*syscall.Stat_t); ok {
+		st.ino = raw.Ino
+		st.chgUnixNano = raw.Ctim.Nano()
+	}
+	return st
+}
+
+func cloneUint64Ptr(v *uint64) *uint64 {
+	if v == nil {
+		return nil
+	}
+	cp := *v
+	return &cp
+}
+
+func cloneTaskRecord(r taskRecord) taskRecord {
+	if r.Download != nil {
+		cp := *r.Download
+		r.Download = &cp
+	}
+	if r.CLIRegistration != nil {
+		cp := *r.CLIRegistration
+		r.CLIRegistration = &cp
+	}
+	r.FirewallBefore = slices.Clone(r.FirewallBefore)
+	if r.ResourcePlan != nil {
+		cp := *r.ResourcePlan
+		cp.Targets = slices.Clone(cp.Targets)
+		r.ResourcePlan = &cp
+	}
+	if r.ResourceTargets != nil {
+		cp := make([]resourceTarget, len(r.ResourceTargets))
+		for i, t := range r.ResourceTargets {
+			t.MemoryBytes = cloneUint64Ptr(t.MemoryBytes)
+			cp[i] = t
+		}
+		r.ResourceTargets = cp
+	}
+	if r.ResourceStops != nil {
+		cp := make([]resourceStop, len(r.ResourceStops))
+		for i, s := range r.ResourceStops {
+			s.Target.MemoryBytes = cloneUint64Ptr(s.Target.MemoryBytes)
+			cp[i] = s
+		}
+		r.ResourceStops = cp
+	}
+	return r
+}
+
+func invalidatePanelFileCache(path string) {
+	panelFileCacheMu.Lock()
+	panelFileCacheGen++
+	delete(panelFileCache, path)
+	panelFileCacheMu.Unlock()
+}
+
 func (s Store) records() ([]taskRecord, error) {
 	ids, err := s.ledger().ReadDirIDs()
 	if os.IsNotExist(err) {
@@ -161,19 +242,55 @@ func (s Store) records() ([]taskRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows := []taskRecord{}
+	rows := make([]taskRecord, 0, len(ids))
+	nowNano := time.Now().UnixNano()
 	for _, id := range ids {
+		path := s.taskPath(id)
+		panelFileCacheMu.Lock()
+		gen := panelFileCacheGen
+		cached, hasCached := panelFileCache[path]
+		panelFileCacheMu.Unlock()
+
+		info, statErr := os.Stat(path)
+		if statErr == nil && hasCached && cached.stamp == statFileStamp(info) {
+			rows = append(rows, cloneTaskRecord(cached.rec))
+			continue
+		}
 		r, err := s.read(id)
 		if err != nil {
 			return nil, err
 		}
 		rows = append(rows, r)
+		if statErr == nil {
+			stamp := statFileStamp(info)
+			latestNano := max(stamp.modUnixNano, stamp.chgUnixNano)
+			// 仅缓存时间戳已超过内核粗粒度时钟窗口（50ms）的稳定文件，避免与外部 worker 同 tick 写碰撞。
+			if nowNano-latestNano > int64(panelFileCacheSafeAge) {
+				if afterInfo, afterErr := os.Stat(path); afterErr == nil && statFileStamp(afterInfo) == stamp {
+					panelFileCacheMu.Lock()
+					if panelFileCacheGen == gen {
+						if len(panelFileCache) > 256 {
+							clear(panelFileCache)
+						}
+						panelFileCache[path] = panelFileCacheEntry{
+							stamp: stamp,
+							rec:   cloneTaskRecord(r),
+						}
+					}
+					panelFileCacheMu.Unlock()
+				}
+			}
+		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].CreatedAt.After(rows[j].CreatedAt) })
 	return rows, nil
 }
 
-func (s Store) save(r taskRecord) error { return s.ledger().Save(r.ID, r, config.AtomicJSON) }
+func (s Store) save(r taskRecord) error {
+	err := s.ledger().Save(r.ID, r, config.AtomicJSON)
+	invalidatePanelFileCache(s.taskPath(r.ID))
+	return err
+}
 
 func newID() (string, error) {
 	b := make([]byte, 16)
