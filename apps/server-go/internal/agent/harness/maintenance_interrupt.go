@@ -15,15 +15,14 @@ func updateMaintenanceError(err error) bool {
 }
 
 // 更新受理后立即冻结并中断聊天；不等在途模型返回，也不把维护写成工具失败。
-// 独立于 Worker 执行槽，所有槽都在等待上游时也能发出取消。
+// 独立于 Worker 执行槽，所有槽都在等待上游时也能发出取消；完全空闲（无活跃或占用会话的
+// Run）时跳过每秒 DispatchGuard 探测，避免空闲态反复扫描磁盘维护目录。
 func (m *Manager) maintenanceLoop() {
 	defer close(m.maintenanceDone)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
-		m.mu.Lock()
-		guard := m.deps.DispatchGuard
-		m.mu.Unlock()
+		guard := m.maintenanceGuardIfNeeded()
 		if guard != nil && updateMaintenanceError(guard()) {
 			m.mu.Lock()
 			if !m.closed && !m.storageError {
@@ -37,6 +36,32 @@ func (m *Manager) maintenanceLoop() {
 		case <-ticker.C:
 		}
 	}
+}
+
+func (m *Manager) maintenanceGuardIfNeeded() func() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.storageError || m.deps.DispatchGuard == nil {
+		return nil
+	}
+	if len(m.executions) > 0 {
+		return m.deps.DispatchGuard
+	}
+	if m.unsubCommits != nil && m.maintenanceCheckedSeq == m.maintenanceCommitSeq.Load() {
+		return nil
+	}
+	seq := m.maintenanceCommitSeq.Load()
+	runs, err := readView(m.ctx, m.store).MaintenanceRuns(m.ctx)
+	if err != nil {
+		return m.deps.DispatchGuard
+	}
+	if len(runs) == 0 {
+		if m.unsubCommits != nil {
+			m.maintenanceCheckedSeq = seq
+		}
+		return nil
+	}
+	return m.deps.DispatchGuard
 }
 
 func (m *Manager) interruptForMaintenanceLocked() {

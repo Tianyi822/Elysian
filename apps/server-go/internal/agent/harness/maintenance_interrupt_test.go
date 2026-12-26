@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"elysian/server/internal/agent/harness/model"
 	hstate "elysian/server/internal/agent/harness/state"
@@ -61,6 +62,28 @@ func TestUpdateInterruptsActiveAndQueuedChatsWithoutAutomaticResume(t *testing.T
 	}
 	if run := runtimeFinished(t, m, continued.ID); run.Status != StateSucceeded {
 		t.Fatalf("手动续接失败: %+v", run)
+	}
+}
+
+func TestMaintenanceLoopSkipsDispatchGuardWhenIdle(t *testing.T) {
+	var calls atomic.Int32
+	m, _, _ := agentManager(t, func(context.Context, model.Profile, model.Request) (model.Response, error) {
+		return finalReply("ok"), nil
+	}, func(d *Deps) {
+		d.DispatchGuard = func() error {
+			calls.Add(1)
+			return nil
+		}
+	})
+	if m.unsubCommits == nil {
+		t.Fatal("测试夹具未实现 CommitObserver，maintenanceLoop 快路径未被覆盖")
+	}
+	// 等待启动期初始建会话与首次 worker 检查落定后再清零，观测纯空闲窗口。
+	time.Sleep(150 * time.Millisecond)
+	calls.Store(0)
+	time.Sleep(1300 * time.Millisecond)
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("无活跃或排队任务时 maintenanceLoop 不应每秒调用 DispatchGuard，实际调用 %d 次", got)
 	}
 }
 
