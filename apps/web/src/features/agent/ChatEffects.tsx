@@ -75,26 +75,12 @@ export function ChatSendButton({ label, disabled, onPress }: { label: string; di
   const reducedMotion = useReducedMotion()
   const supported = !disabled && !reducedMotion && typeof WebGL2RenderingContext !== 'undefined'
   const MetalFx = metalModule.useModule(supported && visible)?.MetalFx
-  const [hovered, setHovered] = useState(false)
-  const [focused, setFocused] = useState(false)
-  const [idle, setIdle] = useState(false)
-  const engaged = hovered || focused
-  useEffect(() => {
-    if (!supported) { setHovered(false); setFocused(false); setIdle(false); return }
-    if (!MetalFx || !visible || engaged || idle) return
-    const timer = setTimeout(() => setIdle(true), 2000)
-    return () => clearTimeout(timer)
-  }, [supported, MetalFx, visible, engaged, idle])
-  return <div className="chat-send-slot"
-    onPointerEnter={event => { if (event.pointerType !== 'touch') setHovered(true) }}
-    onPointerLeave={() => { setHovered(false); setIdle(false) }} onPointerCancel={() => { setHovered(false); setIdle(false) }}
-    onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setIdle(false) }}
-    onPointerDown={() => setIdle(false)}>
+  return <div className="chat-send-slot">
     {/* MetalFx 的内容层会重新启用指针事件，整棵装饰层应跳过点击命中。 */}
     {supported && MetalFx && (
       <MetalFx className="chat-send-metal" inert aria-hidden="true" variant="circle" preset="chromatic"
         theme={theme} strength={1} glowGain={0.55} innerShadow normalizeHostStyles={false}
-        style={{ background: 'transparent' }} paused={!visible || (idle && !engaged)}>
+        style={{ background: 'transparent' }} paused={!visible}>
         <span className="chat-send-silhouette" />
       </MetalFx>
     )}
