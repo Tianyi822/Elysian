@@ -257,6 +257,17 @@ func (s *store) failRecords(err error) error {
 	return fault
 }
 
+func verifyRecordDir(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return recordIntegrity("记录目录必须是真实目录")
+	}
+	return nil
+}
+
 func recordDirectory(path string) error {
 	if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
 		return err
@@ -359,44 +370,56 @@ func (s *store) recordOwners(query string) ([]recordOwner, error) {
 	return owners, rows.Err()
 }
 
-func (s *store) cleanupRecords() error {
+func (s *store) cleanupRecords() (bool, error) {
 	owners, err := s.recordOwners("SELECT owner_kind,owner_id FROM agent_record_cleanup ORDER BY owner_kind,owner_id")
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, owner := range owners {
 		path, err := s.recordPath(owner)
 		if err != nil {
-			return err
+			return len(owners) > 0, err
+		}
+		if err := verifyRecordDir(s.recordsRoot); err != nil {
+			return len(owners) > 0, err
+		}
+		if err := verifyRecordDir(filepath.Dir(path)); err != nil {
+			return len(owners) > 0, err
 		}
 		if info, err := os.Lstat(path); err == nil {
 			if !info.Mode().IsRegular() {
-				return recordIntegrity("待清理的记录文件不是普通文件")
+				return len(owners) > 0, recordIntegrity("待清理的记录文件不是普通文件")
 			}
 			if err := os.Remove(path); err != nil {
-				return err
+				return len(owners) > 0, err
 			}
 		} else if !os.IsNotExist(err) {
-			return err
+			return len(owners) > 0, err
 		}
 		if err := syncRecordDir(filepath.Dir(path)); err != nil {
-			return err
+			return len(owners) > 0, err
 		}
 		if _, err := s.db.Exec("DELETE FROM agent_record_watermarks WHERE owner_kind=? AND owner_id=?", owner.kind, owner.id); err != nil {
-			return err
+			return len(owners) > 0, err
 		}
 		if _, err := s.db.Exec("DELETE FROM agent_record_cleanup WHERE owner_kind=? AND owner_id=?", owner.kind, owner.id); err != nil {
-			return err
+			return len(owners) > 0, err
 		}
 	}
-	return nil
+	return len(owners) > 0, nil
 }
 
 func (s *store) reconcileRecords(all bool) error {
+	_, err := s.reconcileRecordsReport(all)
+	return err
+}
+
+func (s *store) reconcileRecordsReport(all bool) (bool, error) {
 	s.recordsMu.Lock()
 	defer s.recordsMu.Unlock()
-	if err := s.cleanupRecords(); err != nil {
-		return err
+	cleaned, err := s.cleanupRecords()
+	if err != nil {
+		return cleaned, err
 	}
 	query := "SELECT owner_kind,owner_id FROM agent_record_dirty ORDER BY owner_kind,owner_id"
 	if all {
@@ -404,19 +427,26 @@ func (s *store) reconcileRecords(all bool) error {
 	}
 	owners, err := s.recordOwners(query)
 	if err != nil {
-		return err
+		return cleaned, err
 	}
+	worked := cleaned || len(owners) > 0
 	for _, owner := range owners {
 		if err := s.reconcileRecordOwner(owner, all); err != nil {
-			return fmt.Errorf("核对 %s %s 的 JSONL 记录失败：%w", owner.kind, owner.id, err)
+			return worked, fmt.Errorf("核对 %s %s 的 JSONL 记录失败：%w", owner.kind, owner.id, err)
 		}
 	}
-	return nil
+	return worked, nil
 }
 
 func (s *store) reconcileRecordOwner(owner recordOwner, verifyAll bool) error {
 	path, err := s.recordPath(owner)
 	if err != nil {
+		return err
+	}
+	if err := verifyRecordDir(s.recordsRoot); err != nil {
+		return err
+	}
+	if err := verifyRecordDir(filepath.Dir(path)); err != nil {
 		return err
 	}
 	f, created, err := openRecordFile(path)

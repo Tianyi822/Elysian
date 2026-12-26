@@ -75,26 +75,45 @@ func (s *store) startRecordWorker(notify func()) {
 		defer close(s.recordDone)
 		delays := []time.Duration{time.Second, 2 * time.Second, 5 * time.Second, 10 * time.Second, 30 * time.Second}
 		attempt := 0
+		prepared := s.recordsFault() == nil
+		firstRun := true
 		for {
 			s.recordsStateMu.RLock()
 			permanent := s.recordsPermanent
 			s.recordsStateMu.RUnlock()
 			if !permanent {
-				err := s.prepareRecords()
+				wasFault := s.recordsFault() != nil
+				var err error
+				var worked bool
+				if !prepared || wasFault {
+					err = s.prepareRecords()
+					if err == nil {
+						prepared = true
+					}
+				}
 				if err == nil {
-					err = s.reconcileRecords(false)
+					worked, err = s.reconcileRecordsReport(false)
 				}
 				if err != nil {
+					prepared = false
+					firstRun = false
 					s.failRecords(err)
+					s.signalProgress()
+					if notify != nil {
+						notify()
+					}
 				} else {
 					s.recordsStateMu.Lock()
 					s.recordsErr = nil
 					s.recordsStateMu.Unlock()
 					attempt = 0
-				}
-				s.signalProgress()
-				if notify != nil {
-					notify()
+					if firstRun || worked || wasFault {
+						s.signalProgress()
+						if notify != nil {
+							notify()
+						}
+					}
+					firstRun = false
 				}
 			}
 			delay := delays[min(attempt, len(delays)-1)]
