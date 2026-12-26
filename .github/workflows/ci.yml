@@ -1,0 +1,66 @@
+name: 日常验证
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Web 类型、测试和正式装配
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.2'
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run test
+      - name: 构建正式 Web 并检查入口和路由体积
+        env:
+          ELYSIAN_DOCKER: '1'
+        run: |
+          (cd apps/web && bun run build --manifest --outDir "$RUNNER_TEMP/web-analysis")
+          python3 scripts/web-size.py --check "$RUNNER_TEMP/web-analysis"
+
+  go:
+    name: Linux 格式、静态分析、编译和测试
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: 构建项目开发镜像
+        run: docker build -t elysian-go-ci -f apps/server-go/Dockerfile.go-dev .
+      - name: 在独立容器内运行全量门禁和并发回归
+        # 只读挂载源码，容器不接入开发栈的 Docker 套接字、网络管理权限和数据卷。
+        run: |
+          docker run --rm -i -v "$GITHUB_WORKSPACE:/app:ro" -w /app/apps/server-go \
+            -e ELYSIAN_DOCKER=1 elysian-go-ci bash -euo pipefail -s <<'GATE'
+          mkdir -p /var/lib/elysian/{data,logs,state,backups,tmp,config}
+          ln -s /var/lib/elysian /root/.Elysian
+          go mod download
+          unformatted="$(gofmt -l .)"
+          if [[ -n "$unformatted" ]]; then
+            printf '以下文件未通过 gofmt\n%s\n' "$unformatted" >&2
+            exit 1
+          fi
+          go vet ./...
+          go build ./...
+          go test ./...
+          go test -race -run '^Test(ChatOutput|ChatRun|AgentStreamCallbacks|CommitObserver|CommitNotifier|RecordWorker|MaintenanceLoop|PanelStoreRecordsCache|DiscoveryUses|TransferCloseCancels|SessionStream|EventsSSE|RuntimeClose)' \
+            ./internal/agent/harness ./internal/agent/harness/sessionstore/sqlite \
+            ./internal/panel ./internal/database ./internal/files ./internal/auth ./internal/app
+          GATE
