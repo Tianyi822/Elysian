@@ -1958,10 +1958,10 @@
     }
   },
   "platform_sample": {
-    "digest": "606c2a2eeb7b156a5d17d6ac84b9d3f1d0f1cc0580a051284269acb996b3fe65",
+    "digest": "1973fec9f8eed56087800187661aa55371f686b4ddf4a5b49812bd2cc54d7ed6",
     "schema": {
       "name": "platform_sample",
-      "description": "读取平台运行采样：scope=process 只读面板进程内存（RSS、Go 堆与 GC，无阻塞等待，缺省）；scope=host 读运行环境内存、CPU 使用率与负载、磁盘挂载占用（含约 200ms 采样等待）；scope=both 两者都返回，查询平台占用或平台性能时使用。读数为 Linux 内核视角，容器内不代表物理宿主；不提供面板进程 CPU 使用率，也不能用系统值冒充或近似代替",
+      "description": "读取平台运行采样：scope=process 读面板进程内存（RSS、Go 堆与 GC）与面板进程 CPU 使用率（约 200ms 采样窗口，含单核口径 cpu.usagePercent、折合全部核心占比 cpu.hostSharePercent 及累计 CPU 秒数，缺省）；scope=host 读运行环境内存、CPU 使用率与负载、磁盘挂载占用（约 200ms 采样窗口）；scope=both 共用同一次 200ms 采样窗口同时返回两者，查询平台占用或平台性能时使用。读数为 Linux 内核视角，容器内不代表物理宿主",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -1983,7 +1983,7 @@
         "effect": "read",
         "exposure": "agent",
         "backend": "domain",
-        "version": "1",
+        "version": "2",
         "readOnly": true,
         "default": true
       }

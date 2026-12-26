@@ -67,9 +67,18 @@ func TestSampleScopesConsumeBackendTicketOnce(t *testing.T) {
 			if err != nil || json.Unmarshal(encoded, &sample) != nil {
 				t.Fatalf("进程采样无效：%v", value)
 			}
-			for _, field := range []string{"rssMb", "heapUsedMb", "heapTotalMb", "gcCount", "sampledAt"} {
+			for _, field := range []string{"rssMb", "heapUsedMb", "heapTotalMb", "gcCount", "sampledAt", "cpu"} {
 				if _, ok := sample[field]; !ok {
 					t.Errorf("进程采样缺少 %s", field)
+				}
+			}
+			cpu, ok := sample["cpu"].(map[string]any)
+			if !ok {
+				t.Fatalf("进程采样 cpu 格式无效：%v", sample["cpu"])
+			}
+			for _, field := range []string{"usagePercent", "hostSharePercent", "cores", "sampleWindowMs", "userSeconds", "systemSeconds"} {
+				if _, ok := cpu[field]; !ok {
+					t.Errorf("进程 CPU 采样缺少 %s", field)
 				}
 			}
 		}
@@ -114,7 +123,7 @@ func TestSampleDescriptorExcludesRetiredNames(t *testing.T) {
 	if !ok {
 		t.Fatal("platform_sample 未注册")
 	}
-	if sample.Metadata != (tools.Metadata{Domain: "platform", Backend: "domain", Action: "sample", Effect: "read", Exposure: "agent", ReadOnly: true, Default: true, Version: "1"}) {
+	if sample.Metadata != (tools.Metadata{Domain: "platform", Backend: "domain", Action: "sample", Effect: "read", Exposure: "agent", ReadOnly: true, Default: true, Version: "2"}) {
 		t.Fatalf("sample 元数据不符：%+v", sample.Metadata)
 	}
 	properties, _ := sample.Parameters["properties"].(map[string]any)

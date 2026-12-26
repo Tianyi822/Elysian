@@ -29,11 +29,11 @@ func TestAgentSystemGolden(t *testing.T) {
 		{"continuous-on-demand-v2", Run{DriverVersion: "v2", SessionID: "session", BudgetPolicy: continuousBudgetPolicy, RecoveryPolicy: continuousRecoveryPolicy,
 			Snapshot: &CapabilitySnapshot{ToolLoading: onDemandToolsV2, Tools: []Capability{platform, pull,
 				builtin("database_instance_create", "database"), builtin("database_instances", "database"), builtin("database_provision", "database"),
-				userInputCapability(), planCapability(), taskHistoryCapability(), toolSearchCapability()}}}, "d6878e4178e7dde8b3a049867cbf20e57155a7151af89a1fe72f8452224113f9"},
+				userInputCapability(), planCapability(), taskHistoryCapability(), toolSearchCapability()}}}, "fa4bb6e27049400e5fc55568db3f8c066e176c0dd4e01f4202c7095a94e70e93"},
 		{"native-host", Run{DriverVersion: "v2", SessionID: "chat",
 			Snapshot: &CapabilitySnapshot{Tools: []Capability{builtin("host_exec", "host")}}}, "743f5e2d00d9e3a403c7afb347367f7020a10503d8d8cbf878f7aac4adad9c5c"},
 		{"workflow", Run{DriverVersion: "v2", WorkflowID: "workflow",
-			Snapshot: &CapabilitySnapshot{ToolLoading: onDemandToolsV2, Tools: []Capability{platform, pull, toolSearchCapability()}}}, "fa53217ae468844859f85fbd3d15c9a6d50effca15fea69eb834001b0be415dd"},
+			Snapshot: &CapabilitySnapshot{ToolLoading: onDemandToolsV2, Tools: []Capability{platform, pull, toolSearchCapability()}}}, "cc00ad14f2d7e948718b95ac27c48c3e31205daef087caa34fa8fd97477aa2f8"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &agentExecution{run: tc.run}

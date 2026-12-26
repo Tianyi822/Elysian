@@ -37,12 +37,12 @@ func New(c *kardia.Context, deps Deps, _ Config) (*Service, error) {
 		},
 	}, {
 		Name:        "platform_sample",
-		Description: "读取平台运行采样：scope=process 只读面板进程内存（RSS、Go 堆与 GC，无阻塞等待，缺省）；scope=host 读运行环境内存、CPU 使用率与负载、磁盘挂载占用（含约 200ms 采样等待）；scope=both 两者都返回，查询平台占用或平台性能时使用。读数为 Linux 内核视角，容器内不代表物理宿主；不提供面板进程 CPU 使用率，也不能用系统值冒充或近似代替",
+		Description: "读取平台运行采样：scope=process 读面板进程内存（RSS、Go 堆与 GC）与面板进程 CPU 使用率（约 200ms 采样窗口，含单核口径 cpu.usagePercent、折合全部核心占比 cpu.hostSharePercent 及累计 CPU 秒数，缺省）；scope=host 读运行环境内存、CPU 使用率与负载、磁盘挂载占用（约 200ms 采样窗口）；scope=both 共用同一次 200ms 采样窗口同时返回两者，查询平台占用或平台性能时使用。读数为 Linux 内核视角，容器内不代表物理宿主",
 		Parameters: tools.Schema{Type: tools.SchemaObject, Properties: map[string]tools.Schema{
 			"scope": {Type: tools.SchemaString, Enum: tools.EnumOf("process", "host", "both"), Description: "采样范围，缺省 process"},
 		}},
-		Metadata:    tools.Metadata{Domain: "platform", Action: "sample", Effect: "read", Exposure: "agent", ReadOnly: true, Default: true, Version: "1"},
-		SearchNames: []string{"平台占用", "平台性能", "进程内存", "面板内存", "系统概览", "CPU 使用率", "系统负载", "磁盘占用"},
+		Metadata:    tools.Metadata{Domain: "platform", Action: "sample", Effect: "read", Exposure: "agent", ReadOnly: true, Default: true, Version: "2"},
+		SearchNames: []string{"平台占用", "平台性能", "进程内存", "面板内存", "进程 CPU", "面板 CPU", "CPU 占比", "系统概览", "CPU 使用率", "系统负载", "磁盘占用"},
 		Handler: func(c *kardia.Context, args tools.Arguments) (any, error) {
 			scope, _ := tools.StringArg(args, "scope")
 			wantProcess, wantHost, err := sampleScope(scope)
