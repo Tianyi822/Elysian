@@ -133,6 +133,29 @@ describe('EasyUI 收纳导航 GooeySelect', () => {
     await user.click(options[0]!)
     expect(onSelect).toHaveBeenCalledExactlyOnceWith('session-a')
   })
+
+  it('按压缩放触发器时，融合层按未缩放外框定位，不会向右错位凸出', async () => {
+    const user = userEvent.setup()
+    render(<GooeySelect ariaLabel="终端会话" items={[
+      { value: 's1', label: 'root@host 1' },
+      { value: 's2', label: 'root@host 2' },
+    ]} value="s1" onSelect={() => {}} />)
+    const trigger = screen.getByTestId('gooey-menu-trigger')
+    const anchor = trigger.parentElement!
+    const anchorRect = { left: 72, top: 16, right: 348, bottom: 48, width: 276, height: 32, x: 72, y: 16, toJSON: () => ({}) } as DOMRect
+    // 模拟 PressButton 点击压缩瞬间：按钮自身中心缩放导致 getBoundingClientRect().left 右移。
+    const compressedButtonRect = { left: 81.5, top: 17.5, right: 338.5, bottom: 46.5, width: 257, height: 29, x: 81.5, y: 17.5, toJSON: () => ({}) } as DOMRect
+    const anchorSpy = vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(anchorRect)
+    const triggerSpy = vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(compressedButtonRect)
+    try {
+      await user.click(trigger)
+      const surfaceLayer = screen.getByTestId('gooey-menu-surface').parentElement!
+      expect(surfaceLayer).toHaveStyle({ left: '72px', top: '16px' })
+    } finally {
+      anchorSpy.mockRestore()
+      triggerSpy.mockRestore()
+    }
+  })
 })
 
 const modelItems = [

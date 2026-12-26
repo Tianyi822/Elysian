@@ -176,6 +176,7 @@ export const GooeyMenu: React.FC<GooeyMenuProps> = ({
     Math.max(0, options.indexOf(value ?? defaultValue ?? options[0] ?? ''))
   );
   const containerRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const contains = useCallback((target: Node | null) =>
@@ -229,8 +230,11 @@ export const GooeyMenu: React.FC<GooeyMenuProps> = ({
     setSettling(true);
     const button = triggerRef.current;
     if (!button) return;
+    const anchor = anchorRef.current ?? button;
     const measure = () => {
-      const rect = button.getBoundingClientRect();
+      // Measure the untransformed wrapper so PressButton's tap-scale spring
+      // cannot shift placement.left/top while the button rebounds to scale(1).
+      const rect = anchor.getBoundingClientRect();
       // Ancestor CSS/container queries can hide a still-mounted navigation.
       for (let element: HTMLElement | null = button; element; element = element.parentElement) {
         if (element.hidden || getComputedStyle(element).display === 'none') {
@@ -253,7 +257,7 @@ export const GooeyMenu: React.FC<GooeyMenuProps> = ({
       setPlacement(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
     };
     measure();
-    const cleanup = observeElementSize([button], measure);
+    const cleanup = observeElementSize(anchor === button ? [button] : [anchor, button], measure);
     window.addEventListener('resize', measure);
     window.visualViewport?.addEventListener('resize', measure);
     const onScroll = (event: Event) => { if (event.target !== listRef.current) measure(); };
@@ -444,7 +448,7 @@ export const GooeyMenu: React.FC<GooeyMenuProps> = ({
         </defs>
       </svg>
 
-      <div className="relative max-w-full" style={hasCustomTrigger ? undefined : { width, height: PILL_H }}>
+      <div ref={anchorRef} className="relative max-w-full" style={hasCustomTrigger ? undefined : { width, height: PILL_H }}>
         {/* Gooey Surface Layer - Pure Solid Blobs for fast 60fps GPU rasterization */}
         {renderLayer(<div
           aria-hidden="true"
