@@ -118,8 +118,36 @@ export const useCronStore = create<CronState>((set, get) => {
   const runsGuard = createRequestGuard()
   const logsGuard = createRequestGuard()
   const runsSeqByJob = new Map<string, number>()
-  const logsSeqByRun = new Map<string, number>()
+  // 保留最近请求的任务归属，历史列表翻页或裁剪后仍能回收日志。
+  const logRequests = new Map<string, { jobId: string }>()
   let pendingLoad: { gateway: ElysianGateway; auth: number; promise: Promise<void> } | undefined
+
+  function advanceRunsSequence(jobId: string) {
+    const seq = (runsSeqByJob.get(jobId) ?? 0) + 1
+    runsSeqByJob.set(jobId, seq)
+    return seq
+  }
+
+  // 写入回执生效后，之前的列表快照不能再提交或供后续刷新复用。
+  function commitJobs(update: (state: CronState) => Partial<CronState>, changedHistory?: string) {
+    pendingLoad = undefined
+    if (changedHistory) advanceRunsSequence(changedHistory)
+    set((state) => ({ ...update(state), refreshing: false }))
+  }
+
+  function commitDeletion(jobId: string) {
+    const logPagesByRun = { ...get().logPagesByRun }
+    for (const [runId, request] of logRequests) {
+      if (request.jobId !== jobId) continue
+      logRequests.delete(runId)
+      delete logPagesByRun[runId]
+    }
+    commitJobs((state) => ({
+      jobs: state.jobs.filter((job) => job.id !== jobId),
+      runsByJob: withoutJobRuns(state.runsByJob, jobId),
+      logPagesByRun,
+    }), jobId)
+  }
 
   function freezeTargets(jobIds: readonly string[]): { id: string; name: string }[] {
     const jobs = get().jobs
@@ -224,7 +252,7 @@ export const useCronStore = create<CronState>((set, get) => {
       runsGuard.invalidate()
       logsGuard.invalidate()
       runsSeqByJob.clear()
-      logsSeqByRun.clear()
+      logRequests.clear()
       pendingLoad = undefined
       set({ ...initialDisplay })
     },
@@ -281,7 +309,9 @@ export const useCronStore = create<CronState>((set, get) => {
       const current = mutations.capture()
       const created = await gateway.cron.createJob(input)
       if (!current()) return undefined
-      set((state) => ({ jobs: [...state.jobs, created] }))
+      commitJobs((state) => ({
+        jobs: state.jobs.some((job) => job.id === created.id) ? state.jobs : [...state.jobs, created],
+      }))
       notify(`定时任务「${created.name}」已创建`)
       return created
     },
@@ -290,7 +320,7 @@ export const useCronStore = create<CronState>((set, get) => {
       const current = mutations.capture()
       const updated = await gateway.cron.updateJob(jobId, input)
       if (!current()) return undefined
-      set((state) => ({
+      commitJobs((state) => ({
         jobs: state.jobs.map((job) => (job.id === updated.id ? updated : job)),
       }))
       notify(`定时任务「${updated.name}」已更新`)
@@ -305,7 +335,7 @@ export const useCronStore = create<CronState>((set, get) => {
       try {
         const updated = await gateway.cron.setEnabled(jobId, enabled)
         if (!current()) return undefined
-        set((state) => ({
+        commitJobs((state) => ({
           jobs: state.jobs.map((job) => (job.id === updated.id ? updated : job)),
         }))
         notify(`定时任务「${updated.name}」已${enabled ? '启用' : '停用'}`)
@@ -327,10 +357,7 @@ export const useCronStore = create<CronState>((set, get) => {
       try {
         await gateway.cron.deleteJob(jobId)
         if (!current()) return false
-        set((state) => ({
-          jobs: state.jobs.filter((job) => job.id !== jobId),
-          runsByJob: withoutJobRuns(state.runsByJob, jobId),
-        }))
+        commitDeletion(jobId)
         notify(`定时任务「${label}」已删除`)
         return true
       } catch (error) {
@@ -350,14 +377,14 @@ export const useCronStore = create<CronState>((set, get) => {
       try {
         const run = await gateway.cron.runNow(jobId, requestId)
         if (!current()) return undefined
-        set((state) => {
+        commitJobs((state) => {
           const prevRuns = state.runsByJob[jobId] ?? []
           const nextRuns = [run, ...prevRuns.filter((item) => item.id !== run.id)]
           return {
             runsByJob: { ...state.runsByJob, [jobId]: nextRuns },
             jobs: state.jobs.map((job) => (job.id === jobId ? { ...job, lastRun: toRunSummary(run) } : job)),
           }
-        })
+        }, jobId)
         notify(`定时任务「${label}」已触发执行`)
         return run
       } catch (error) {
@@ -376,7 +403,7 @@ export const useCronStore = create<CronState>((set, get) => {
       try {
         const run = await gateway.cron.cancelRun(jobId, runId)
         if (!current()) return undefined
-        set((state) => {
+        commitJobs((state) => {
           const prevRuns = state.runsByJob[jobId]
           const nextRunsByJob = prevRuns
             ? { ...state.runsByJob, [jobId]: prevRuns.map((item) => (item.id === run.id ? run : item)) }
@@ -389,7 +416,7 @@ export const useCronStore = create<CronState>((set, get) => {
                 : job,
             ),
           }
-        })
+        }, jobId)
         notify('已中止定时任务执行')
         return run
       } catch (error) {
@@ -401,8 +428,7 @@ export const useCronStore = create<CronState>((set, get) => {
     },
 
     async loadRuns(gateway, jobId, limit, options) {
-      const seq = (runsSeqByJob.get(jobId) ?? 0) + 1
-      runsSeqByJob.set(jobId, seq)
+      const seq = advanceRunsSequence(jobId)
       const isActive = runsGuard.capture()
       try {
         const runs = await gateway.cron.listRuns(jobId, limit)
@@ -420,12 +446,13 @@ export const useCronStore = create<CronState>((set, get) => {
     },
 
     async loadRunLogs(gateway, jobId, runId, offset = 0, options) {
-      const seq = (logsSeqByRun.get(runId) ?? 0) + 1
-      logsSeqByRun.set(runId, seq)
+      const request = { jobId }
+      logRequests.set(runId, request)
       const isActive = logsGuard.capture()
+      const current = () => isActive() && logRequests.get(runId) === request
       try {
         const page = await gateway.cron.readRunLogs(jobId, runId, offset)
-        if (!isActive() || logsSeqByRun.get(runId) !== seq) return undefined
+        if (!current()) return undefined
         set((state) => {
           const prev = state.logPagesByRun[runId]
           const merged: CronRunLogsPage =
@@ -438,7 +465,7 @@ export const useCronStore = create<CronState>((set, get) => {
         })
         return page
       } catch (error) {
-        if (!options?.silent && isActive() && logsSeqByRun.get(runId) === seq) {
+        if (!options?.silent && current()) {
           notify(messageOf(error, '读取执行日志失败'), 'danger')
         }
         return undefined
@@ -448,7 +475,7 @@ export const useCronStore = create<CronState>((set, get) => {
     batchSetEnabled(gateway, jobIds, enabled, options) {
       return runBatch(enabled ? 'enable' : 'disable', jobIds, 'togglingIds', async (id) => {
         const updated = await gateway.cron.setEnabled(id, enabled)
-        return () => set((state) => ({
+        return () => commitJobs((state) => ({
           jobs: state.jobs.map((job) => (job.id === updated.id ? updated : job)),
         }))
       }, options)
@@ -457,10 +484,7 @@ export const useCronStore = create<CronState>((set, get) => {
     batchDelete(gateway, jobIds, options) {
       return runBatch('delete', jobIds, 'runningActionIds', async (id) => {
         await gateway.cron.deleteJob(id)
-        return () => set((state) => ({
-          jobs: state.jobs.filter((job) => job.id !== id),
-          runsByJob: withoutJobRuns(state.runsByJob, id),
-        }))
+        return () => commitDeletion(id)
       }, options)
     },
   }

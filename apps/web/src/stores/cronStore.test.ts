@@ -284,3 +284,167 @@ describe('cronStore 批量执行回执、会话清理与局部刷新', () => {
     expect(useMessageStore.getState().messages).toHaveLength(0)
   })
 })
+
+describe('删除任务时回收日志', () => {
+  const page: CronRunLogsPage = { lines: ['a\n'], next: 2, total: 4, truncated: false, status: 'succeeded' }
+
+  it.each(['成功', '失败'])('删除后丢弃首次与续读的迟到%s响应，同时清理已裁剪的缓存', async (result) => {
+    const pending = deferred<CronRunLogsPage>()
+    const gateway = gatewayWithCron({
+      readRunLogs: async (_, id, offset) => id === 'first' || offset ? pending.promise : page,
+      deleteJob: async () => {},
+    })
+    const store = useCronStore.getState()
+    await store.loadRunLogs(gateway, 'a', 'pruned')
+    await store.loadRunLogs(gateway, 'a', 'recent')
+    const first = store.loadRunLogs(gateway, 'a', 'first')
+    const more = store.loadRunLogs(gateway, 'a', 'recent', 2)
+    expect(await store.deleteJob(gateway, 'a')).toBe(true)
+    expect(useCronStore.getState().logPagesByRun).toEqual({})
+    if (result === '成功') pending.resolve({ ...page, next: 4 })
+    else pending.reject(new Error('已删除的日志'))
+    expect(await Promise.all([first, more])).toEqual([undefined, undefined])
+    expect(useCronStore.getState().logPagesByRun).toEqual({})
+    expect(useMessageStore.getState().messages.map(item => item.tone)).toEqual(['success'])
+  })
+
+  it('批量部分失败仅清理成功项，其他任务继续按原偏移读取', async () => {
+    const more = deferred<CronRunLogsPage>()
+    const gateway = gatewayWithCron({
+      readRunLogs: async (_, __, offset) => offset ? more.promise : page,
+      deleteJob: async (id) => { if (id === 'b') throw new Error('正在运行') },
+    })
+    const store = useCronStore.getState()
+    for (const id of ['a', 'b', 'c']) await store.loadRunLogs(gateway, id, 'run-' + id)
+    const reading = store.loadRunLogs(gateway, 'b', 'run-b', 2)
+    const receipt = await store.batchDelete(gateway, ['a', 'b', 'c'])
+    expect(receipt).toMatchObject({ succeededCount: 1, failedCount: 1, pendingCount: 1 })
+    more.resolve({ ...page, lines: ['b\n'], next: 4 })
+    await reading
+    expect(useCronStore.getState().logPagesByRun).toEqual({
+      'run-b': { ...page, lines: ['a\n', 'b\n'], next: 4 }, 'run-c': page,
+    })
+  })
+
+  it('登录替换后旧请求不覆盖同一执行的新日志', async () => {
+    const pending = deferred<CronRunLogsPage>()
+    const gateway = gatewayWithCron({ readRunLogs: vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(page) })
+    const store = useCronStore.getState()
+    const reading = store.loadRunLogs(gateway, 'a', 'r')
+    clearPrivateDisplays()
+    await store.loadRunLogs(gateway, 'a', 'r')
+    pending.resolve({ ...page, lines: ['old'] })
+    expect(await reading).toBeUndefined()
+    expect(useCronStore.getState().logPagesByRun).toEqual({ r: page })
+  })
+})
+
+describe('列表回读与已确认写入的顺序', () => {
+  const actions = ['启停', '新建', '编辑', '删除', '执行', '中止', '批量启停', '批量删除']
+  it.each(actions.flatMap(action => ['成功', '失败'].map(result => ({ action, result }))))('$action 后迟到的列表$result不能覆盖结果', async ({ action, result }) => {
+    const job = makeJob('a', '原任务')
+    const run = makeRun('r', job.id)
+    if (action === '中止') job.lastRun = run
+    const old = deferred<ScheduledJobListReport>()
+    const listJobs = vi.fn(() => old.promise)
+    const created = makeJob('b', '新任务')
+    const edited = makeJob('a', '编辑后')
+    const gateway = gatewayWithCron({
+      listJobs, setEnabled: async () => makeJob('a', '原任务', false),
+      createJob: async () => created, updateJob: async () => edited,
+      deleteJob: async () => {}, runNow: async () => run,
+      cancelRun: async () => ({ ...run, status: 'cancelled' }),
+    })
+    useCronStore.setState({ jobs: [job], status: 'ready' })
+    const store = useCronStore.getState()
+    const pending = store.load(gateway, { silent: true })
+    expect(store.load(gateway)).toBe(pending)
+    const input = { ...edited, env: [] }
+    switch (action) {
+      case '启停': await store.setEnabled(gateway, 'a', false); break
+      case '新建': await store.createJob(gateway, input); break
+      case '编辑': await store.updateJob(gateway, 'a', input); break
+      case '删除': await store.deleteJob(gateway, 'a'); break
+      case '执行': await store.runNow(gateway, 'a'); break
+      case '中止': await store.cancelRun(gateway, 'a', 'r'); break
+      case '批量启停': await store.batchSetEnabled(gateway, ['a'], false); break
+      case '批量删除': await store.batchDelete(gateway, ['a']); break
+    }
+    const confirmed = useCronStore.getState().jobs
+    expect(confirmed).not.toEqual([job])
+    const messages = useMessageStore.getState().messages
+    if (result === '成功') old.resolve({ jobs: [job], timezone: 'UTC' })
+    else old.reject(new Error('迟到的列表错误'))
+    await pending
+    expect(useCronStore.getState()).toMatchObject({ jobs: confirmed, refreshing: false, errorMessage: undefined })
+    expect(useMessageStore.getState().messages).toEqual(messages)
+  })
+
+  it('批量删除第二项失败前，首项成功即阻止旧列表回填', async () => {
+    const jobs = [makeJob('a', '第一项'), makeJob('b', '第二项')]
+    const old = deferred<ScheduledJobListReport>()
+    const second = deferred<void>()
+    const started = deferred<void>()
+    const gateway = gatewayWithCron({
+      listJobs: () => old.promise,
+      deleteJob: async id => {
+        if (id === 'b') {
+          started.resolve()
+          await second.promise
+        }
+      },
+    })
+    useCronStore.setState({ jobs, status: 'ready' })
+    const store = useCronStore.getState()
+    const read = store.load(gateway)
+    const batch = store.batchDelete(gateway, ['a', 'b'])
+    await started.promise
+    old.resolve({ jobs, timezone: 'UTC' })
+    await read
+    expect(useCronStore.getState()).toMatchObject({ jobs: [jobs[1]], refreshing: false })
+    second.reject(new Error('正在运行'))
+    expect(await batch).toMatchObject({ succeededCount: 1, failedCount: 1 })
+    expect(useCronStore.getState().jobs).toEqual([jobs[1]])
+  })
+
+  it.each(['执行', '中止', '删除', '批量删除'])('%s后旧历史不能覆盖详情中的执行回执', async action => {
+    const run = makeRun('r', 'a')
+    const history = deferred<readonly ScheduledRun[]>()
+    const gateway = gatewayWithCron({
+      listRuns: () => history.promise, runNow: async () => run,
+      cancelRun: async () => ({ ...run, status: 'cancelled' }), deleteJob: async () => {},
+    })
+    useCronStore.setState({ jobs: [makeJob('a', '任务')], runsByJob: { a: [run] }, status: 'ready' })
+    const store = useCronStore.getState()
+    const pending = store.loadRuns(gateway, 'a')
+    if (action === '执行') await store.runNow(gateway, 'a')
+    if (action === '中止') await store.cancelRun(gateway, 'a', 'r')
+    if (action === '删除') await store.deleteJob(gateway, 'a')
+    if (action === '批量删除') await store.batchDelete(gateway, ['a'])
+    const confirmed = useCronStore.getState().runsByJob
+    history.resolve(action === '执行' ? [] : [run])
+    await pending
+    expect(useCronStore.getState().runsByJob).toEqual(confirmed)
+  })
+
+  it('写后新刷新不合并到旧请求，迟到的失败不结束新刷新或发消息', async () => {
+    const old = deferred<ScheduledJobListReport>()
+    const fresh = deferred<ScheduledJobListReport>()
+    const listJobs = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise)
+    const gateway = gatewayWithCron({ listJobs, deleteJob: async () => {} })
+    useCronStore.setState({ jobs: [makeJob('a', '旧任务')], status: 'ready' })
+    const store = useCronStore.getState()
+    const pending = store.load(gateway)
+    await store.deleteJob(gateway, 'a')
+    const next = store.load(gateway)
+    expect(listJobs).toHaveBeenCalledTimes(2)
+    old.reject(new Error('过时的错误'))
+    await pending
+    expect(useCronStore.getState()).toMatchObject({ refreshing: true, errorMessage: undefined })
+    expect(useMessageStore.getState().messages).toHaveLength(1)
+    const jobs = [makeJob('b', '最新任务')]
+    fresh.resolve({ jobs, timezone: 'UTC' })
+    await next
+    expect(useCronStore.getState()).toMatchObject({ jobs, refreshing: false })
+  })
+})
