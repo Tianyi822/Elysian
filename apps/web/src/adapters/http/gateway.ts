@@ -8,6 +8,7 @@ import { createHttpUsersAdapter } from './usersHttpAdapter'
 import { createHttpFilesAdapter } from './filesHttpAdapter'
 import { createHttpContainersAdapter } from './containersHttpAdapter'
 import { createHttpWebsitesAdapter } from './websitesHttpAdapter'
+import { createHttpCronAdapter } from './cronHttpAdapter'
 import { createHttpDependenciesAdapter } from './dependenciesHttpAdapter'
 import { createHttpPlatformMemoryAdapter } from './platformMemoryAdapter'
 import { createHttpPlatformDiskAdapter } from './platformDiskAdapter'
@@ -41,6 +42,7 @@ export function createHttpGateway(onGlobalUnavailable?: (reason: string) => void
     logs: createHttpLogsAdapter(),
     terminals: createTerminalWsAdapter(),
     websites: createHttpWebsitesAdapter(),
+    cron: createHttpCronAdapter(),
     resources: createHttpResourceHistoryAdapter(),
     platformMemory: createHttpPlatformMemoryAdapter(),
     platformDisk: createHttpPlatformDiskAdapter(),

@@ -1,4 +1,5 @@
 import { parseGrant, parseProfile } from './executionParse'
+import { CRON_OVERLAP_POLICIES, CRON_PAYLOAD_MODES, CRON_RUNTIMES } from '@elysian/contracts'
 import type { AgentApproval, AgentApprovalTarget, AgentCapability, AgentRuntimeAccess } from '@elysian/contracts'
 import type { AgentChatGovernance } from '../../../contracts/agentChat'
 import { agentPathPart, defaultAgentHttpClient } from './agentShared'
@@ -59,6 +60,39 @@ export function parseApproval(value: unknown): AgentApproval {
     for (const key of ['action', 'user', 'target', 'impact', 'digest']) text(plan[key])
     for (const key of ['script', 'interpreter', 'command', 'before', 'after', 'outputFile', 'readDir']) if (plan[key] !== undefined) text(plan[key])
     operation.hostPlan = { ...plan, argv: list(plan.argv, text), readOnly: enabled(plan.readOnly) }
+  }
+  if (o.cronPlan !== undefined) {
+    const plan = row(o.cronPlan)
+    for (const key of ['action', 'impact', 'digest']) text(plan[key])
+    for (const key of ['jobId', 'jobName', 'schedule', 'content', 'filePath', 'runAs', 'workingDir', 'runId', 'expectedUpdatedAt']) {
+      if (plan[key] !== undefined) text(plan[key])
+    }
+    if (plan.payloadMode !== undefined && !(CRON_PAYLOAD_MODES as readonly string[]).includes(text(plan.payloadMode))) throw invalid()
+    if (plan.runtime !== undefined && !(CRON_RUNTIMES as readonly string[]).includes(text(plan.runtime))) throw invalid()
+    if (plan.interpreter !== undefined) {
+      const interpreter = text(plan.interpreter)
+      if (interpreter !== '' && !(CRON_RUNTIMES as readonly string[]).includes(interpreter)) throw invalid()
+    }
+    if (plan.overlapPolicy !== undefined && !(CRON_OVERLAP_POLICIES as readonly string[]).includes(text(plan.overlapPolicy))) throw invalid()
+    const nextRuns = plan.nextRuns === undefined ? undefined : list(plan.nextRuns, text)
+    const args = plan.args === undefined ? undefined : list(plan.args, text)
+    if (plan.timeoutSeconds !== undefined) integer(plan.timeoutSeconds)
+    if (plan.enabled !== undefined) enabled(plan.enabled)
+    const diffs = plan.diffs === undefined ? undefined : list(plan.diffs, (item) => {
+      const diff = row(item)
+      return {
+        field: text(diff.field),
+        ...(diff.label === undefined ? {} : { label: text(diff.label) }),
+        before: text(diff.before),
+        after: text(diff.after),
+      }
+    })
+    operation.cronPlan = {
+      ...plan,
+      ...(nextRuns === undefined ? {} : { nextRuns }),
+      ...(args === undefined ? {} : { args }),
+      ...(diffs === undefined ? {} : { diffs }),
+    }
   }
   if (o.execution !== undefined) {
     const e = row(o.execution)

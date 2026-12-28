@@ -20,8 +20,9 @@ const DOCKER_MOUNT = '/api/docker'
 const DATABASE_MOUNT = '/api/databases'
 const LOGS_MOUNT = '/api/logs'
 const TERMINAL_MOUNT = '/api/terminals'
+const CRON_MOUNT = '/api/cron'
 
-/** 浏览器经 HTTP adapter 直连的端点：安全三片、文件管理、容器、平台日志、终端 WebSocket 与平台内存。 */
+/** 浏览器经 HTTP adapter 直连的端点：安全三片、文件管理、容器、定时任务、平台日志、终端 WebSocket 与平台内存。 */
 const HTTP_ENDPOINTS: readonly { label: string; path: string }[] = [
   { label: '防火墙', path: `${FIREWALL_MOUNT}/rules` },
   { label: 'SSH', path: `${SSH_MOUNT}/overview` },
@@ -29,6 +30,7 @@ const HTTP_ENDPOINTS: readonly { label: string; path: string }[] = [
   { label: '文件管理', path: `${FILES_MOUNT}/entries` },
   { label: '容器', path: `${DOCKER_MOUNT}/containers` },
   { label: '数据库', path: `${DATABASE_MOUNT}/` },
+  { label: '定时任务', path: `${CRON_MOUNT}/jobs` },
   { label: '日志', path: `${LOGS_MOUNT}/runtime` },
   // 平台内存与依赖检测同挂 /api/platform（Go 侧 PlatformMount，无独立子常量）。
   { label: '平台内存', path: '/api/platform/memory' },

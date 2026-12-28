@@ -1,0 +1,468 @@
+import type {
+  CronRunLogsPage,
+  ScheduledJob,
+  ScheduledJobInput,
+  ScheduledRun,
+  ScheduledRunSummary,
+} from '@elysian/contracts'
+import { create } from 'zustand'
+import type { ElysianGateway } from '../contracts/adapters'
+import { captureAuthGeneration } from '../utils/authGeneration'
+import { messageOf } from '../utils/errorMessage'
+import { withBusyId, withoutBusyId } from './busyIds'
+import { useMessageStore } from './messageStore'
+import { createRequestGuard } from './requestGuard'
+import { registerSessionCleanup } from './sessionCleanup'
+
+export type CronStoreStatus = 'idle' | 'loading' | 'ready' | 'error'
+export type CronJobFilter = 'all' | 'enabled' | 'disabled'
+
+export type CronBatchItemStatus = 'succeeded' | 'failed' | 'pending'
+
+export type CronBatchItemResult = {
+  jobId: string
+  jobName: string
+  status: CronBatchItemStatus
+  error?: string
+}
+
+export type CronBatchReceipt = {
+  action: 'enable' | 'disable' | 'delete'
+  items: readonly CronBatchItemResult[]
+  succeededCount: number
+  failedCount: number
+  pendingCount: number
+  stoppedEarly: boolean
+}
+
+type CronState = {
+  jobs: readonly ScheduledJob[]
+  timezone: string
+  status: CronStoreStatus
+  refreshing: boolean
+  errorMessage: string | undefined
+  filter: CronJobFilter
+  togglingIds: readonly string[]
+  runningActionIds: readonly string[]
+  runsByJob: Readonly<Record<string, readonly ScheduledRun[]>>
+  logPagesByRun: Readonly<Record<string, CronRunLogsPage>>
+  clearDisplay: () => void
+  setFilter: (filter: CronJobFilter) => void
+  load: (gateway: ElysianGateway, options?: { silent?: boolean }) => Promise<void>
+  createJob: (gateway: ElysianGateway, input: ScheduledJobInput) => Promise<ScheduledJob | undefined>
+  updateJob: (gateway: ElysianGateway, jobId: string, input: ScheduledJobInput) => Promise<ScheduledJob | undefined>
+  setEnabled: (gateway: ElysianGateway, jobId: string, enabled: boolean) => Promise<ScheduledJob | undefined>
+  deleteJob: (gateway: ElysianGateway, jobId: string) => Promise<boolean>
+  runNow: (gateway: ElysianGateway, jobId: string, requestId?: string) => Promise<ScheduledRun | undefined>
+  cancelRun: (gateway: ElysianGateway, jobId: string, runId: string) => Promise<ScheduledRun | undefined>
+  loadRuns: (gateway: ElysianGateway, jobId: string, limit?: number) => Promise<readonly ScheduledRun[] | undefined>
+  loadRunLogs: (gateway: ElysianGateway, jobId: string, runId: string, offset?: number) => Promise<CronRunLogsPage | undefined>
+  batchSetEnabled: (gateway: ElysianGateway, jobIds: readonly string[], enabled: boolean) => Promise<CronBatchReceipt>
+  batchDelete: (gateway: ElysianGateway, jobIds: readonly string[]) => Promise<CronBatchReceipt>
+}
+
+function notify(message: string, tone: 'success' | 'danger' = 'success'): void {
+  useMessageStore.getState().notify({ message, tone })
+}
+
+function toRunSummary(run: ScheduledRun): ScheduledRunSummary {
+  return {
+    id: run.id,
+    trigger: run.trigger,
+    status: run.status,
+    startedAt: run.startedAt,
+    finishedAt: run.finishedAt,
+    durationMs: run.durationMs,
+    exitCode: run.exitCode,
+    errorSummary: run.errorSummary,
+  }
+}
+
+function buildReceipt(action: CronBatchReceipt['action'], items: CronBatchItemResult[], stoppedEarly: boolean): CronBatchReceipt {
+  const succeededCount = items.filter((item) => item.status === 'succeeded').length
+  const failedCount = items.filter((item) => item.status === 'failed').length
+  const pendingCount = items.filter((item) => item.status === 'pending').length
+  return { action, items, succeededCount, failedCount, pendingCount, stoppedEarly }
+}
+
+function batchActionLabel(action: CronBatchReceipt['action']): string {
+  switch (action) {
+    case 'enable': return '批量启用'
+    case 'disable': return '批量停用'
+    case 'delete': return '批量删除'
+  }
+}
+
+function withoutJobRuns(runsByJob: Readonly<Record<string, readonly ScheduledRun[]>>, jobId: string): Record<string, readonly ScheduledRun[]> {
+  if (!(jobId in runsByJob)) return { ...runsByJob }
+  const next = { ...runsByJob }
+  delete next[jobId]
+  return next
+}
+
+const initialDisplay = {
+  jobs: [] as readonly ScheduledJob[],
+  timezone: '',
+  status: 'idle' as CronStoreStatus,
+  refreshing: false,
+  errorMessage: undefined as string | undefined,
+  filter: 'all' as CronJobFilter,
+  togglingIds: [] as readonly string[],
+  runningActionIds: [] as readonly string[],
+  runsByJob: {} as Readonly<Record<string, readonly ScheduledRun[]>>,
+  logPagesByRun: {} as Readonly<Record<string, CronRunLogsPage>>,
+}
+
+export const useCronStore = create<CronState>((set, get) => {
+  const mutations = createRequestGuard()
+  const runsGuard = createRequestGuard()
+  const logsGuard = createRequestGuard()
+  const runsSeqByJob = new Map<string, number>()
+  const logsSeqByRun = new Map<string, number>()
+  let pendingLoad: { gateway: ElysianGateway; auth: number; promise: Promise<void> } | undefined
+
+  function freezeTargets(jobIds: readonly string[]): { id: string; name: string }[] {
+    const jobs = get().jobs
+    const seen = new Set<string>()
+    const targets: { id: string; name: string }[] = []
+    for (const id of jobIds) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      targets.push({ id, name: jobs.find((job) => job.id === id)?.name ?? id })
+    }
+    return targets
+  }
+
+  async function runBatch(
+    action: CronBatchReceipt['action'],
+    jobIds: readonly string[],
+    busyKey: 'togglingIds' | 'runningActionIds',
+    executeOne: (id: string) => Promise<() => void>,
+  ): Promise<CronBatchReceipt> {
+    const targets = freezeTargets(jobIds)
+    const current = mutations.capture()
+    const items: CronBatchItemResult[] = []
+    let stoppedEarly = false
+
+    for (let i = 0; i < targets.length; i += 1) {
+      const target = targets[i]!
+      if (!current()) {
+        for (let j = i; j < targets.length; j += 1) {
+          const rest = targets[j]!
+          items.push({ jobId: rest.id, jobName: rest.name, status: 'pending', error: '会话已变更，未执行' })
+        }
+        stoppedEarly = true
+        break
+      }
+
+      const nextBusy = withBusyId(get()[busyKey], target.id)
+      if (!nextBusy) {
+        items.push({ jobId: target.id, jobName: target.name, status: 'failed', error: '任务正在执行其他操作' })
+        for (let j = i + 1; j < targets.length; j += 1) {
+          const rest = targets[j]!
+          items.push({ jobId: rest.id, jobName: rest.name, status: 'pending', error: '前序操作失败，未执行' })
+        }
+        stoppedEarly = true
+        break
+      }
+      set({ [busyKey]: nextBusy } as Partial<CronState>)
+
+      try {
+        const commit = await executeOne(target.id)
+        if (!current()) {
+          for (let j = i; j < targets.length; j += 1) {
+            const rest = targets[j]!
+            items.push({ jobId: rest.id, jobName: rest.name, status: 'pending', error: '会话已变更，未执行' })
+          }
+          stoppedEarly = true
+          break
+        }
+        commit()
+        set((state) => ({ [busyKey]: withoutBusyId(state[busyKey], target.id) } as Partial<CronState>))
+        items.push({ jobId: target.id, jobName: target.name, status: 'succeeded' })
+      } catch (error) {
+        if (!current()) {
+          for (let j = i; j < targets.length; j += 1) {
+            const rest = targets[j]!
+            items.push({ jobId: rest.id, jobName: rest.name, status: 'pending', error: '会话已变更，未执行' })
+          }
+          stoppedEarly = true
+          break
+        }
+        set((state) => ({ [busyKey]: withoutBusyId(state[busyKey], target.id) } as Partial<CronState>))
+        items.push({
+          jobId: target.id,
+          jobName: target.name,
+          status: 'failed',
+          error: messageOf(error, `${batchActionLabel(action)}失败`),
+        })
+        for (let j = i + 1; j < targets.length; j += 1) {
+          const rest = targets[j]!
+          items.push({ jobId: rest.id, jobName: rest.name, status: 'pending', error: '前序操作失败，未执行' })
+        }
+        stoppedEarly = true
+        break
+      }
+    }
+
+    const receipt = buildReceipt(action, items, stoppedEarly)
+    if (current() && targets.length > 0) {
+      notify(
+        `${batchActionLabel(action)}：成功 ${receipt.succeededCount}、失败 ${receipt.failedCount}、未执行 ${receipt.pendingCount}`,
+        receipt.failedCount > 0 ? 'danger' : 'success',
+      )
+    }
+    return receipt
+  }
+
+  return {
+    ...initialDisplay,
+
+    clearDisplay() {
+      mutations.invalidate()
+      runsGuard.invalidate()
+      logsGuard.invalidate()
+      runsSeqByJob.clear()
+      logsSeqByRun.clear()
+      pendingLoad = undefined
+      set({ ...initialDisplay })
+    },
+
+    setFilter(filter) {
+      set({ filter })
+    },
+
+    load(gateway, options) {
+      const auth = captureAuthGeneration()
+      if (pendingLoad?.gateway === gateway && pendingLoad.auth === auth) {
+        if (!options?.silent) set({ refreshing: true })
+        return pendingLoad.promise
+      }
+      const hadData = get().status === 'ready'
+      const operation = { gateway, auth, promise: Promise.resolve() }
+      pendingLoad = operation
+      const current = () => pendingLoad === operation && auth === captureAuthGeneration()
+      set({
+        status: hadData ? 'ready' : 'loading',
+        refreshing: !options?.silent,
+        errorMessage: undefined,
+      })
+
+      operation.promise = (async () => {
+        try {
+          const report = await gateway.cron.listJobs()
+          if (!current()) return
+          set({
+            jobs: report.jobs,
+            timezone: report.timezone,
+            status: 'ready',
+            errorMessage: undefined,
+          })
+        } catch (error) {
+          if (!current()) return
+          const message = messageOf(error, '定时任务列表读取失败')
+          set({
+            status: hadData ? 'ready' : 'error',
+            errorMessage: message,
+          })
+          if (hadData) notify(message, 'danger')
+        } finally {
+          if (pendingLoad === operation) {
+            pendingLoad = undefined
+            if (auth === captureAuthGeneration()) set({ refreshing: false })
+          }
+        }
+      })()
+      return operation.promise
+    },
+
+    async createJob(gateway, input) {
+      const current = mutations.capture()
+      const created = await gateway.cron.createJob(input)
+      if (!current()) return undefined
+      set((state) => ({ jobs: [...state.jobs, created] }))
+      notify(`定时任务「${created.name}」已创建`)
+      return created
+    },
+
+    async updateJob(gateway, jobId, input) {
+      const current = mutations.capture()
+      const updated = await gateway.cron.updateJob(jobId, input)
+      if (!current()) return undefined
+      set((state) => ({
+        jobs: state.jobs.map((job) => (job.id === updated.id ? updated : job)),
+      }))
+      notify(`定时任务「${updated.name}」已更新`)
+      return updated
+    },
+
+    async setEnabled(gateway, jobId, enabled) {
+      const nextBusy = withBusyId(get().togglingIds, jobId)
+      if (!nextBusy) return undefined
+      const current = mutations.capture()
+      set({ togglingIds: nextBusy })
+      try {
+        const updated = await gateway.cron.setEnabled(jobId, enabled)
+        if (!current()) return undefined
+        set((state) => ({
+          jobs: state.jobs.map((job) => (job.id === updated.id ? updated : job)),
+        }))
+        notify(`定时任务「${updated.name}」已${enabled ? '启用' : '停用'}`)
+        return updated
+      } catch (error) {
+        if (current()) notify(messageOf(error, '切换任务状态失败'), 'danger')
+        return undefined
+      } finally {
+        if (current()) set((state) => ({ togglingIds: withoutBusyId(state.togglingIds, jobId) }))
+      }
+    },
+
+    async deleteJob(gateway, jobId) {
+      const nextBusy = withBusyId(get().runningActionIds, jobId)
+      if (!nextBusy) return false
+      const current = mutations.capture()
+      const label = get().jobs.find((job) => job.id === jobId)?.name ?? jobId
+      set({ runningActionIds: nextBusy })
+      try {
+        await gateway.cron.deleteJob(jobId)
+        if (!current()) return false
+        set((state) => ({
+          jobs: state.jobs.filter((job) => job.id !== jobId),
+          runsByJob: withoutJobRuns(state.runsByJob, jobId),
+        }))
+        notify(`定时任务「${label}」已删除`)
+        return true
+      } catch (error) {
+        if (current()) notify(messageOf(error, '删除定时任务失败'), 'danger')
+        return false
+      } finally {
+        if (current()) set((state) => ({ runningActionIds: withoutBusyId(state.runningActionIds, jobId) }))
+      }
+    },
+
+    async runNow(gateway, jobId, requestId) {
+      const nextBusy = withBusyId(get().runningActionIds, jobId)
+      if (!nextBusy) return undefined
+      const current = mutations.capture()
+      const label = get().jobs.find((job) => job.id === jobId)?.name ?? jobId
+      set({ runningActionIds: nextBusy })
+      try {
+        const run = await gateway.cron.runNow(jobId, requestId)
+        if (!current()) return undefined
+        set((state) => {
+          const prevRuns = state.runsByJob[jobId] ?? []
+          const nextRuns = [run, ...prevRuns.filter((item) => item.id !== run.id)]
+          return {
+            runsByJob: { ...state.runsByJob, [jobId]: nextRuns },
+            jobs: state.jobs.map((job) => (job.id === jobId ? { ...job, lastRun: toRunSummary(run) } : job)),
+          }
+        })
+        notify(`定时任务「${label}」已触发执行`)
+        return run
+      } catch (error) {
+        if (current()) notify(messageOf(error, '触发定时任务失败'), 'danger')
+        return undefined
+      } finally {
+        if (current()) set((state) => ({ runningActionIds: withoutBusyId(state.runningActionIds, jobId) }))
+      }
+    },
+
+    async cancelRun(gateway, jobId, runId) {
+      const nextBusy = withBusyId(get().runningActionIds, jobId)
+      if (!nextBusy) return undefined
+      const current = mutations.capture()
+      set({ runningActionIds: nextBusy })
+      try {
+        const run = await gateway.cron.cancelRun(jobId, runId)
+        if (!current()) return undefined
+        set((state) => {
+          const prevRuns = state.runsByJob[jobId]
+          const nextRunsByJob = prevRuns
+            ? { ...state.runsByJob, [jobId]: prevRuns.map((item) => (item.id === run.id ? run : item)) }
+            : state.runsByJob
+          return {
+            runsByJob: nextRunsByJob,
+            jobs: state.jobs.map((job) =>
+              job.id === jobId && job.lastRun?.id === run.id
+                ? { ...job, lastRun: toRunSummary(run) }
+                : job,
+            ),
+          }
+        })
+        notify('已中止定时任务执行')
+        return run
+      } catch (error) {
+        if (current()) notify(messageOf(error, '中止定时任务失败'), 'danger')
+        return undefined
+      } finally {
+        if (current()) set((state) => ({ runningActionIds: withoutBusyId(state.runningActionIds, jobId) }))
+      }
+    },
+
+    async loadRuns(gateway, jobId, limit) {
+      const seq = (runsSeqByJob.get(jobId) ?? 0) + 1
+      runsSeqByJob.set(jobId, seq)
+      const isActive = runsGuard.capture()
+      try {
+        const runs = await gateway.cron.listRuns(jobId, limit)
+        if (!isActive() || runsSeqByJob.get(jobId) !== seq) return undefined
+        set((state) => ({
+          runsByJob: { ...state.runsByJob, [jobId]: runs },
+        }))
+        return runs
+      } catch (error) {
+        if (isActive() && runsSeqByJob.get(jobId) === seq) {
+          notify(messageOf(error, '读取执行历史失败'), 'danger')
+        }
+        return undefined
+      }
+    },
+
+    async loadRunLogs(gateway, jobId, runId, offset = 0) {
+      const seq = (logsSeqByRun.get(runId) ?? 0) + 1
+      logsSeqByRun.set(runId, seq)
+      const isActive = logsGuard.capture()
+      try {
+        const page = await gateway.cron.readRunLogs(jobId, runId, offset)
+        if (!isActive() || logsSeqByRun.get(runId) !== seq) return undefined
+        set((state) => {
+          const prev = state.logPagesByRun[runId]
+          const merged: CronRunLogsPage =
+            offset > 0 && prev && prev.next === offset
+              ? { ...page, lines: [...prev.lines, ...page.lines] }
+              : page
+          return {
+            logPagesByRun: { ...state.logPagesByRun, [runId]: merged },
+          }
+        })
+        return page
+      } catch (error) {
+        if (isActive() && logsSeqByRun.get(runId) === seq) {
+          notify(messageOf(error, '读取执行日志失败'), 'danger')
+        }
+        return undefined
+      }
+    },
+
+    batchSetEnabled(gateway, jobIds, enabled) {
+      return runBatch(enabled ? 'enable' : 'disable', jobIds, 'togglingIds', async (id) => {
+        const updated = await gateway.cron.setEnabled(id, enabled)
+        return () => set((state) => ({
+          jobs: state.jobs.map((job) => (job.id === updated.id ? updated : job)),
+        }))
+      })
+    },
+
+    batchDelete(gateway, jobIds) {
+      return runBatch('delete', jobIds, 'runningActionIds', async (id) => {
+        await gateway.cron.deleteJob(id)
+        return () => set((state) => ({
+          jobs: state.jobs.filter((job) => job.id !== id),
+          runsByJob: withoutJobRuns(state.runsByJob, id),
+        }))
+      })
+    },
+  }
+})
+
+registerSessionCleanup({ id: 'cron', clear: () => useCronStore.getState().clearDisplay() })

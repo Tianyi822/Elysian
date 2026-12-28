@@ -29,6 +29,8 @@ import type {
   AgentModelProfileInput,
   AgentRuntimeInfo,
   AgentUpdateModelProfileInput,
+  CronPreviewReport,
+  CronRunLogsPage,
   Container,
   ContainerAction,
   ContainerCreateInput,
@@ -62,6 +64,10 @@ import type {
   PlatformLogCategory,
   PlatformMemorySample,
   RuntimeLogListReport,
+  ScheduledJob,
+  ScheduledJobInput,
+  ScheduledJobListReport,
+  ScheduledRun,
   SshAdapter,
   Unsubscribe,
   UserAdapter,
@@ -457,6 +463,21 @@ export interface WebsitesAdapter {
   reconcileProxy(): Promise<WebsiteProxyStatus>
 }
 
+/** 定时任务区适配接口：真实运行时走同源 /api/cron，本地演示走内存模拟。 */
+export interface CronAdapter {
+  listJobs(signal?: AbortSignal): Promise<ScheduledJobListReport>
+  getJob(jobId: string, signal?: AbortSignal): Promise<ScheduledJob>
+  createJob(input: ScheduledJobInput): Promise<ScheduledJob>
+  updateJob(jobId: string, input: ScheduledJobInput): Promise<ScheduledJob>
+  setEnabled(jobId: string, enabled: boolean): Promise<ScheduledJob>
+  deleteJob(jobId: string): Promise<void>
+  previewSchedule(expression: string, signal?: AbortSignal): Promise<CronPreviewReport>
+  runNow(jobId: string, requestId?: string): Promise<ScheduledRun>
+  listRuns(jobId: string, limit?: number, signal?: AbortSignal): Promise<readonly ScheduledRun[]>
+  readRunLogs(jobId: string, runId: string, offset?: number, signal?: AbortSignal): Promise<CronRunLogsPage>
+  cancelRun(jobId: string, runId: string): Promise<ScheduledRun>
+}
+
 /** 页面级访问区域。权限只做到这一粒度，本阶段不实现更细的权限模型。 */
 export type PageArea =
   | 'dashboard'
@@ -466,6 +487,7 @@ export type PageArea =
   | 'logs'
   | 'terminals'
   | 'websites'
+  | 'cron'
   | 'incidents'
   | 'agent'
   | 'runs'
@@ -704,6 +726,7 @@ export interface ElysianGateway {
   logs: LogsAdapter
   terminals: TerminalAdapter
   websites: WebsitesAdapter
+  cron: CronAdapter
   resources: ResourceHistoryAdapter
   platformMemory: PlatformMemoryAdapter
   platformDisk: { readRoot(signal?: AbortSignal): Promise<RootDiskUsage> }

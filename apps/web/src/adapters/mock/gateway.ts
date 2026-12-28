@@ -14,6 +14,7 @@ import { MockSessionAdapter } from './sessionMockAdapter'
 import { MockSshAdapter } from './sshMockAdapter'
 import { MockUserAdapter } from './usersMockAdapter'
 import { MockWebsitesAdapter } from './websitesMockAdapter'
+import { MockCronAdapter } from './cronMockAdapter'
 import { createResilientEventsAdapter } from '../sse/eventsAdapter'
 import { attachDockerContainerWatch } from '../sse/containerWatch'
 import { createContainerEventsLayer } from './containerEvents'
@@ -27,6 +28,7 @@ import { createHttpUsersAdapter } from '../http/usersHttpAdapter'
 import { createHttpFilesAdapter } from '../http/filesHttpAdapter'
 import { createHttpContainersAdapter } from '../http/containersHttpAdapter'
 import { createHttpWebsitesAdapter } from '../http/websitesHttpAdapter'
+import { createHttpCronAdapter } from '../http/cronHttpAdapter'
 import { createHttpDependenciesAdapter } from '../http/dependenciesHttpAdapter'
 import { createHttpPlatformMemoryAdapter } from '../http/platformMemoryAdapter'
 import { createHttpPlatformDiskAdapter } from '../http/platformDiskAdapter'
@@ -66,6 +68,7 @@ export function createGateway(
     files?: 'mock' | 'http'
     containers?: 'mock' | 'http'
     websites?: 'mock' | 'http'
+    cron?: 'mock' | 'http'
     dependencies?: 'mock' | 'http'
     logs?: 'mock' | 'http'
     terminals?: 'mock' | 'ws'
@@ -109,6 +112,7 @@ export function createGateway(
   const logs = options.logs === 'http' ? createHttpLogsAdapter() : new MockLogsAdapter()
   const websites =
     options.websites === 'http' ? createHttpWebsitesAdapter() : new MockWebsitesAdapter()
+  const cron = options.cron === 'http' ? createHttpCronAdapter() : new MockCronAdapter()
   const dependencies =
     options.dependencies === 'http' ? createHttpDependenciesAdapter() : new MockDependenciesAdapter()
   const session = options.session === 'http' ? createHttpSessionAdapter() : new MockSessionAdapter()
@@ -129,6 +133,7 @@ export function createGateway(
     logs,
     terminals,
     websites,
+    cron,
     resources,
     // 本地也能经 Vite 代理读取 Go 进程；没有后端时按真实读取失败呈现。
     platformMemory: createHttpPlatformMemoryAdapter(),

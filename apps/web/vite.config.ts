@@ -43,6 +43,7 @@ const apiProxy = {
   '/api/docker': { target: apiOrigin, ws: true },
   '/api/databases': { target: apiOrigin },
   '/api/websites': { target: apiOrigin },
+  '/api/cron': { target: apiOrigin },
   '/api/terminals': { target: apiOrigin, ws: true },
   ...(realMetrics ? {
     '/api/events': { target: apiOrigin },
