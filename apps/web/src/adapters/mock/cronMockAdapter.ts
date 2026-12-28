@@ -22,6 +22,7 @@ import {
   createSeedCronJobs,
   createSeedCronLogs,
   createSeedCronRuns,
+  encodeMockLog,
   maskMockEnv,
   parseMockCronExpression,
   type MockStoredEnv,
@@ -174,25 +175,14 @@ function nextMonotonicTimestamp(prev: string, now: Date): string {
 }
 
 function readByteOffsetPage(lines: readonly string[], offset: number, windowBytes: number): { lines: string[]; next: number; total: number } {
-  const encoded = lines.map((line) => encoder.encode(`${line}\n`).byteLength)
-  const total = encoded.reduce((sum, size) => sum + size, 0)
+  const bytes = encodeMockLog(lines)
+  const total = bytes.byteLength
   if (offset >= total) return { lines: [], next: total, total }
-
-  const out: string[] = []
-  let pos = 0
-  let next = offset
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const start = pos
-    const end = pos + encoded[i]!
-    pos = end
-    if (end <= offset) continue
-    const addedBytes = end - Math.max(offset, start)
-    if (out.length > 0 && (next - offset) + addedBytes > windowBytes) break
-    out.push(lines[i]!)
-    next = end
-  }
-  return { lines: out, next, total }
+  let next = Math.min(offset + windowBytes, total)
+  // 若下一页从 UTF-8 延续字节开始，将整个字符留给下一页。
+  while (next < total && next > offset && (bytes[next]! & 0xc0) === 0x80) next--
+  const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes.subarray(offset, next))
+  return { lines: text.split(/(?<=\n)/), next, total }
 }
 
 /** 定时任务本地演示适配器：每个实例独立持有克隆种子状态，支持完整 CRUD、运行与偏移分页日志。 */
@@ -207,7 +197,7 @@ export class MockCronAdapter implements CronAdapter {
 
   constructor(options: MockCronAdapterOptions = {}) {
     this.now = options.now ?? (() => new Date())
-    this.logWindowBytes = options.logWindowBytes ?? DEFAULT_LOG_WINDOW_BYTES
+    this.logWindowBytes = Math.max(4, options.logWindowBytes ?? DEFAULT_LOG_WINDOW_BYTES)
     this.jobs = createSeedCronJobs()
     this.logs = createSeedCronLogs()
     this.runs = createSeedCronRuns(this.logs)

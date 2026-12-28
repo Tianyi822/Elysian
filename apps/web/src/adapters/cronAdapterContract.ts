@@ -194,6 +194,7 @@ export function runCronAdapterContract(name: string, make: () => CronAdapter): v
 
       const firstPage = await adapter.readRunLogs(created.id, run.id, 0)
       expect(Array.isArray(firstPage.lines)).toBe(true)
+      expect(new TextEncoder().encode(firstPage.lines.join('')).byteLength).toBe(firstPage.next)
       expect(firstPage.next).toBeGreaterThanOrEqual(0)
       expect(firstPage.total).toBeGreaterThanOrEqual(firstPage.next)
       expect(CRON_RUN_STATUSES).toContain(firstPage.status)

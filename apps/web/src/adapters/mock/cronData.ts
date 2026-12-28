@@ -260,9 +260,12 @@ export function createSeedCronLogs(): Record<string, string[]> {
 
 const utf8Encoder = new TextEncoder()
 
+export function encodeMockLog(lines: readonly string[]): Uint8Array {
+  return utf8Encoder.encode(lines.length ? lines.join('\n') + '\n' : '')
+}
+
 export function byteLength(lines: readonly string[]): number {
-  if (lines.length === 0) return 0
-  return utf8Encoder.encode(lines.join('\n') + '\n').byteLength
+  return encodeMockLog(lines).byteLength
 }
 
 export function createSeedCronRuns(logs: Record<string, string[]>): MockStoredRun[] {

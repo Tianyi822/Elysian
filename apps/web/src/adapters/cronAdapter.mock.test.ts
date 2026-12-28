@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { runCronAdapterContract } from './cronAdapterContract'
 import { MockCronAdapter } from './mock/cronMockAdapter'
+import { createSeedCronLogs } from './mock/cronData'
 import { createMockGateway } from './mock/gateway'
 
 runCronAdapterContract('MockCronAdapter', () => new MockCronAdapter({
@@ -8,6 +9,27 @@ runCronAdapterContract('MockCronAdapter', () => new MockCronAdapter({
 }))
 
 describe('MockCronAdapter 演示种子与分页', () => {
+  it('短窗口跨越多字节字符时只返回完整字符并按原始字节数续读', async () => {
+    const adapter = new MockCronAdapter({ logWindowBytes: 4, now: () => new Date('2026-12-28T05:00:00Z') })
+    const job = await adapter.createJob({
+      name: 'é中🕒', enabled: false, schedule: '0 0 * * *',
+      payload: { mode: 'inline', runtime: 'sh', content: 'echo marker' },
+    })
+    const run = await adapter.runNow(job.id)
+    let offset = 0
+    let text = ''
+    while (offset < run.logBytes) {
+      const page = await adapter.readRunLogs(job.id, run.id, offset)
+      expect(page.next).toBeGreaterThan(offset)
+      expect(page.next - offset).toBeLessThanOrEqual(4)
+      text += page.lines.join('')
+      offset = page.next
+    }
+    expect(text).toContain(job.name)
+    expect(text).not.toContain('�')
+    expect(new TextEncoder().encode(text).byteLength).toBe(run.logBytes)
+  })
+
   it('演示预览跨月时按声明的偏移计算，列表下一次与预览为同一时刻', async () => {
     const adapter = new MockCronAdapter({ now: () => new Date('2026-02-28T15:45:00Z') })
     const job = await adapter.createJob({
@@ -50,6 +72,8 @@ describe('MockCronAdapter 演示种子与分页', () => {
     let pages = 0
     while (pages < 20) {
       const page = await adapter.readRunLogs(pyJob!.id, runs[0]!.id, offset)
+      expect(page.next - offset).toBeLessThanOrEqual(120)
+      expect(new TextEncoder().encode(page.lines.join('')).byteLength).toBe(page.next - offset)
       collected.push(...page.lines)
       pages += 1
       if (page.next >= page.total) {
@@ -61,6 +85,7 @@ describe('MockCronAdapter 演示种子与分页', () => {
     }
     expect(pages).toBeGreaterThan(1)
     expect(collected.length).toBeGreaterThan(0)
+    expect(collected.join('')).toBe(createSeedCronLogs()[runs[0]!.id]!.join('\n') + '\n')
   })
 
   it('createMockGateway 缺省装配演示适配器，cron: http 切换为 HTTP 实现', () => {
