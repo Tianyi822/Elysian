@@ -2,6 +2,7 @@ package cron
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -54,6 +55,28 @@ var (
 		"PYTHONSTARTUP":   true,
 	}
 )
+
+// 仅字段缺省时保留零值，显式 null 或空串不得降级为无标识执行。
+type runRequestID string
+
+func (id *runRequestID) UnmarshalJSON(data []byte) error {
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := validateRunRequestID(raw); err != nil {
+		return err
+	}
+	*id = runRequestID(raw)
+	return nil
+}
+
+func validateRunRequestID(id string) error {
+	if len(id) > MaxRequestIDLen || strings.TrimSpace(id) == "" || strings.ContainsAny(id, "\x00\r\n") {
+		return shared.InvalidRequest("请求标识格式非法")
+	}
+	return nil
+}
 
 // JobMutationInput 创建或更新定时任务的业务输入。
 type JobMutationInput struct {

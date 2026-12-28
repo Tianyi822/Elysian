@@ -341,9 +341,10 @@ func (s *service) runNowWithExpected(ctx context.Context, jobID, trigger, reques
 	if err != nil {
 		return contract.ScheduledRun{}, err
 	}
-	reqID := strings.TrimSpace(requestID)
-	if len(reqID) > MaxRequestIDLen || strings.ContainsAny(reqID, "\x00\r\n") {
-		return contract.ScheduledRun{}, shared.InvalidRequest("请求标识格式非法")
+	if requestID != "" || trigger == "agent" {
+		if err := validateRunRequestID(requestID); err != nil {
+			return contract.ScheduledRun{}, err
+		}
 	}
 	if expected := strings.TrimSpace(expectedUpdatedAt); expected != "" {
 		s.mu.Lock()
@@ -359,7 +360,7 @@ func (s *service) runNowWithExpected(ctx context.Context, jobID, trigger, reques
 			return contract.ScheduledRun{}, shared.Conflict(errApprovalDrift)
 		}
 	}
-	run, err := s.sched.TriggerManual(ctx, id, trigger, reqID)
+	run, err := s.sched.TriggerManual(ctx, id, trigger, requestID)
 	if err != nil {
 		return contract.ScheduledRun{}, err
 	}

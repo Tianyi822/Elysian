@@ -525,8 +525,8 @@ func (f *AgentFacade) PreparePlan(ctx context.Context, toolName string, rawArgs 
 
 	case "cron_run_now":
 		var body struct {
-			ID        string `json:"id"`
-			RequestID string `json:"requestId"`
+			ID        string       `json:"id"`
+			RequestID runRequestID `json:"requestId"`
 		}
 		if err := decodeStrictArgs(rawArgs, &body); err != nil {
 			return nil, err

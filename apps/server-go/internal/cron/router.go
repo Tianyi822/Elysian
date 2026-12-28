@@ -304,7 +304,7 @@ func readOptionalRunRequestID(w http.ResponseWriter, req *http.Request) (string,
 		req.Body = io.NopCloser(io.MultiReader(bytes.NewReader(probe[:n]), req.Body))
 	}
 	var body struct {
-		RequestID string `json:"requestId"`
+		RequestID runRequestID `json:"requestId"`
 	}
 	if err := middleware.DecodeJSONBody(w, req, &body, maxCronJSONBodyBytes, middleware.DecodeJSONOptions{
 		DisallowUnknownFields: true,
@@ -313,7 +313,7 @@ func readOptionalRunRequestID(w http.ResponseWriter, req *http.Request) (string,
 	}); err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(body.RequestID), nil
+	return string(body.RequestID), nil
 }
 
 func parseLimitParam(raw string) (int, error) {
