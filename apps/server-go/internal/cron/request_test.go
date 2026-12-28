@@ -245,3 +245,29 @@ func TestConcurrentRequest(t *testing.T) {
 		t.Fatalf("未清扫的过期请求阻止复用 %v %v", dup, err)
 	}
 }
+
+func TestRequestAfterAgePrune(t *testing.T) {
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	s, _ := openSchedulerTestStore(t, func() time.Time { return now })
+	job := newTestJob("aaaaaaaa", false, "allow", now)
+	if err := s.CreateJob(job); err != nil {
+		t.Fatal(err)
+	}
+	// 区分执行时间与受理时间，单独覆盖未达到 50 条时的时间裁剪。
+	old := formatTimestamp(now.Add(-31 * 24 * time.Hour))
+	exit := 7
+	run := StoredRun{JobID: job.ID, Trigger: "agent", StartedAt: old, FinishedAt: &old, Status: "failed", ExitCode: &exit}
+	first, _, err := s.CreateRun(run, "age")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PruneRuns(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.GetRun(job.ID, first.ID); err != nil || ok {
+		t.Fatal("超期执行未裁剪", err)
+	}
+	if got, dup, err := s.CreateRun(run, "age"); err != nil || !dup || got.ID != first.ID || got.Status != "failed" || got.ExitCode == nil || *got.ExitCode != exit {
+		t.Fatalf("超期裁剪后回执不符 %+v，错误 %v", got, err)
+	}
+}
