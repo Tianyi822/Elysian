@@ -9,6 +9,7 @@ import { create } from 'zustand'
 import type { ElysianGateway } from '../contracts/adapters'
 import { captureAuthGeneration } from '../utils/authGeneration'
 import { messageOf } from '../utils/errorMessage'
+import { randomId } from '../utils/randomId'
 import { withBusyId, withoutBusyId } from './busyIds'
 import { useMessageStore } from './messageStore'
 import { createRequestGuard } from './requestGuard'
@@ -375,8 +376,20 @@ export const useCronStore = create<CronState>((set, get) => {
       const label = get().jobs.find((job) => job.id === jobId)?.name ?? jobId
       set({ runningActionIds: nextBusy })
       try {
-        const run = await gateway.cron.runNow(jobId, requestId)
+        const run = await gateway.cron.runNow(jobId, requestId === undefined ? randomId() : requestId)
         if (!current()) return undefined
+        const latest = get().jobs.find((job) => job.id === jobId)?.lastRun
+        // 核实旧请求只更新仍可见的记录，不能把已裁剪的回执插回历史。
+        const older = requestId && latest && latest.id !== run.id && Date.parse(run.startedAt) <= Date.parse(latest.startedAt)
+        if (older) {
+          const history = get().runsByJob[jobId]
+          if (history?.some((item) => item.id === run.id)) {
+            advanceRunsSequence(jobId)
+            set({ runsByJob: { ...get().runsByJob, [jobId]: history.map((item) => item.id === run.id ? run : item) } })
+          }
+          notify(`已核实定时任务「${label}」的原执行结果`)
+          return run
+        }
         commitJobs((state) => {
           const prevRuns = state.runsByJob[jobId] ?? []
           const nextRuns = [run, ...prevRuns.filter((item) => item.id !== run.id)]
