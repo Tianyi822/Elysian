@@ -414,6 +414,9 @@ func (s *Service) handleToggle(access *kardia.Context, args tools.Arguments) (an
 	if err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(plan.ExpectedUpdatedAt) == "" {
+		return nil, cronPreflightError("cron-approval-drift", "缺少审批计划修订版本，本次变更未执行")
+	}
 	if plan.Enabled == nil || *plan.Enabled != enabled {
 		return nil, cronPreflightError("cron-plan-invalid", "启用状态与审批计划不符")
 	}
@@ -436,6 +439,9 @@ func (s *Service) handleDelete(access *kardia.Context, args tools.Arguments) (an
 	plan, err := s.requirePlan(ctx, "cron_delete", id)
 	if err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(plan.ExpectedUpdatedAt) == "" {
+		return nil, cronPreflightError("cron-approval-drift", "缺少审批计划修订版本，本次变更未执行")
 	}
 	if err := s.deps.Facade.DeleteIfUnchanged(ctx, id, plan.ExpectedUpdatedAt); err != nil {
 		return nil, mapAgentError(err)
@@ -463,6 +469,9 @@ func (s *Service) handleRunNow(access *kardia.Context, args tools.Arguments) (an
 	plan, err := s.requirePlan(ctx, "cron_run_now", id)
 	if err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(plan.ExpectedUpdatedAt) == "" {
+		return nil, cronPreflightError("cron-approval-drift", "缺少审批计划修订版本，本次变更未执行")
 	}
 	run, err := s.deps.Facade.RunNowIfUnchanged(ctx, id, requestID, plan.ExpectedUpdatedAt)
 	if err != nil {

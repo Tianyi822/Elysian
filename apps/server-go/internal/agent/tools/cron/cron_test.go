@@ -245,13 +245,63 @@ func TestAgentUpdateToggleDeleteRejectDriftedPlan(t *testing.T) {
 		t.Fatalf("cron_delete 遇到漂移计划应拒绝执行，实际：%v", err)
 	}
 
-	// 核实原任务未被覆盖或删除，仍为「初始任务」且停用状态。
+	// cron_run_now 遇到漂移计划必须被拒绝，且不得产生执行记录。
+	staleRunNow := *updatePlan
+	staleRunNow.Action = "cron_run_now"
+	currentPlan = &staleRunNow
+	if _, err := registry.Execute(root, "cron_run_now", tools.Arguments{"id": created.ID, "requestId": "drift-run-1"}); err == nil || !strings.Contains(err.Error(), "审批期间已被修改") {
+		t.Fatalf("cron_run_now 遇到漂移计划应拒绝执行，实际：%v", err)
+	} else if biz, ok := tools.AsBusinessError(err); !ok || biz.Code != "cron-approval-drift" {
+		t.Fatalf("cron_run_now 漂移错误码不符：%T %v", err, err)
+	}
+	if runs, err := facade.RunsList(allowCtx, created.ID, 10); err != nil || len(runs.Runs) != 0 {
+		t.Fatalf("cron_run_now 漂移被拒后不应产生执行记录：runs=%+v err=%v", runs, err)
+	}
+
+	// cron_toggle / cron_delete / cron_run_now 遇到空或纯空白 ExpectedUpdatedAt 必须失败闭合。
+	for _, blank := range []string{"", "   "} {
+		emptyToggle := *updatePlan
+		emptyToggle.Action = "cron_toggle"
+		emptyToggle.Enabled = &enabled
+		emptyToggle.ExpectedUpdatedAt = blank
+		currentPlan = &emptyToggle
+		if _, err := registry.Execute(root, "cron_toggle", tools.Arguments{"id": created.ID, "enabled": true}); err == nil || !strings.Contains(err.Error(), "缺少审批计划修订版本") {
+			t.Fatalf("cron_toggle 空修订版本(%q)应拒绝执行，实际：%v", blank, err)
+		} else if biz, ok := tools.AsBusinessError(err); !ok || biz.Code != "cron-approval-drift" {
+			t.Fatalf("cron_toggle 空修订版本错误码不符：%T %v", err, err)
+		}
+
+		emptyDelete := *updatePlan
+		emptyDelete.Action = "cron_delete"
+		emptyDelete.ExpectedUpdatedAt = blank
+		currentPlan = &emptyDelete
+		if _, err := registry.Execute(root, "cron_delete", tools.Arguments{"id": created.ID}); err == nil || !strings.Contains(err.Error(), "缺少审批计划修订版本") {
+			t.Fatalf("cron_delete 空修订版本(%q)应拒绝执行，实际：%v", blank, err)
+		} else if biz, ok := tools.AsBusinessError(err); !ok || biz.Code != "cron-approval-drift" {
+			t.Fatalf("cron_delete 空修订版本错误码不符：%T %v", err, err)
+		}
+
+		emptyRunNow := *updatePlan
+		emptyRunNow.Action = "cron_run_now"
+		emptyRunNow.ExpectedUpdatedAt = blank
+		currentPlan = &emptyRunNow
+		if _, err := registry.Execute(root, "cron_run_now", tools.Arguments{"id": created.ID, "requestId": "empty-rev-run"}); err == nil || !strings.Contains(err.Error(), "缺少审批计划修订版本") {
+			t.Fatalf("cron_run_now 空修订版本(%q)应拒绝执行，实际：%v", blank, err)
+		} else if biz, ok := tools.AsBusinessError(err); !ok || biz.Code != "cron-approval-drift" {
+			t.Fatalf("cron_run_now 空修订版本错误码不符：%T %v", err, err)
+		}
+	}
+
+	// 核实原任务未被覆盖、删除或触发执行，仍为「初始任务」且停用状态。
 	detail, err := facade.Get(allowCtx, created.ID)
 	if err != nil {
 		t.Fatalf("回读任务失败：%v", err)
 	}
 	if detail.Job.Name != "初始任务" || detail.Job.Enabled {
 		t.Fatalf("漂移拦截失败，任务状态被改写：%+v", detail.Job)
+	}
+	if runs, err := facade.RunsList(allowCtx, created.ID, 10); err != nil || len(runs.Runs) != 0 {
+		t.Fatalf("空修订版本被拒后不应产生执行记录：runs=%+v err=%v", runs, err)
 	}
 }
 
@@ -415,11 +465,17 @@ func TestPanelAndAgentReturnTypesMatchRouterContract(t *testing.T) {
 	}
 
 	// cron_run_now (agent -> map with runId & status)
+	latestVal, err := execAs(false, "cron_get", tools.Arguments{"id": job.ID})
+	if err != nil {
+		t.Fatalf("回读最新任务修订时间失败：%v", err)
+	}
+	latestDetail := latestVal.(domain.AgentJobDetail)
 	plan := contract.CronPlan{
-		Action: "cron_run_now",
-		JobID:  job.ID,
-		Impact: "立即运行",
-		Digest: "digest-run-now",
+		Action:            "cron_run_now",
+		JobID:             job.ID,
+		ExpectedUpdatedAt: latestDetail.Job.UpdatedAt,
+		Impact:            "立即运行",
+		Digest:            "digest-run-now",
 	}
 	currentPlan = &plan
 	agentRunVal, err := execAs(false, "cron_run_now", tools.Arguments{"id": job.ID, "requestId": "agent-req-1"})
