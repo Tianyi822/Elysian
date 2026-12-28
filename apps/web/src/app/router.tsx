@@ -159,6 +159,7 @@ export const routes: RouteObject[] = [
       },
       {
         path: 'cron',
+        handle: { hideHeader: true } satisfies RouteHandle,
         element: (
           <RequireArea area="cron" title="定时任务">
             <CronPage />

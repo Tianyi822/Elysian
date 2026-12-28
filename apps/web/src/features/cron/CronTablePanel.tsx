@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 import {
   CRON_RUN_STATUS_LABELS,
   CRON_RUNTIME_LABELS,
@@ -17,6 +17,7 @@ import { PillNavigation, type PillNavigationItem } from '../../components/easyui
 import { formatDateTimeWithYear } from '../../components/format'
 import { Pencil, Play, ScrollText, Square, Trash2 } from '../../components/icons'
 import type { CronBatchReceipt, CronJobFilter } from '../../stores/cronStore'
+import './cron-toolbar.css'
 
 export const CRON_RUN_STATUS_TONES: Record<CronRunStatus, StatusTone> = {
   running: 'info',
@@ -63,6 +64,7 @@ const FILTER_ITEMS: PillNavigationItem[] = [
 ]
 
 export interface CronTablePanelProps {
+  afterToolbar: ReactNode
   jobs: readonly ScheduledJob[]
   timezone: string
   filter: CronJobFilter
@@ -83,6 +85,7 @@ export interface CronTablePanelProps {
 }
 
 export function CronTablePanel({
+  afterToolbar,
   jobs,
   timezone,
   filter,
@@ -153,6 +156,13 @@ export function CronTablePanel({
 
   return (
     <DataTable
+      className="cron-data-table"
+      toolbarWrapper={(controls) => (
+        <>
+          {controls}
+          <div className="mb-4 space-y-4 empty:hidden">{afterToolbar}</div>
+        </>
+      )}
       rows={filteredByStatus}
       ariaLabel="定时任务表"
       query={query}

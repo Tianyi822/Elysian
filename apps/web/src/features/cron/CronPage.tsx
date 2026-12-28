@@ -80,21 +80,23 @@ export function CronPage() {
   }
 
   return (
-    <div className="space-y-4">
-      {errorMessage ? (
-        <StaleDataBanner error={errorMessage} onRetry={() => void load(gateway)} />
-      ) : null}
-
-      {!isDockerRuntime() ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 panel-surface px-4 py-3">
-          <DemoBadge />
-          {timezone ? <span className="text-xs text-fg-muted">时区：{timezone}</span> : null}
-        </div>
-      ) : timezone ? (
-        <p className="text-xs text-fg-muted">调度时区：{timezone}</p>
-      ) : null}
-
+    <div className="-mt-4 md:-mt-6">
       <CronTablePanel
+        afterToolbar={
+          <>
+            {errorMessage ? (
+              <StaleDataBanner error={errorMessage} onRetry={() => void load(gateway)} />
+            ) : null}
+            {!isDockerRuntime() ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 panel-surface px-4 py-3">
+                <DemoBadge />
+                {timezone ? <span className="text-xs text-fg-muted">时区：{timezone}</span> : null}
+              </div>
+            ) : timezone ? (
+              <p className="text-xs text-fg-muted">调度时区：{timezone}</p>
+            ) : null}
+          </>
+        }
         jobs={jobs}
         timezone={timezone}
         filter={filter}

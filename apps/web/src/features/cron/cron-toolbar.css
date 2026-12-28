@@ -1,0 +1,40 @@
+.easyui-data-table.cron-data-table {
+  --dt-control-height: var(--message-button-size);
+}
+
+/* 首行与外壳的固定消息入口对齐，滚动卡片时保留工具栏。 */
+.cron-data-table .dt-toolbar {
+  --ctl-height: var(--dt-control-height);
+  position: sticky;
+  top: calc(-1 * var(--message-edge));
+  z-index: 10;
+  margin-bottom: 0;
+  padding-block: calc((var(--shell-header-height) - var(--dt-control-height)) / 2);
+  padding-right: calc(var(--message-button-size) + 8px);
+  grid-template-rows: var(--dt-control-height);
+  background: var(--t-bg);
+}
+.cron-data-table .dt-toolbar-search input { height: var(--dt-control-height); }
+
+/* 分行时仅筛选栏需要避开消息和移动端导航，搜索和操作使用整行。 */
+@container (width < 52rem) {
+  .cron-data-table .dt-toolbar.dt-toolbar-navigation-layout {
+    padding-right: 0;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-rows: repeat(2, var(--dt-control-height));
+  }
+  .cron-data-table .dt-toolbar-navigation {
+    padding-right: calc(var(--message-button-size) + 8px);
+  }
+  .cron-data-table .dt-toolbar > .dt-toolbar-normal { grid-row: 2; }
+  .cron-data-table .dt-toolbar .dt-toolbar-search { grid-row: 1; }
+  .cron-data-table .dt-toolbar .dt-toolbar-actions { grid-column: 2; justify-self: end; }
+}
+@media (width < 768px) {
+  .cron-data-table .dt-toolbar-navigation { padding-left: 40px; }
+}
+@container (width < 30rem) {
+  .cron-data-table .dt-create-button { width: var(--dt-control-height); padding-inline: 0; border-radius: 50%; }
+  .cron-data-table .dt-create-icon { display: block; }
+  .cron-data-table .dt-create-label { display: none; }
+}

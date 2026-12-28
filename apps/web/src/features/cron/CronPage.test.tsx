@@ -57,7 +57,12 @@ describe('定时任务页面', () => {
 
     const tableRegion = await screen.findByRole('region', { name: '定时任务表' })
     expect(tableRegion).toHaveClass('easyui-data-table')
-    expect(screen.getByText('演示数据')).toHaveAttribute('role', 'status')
+    const demo = within(tableRegion).getByText('演示数据')
+    expect(demo).toHaveAttribute('role', 'status')
+    const refresh = within(tableRegion).getByRole('button', { name: '刷新定时任务' })
+    expect(refresh.compareDocumentPosition(demo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(demo.compareDocumentPosition(within(tableRegion).getByText('日志与临时文件清理')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByRole('button', { name: '消息' })).toBeInTheDocument()
     expect(within(tableRegion).getByRole('searchbox', { name: /搜索名称/ })).toBeInTheDocument()
     expect(within(tableRegion).getByRole('group', { name: '任务状态筛选' })).toBeInTheDocument()
     expect(within(tableRegion).getByRole('button', { name: '新建任务' })).toBeInTheDocument()
