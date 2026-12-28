@@ -724,8 +724,13 @@ func TestAgentFacadePreparePlanAndDriftProtection(t *testing.T) {
 	enabledFalse := false
 	toggleArgs, _ := json.Marshal(map[string]any{"id": created.ID, "enabled": enabledFalse})
 	togglePlan, err := stack.Agent.PreparePlan(ctx, "cron_toggle", toggleArgs)
-	if err != nil || togglePlan.Action != "cron_toggle" || togglePlan.Digest != recomputeDigestForTest(t, togglePlan) {
+	if err != nil || togglePlan.Action != "cron_toggle" || togglePlan.Content != "echo v1" || togglePlan.Digest != recomputeDigestForTest(t, togglePlan) {
 		t.Fatalf("PreparePlan(cron_toggle) invalid: %+v (%v)", togglePlan, err)
+	}
+	toggleWithoutContent := *togglePlan
+	toggleWithoutContent.Content = ""
+	if togglePlan.Digest == recomputeDigestForTest(t, &toggleWithoutContent) {
+		t.Fatal("expected cron_toggle Digest to include Content")
 	}
 	delArgs, _ := json.Marshal(map[string]any{"id": created.ID})
 	delPlan, err := stack.Agent.PreparePlan(ctx, "cron_delete", delArgs)

@@ -394,6 +394,7 @@ func (f *AgentFacade) PreparePlan(ctx context.Context, toolName string, rawArgs 
 			NextRuns:          nextRuns,
 			PayloadMode:       existing.Payload.Mode,
 			Runtime:           existing.Payload.Runtime,
+			Content:           existing.Payload.Content,
 			FilePath:          existing.Payload.FilePath,
 			Interpreter:       existing.Payload.Interpreter,
 			Args:              nonNilStrings(existing.Payload.Args),
