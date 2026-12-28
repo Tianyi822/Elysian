@@ -183,3 +183,77 @@ func TestParseScheduleRejections(t *testing.T) {
 		})
 	}
 }
+
+func TestParseScheduleDSTSpringForward(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatalf("LoadLocation America/New_York failed: %v", err)
+	}
+
+	t.Run("0 3 * * * crosses spring forward without looping", func(t *testing.T) {
+		sched, err := ParseSchedule("0 3 * * *")
+		if err != nil {
+			t.Fatalf("ParseSchedule failed: %v", err)
+		}
+		// 2026-03-08 02:00 does not exist in America/New_York (01:59 EST -> 03:00 EDT).
+		from := time.Date(2026, 3, 8, 1, 30, 0, 0, ny)
+		got, err := sched.NextAfter(from)
+		if err != nil {
+			t.Fatalf("NextAfter failed: %v", err)
+		}
+		want := time.Date(2026, 3, 8, 3, 0, 0, 0, ny)
+		if !got.Equal(want) {
+			t.Fatalf("got %s, want %s", got, want)
+		}
+	})
+
+	t.Run("0 2 * * * skips nonexistent 02:00 to next day", func(t *testing.T) {
+		runs, err := PreviewSchedule("0 2 * * *", time.Date(2026, 3, 8, 0, 30, 0, 0, ny), 2)
+		if err != nil {
+			t.Fatalf("PreviewSchedule failed: %v", err)
+		}
+		wants := []time.Time{
+			time.Date(2026, 3, 9, 2, 0, 0, 0, ny),
+			time.Date(2026, 3, 10, 2, 0, 0, 0, ny),
+		}
+		if len(runs) != len(wants) || !runs[0].Equal(wants[0]) || !runs[1].Equal(wants[1]) {
+			t.Fatalf("got %v, want %v", runs, wants)
+		}
+	})
+}
+
+func TestParseScheduleDOWStepAndSevenSemantics(t *testing.T) {
+	bitMaskOf := func(days ...uint8) uint8 {
+		var mask uint8
+		for _, d := range days {
+			mask |= 1 << d
+		}
+		return mask
+	}
+
+	cases := []struct {
+		name string
+		expr string
+		want uint8
+	}{
+		{"1/2 excludes sunday", "0 0 * * 1/2", bitMaskOf(1, 3, 5)},
+		{"5/2 excludes sunday", "0 0 * * 5/2", bitMaskOf(5)},
+		{"6/1 excludes sunday", "0 0 * * 6/1", bitMaskOf(6)},
+		{"7/2 normalizes 7 to 0", "0 0 * * 7/2", bitMaskOf(0, 2, 4, 6)},
+		{"0/2 matches 7/2", "0 0 * * 0/2", bitMaskOf(0, 2, 4, 6)},
+		{"explicit 7 is sunday", "0 0 * * 7", bitMaskOf(0)},
+		{"explicit 0-7 is full week", "0 0 * * 0-7", bitMaskOf(0, 1, 2, 3, 4, 5, 6)},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sched, err := ParseSchedule(tc.expr)
+			if err != nil {
+				t.Fatalf("ParseSchedule(%q) failed: %v", tc.expr, err)
+			}
+			if sched.dow != tc.want {
+				t.Fatalf("ParseSchedule(%q).dow = %07b, want %07b", tc.expr, sched.dow, tc.want)
+			}
+		})
+	}
+}

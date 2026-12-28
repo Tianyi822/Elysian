@@ -86,15 +86,15 @@ func (s *Schedule) NextAfter(from time.Time) (time.Time, error) {
 
 	for !candidate.After(limit) {
 		if s.month&(uint16(1)<<uint(candidate.Month())) == 0 {
-			candidate = time.Date(candidate.Year(), candidate.Month()+1, 1, 0, 0, 0, 0, loc)
+			candidate = advancePast(candidate, time.Date(candidate.Year(), candidate.Month()+1, 1, 0, 0, 0, 0, loc))
 			continue
 		}
 		if !s.dayMatches(candidate) {
-			candidate = time.Date(candidate.Year(), candidate.Month(), candidate.Day()+1, 0, 0, 0, 0, loc)
+			candidate = advancePast(candidate, time.Date(candidate.Year(), candidate.Month(), candidate.Day()+1, 0, 0, 0, 0, loc))
 			continue
 		}
 		if s.hour&(uint32(1)<<uint(candidate.Hour())) == 0 {
-			candidate = time.Date(candidate.Year(), candidate.Month(), candidate.Day(), candidate.Hour()+1, 0, 0, 0, loc)
+			candidate = advancePast(candidate, time.Date(candidate.Year(), candidate.Month(), candidate.Day(), candidate.Hour()+1, 0, 0, 0, loc))
 			continue
 		}
 		if s.minute&(uint64(1)<<uint(candidate.Minute())) == 0 {
@@ -105,6 +105,14 @@ func (s *Schedule) NextAfter(from time.Time) (time.Time, error) {
 	}
 
 	return time.Time{}, errors.New(ErrNoNextRunMessage)
+}
+
+// advancePast 确保在夏令时春季跳变（目标墙上时间不存在导致 time.Date 折回）时仍严格向前推进，避免死循环。
+func advancePast(current, next time.Time) time.Time {
+	if next.After(current) {
+		return next
+	}
+	return current.Add(time.Duration(60-current.Minute()) * time.Minute)
 }
 
 func (s *Schedule) dayMatches(t time.Time) bool {
@@ -196,11 +204,19 @@ func parseField(field string, minVal, maxVal int, isDOW bool, label string) (uin
 			if err != nil || val < minVal || val > maxVal {
 				return 0, fmt.Errorf("Cron %s字段取值超出范围（%d–%d）：%q", label, minVal, maxVal, part)
 			}
-			start = val
-			if hasStep {
-				end = maxVal
+			if isDOW && hasStep {
+				if val == 7 {
+					val = 0
+				}
+				start = val
+				end = 6
 			} else {
-				end = val
+				start = val
+				if hasStep {
+					end = maxVal
+				} else {
+					end = val
+				}
 			}
 		}
 
