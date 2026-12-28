@@ -79,6 +79,23 @@ describe('定时任务页面', () => {
     expect(screen.queryByRole('region', { name: '定时任务表' })).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['UTC', '2026-02-28T23:30:00Z', '2026-02-28 23:30'],
+    ['Asia/Shanghai', '2026-02-28T23:30:00Z', '2026-03-01 07:30'],
+    ['America/New_York', '2026-03-08T07:00:00Z', '2026-03-08 03:00'],
+    ['America/New_York', '2026-11-01T05:30:00Z', '2026-11-01 01:30:00 GMT−04:00'],
+    ['America/New_York', '2026-11-01T06:30:00Z', '2026-11-01 01:30:00 GMT−05:00'],
+    ['Local', '2026-11-01T01:30:00-04:00', '2026-11-01 01:30:00 GMT−04:00'],
+    ['CST', '2026-03-01T00:30:00+08:00', '2026-03-01 00:30:00 GMT+08:00'],
+    ['Unknown/Server', '2026-11-01T01:30:00-05:00', '2026-11-01 01:30:00 GMT−05:00'],
+    ['+08:00', '2026-02-28T23:30:00Z', '2026-03-01 07:30:00 GMT+08:00'],
+  ])('按调度时区 %s 展示 %s', async (timezone, nextRunAt, expected) => {
+    const job = makeJob({ id: 'tz', name: '跨时区', nextRunAt })
+    renderApp('/cron', { gateway: gatewayWithCron({ listJobs: async () => ({ jobs: [job], timezone }) }) })
+    expect(await screen.findByText('跨时区')).toBeVisible()
+    expect(screen.getByText(/下次：/)).toHaveTextContent(expected)
+  })
+
   it('首次加载失败显示 ErrorState，点击重试可恢复列表', async () => {
     const user = userEvent.setup()
     const seedJob = makeJob({ id: 'job-recover', name: '恢复后任务' })

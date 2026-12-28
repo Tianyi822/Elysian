@@ -8,6 +8,7 @@ import { ErrorState, LoadingState } from '../../components/states/StateViews'
 import { StaleDataBanner } from '../../components/states/StaleDataBanner'
 import { useSilentPolling } from '../../components/useSilentPolling'
 import { useCronStore } from '../../stores/cronStore'
+import { cronTimezoneLabel } from '../../utils/cronTime'
 import { isDockerRuntime } from '../../utils/isDockerRuntime'
 import { CronTablePanel } from './CronTablePanel'
 
@@ -90,10 +91,10 @@ export function CronPage() {
             {!isDockerRuntime() ? (
               <div className="flex flex-wrap items-center justify-between gap-2 panel-surface px-4 py-3">
                 <DemoBadge />
-                {timezone ? <span className="text-xs text-fg-muted">时区：{timezone}</span> : null}
+                {timezone ? <span className="text-xs text-fg-muted">时区：{cronTimezoneLabel(timezone)}</span> : null}
               </div>
             ) : timezone ? (
-              <p className="text-xs text-fg-muted">调度时区：{timezone}</p>
+              <p className="text-xs text-fg-muted">调度时区：{cronTimezoneLabel(timezone)}</p>
             ) : null}
           </>
         }
