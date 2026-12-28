@@ -343,7 +343,8 @@ func (s *Scheduler) startScheduledRun(jobID string, now time.Time) bool {
 	}
 	if s.deletingJobs[jobID] {
 		s.mu.Unlock()
-		return false
+		// 删除流程仍未落定：保留调度项等待下一周期；若删除成功，随后的 NotifyChanged 会移出。
+		return true
 	}
 
 	job, ok, err := s.store.GetJob(jobID)

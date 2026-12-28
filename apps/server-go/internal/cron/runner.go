@@ -75,8 +75,15 @@ func (r *HostRunner) Execute(
 	execCtx, cancelTimeout := context.WithTimeout(ctx, time.Duration(timeoutSecs)*time.Second)
 	defer cancelTimeout()
 
+	if res, done := contextEndResult(execCtx, 0, false); done {
+		return res
+	}
+
 	rec, err := r.resolveAccount(execCtx, job.RunAs)
 	if err != nil {
+		if res, done := contextEndResult(execCtx, 0, false); done {
+			return res
+		}
 		return failedResult(err.Error(), 0, false)
 	}
 
@@ -120,9 +127,8 @@ func (r *HostRunner) Execute(
 		if !waitDone && killTimer == nil {
 			killTimer = time.AfterFunc(grace, func() {
 				killMu.Lock()
-				done := waitDone
-				killMu.Unlock()
-				if done {
+				defer killMu.Unlock()
+				if waitDone {
 					return
 				}
 				_ = syscall.Kill(-pid, syscall.SIGKILL)
@@ -152,7 +158,12 @@ func (r *HostRunner) Execute(
 
 	if err := cmd.Start(); err != nil {
 		_ = logWriter.Flush()
-		return failedResult(sanitizeStartError(err), logWriter.WrittenBytes(), logWriter.Truncated())
+		logBytes := logWriter.WrittenBytes()
+		logTruncated := logWriter.Truncated()
+		if res, done := contextEndResult(execCtx, logBytes, logTruncated); done {
+			return res
+		}
+		return failedResult(sanitizeStartError(err), logBytes, logTruncated)
 	}
 
 	progressStop := make(chan struct{})
@@ -199,13 +210,8 @@ func (r *HostRunner) Execute(
 	logBytes := logWriter.WrittenBytes()
 	logTruncated := logWriter.Truncated()
 
-	if execCtx.Err() != nil {
-		if errors.Is(execCtx.Err(), context.DeadlineExceeded) {
-			msg := "执行超过超时限制，已终止进程组"
-			return RunResult{Status: "timed_out", ErrorSummary: &msg, LogBytes: logBytes, LogTruncated: logTruncated}
-		}
-		msg := "执行已取消"
-		return RunResult{Status: "cancelled", ErrorSummary: &msg, LogBytes: logBytes, LogTruncated: logTruncated}
+	if res, done := contextEndResult(execCtx, logBytes, logTruncated); done {
+		return res
 	}
 
 	if waitErr == nil {
@@ -245,7 +251,7 @@ func (r *HostRunner) resolveAccount(ctx context.Context, raw string) (*seam.Pass
 		if r.accounts != nil {
 			rec, err := r.accounts.PasswdByName(ctx, DefaultRunAs)
 			if err != nil {
-				return nil, fmt.Errorf("核验执行账号失败：%w", err)
+				return nil, errors.New("核验执行账号失败")
 			}
 			if rec != nil {
 				return rec, nil
@@ -265,7 +271,7 @@ func (r *HostRunner) resolveAccount(ctx context.Context, raw string) (*seam.Pass
 	}
 	rec, err := r.accounts.PasswdByName(ctx, runAs)
 	if err != nil {
-		return nil, fmt.Errorf("核验执行账号失败：%w", err)
+		return nil, errors.New("核验执行账号失败")
 	}
 	if rec == nil {
 		return nil, shared.InvalidRequest("执行账号不存在：" + runAs)
@@ -398,6 +404,18 @@ func extractSecrets(envs []StoredEnv) []string {
 		}
 	}
 	return secrets
+}
+
+func contextEndResult(ctx context.Context, logBytes int64, truncated bool) (RunResult, bool) {
+	if ctx.Err() == nil {
+		return RunResult{}, false
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		msg := "执行超过超时限制，已终止进程组"
+		return RunResult{Status: "timed_out", ErrorSummary: &msg, LogBytes: logBytes, LogTruncated: truncated}, true
+	}
+	msg := "执行已取消"
+	return RunResult{Status: "cancelled", ErrorSummary: &msg, LogBytes: logBytes, LogTruncated: truncated}, true
 }
 
 func failedResult(summary string, logBytes int64, truncated bool) RunResult {

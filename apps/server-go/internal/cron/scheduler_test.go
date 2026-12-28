@@ -378,3 +378,47 @@ func TestSchedulerCancelRun(t *testing.T) {
 		t.Fatal("expected error cancelling already-finished run")
 	}
 }
+
+func TestSchedulerStartScheduledRunKeepsEntryWhileDeleting(t *testing.T) {
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	store, _ := openSchedulerTestStore(t, func() time.Time { return now })
+	job := newTestJob("77777777-7777-4777-8777-777777777777", true, "skip", now)
+	if err := store.CreateJob(job); err != nil {
+		t.Fatalf("CreateJob failed: %v", err)
+	}
+
+	runner := newFakeRunner(nil)
+	sched := NewScheduler(store, runner, nil, SchedulerOptions{Now: func() time.Time { return now }})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = sched.Close(ctx)
+	})
+
+	// 模拟 DeleteJobSafe 正在执行但尚未成功（例如随后 HasRunningRun/DeleteJob 失败未调用 NotifyChanged）。
+	sched.mu.Lock()
+	sched.deletingJobs[job.ID] = true
+	sched.mu.Unlock()
+
+	if keep := sched.startScheduledRun(job.ID, now); !keep {
+		t.Fatal("expected startScheduledRun to return true while deleting so entry stays scheduled on failure")
+	}
+	runs, err := store.ListRuns(job.ID, 10)
+	if err != nil || len(runs) != 0 {
+		t.Fatalf("expected no run launched while deleting, len=%d err=%v", len(runs), err)
+	}
+
+	// 删除失败释放标记后，不依赖 NotifyChanged 仍可继续按原 entry 触发。
+	sched.mu.Lock()
+	delete(sched.deletingJobs, job.ID)
+	sched.mu.Unlock()
+
+	if keep := sched.startScheduledRun(job.ID, now.Add(time.Minute)); !keep {
+		t.Fatal("expected startScheduledRun to keep enabled job after deleting flag cleared")
+	}
+	select {
+	case <-runner.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected job to run once deleting flag cleared")
+	}
+}

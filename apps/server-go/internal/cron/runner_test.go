@@ -2,6 +2,7 @@ package cron
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,8 +14,9 @@ import (
 )
 
 type stubAccounts struct {
-	records map[string]*seam.PasswdRecord
-	err     error
+	records  map[string]*seam.PasswdRecord
+	err      error
+	onLookup func(ctx context.Context, name string) (*seam.PasswdRecord, error)
 }
 
 func (s *stubAccounts) PasswdAll(_ context.Context) ([]seam.PasswdRecord, error) {
@@ -28,7 +30,10 @@ func (s *stubAccounts) PasswdAll(_ context.Context) ([]seam.PasswdRecord, error)
 	return out, nil
 }
 
-func (s *stubAccounts) PasswdByName(_ context.Context, name string) (*seam.PasswdRecord, error) {
+func (s *stubAccounts) PasswdByName(ctx context.Context, name string) (*seam.PasswdRecord, error) {
+	if s.onLookup != nil {
+		return s.onLookup(ctx, name)
+	}
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -253,13 +258,26 @@ func TestHostRunnerKillsGrandchildProcessGroupOnCancelAndTimeout(t *testing.T) {
 				t.Fatal("empty grandchild pid")
 			}
 			deadline := time.Now().Add(2 * time.Second)
+			var lastState string
 			for time.Now().Before(deadline) {
-				if _, statErr := os.Stat(filepath.Join("/proc", pidStr)); os.IsNotExist(statErr) {
+				statusData, statErr := os.ReadFile(filepath.Join("/proc", pidStr, "status"))
+				if os.IsNotExist(statErr) {
 					return
+				}
+				if statErr == nil {
+					for _, line := range strings.Split(string(statusData), "\n") {
+						if strings.HasPrefix(line, "State:") {
+							lastState = strings.TrimSpace(line)
+							if strings.Contains(lastState, "Z (zombie)") || strings.Contains(lastState, "X (dead)") {
+								return
+							}
+							break
+						}
+					}
 				}
 				time.Sleep(25 * time.Millisecond)
 			}
-			t.Fatalf("grandchild pid %s still alive in /proc after Execute returned", pidStr)
+			t.Fatalf("grandchild pid %s still alive after Execute returned (%s)", pidStr, lastState)
 		})
 	}
 }
@@ -304,4 +322,111 @@ func TestHostRunnerNonZeroExitCode(t *testing.T) {
 	if res.ExitCode == nil || *res.ExitCode != 42 {
 		t.Fatalf("exitCode=%v, want 42", res.ExitCode)
 	}
+}
+
+func TestHostRunnerSanitizesPasswdLookupError(t *testing.T) {
+	const rawDetail = "getent failed: /etc/nsswitch.conf permission denied"
+	runner := NewHostRunner(&stubAccounts{err: errors.New(rawDetail)})
+	logPath := filepath.Join(t.TempDir(), "run.log")
+
+	for _, runAs := range []string{"root", "ops"} {
+		job := StoredJob{
+			ID:             "job-passwd-err",
+			Payload:        contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo hi"},
+			RunAs:          runAs,
+			TimeoutSeconds: 10,
+		}
+		res := runner.Execute(context.Background(), job, "run-passwd-err", logPath, nil)
+		if res.Status != "failed" {
+			t.Fatalf("runAs=%s status=%s, want failed", runAs, res.Status)
+		}
+		if res.ErrorSummary == nil || *res.ErrorSummary != "核验执行账号失败" {
+			t.Fatalf("runAs=%s unexpected summary: %v", runAs, res.ErrorSummary)
+		}
+		if strings.Contains(*res.ErrorSummary, "/etc/nsswitch.conf") || strings.Contains(*res.ErrorSummary, "permission denied") {
+			t.Fatalf("runAs=%s leaked upstream error: %q", runAs, *res.ErrorSummary)
+		}
+	}
+}
+
+func TestHostRunnerContextCancelledOrTimedOutBeforeStart(t *testing.T) {
+	t.Run("pre-cancelled at entry", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		logPath := filepath.Join(t.TempDir(), "run.log")
+		runner := NewHostRunner(testRootAccounts())
+		job := StoredJob{
+			ID:             "job-precancel",
+			Payload:        contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo hi"},
+			RunAs:          "root",
+			TimeoutSeconds: 10,
+		}
+		res := runner.Execute(ctx, job, "run-precancel", logPath, nil)
+		if res.Status != "cancelled" || res.ExitCode != nil {
+			t.Fatalf("got status=%s exit=%v, want cancelled/nil", res.Status, res.ExitCode)
+		}
+		if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+			t.Fatalf("expected no log file created before start, stat err=%v", err)
+		}
+	})
+
+	t.Run("pre-expired deadline at entry", func(t *testing.T) {
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+		logPath := filepath.Join(t.TempDir(), "run.log")
+		runner := NewHostRunner(testRootAccounts())
+		job := StoredJob{
+			ID:             "job-pretimeout",
+			Payload:        contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo hi"},
+			RunAs:          "root",
+			TimeoutSeconds: 10,
+		}
+		res := runner.Execute(ctx, job, "run-pretimeout", logPath, nil)
+		if res.Status != "timed_out" || res.ExitCode != nil {
+			t.Fatalf("got status=%s exit=%v, want timed_out/nil", res.Status, res.ExitCode)
+		}
+	})
+
+	t.Run("cancelled during resolveAccount", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		accounts := &stubAccounts{
+			onLookup: func(_ context.Context, _ string) (*seam.PasswdRecord, error) {
+				cancel()
+				return nil, errors.New("interrupted lookup")
+			},
+		}
+		runner := NewHostRunner(accounts)
+		job := StoredJob{
+			ID:             "job-cancel-lookup",
+			Payload:        contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo hi"},
+			RunAs:          "root",
+			TimeoutSeconds: 10,
+		}
+		res := runner.Execute(ctx, job, "run-cancel-lookup", filepath.Join(t.TempDir(), "run.log"), nil)
+		if res.Status != "cancelled" || res.ExitCode != nil {
+			t.Fatalf("got status=%s exit=%v err=%v, want cancelled/nil", res.Status, res.ExitCode, res.ErrorSummary)
+		}
+	})
+
+	t.Run("timed out during resolveAccount", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		accounts := &stubAccounts{
+			onLookup: func(lookupCtx context.Context, _ string) (*seam.PasswdRecord, error) {
+				<-lookupCtx.Done()
+				return nil, lookupCtx.Err()
+			},
+		}
+		runner := NewHostRunner(accounts)
+		job := StoredJob{
+			ID:             "job-timeout-lookup",
+			Payload:        contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo hi"},
+			RunAs:          "root",
+			TimeoutSeconds: 10,
+		}
+		res := runner.Execute(ctx, job, "run-timeout-lookup", filepath.Join(t.TempDir(), "run.log"), nil)
+		if res.Status != "timed_out" || res.ExitCode != nil {
+			t.Fatalf("got status=%s exit=%v err=%v, want timed_out/nil", res.Status, res.ExitCode, res.ErrorSummary)
+		}
+	})
 }
