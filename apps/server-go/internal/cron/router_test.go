@@ -1,0 +1,953 @@
+package cron
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"elysian/server/internal/contract"
+	"elysian/server/internal/seam"
+	"elysian/server/internal/shared"
+)
+
+const testOrigin = "http://localhost:48100"
+const testHost = "localhost:48100"
+
+func allowAgent(context.Context) error { return nil }
+
+func denyAgent(context.Context) error { return errors.New("未授权的 Agent 派发") }
+
+func newTestStack(t *testing.T, opts func(*Deps)) (*Stack, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "cron.sqlite")
+	logsDir := filepath.Join(dir, "logs")
+	fixedNow := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	deps := Deps{
+		Available:      true,
+		DBPath:         dbPath,
+		LogsDir:        logsDir,
+		AgentAuthorize: allowAgent,
+		Now:            func() time.Time { return fixedNow },
+		lookupBin:      func(string) (string, error) { return "/bin/sh", nil },
+	}
+	if opts != nil {
+		opts(&deps)
+	}
+	stack, err := Assemble(deps)
+	if err != nil {
+		t.Fatalf("Assemble failed: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := stack.Close(ctx); err != nil {
+			t.Errorf("stack.Close failed: %v", err)
+		}
+	})
+	return stack, dbPath, logsDir
+}
+
+func doJSONRequest(handler http.Handler, method, target string, body any) *httptest.ResponseRecorder {
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			panic(err)
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req := httptest.NewRequest(method, target, reader)
+	req.Host = testHost
+	if method != http.MethodGet && method != http.MethodHead {
+		req.Header.Set("Origin", testOrigin)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func recomputeDigestForTest(t *testing.T, plan *contract.CronPlan) string {
+	t.Helper()
+	cp := *plan
+	cp.Digest = ""
+	raw, err := shared.MarshalJSON(cp)
+	if err != nil {
+		t.Fatalf("MarshalJSON failed: %v", err)
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestUnavailableReturns503AndFailsClosed(t *testing.T) {
+	stack, err := Assemble(Deps{
+		Available:      false,
+		AgentAuthorize: allowAgent,
+	})
+	if err != nil {
+		t.Fatalf("Assemble unavailable failed: %v", err)
+	}
+	t.Cleanup(func() { _ = stack.Close(context.Background()) })
+
+	if stack.Agent.Available() {
+		t.Fatal("expected Agent.Available() == false")
+	}
+
+	endpoints := [][2]string{
+		{http.MethodGet, "/jobs"},
+		{http.MethodPost, "/jobs"},
+		{http.MethodGet, "/jobs/abc"},
+		{http.MethodPut, "/jobs/abc"},
+		{http.MethodPatch, "/jobs/abc/enabled"},
+		{http.MethodDelete, "/jobs/abc"},
+		{http.MethodPost, "/preview"},
+		{http.MethodPost, "/jobs/abc/run"},
+		{http.MethodGet, "/jobs/abc/runs"},
+		{http.MethodGet, "/jobs/abc/runs/r1/logs?offset=0"},
+		{http.MethodPost, "/jobs/abc/runs/r1/cancel"},
+		{http.MethodGet, "/unknown"},
+	}
+	for _, ep := range endpoints {
+		rec := doJSONRequest(stack.Router, ep[0], ep[1], nil)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s %s: expected 503, got %d (%s)", ep[0], ep[1], rec.Code, rec.Body.String())
+		}
+		var errBody map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &errBody); err != nil || errBody["error"] == "" {
+			t.Fatalf("%s %s: expected JSON error body, got %s", ep[0], ep[1], rec.Body.String())
+		}
+	}
+
+	ctx := context.Background()
+	if _, err := stack.Agent.List(ctx, AgentListQuery{}); err == nil {
+		t.Fatal("expected List to fail when unavailable")
+	}
+	if _, err := stack.Agent.PreparePlan(ctx, "cron_create", []byte(`{}`)); err == nil {
+		t.Fatal("expected PreparePlan to fail when unavailable")
+	}
+}
+
+func TestHTTPFullLifecycleAndSecretRedaction(t *testing.T) {
+	started := make(chan StoredJob, 1)
+	gate := make(chan struct{})
+	runner := newFakeRunner(func(ctx context.Context, job StoredJob, _ string, logPath string, _ func(int64, bool)) RunResult {
+		_ = os.MkdirAll(filepath.Dir(logPath), 0o700)
+		_ = os.WriteFile(logPath, []byte("line-1\nline-2\n"), 0o600)
+		select {
+		case started <- job:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			msg := "执行已取消"
+			return RunResult{Status: "cancelled", ErrorSummary: &msg, LogBytes: 14}
+		case <-gate:
+			code := 0
+			return RunResult{Status: "succeeded", ExitCode: &code, LogBytes: 14}
+		}
+	})
+
+	stack, _, _ := newTestStack(t, func(d *Deps) {
+		d.runner = runner
+	})
+
+	// 1. Empty list emits [] not null.
+	listRec := doJSONRequest(stack.Router, http.MethodGet, "/jobs", nil)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("GET /jobs failed: %d %s", listRec.Code, listRec.Body.String())
+	}
+	if !strings.Contains(listRec.Body.String(), `"jobs":[]`) {
+		t.Fatalf("expected non-null empty jobs slice, got %s", listRec.Body.String())
+	}
+
+	// 2. Create job with secret env.
+	const secretVal = "super-secret-value-9876"
+	createBody := map[string]any{
+		"name":        "每日同步",
+		"description": "测试任务",
+		"enabled":     true,
+		"schedule":    "*/5 * * * *",
+		"payload": map[string]any{
+			"mode":    "inline",
+			"runtime": "sh",
+			"content": "echo hello",
+		},
+		"runAs":          "root",
+		"workingDir":     "/tmp",
+		"timeoutSeconds": 120,
+		"overlapPolicy":  "skip",
+		"env": []map[string]any{
+			{"key": "API_TOKEN", "value": secretVal, "secret": true},
+			{"key": "APP_ENV", "value": "prod", "secret": false},
+		},
+	}
+	createRec := doJSONRequest(stack.Router, http.MethodPost, "/jobs", createBody)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("POST /jobs expected 201, got %d %s", createRec.Code, createRec.Body.String())
+	}
+	if strings.Contains(createRec.Body.String(), secretVal) {
+		t.Fatalf("POST /jobs leaked secret value: %s", createRec.Body.String())
+	}
+	var created contract.ScheduledJob
+	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("unmarshal created job failed: %v", err)
+	}
+	if created.ID == "" {
+		t.Fatal("expected generated UUID id")
+	}
+
+	// 3. List & Get must not expose secret value.
+	listRec = doJSONRequest(stack.Router, http.MethodGet, "/jobs", nil)
+	if listRec.Code != http.StatusOK || strings.Contains(listRec.Body.String(), secretVal) {
+		t.Fatalf("GET /jobs failed or leaked secret: %d %s", listRec.Code, listRec.Body.String())
+	}
+	getRec := doJSONRequest(stack.Router, http.MethodGet, "/jobs/"+created.ID, nil)
+	if getRec.Code != http.StatusOK || strings.Contains(getRec.Body.String(), secretVal) {
+		t.Fatalf("GET /jobs/{id} failed or leaked secret: %d %s", getRec.Code, getRec.Body.String())
+	}
+	var fetched contract.ScheduledJob
+	if err := json.Unmarshal(getRec.Body.Bytes(), &fetched); err != nil {
+		t.Fatalf("unmarshal fetched job failed: %v", err)
+	}
+	foundSecret := false
+	for _, env := range fetched.Env {
+		if env.Key == "API_TOKEN" {
+			foundSecret = true
+			if !env.Secret || !env.HasValue || env.Value != nil {
+				t.Fatalf("unexpected secret env view: %+v", env)
+			}
+		}
+	}
+	if !foundSecret {
+		t.Fatalf("expected API_TOKEN in fetched env: %+v", fetched.Env)
+	}
+
+	// 4. PUT with keep preserves existing secret value.
+	updateBody := map[string]any{
+		"name":        "每日同步-已更新",
+		"description": "保留原密钥",
+		"enabled":     true,
+		"schedule":    "*/10 * * * *",
+		"payload": map[string]any{
+			"mode":    "inline",
+			"runtime": "sh",
+			"content": "echo updated",
+		},
+		"runAs":          "root",
+		"workingDir":     "/tmp",
+		"timeoutSeconds": 180,
+		"overlapPolicy":  "skip",
+		"env": []map[string]any{
+			{"key": "API_TOKEN", "secret": true, "action": "keep"},
+			{"key": "APP_ENV", "value": "staging", "secret": false},
+		},
+	}
+	putRec := doJSONRequest(stack.Router, http.MethodPut, "/jobs/"+created.ID, updateBody)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT /jobs/{id} failed: %d %s", putRec.Code, putRec.Body.String())
+	}
+	if strings.Contains(putRec.Body.String(), secretVal) {
+		t.Fatalf("PUT /jobs/{id} leaked secret: %s", putRec.Body.String())
+	}
+
+	// 5. PATCH enabled.
+	patchRec := doJSONRequest(stack.Router, http.MethodPatch, "/jobs/"+created.ID+"/enabled", map[string]any{"enabled": false})
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("PATCH enabled=false failed: %d %s", patchRec.Code, patchRec.Body.String())
+	}
+	var toggled contract.ScheduledJob
+	if err := json.Unmarshal(patchRec.Body.Bytes(), &toggled); err != nil {
+		t.Fatalf("unmarshal toggled failed: %v", err)
+	}
+	if toggled.Enabled || toggled.NextRunAt != nil {
+		t.Fatalf("expected disabled job with nil nextRunAt, got %+v", toggled)
+	}
+
+	// 6. Preview returns 3 future timestamps.
+	previewRec := doJSONRequest(stack.Router, http.MethodPost, "/preview", map[string]any{"expression": "0 * * * *"})
+	if previewRec.Code != http.StatusOK {
+		t.Fatalf("POST /preview failed: %d %s", previewRec.Code, previewRec.Body.String())
+	}
+	var preview contract.CronPreviewReport
+	if err := json.Unmarshal(previewRec.Body.Bytes(), &preview); err != nil {
+		t.Fatalf("unmarshal preview failed: %v", err)
+	}
+	if len(preview.NextRuns) != 3 || preview.Timezone == "" {
+		t.Fatalf("unexpected preview report: %+v", preview)
+	}
+
+	// 7. Manual run, verify secret preserved to runner, list runs, read logs, cancel, delete.
+	runRec := doJSONRequest(stack.Router, http.MethodPost, "/jobs/"+created.ID+"/run", nil)
+	if runRec.Code != http.StatusAccepted {
+		t.Fatalf("POST /run expected 202, got %d %s", runRec.Code, runRec.Body.String())
+	}
+	var run contract.ScheduledRun
+	if err := json.Unmarshal(runRec.Body.Bytes(), &run); err != nil {
+		t.Fatalf("unmarshal run failed: %v", err)
+	}
+	if run.Status != "running" || run.Trigger != "manual" {
+		t.Fatalf("unexpected run: %+v", run)
+	}
+
+	select {
+	case executedJob := <-started:
+		preserved := false
+		for _, env := range executedJob.Env {
+			if env.Key == "API_TOKEN" && env.Secret && env.Value == secretVal {
+				preserved = true
+			}
+		}
+		if !preserved {
+			t.Fatalf("expected secret env value preserved for runner, got %+v", executedJob.Env)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for fakeRunner to start")
+	}
+
+	runsRec := doJSONRequest(stack.Router, http.MethodGet, "/jobs/"+created.ID+"/runs", nil)
+	if runsRec.Code != http.StatusOK {
+		t.Fatalf("GET /runs failed: %d %s", runsRec.Code, runsRec.Body.String())
+	}
+	var runsResp struct {
+		Runs []contract.ScheduledRun `json:"runs"`
+	}
+	if err := json.Unmarshal(runsRec.Body.Bytes(), &runsResp); err != nil || len(runsResp.Runs) != 1 {
+		t.Fatalf("unexpected runs response: %s (%v)", runsRec.Body.String(), err)
+	}
+
+	logsRec := doJSONRequest(stack.Router, http.MethodGet, "/jobs/"+created.ID+"/runs/"+run.ID+"/logs?offset=0", nil)
+	if logsRec.Code != http.StatusOK {
+		t.Fatalf("GET /logs failed: %d %s", logsRec.Code, logsRec.Body.String())
+	}
+	if logsRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected Cache-Control: no-store on logs, got %q", logsRec.Header().Get("Cache-Control"))
+	}
+	var logsPage contract.CronRunLogsPage
+	if err := json.Unmarshal(logsRec.Body.Bytes(), &logsPage); err != nil {
+		t.Fatalf("unmarshal logs failed: %v", err)
+	}
+	if strings.Join(logsPage.Lines, "") != "line-1\nline-2\n" || logsPage.Next != 14 || logsPage.Total != 14 {
+		t.Fatalf("unexpected logs page: %+v", logsPage)
+	}
+
+	// Cancel running run.
+	cancelRec := doJSONRequest(stack.Router, http.MethodPost, "/jobs/"+created.ID+"/runs/"+run.ID+"/cancel", nil)
+	if cancelRec.Code != http.StatusOK {
+		t.Fatalf("POST /cancel failed: %d %s", cancelRec.Code, cancelRec.Body.String())
+	}
+	waitForCondition(t, 2*time.Second, "run cancelled", func() bool {
+		rec := doJSONRequest(stack.Router, http.MethodGet, "/jobs/"+created.ID+"/runs", nil)
+		var resp struct {
+			Runs []contract.ScheduledRun `json:"runs"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		return len(resp.Runs) == 1 && resp.Runs[0].Status == "cancelled"
+	})
+
+	// Delete job.
+	delRec := doJSONRequest(stack.Router, http.MethodDelete, "/jobs/"+created.ID, nil)
+	if delRec.Code != http.StatusOK || !strings.Contains(delRec.Body.String(), `"ok":true`) {
+		t.Fatalf("DELETE /jobs/{id} failed: %d %s", delRec.Code, delRec.Body.String())
+	}
+	close(gate)
+}
+
+func TestRouterGuardsBodyLimitAndNotFound(t *testing.T) {
+	stack, _, _ := newTestStack(t, nil)
+
+	// Cross-origin write rejected with 403.
+	req := httptest.NewRequest(http.MethodPost, "/preview", bytes.NewReader([]byte(`{"expression":"* * * * *"}`)))
+	req.Host = testHost
+	req.Header.Set("Origin", "http://evil.example")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	stack.Router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin POST, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Oversized request body (> 128 KiB) rejected with 413.
+	huge := map[string]any{
+		"name":     "too-big",
+		"schedule": "* * * * *",
+		"payload": map[string]any{
+			"mode":    "inline",
+			"runtime": "sh",
+			"content": strings.Repeat("a", 130*1024),
+		},
+	}
+	rec = doJSONRequest(stack.Router, http.MethodPost, "/jobs", huge)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for >128KiB body, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Unknown route inside domain returns JSON 404.
+	rec = doJSONRequest(stack.Router, http.MethodGet, "/no-such-route", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d %s", rec.Code, rec.Body.String())
+	}
+	var errResp map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil || errResp["error"] == "" {
+		t.Fatalf("expected JSON 404 error body, got %s", rec.Body.String())
+	}
+}
+
+func TestRouterUsesPanelToolsAndBypassesForSecretWrites(t *testing.T) {
+	stack, _, _ := newTestStack(t, nil)
+
+	var mu sync.Mutex
+	var calls []string
+	var lastArgs map[string]any
+	fakePanel := func(_ context.Context, name string, args map[string]any) (any, error) {
+		mu.Lock()
+		calls = append(calls, name)
+		lastArgs = args
+		mu.Unlock()
+		switch name {
+		case "cron_list":
+			return contract.ScheduledJobListReport{Jobs: []contract.ScheduledJob{}, Timezone: "UTC"}, nil
+		case "cron_get":
+			return contract.ScheduledJob{ID: "job-1", Env: []contract.CronEnvView{}}, nil
+		case "cron_toggle":
+			return contract.ScheduledJob{ID: "job-1", Enabled: false, Env: []contract.CronEnvView{}}, nil
+		case "cron_delete":
+			return map[string]bool{"ok": true}, nil
+		case "cron_run_now":
+			return contract.ScheduledRun{ID: "run-1", JobID: "job-1", Status: "running"}, nil
+		case "cron_runs_list":
+			return []contract.ScheduledRun{}, nil
+		case "cron_run_logs":
+			return contract.CronRunLogsPage{Lines: []string{}, Status: "succeeded"}, nil
+		case "cron_run_cancel":
+			return contract.ScheduledRun{ID: "run-1", JobID: "job-1", Status: "cancelled"}, nil
+		default:
+			return nil, fmt.Errorf("unexpected tool call: %s", name)
+		}
+	}
+
+	callWithPanel := func(method, target string, body any) *httptest.ResponseRecorder {
+		var reader io.Reader
+		if body != nil {
+			raw, _ := json.Marshal(body)
+			reader = bytes.NewReader(raw)
+		}
+		req := httptest.NewRequest(method, target, reader)
+		req.Host = testHost
+		if method != http.MethodGet {
+			req.Header.Set("Origin", testOrigin)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req = req.WithContext(seam.WithPanelTools(req.Context(), fakePanel))
+		rec := httptest.NewRecorder()
+		stack.Router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Secret create MUST bypass panelTools so plaintext never enters tool args.
+	createRec := callWithPanel(http.MethodPost, "/jobs", map[string]any{
+		"name":     "secret-job",
+		"schedule": "0 * * * *",
+		"payload":  map[string]any{"mode": "inline", "runtime": "sh", "content": "echo hi"},
+		"env":      []map[string]any{{"key": "SECRET_KEY", "value": "top-secret-1234", "secret": true}},
+	})
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("POST /jobs with secret failed: %d %s", createRec.Code, createRec.Body.String())
+	}
+	var created contract.ScheduledJob
+	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
+
+	// Secret update MUST also bypass panelTools.
+	putRec := callWithPanel(http.MethodPut, "/jobs/"+created.ID, map[string]any{
+		"name":     "secret-job-2",
+		"schedule": "0 * * * *",
+		"payload":  map[string]any{"mode": "inline", "runtime": "sh", "content": "echo hi"},
+		"env":      []map[string]any{{"key": "SECRET_KEY", "value": "new-secret-5678", "secret": true, "action": "replace"}},
+	})
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT /jobs/{id} with secret failed: %d %s", putRec.Code, putRec.Body.String())
+	}
+
+	if len(calls) != 0 {
+		t.Fatalf("expected secret create/update to bypass panelTools, got calls=%v args=%v", calls, lastArgs)
+	}
+
+	// Shared endpoints route through panelTools.
+	checks := []struct {
+		method string
+		path   string
+		body   any
+		want   int
+	}{
+		{http.MethodGet, "/jobs", nil, http.StatusOK},
+		{http.MethodGet, "/jobs/job-1", nil, http.StatusOK},
+		{http.MethodPatch, "/jobs/job-1/enabled", map[string]any{"enabled": false}, http.StatusOK},
+		{http.MethodPost, "/jobs/job-1/run", nil, http.StatusAccepted},
+		{http.MethodGet, "/jobs/job-1/runs", nil, http.StatusOK},
+		{http.MethodGet, "/jobs/job-1/runs/run-1/logs?offset=0", nil, http.StatusOK},
+		{http.MethodPost, "/jobs/job-1/runs/run-1/cancel", nil, http.StatusOK},
+		{http.MethodDelete, "/jobs/job-1", nil, http.StatusOK},
+	}
+	for _, ch := range checks {
+		rec := callWithPanel(ch.method, ch.path, ch.body)
+		if rec.Code != ch.want {
+			t.Fatalf("%s %s: expected %d, got %d (%s)", ch.method, ch.path, ch.want, rec.Code, rec.Body.String())
+		}
+	}
+
+	expectedCalls := []string{
+		"cron_list", "cron_get", "cron_toggle", "cron_run_now",
+		"cron_runs_list", "cron_run_logs", "cron_run_cancel", "cron_delete",
+	}
+	if !reflect.DeepEqual(calls, expectedCalls) {
+		t.Fatalf("expected panelTools calls %v, got %v", expectedCalls, calls)
+	}
+}
+
+func TestAgentFacadeBoundsAndRedaction(t *testing.T) {
+	stack, _, logsDir := newTestStack(t, nil)
+	ctx := context.Background()
+
+	// Seed 205 jobs directly via store to verify 200 cap + truncated.
+	for i := 0; i < 205; i++ {
+		job := StoredJob{
+			ID:             fmt.Sprintf("00000000-0000-4000-8000-%012d", i),
+			Name:           fmt.Sprintf("job-%03d", i),
+			Enabled:        i%2 == 0,
+			Schedule:       "0 * * * *",
+			Payload:        contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo ok"},
+			RunAs:          "root",
+			TimeoutSeconds: 60,
+			OverlapPolicy:  "skip",
+			Env: []StoredEnv{
+				{Key: "TOKEN", Value: "secret-value-0000", Secret: true},
+				{Key: "MODE", Value: "dev", Secret: false},
+			},
+			CreatedAt: fmt.Sprintf("2026-12-28T10:00:%02d.%06dZ", i/100, i%100),
+			UpdatedAt: fmt.Sprintf("2026-12-28T10:00:%02d.%06dZ", i/100, i%100),
+		}
+		if err := stack.service.store.CreateJob(job); err != nil {
+			t.Fatalf("seed job %d failed: %v", i, err)
+		}
+	}
+
+	listed, err := stack.Agent.List(ctx, AgentListQuery{})
+	if err != nil {
+		t.Fatalf("Agent.List failed: %v", err)
+	}
+	if len(listed.Jobs) != 200 || !listed.Truncated {
+		t.Fatalf("expected 200 truncated jobs, got len=%d truncated=%v", len(listed.Jobs), listed.Truncated)
+	}
+
+	// Filter query returns subset without truncation.
+	enabledTrue := true
+	filtered, err := stack.Agent.List(ctx, AgentListQuery{Enabled: &enabledTrue, Query: "job-002"})
+	if err != nil {
+		t.Fatalf("Agent.List filtered failed: %v", err)
+	}
+	if len(filtered.Jobs) != 1 || filtered.Truncated {
+		t.Fatalf("expected 1 non-truncated match, got len=%d truncated=%v", len(filtered.Jobs), filtered.Truncated)
+	}
+
+	// Get only returns secretEnvKeys and omits secret entries from job.Env.
+	jobID := "00000000-0000-4000-8000-000000000000"
+	detail, err := stack.Agent.Get(ctx, jobID)
+	if err != nil {
+		t.Fatalf("Agent.Get failed: %v", err)
+	}
+	if !reflect.DeepEqual(detail.SecretEnvKeys, []string{"TOKEN"}) {
+		t.Fatalf("expected secretEnvKeys=[TOKEN], got %v", detail.SecretEnvKeys)
+	}
+	rawDetail, _ := json.Marshal(detail)
+	if strings.Contains(string(rawDetail), "secret-value-0000") {
+		t.Fatalf("Agent.Get leaked secret value: %s", string(rawDetail))
+	}
+	for _, e := range detail.Job.Env {
+		if e.Secret {
+			t.Fatalf("expected secret env omitted from AgentJobDetail.Job.Env, got %+v", detail.Job.Env)
+		}
+	}
+
+	// Seed 55 runs to verify RunsList cap at 50.
+	for i := 0; i < 55; i++ {
+		runID := fmt.Sprintf("10000000-0000-4000-8000-%012d", i)
+		_, _, err := stack.service.store.CreateRun(StoredRun{
+			ID:        runID,
+			JobID:     jobID,
+			Trigger:   "scheduled",
+			Status:    "succeeded",
+			StartedAt: fmt.Sprintf("2026-12-28T10:%02d:00.000000Z", i),
+		}, "")
+		if err != nil {
+			t.Fatalf("seed run %d failed: %v", i, err)
+		}
+	}
+	runsRes, err := stack.Agent.RunsList(ctx, jobID, 100)
+	if err != nil {
+		t.Fatalf("Agent.RunsList failed: %v", err)
+	}
+	if len(runsRes.Runs) != 50 {
+		t.Fatalf("expected RunsList capped at 50, got %d", len(runsRes.Runs))
+	}
+
+	// Write > 32 KiB log and verify Agent.RunLogs caps at 32 KiB and sets truncated=true.
+	runID := "10000000-0000-4000-8000-000000000000"
+	logPath := filepath.Join(logsDir, jobID, runID+".log")
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
+		t.Fatalf("mkdir log dir failed: %v", err)
+	}
+	line := strings.Repeat("x", 1023) + "\n"
+	content := strings.Repeat(line, 40) // 40 KiB
+	if err := os.WriteFile(logPath, []byte(content), 0o600); err != nil {
+		t.Fatalf("write log failed: %v", err)
+	}
+	logsPage, err := stack.Agent.RunLogs(ctx, jobID, runID, 0)
+	if err != nil {
+		t.Fatalf("Agent.RunLogs failed: %v", err)
+	}
+	if !logsPage.Truncated || logsPage.Next != 32<<10 || logsPage.Total != int64(len(content)) {
+		t.Fatalf("expected 32KiB truncated window, got next=%d total=%d truncated=%v", logsPage.Next, logsPage.Total, logsPage.Truncated)
+	}
+	restPage, err := stack.Agent.RunLogs(ctx, jobID, runID, logsPage.Next)
+	if err != nil {
+		t.Fatalf("Agent.RunLogs second page failed: %v", err)
+	}
+	if restPage.Truncated || restPage.Next != restPage.Total {
+		t.Fatalf("expected final page untruncated, got next=%d total=%d truncated=%v", restPage.Next, restPage.Total, restPage.Truncated)
+	}
+}
+
+func TestAgentFacadePreparePlanAndDriftProtection(t *testing.T) {
+	stack, _, _ := newTestStack(t, nil)
+	ctx := context.Background()
+
+	// 1. cron_create plan with full script, 3 nextRuns, deterministic digest.
+	createArgs, _ := json.Marshal(map[string]any{
+		"name":     "清理临时文件",
+		"schedule": "0 */2 * * *",
+		"payload": map[string]any{
+			"mode":    "inline",
+			"runtime": "bash",
+			"content": "find /tmp -type f -mtime +7 -delete",
+		},
+		"runAs":          "root",
+		"workingDir":     "/tmp",
+		"timeoutSeconds": 300,
+		"overlapPolicy":  "skip",
+		"env":            []map[string]any{{"key": "DRY_RUN", "value": "1", "secret": false}},
+	})
+	createPlan, err := stack.Agent.PreparePlan(ctx, "cron_create", createArgs)
+	if err != nil {
+		t.Fatalf("PreparePlan(cron_create) failed: %v", err)
+	}
+	if createPlan.Action != "cron_create" || createPlan.Content != "find /tmp -type f -mtime +7 -delete" {
+		t.Fatalf("unexpected create plan: %+v", createPlan)
+	}
+	if len(createPlan.NextRuns) != 3 {
+		t.Fatalf("expected 3 nextRuns, got %v", createPlan.NextRuns)
+	}
+	if got := recomputeDigestForTest(t, createPlan); createPlan.Digest != got {
+		t.Fatalf("digest mismatch: plan=%s recomputed=%s", createPlan.Digest, got)
+	}
+	createPlan2, err := stack.Agent.PreparePlan(ctx, "cron_create", createArgs)
+	if err != nil || createPlan2.Digest != createPlan.Digest {
+		t.Fatalf("expected deterministic digest, got %s vs %s (err=%v)", createPlan.Digest, createPlan2.Digest, err)
+	}
+
+	// Reject secret env in Agent cron_create plan.
+	secretCreateArgs, _ := json.Marshal(map[string]any{
+		"name":     "禁止密钥",
+		"schedule": "0 * * * *",
+		"payload":  map[string]any{"mode": "inline", "runtime": "sh", "content": "echo hi"},
+		"env":      []map[string]any{{"key": "PWD", "value": "abc123", "secret": true}},
+	})
+	if _, err := stack.Agent.PreparePlan(ctx, "cron_create", secretCreateArgs); err == nil {
+		t.Fatal("expected PreparePlan(cron_create) to reject secret env")
+	}
+
+	// Seed a job with a secret env via domain service.
+	created, err := stack.service.Create(ctx, JobMutationInput{
+		Name:     "原任务",
+		Schedule: "0 * * * *",
+		Payload:  contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo v1"},
+		Env:      []contract.CronEnvInput{{Key: "API_SECRET", Value: "keep-me-secret-123", Secret: true}},
+	})
+	if err != nil {
+		t.Fatalf("seed Create failed: %v", err)
+	}
+
+	// 2. cron_update plan includes ExpectedUpdatedAt and Diffs without secret values.
+	updateArgs, _ := json.Marshal(map[string]any{
+		"id":       created.ID,
+		"name":     "新任务",
+		"schedule": "*/30 * * * *",
+		"payload":  map[string]any{"mode": "inline", "runtime": "sh", "content": "echo v2"},
+		"env":      []map[string]any{{"key": "FLAG", "value": "on", "secret": false}},
+	})
+	updatePlan, err := stack.Agent.PreparePlan(ctx, "cron_update", updateArgs)
+	if err != nil {
+		t.Fatalf("PreparePlan(cron_update) failed: %v", err)
+	}
+	if updatePlan.ExpectedUpdatedAt != created.UpdatedAt {
+		t.Fatalf("expected ExpectedUpdatedAt=%s, got %s", created.UpdatedAt, updatePlan.ExpectedUpdatedAt)
+	}
+	if len(updatePlan.Diffs) < 3 {
+		t.Fatalf("expected field diffs in cron_update plan, got %+v", updatePlan.Diffs)
+	}
+	rawPlan, _ := json.Marshal(updatePlan)
+	if strings.Contains(string(rawPlan), "keep-me-secret-123") {
+		t.Fatalf("cron_update plan leaked secret value: %s", string(rawPlan))
+	}
+	if got := recomputeDigestForTest(t, updatePlan); updatePlan.Digest != got {
+		t.Fatalf("update plan digest mismatch: %s vs %s", updatePlan.Digest, got)
+	}
+
+	// 3. Other 4 write/control tool plans.
+	enabledFalse := false
+	toggleArgs, _ := json.Marshal(map[string]any{"id": created.ID, "enabled": enabledFalse})
+	togglePlan, err := stack.Agent.PreparePlan(ctx, "cron_toggle", toggleArgs)
+	if err != nil || togglePlan.Action != "cron_toggle" || togglePlan.Digest != recomputeDigestForTest(t, togglePlan) {
+		t.Fatalf("PreparePlan(cron_toggle) invalid: %+v (%v)", togglePlan, err)
+	}
+	delArgs, _ := json.Marshal(map[string]any{"id": created.ID})
+	delPlan, err := stack.Agent.PreparePlan(ctx, "cron_delete", delArgs)
+	if err != nil || delPlan.Action != "cron_delete" || delPlan.Digest != recomputeDigestForTest(t, delPlan) {
+		t.Fatalf("PreparePlan(cron_delete) invalid: %+v (%v)", delPlan, err)
+	}
+	runArgs, _ := json.Marshal(map[string]any{"id": created.ID, "requestId": "req-1"})
+	runPlan, err := stack.Agent.PreparePlan(ctx, "cron_run_now", runArgs)
+	if err != nil || runPlan.Action != "cron_run_now" || runPlan.Digest != recomputeDigestForTest(t, runPlan) {
+		t.Fatalf("PreparePlan(cron_run_now) invalid: %+v (%v)", runPlan, err)
+	}
+	seededRun, _, err := stack.service.store.CreateRun(StoredRun{
+		JobID:   created.ID,
+		Trigger: "agent",
+		Status:  "running",
+	}, "")
+	if err != nil {
+		t.Fatalf("seed run failed: %v", err)
+	}
+	cancelArgs, _ := json.Marshal(map[string]any{"id": created.ID, "runId": seededRun.ID})
+	cancelPlan, err := stack.Agent.PreparePlan(ctx, "cron_run_cancel", cancelArgs)
+	if err != nil || cancelPlan.Action != "cron_run_cancel" || cancelPlan.RunID != seededRun.ID || cancelPlan.Digest != recomputeDigestForTest(t, cancelPlan) {
+		t.Fatalf("PreparePlan(cron_run_cancel) invalid: %+v (%v)", cancelPlan, err)
+	}
+
+	// 4. Applying Agent.Update with matching ExpectedUpdatedAt succeeds and preserves secret env.
+	updated, err := stack.Agent.Update(ctx, created.ID, JobMutationInput{
+		Name:              "新任务",
+		Schedule:          "*/30 * * * *",
+		Payload:           contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo v2"},
+		Env:               []contract.CronEnvInput{{Key: "FLAG", Value: "on", Secret: false}},
+		ExpectedUpdatedAt: updatePlan.ExpectedUpdatedAt,
+	})
+	if err != nil {
+		t.Fatalf("Agent.Update with valid expectedUpdatedAt failed: %v", err)
+	}
+	storedAfter, ok, err := stack.service.store.GetJob(created.ID)
+	if err != nil || !ok {
+		t.Fatalf("GetJob after update failed: %v", err)
+	}
+	hasSecret := false
+	for _, e := range storedAfter.Env {
+		if e.Key == "API_SECRET" && e.Secret && e.Value == "keep-me-secret-123" {
+			hasSecret = true
+		}
+	}
+	if !hasSecret {
+		t.Fatalf("expected secret env preserved after Agent.Update, got %+v", storedAfter.Env)
+	}
+	if updated.UpdatedAt == created.UpdatedAt {
+		t.Fatalf("expected strictly advanced UpdatedAt even under frozen clock, got %s", updated.UpdatedAt)
+	}
+
+	// 5. Drift rejection: stale expectedUpdatedAt must fail closed with exact Chinese message.
+	_, err = stack.Agent.Update(ctx, created.ID, JobMutationInput{
+		Name:              "漂移修改",
+		Schedule:          "*/30 * * * *",
+		Payload:           contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo drift"},
+		ExpectedUpdatedAt: updatePlan.ExpectedUpdatedAt,
+	})
+	if err == nil || !strings.Contains(err.Error(), "定时任务在审批期间已被修改，本次变更未执行") {
+		t.Fatalf("expected drift conflict error, got: %v", err)
+	}
+
+	// PreparePlan(cron_update) also rejects an explicitly stale expectedUpdatedAt.
+	stalePlanArgs, _ := json.Marshal(map[string]any{
+		"id":                created.ID,
+		"name":              "过期计划",
+		"schedule":          "*/30 * * * *",
+		"payload":           map[string]any{"mode": "inline", "runtime": "sh", "content": "echo stale"},
+		"expectedUpdatedAt": updatePlan.ExpectedUpdatedAt,
+	})
+	if _, err := stack.Agent.PreparePlan(ctx, "cron_update", stalePlanArgs); err == nil || !strings.Contains(err.Error(), "定时任务在审批期间已被修改，本次变更未执行") {
+		t.Fatalf("expected PreparePlan drift conflict error, got: %v", err)
+	}
+
+	// PreparePlan(cron_run_cancel) rejects finished runs early.
+	finishedRun, _, err := stack.service.store.CreateRun(StoredRun{
+		JobID:   created.ID,
+		Trigger: "agent",
+		Status:  "succeeded",
+	}, "")
+	if err != nil {
+		t.Fatalf("seed finished run failed: %v", err)
+	}
+	finishedCancelArgs, _ := json.Marshal(map[string]any{"id": created.ID, "runId": finishedRun.ID})
+	if _, err := stack.Agent.PreparePlan(ctx, "cron_run_cancel", finishedCancelArgs); err == nil {
+		t.Fatal("expected PreparePlan(cron_run_cancel) to reject non-running run")
+	}
+}
+
+func TestAgentFacadeRunNowIdempotency(t *testing.T) {
+	runner := newFakeRunner(func(ctx context.Context, _ StoredJob, _ string, _ string, _ func(int64, bool)) RunResult {
+		<-ctx.Done()
+		msg := "已取消"
+		return RunResult{Status: "cancelled", ErrorSummary: &msg}
+	})
+	stack, _, _ := newTestStack(t, func(d *Deps) { d.runner = runner })
+	ctx := context.Background()
+
+	job, err := stack.Agent.Create(ctx, JobMutationInput{
+		Name:     "幂等测试",
+		Schedule: "0 * * * *",
+		Payload:  contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "sleep 10"},
+	})
+	if err != nil {
+		t.Fatalf("Agent.Create failed: %v", err)
+	}
+	first, err := stack.Agent.RunNow(ctx, job.ID, "idem-key-1")
+	if err != nil {
+		t.Fatalf("first RunNow failed: %v", err)
+	}
+	second, err := stack.Agent.RunNow(ctx, job.ID, "idem-key-1")
+	if err != nil {
+		t.Fatalf("second RunNow failed: %v", err)
+	}
+	if first.ID != second.ID || first.Trigger != "agent" {
+		t.Fatalf("expected idempotent agent run replay, got first=%+v second=%+v", first, second)
+	}
+}
+
+func TestAgentFacadeDeniedWithoutAuthorize(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		auth func(context.Context) error
+	}{
+		{name: "nil authorize", auth: nil},
+		{name: "rejecting authorize", auth: denyAgent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stack, _, _ := newTestStack(t, func(d *Deps) { d.AgentAuthorize = tc.auth })
+			ctx := context.Background()
+			if _, err := stack.Agent.List(ctx, AgentListQuery{}); err == nil {
+				t.Error("List should fail")
+			}
+			if _, err := stack.Agent.Get(ctx, "id"); err == nil {
+				t.Error("Get should fail")
+			}
+			if _, err := stack.Agent.RunsList(ctx, "id", 10); err == nil {
+				t.Error("RunsList should fail")
+			}
+			if _, err := stack.Agent.RunLogs(ctx, "id", "run", 0); err == nil {
+				t.Error("RunLogs should fail")
+			}
+			if _, err := stack.Agent.Create(ctx, JobMutationInput{}); err == nil {
+				t.Error("Create should fail")
+			}
+			if _, err := stack.Agent.Update(ctx, "id", JobMutationInput{}); err == nil {
+				t.Error("Update should fail")
+			}
+			if _, err := stack.Agent.Toggle(ctx, "id", true); err == nil {
+				t.Error("Toggle should fail")
+			}
+			if err := stack.Agent.Delete(ctx, "id"); err == nil {
+				t.Error("Delete should fail")
+			}
+			if _, err := stack.Agent.RunNow(ctx, "id", "r1"); err == nil {
+				t.Error("RunNow should fail")
+			}
+			if _, err := stack.Agent.RunCancel(ctx, "id", "r1"); err == nil {
+				t.Error("RunCancel should fail")
+			}
+			if _, err := stack.Agent.PreparePlan(ctx, "cron_create", []byte(`{}`)); err == nil {
+				t.Error("PreparePlan should fail")
+			}
+		})
+	}
+}
+
+func TestAssembleRecoversInterruptedRuns(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "cron.sqlite")
+	logsDir := filepath.Join(dir, "logs")
+	fixedNow := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+
+	seedStore, err := OpenStore(dbPath, logsDir, func() time.Time { return fixedNow })
+	if err != nil {
+		t.Fatalf("OpenStore failed: %v", err)
+	}
+	jobID := "22222222-2222-4222-8222-222222222222"
+	runID := "33333333-3333-4333-8333-333333333333"
+	if err := seedStore.CreateJob(StoredJob{
+		ID:             jobID,
+		Name:           "遗留任务",
+		Enabled:        false,
+		Schedule:       "0 * * * *",
+		Payload:        contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo ok"},
+		RunAs:          "root",
+		TimeoutSeconds: 60,
+		OverlapPolicy:  "skip",
+		Env:            []StoredEnv{},
+	}); err != nil {
+		t.Fatalf("CreateJob failed: %v", err)
+	}
+	if _, _, err := seedStore.CreateRun(StoredRun{
+		ID:        runID,
+		JobID:     jobID,
+		Trigger:   "scheduled",
+		Status:    "running",
+		StartedAt: formatTimestamp(fixedNow.Add(-time.Minute)),
+	}, ""); err != nil {
+		t.Fatalf("CreateRun failed: %v", err)
+	}
+	_ = seedStore.Close()
+
+	stack, err := Assemble(Deps{
+		Available:      true,
+		DBPath:         dbPath,
+		LogsDir:        logsDir,
+		AgentAuthorize: allowAgent,
+		Now:            func() time.Time { return fixedNow },
+	})
+	if err != nil {
+		t.Fatalf("Assemble failed: %v", err)
+	}
+	defer func() { _ = stack.Close(context.Background()) }()
+
+	run, ok, err := stack.service.store.GetRun(jobID, runID)
+	if err != nil || !ok {
+		t.Fatalf("GetRun failed: %v", err)
+	}
+	if run.Status != "interrupted" || run.ErrorSummary == nil || *run.ErrorSummary != InterruptedReason {
+		t.Fatalf("expected interrupted run after Assemble, got %+v", run)
+	}
+}
