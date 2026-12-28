@@ -2,6 +2,7 @@ import {
   CRON_OVERLAP_POLICIES,
   CRON_PAYLOAD_MODES,
   CRON_RUNTIMES,
+  validateCronRequestId,
 } from '@elysian/contracts'
 import type {
   CronEnvPatch,
@@ -53,8 +54,7 @@ function toSummary(run: MockStoredRun): ScheduledRunSummary {
 }
 
 function cloneRun(run: MockStoredRun): ScheduledRun {
-  const { requestId: _requestId, ...view } = run
-  return { ...view }
+  return { ...run }
 }
 
 function clonePayload(payload: CronPayload): CronPayload {
@@ -190,6 +190,7 @@ export class MockCronAdapter implements CronAdapter {
   private jobs: MockStoredJob[]
   private runs: MockStoredRun[]
   private logs: Record<string, string[]>
+  private readonly requests = new Map<string, { runId?: string; expiresAt: number }>()
   private jobSeq = 1
   private runSeq = 1
   private readonly now: () => Date
@@ -332,8 +333,11 @@ export class MockCronAdapter implements CronAdapter {
       throw new Error('该任务正在运行中，请先停止后再删除')
     }
     this.jobs = this.jobs.filter((job) => job.id !== jobId)
-    const removedRuns = this.runs.filter((run) => run.jobId === jobId)
-    for (const run of removedRuns) delete this.logs[run.id]
+    const removed = new Set(this.runs.filter(run => run.jobId === jobId).map(run => run.id))
+    for (const id of removed) delete this.logs[id]
+    for (const request of this.requests.values()) {
+      if (request.runId && removed.has(request.runId)) delete request.runId
+    }
     this.runs = this.runs.filter((run) => run.jobId !== jobId)
   }
 
@@ -347,17 +351,25 @@ export class MockCronAdapter implements CronAdapter {
   }
 
   async runNow(jobId: string, requestId?: string): Promise<ScheduledRun> {
+    validateCronRequestId(requestId)
     const job = this.requireJob(jobId)
-    const normalizedReqId = requestId?.trim() || undefined
-    if (normalizedReqId) {
-      const existing = this.runs.find((run) => run.jobId === jobId && run.requestId === normalizedReqId)
-      if (existing) return cloneRun(existing)
+    const now = this.now()
+    if (requestId !== undefined) {
+      for (const [id, request] of this.requests) {
+        if (request.expiresAt <= now.getTime()) this.requests.delete(id)
+      }
+      const request = this.requests.get(requestId)
+      if (request) {
+        const run = this.runs.find(item => item.id === request.runId)
+        if (run?.jobId !== jobId) throw new Error('请求标识已用于其他定时任务')
+        return cloneRun(run)
+      }
     }
     if (job.overlapPolicy === 'skip' && this.runs.some((run) => run.jobId === jobId && run.status === 'running')) {
       throw new Error('该任务前一次执行尚未结束，请先停止或等待完成后重试')
     }
     const runId = `cron-mock-run-${this.runSeq++}`
-    const startedAt = this.now().toISOString()
+    const startedAt = now.toISOString()
     const lines = [
       `[${startedAt}] 演示任务「${job.name}」已手动启动`,
       `[${startedAt}] 执行账号：${job.runAs}，模式：${job.payload.mode}`,
@@ -375,8 +387,8 @@ export class MockCronAdapter implements CronAdapter {
       errorSummary: null,
       logBytes: byteLength(lines),
       logTruncated: false,
-      requestId: normalizedReqId,
     }
+    if (requestId !== undefined) this.requests.set(requestId, { runId, expiresAt: now.getTime() + 86400000 })
     this.runs.unshift(run)
     return cloneRun(run)
   }

@@ -13,6 +13,27 @@ import type { CronAdapter } from '../contracts/adapters'
  */
 export function runCronAdapterContract(name: string, make: () => CronAdapter): void {
   describe(`CronAdapter 契约（${name}）`, () => {
+    it('显式标识逐字匹配，按 UTF-8 字节限制长度，非法输入不产生执行', async () => {
+      const adapter = make()
+      const job = await adapter.createJob({
+        name: '标识测试', enabled: false, schedule: '0 3 * * *', overlapPolicy: 'allow',
+        payload: { mode: 'inline', runtime: 'sh', content: 'echo marker' },
+      })
+      const max = '中'.repeat(42) + 'ab'
+      for (const key of ['', ' \t　', '\u0085', null, 'a\0', '\ra', 'a\n', max + ' ']) {
+        await expect(adapter.runNow(job.id, key as string)).rejects.toThrow('请求标识')
+      }
+      expect(await adapter.listRuns(job.id)).toEqual([])
+      const ids = new Set<string>()
+      for (const key of ['request-1', ' request-1 ', max]) {
+        const run = await adapter.runNow(job.id, key)
+        expect((await adapter.runNow(job.id, key)).id).toBe(run.id)
+        ids.add(run.id)
+      }
+      expect(ids.size).toBe(3)
+      expect(await adapter.listRuns(job.id)).toHaveLength(3)
+    })
+
     it('listJobs 返回时区与结构合法的任务列表，且敏感环境变量绝不回显明文', async () => {
       const adapter = make()
       const report = await adapter.listJobs()

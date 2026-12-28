@@ -31,9 +31,7 @@ export type MockStoredJob = {
   updatedAt: string
 }
 
-export type MockStoredRun = ScheduledRun & {
-  requestId?: string
-}
+export type MockStoredRun = ScheduledRun
 
 type FieldSpec = {
   values: Set<number>

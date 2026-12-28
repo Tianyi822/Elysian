@@ -44,6 +44,19 @@ describe('MockCronAdapter 演示种子与分页', () => {
     expect(report.jobs.find(item => item.id === job.id)?.nextRunAt).toBe(preview.nextRuns[0])
   })
 
+  it('删除后保留请求冲突，到期后可用于其他任务', async () => {
+    let now = Date.parse('2026-12-28T05:00:00Z')
+    const adapter = new MockCronAdapter({ now: () => new Date(now) })
+    const { jobs } = await adapter.listJobs()
+    const [a, b] = jobs.filter(job => job.lastRun?.status !== 'running')
+    const run = await adapter.runNow(a!.id, 'shared')
+    await adapter.cancelRun(a!.id, run.id)
+    await adapter.deleteJob(a!.id)
+    await expect(adapter.runNow(b!.id, 'shared')).rejects.toThrow('其他定时任务')
+    now += 86400000
+    expect((await adapter.runNow(b!.id, 'shared')).jobId).toBe(b!.id)
+  })
+
   it('预置覆盖 Bash、Python 3、宿主机文件与敏感变量的固定演示任务', async () => {
     const adapter = new MockCronAdapter({ now: () => new Date('2026-12-28T05:00:00.000Z') })
     const { jobs, timezone } = await adapter.listJobs()
