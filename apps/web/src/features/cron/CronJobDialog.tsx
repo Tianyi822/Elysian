@@ -19,7 +19,7 @@ import {
   type ScheduledJobInput,
 } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
-import { Button } from '../../components/Button'
+import { Button, ButtonPressFeedback } from '../../components/Button'
 import { ChipGroup } from '../../components/ChipGroup'
 import { DialogCloseButton, DialogSurface } from '../../components/DialogSurface'
 import { IconButton } from '../../components/IconButton'
@@ -504,7 +504,7 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
     }
   }
 
-  return (
+  const dialog = (
     <Dialog.Root open onOpenChange={(open) => { if (!open && !submitting) onClose() }}>
       <DialogSurface
         preventOutsideDismiss={submitting}
@@ -978,4 +978,5 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
       </DialogSurface>
     </Dialog.Root>
   )
+  return <ButtonPressFeedback value={false}>{dialog}</ButtonPressFeedback>
 }

@@ -73,6 +73,22 @@ beforeEach(() => {
 })
 
 describe('定时任务新建/编辑弹窗', () => {
+  it('弹窗内按钮、分段、开关和新增变量操作均关闭按压回弹', async () => {
+    const user = userEvent.setup()
+    renderDialog(null)
+    const dialog = screen.getByRole('dialog', { name: '新建定时任务' })
+    const form = within(dialog)
+    expect(dialog.querySelector('[data-press-button]')).toBeNull()
+    await user.click(form.getByRole('switch', { name: '创建后立即启用' }))
+    expect(form.getByRole('switch', { name: '创建后立即启用' })).not.toBeChecked()
+    await user.click(form.getByRole('button', { name: '每周' }))
+    expect(form.getByRole('button', { name: /执行星期/ })).toBeInTheDocument()
+    await user.click(form.getByRole('button', { name: /高级选项/ }))
+    await user.click(form.getByRole('button', { name: '添加变量' }))
+    expect(form.getByRole('switch', { name: /敏感变量/ })).toBeInTheDocument()
+    expect(dialog.querySelector('[data-press-button]')).toBeNull()
+  })
+
   it('切换常用周期自动生成 5 段 Cron 并调用 previewSchedule 渲染未来 3 次触发时间', async () => {
     const user = userEvent.setup()
     const previewSchedule = vi.fn<ElysianGateway['cron']['previewSchedule']>(async (expression) => ({
