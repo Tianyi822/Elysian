@@ -203,7 +203,7 @@ export function validateCronRequestId(requestId?: string): void {
   }
 }
 
-/** 执行日志字节偏移分页响应。 */
+/** 执行日志按原始字节分页。lines 保留换行符，允许半行跨页，直接拼接并以 next 续读。 */
 export type CronRunLogsPage = {
   lines: readonly string[]
   next: number
