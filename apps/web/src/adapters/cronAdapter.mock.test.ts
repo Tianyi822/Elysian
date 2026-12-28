@@ -8,10 +8,24 @@ runCronAdapterContract('MockCronAdapter', () => new MockCronAdapter({
 }))
 
 describe('MockCronAdapter 演示种子与分页', () => {
+  it('演示预览跨月时按声明的偏移计算，列表下一次与预览为同一时刻', async () => {
+    const adapter = new MockCronAdapter({ now: () => new Date('2026-02-28T15:45:00Z') })
+    const job = await adapter.createJob({
+      name: '跨月', enabled: true, schedule: '0 0 * * *',
+      payload: { mode: 'inline', runtime: 'sh', content: 'echo marker' },
+    })
+    const preview = await adapter.previewSchedule(job.schedule)
+    expect(preview.nextRuns[0]).toBe(`2026-03-01T00:00:00${preview.timezone}`)
+    expect(Date.parse(job.nextRunAt!)).toBe(Date.parse('2026-02-28T16:00:00Z'))
+    const report = await adapter.listJobs()
+    expect(report.timezone).toBe(preview.timezone)
+    expect(report.jobs.find(item => item.id === job.id)?.nextRunAt).toBe(preview.nextRuns[0])
+  })
+
   it('预置覆盖 Bash、Python 3、宿主机文件与敏感变量的固定演示任务', async () => {
     const adapter = new MockCronAdapter({ now: () => new Date('2026-12-28T05:00:00.000Z') })
     const { jobs, timezone } = await adapter.listJobs()
-    expect(timezone).toBe('Asia/Shanghai')
+    expect(timezone).toBe('+08:00')
     expect(jobs.some((job) => job.payload.mode === 'inline' && job.payload.runtime === 'bash')).toBe(true)
     expect(jobs.some((job) => job.payload.mode === 'inline' && job.payload.runtime === 'python3')).toBe(true)
     expect(jobs.some((job) => job.payload.mode === 'file')).toBe(true)
