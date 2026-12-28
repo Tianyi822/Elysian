@@ -131,6 +131,14 @@ func ConsumeBackend(ctx context.Context, dispatchID string) error {
 	return ctx.Err()
 }
 
+// AuthorizedOperationID 返回已通过注册表验证的持久操作标识。
+func AuthorizedOperationID(ctx context.Context) string {
+	if t := ticket(ctx); t != nil && t.registry.Load() {
+		return t.binding.OperationID
+	}
+	return ""
+}
+
 func DispatchID(ctx context.Context) string {
 	if t := ticket(ctx); t != nil && t.registry.Load() {
 		return t.binding.DispatchID

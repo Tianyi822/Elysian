@@ -456,9 +456,10 @@ func (s *Service) handleRunNow(access *kardia.Context, args tools.Arguments) (an
 		return nil, badArgErr(ctx, "定时任务标识无效")
 	}
 	requestID := ""
-	if _, exists := args["requestId"]; exists {
+	_, explicit := args["requestId"]
+	if explicit {
 		v, ok := tools.StringArg(args, "requestId")
-		if !ok {
+		if !ok || v == "" {
 			return nil, badArgErr(ctx, "请求标识格式非法")
 		}
 		requestID = v
@@ -472,6 +473,12 @@ func (s *Service) handleRunNow(access *kardia.Context, args tools.Arguments) (an
 	}
 	if strings.TrimSpace(plan.ExpectedUpdatedAt) == "" {
 		return nil, cronPreflightError("cron-approval-drift", "缺少审批计划修订版本，本次变更未执行")
+	}
+	if !explicit {
+		requestID = tools.AuthorizedOperationID(ctx)
+		if requestID == "" {
+			return nil, cronPreflightError("cron-rejected", "缺少已授权的定时任务操作标识")
+		}
 	}
 	run, err := s.deps.Facade.RunNowIfUnchanged(ctx, id, requestID, plan.ExpectedUpdatedAt)
 	if err != nil {

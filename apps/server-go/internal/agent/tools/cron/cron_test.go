@@ -305,6 +305,30 @@ func TestAgentUpdateToggleDeleteRejectDriftedPlan(t *testing.T) {
 	}
 }
 
+func TestRunNowRequiresAuthorizedIdentity(t *testing.T) {
+	facade, _, cleanup := newTestCronFacade(t, func(context.Context) error { return nil })
+	defer cleanup()
+	job, err := facade.Create(t.Context(), domain.JobMutationInput{
+		Name: "身份核对", Schedule: "0 3 * * *", OverlapPolicy: "allow",
+		Payload: contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo marker"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, _ := json.Marshal(tools.Arguments{"id": job.ID})
+	plan, err := facade.PreparePlan(t.Context(), "cron_run_now", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, registry := installPlugin(t, Deps{Facade: facade, ExpectedPlan: func(context.Context) *contract.CronPlan { return plan }})
+	if _, err := registry.Execute(root, "cron_run_now", tools.Arguments{"id": job.ID}); err == nil {
+		t.Error("缺省请求标识且无授权操作身份时必须拒绝")
+	}
+	if runs, err := facade.RunsList(t.Context(), job.ID, 10); err != nil || len(runs.Runs) != 0 {
+		t.Fatal("缺少身份时不得启动执行", err)
+	}
+}
+
 func TestPanelAndAgentReturnTypesMatchRouterContract(t *testing.T) {
 	// 使用真实的 single-use ConsumeBackend 票据模拟生产鉴权，确保单次工具调用绝不重复消费票据。
 	facade, router, cleanup := newTestCronFacade(t, func(ctx context.Context) error {
@@ -330,6 +354,7 @@ func TestPanelAndAgentReturnTypesMatchRouterContract(t *testing.T) {
 		t.Fatalf("绑定 Authority 失败：%v", err)
 	}
 
+	var lastOperation string
 	seq := 0
 	execAs := func(panel bool, toolName string, args tools.Arguments) (any, error) {
 		t.Helper()
@@ -341,6 +366,7 @@ func TestPanelAndAgentReturnTypesMatchRouterContract(t *testing.T) {
 			ctx = seam.WithPanelScope(ctx, "panel-session")
 			payload = tools.PanelCaller{Username: "admin"}
 		}
+		lastOperation = opID
 		binding, err := tools.NewDispatchBinding("run-1", opID, opID+"-disp", toolName, args, tools.GlobalCatalogID)
 		if err != nil {
 			return nil, err
@@ -490,6 +516,53 @@ func TestPanelAndAgentReturnTypesMatchRouterContract(t *testing.T) {
 
 	// 等待 agent 执行结束。
 	waitRunDone(agentRunID)
+	panelReplay, err := execAs(false, "cron_run_now", tools.Arguments{"id": job.ID, "requestId": "panel-req-1"})
+	if err != nil || panelReplay.(map[string]any)["runId"] != panelRun.ID || panelReplay.(map[string]any)["trigger"] != "manual" {
+		t.Fatalf("Ely 核实面板请求未返回原执行 %v", err)
+	}
+	for _, key := range []string{"agent-req-1", ""} {
+		args := tools.Arguments{"id": job.ID}
+		if key != "" {
+			args["requestId"] = key
+		}
+		val, err := execAs(false, "cron_run_now", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		operation := lastOperation
+		id := val.(map[string]any)["runId"].(string)
+		if key != "" && id != agentRunID {
+			t.Fatal("显式请求未重放")
+		}
+		waitRunDone(id)
+		if key == "" {
+			val, err = execAs(false, "cron_run_now", tools.Arguments{"id": job.ID, "requestId": operation})
+			if err != nil || val.(map[string]any)["runId"] != id {
+				t.Fatalf("缺省标识未绑定到持久操作 %v", err)
+			}
+		}
+	}
+
+	all, err := execAs(true, "cron_runs_list", tools.Arguments{"id": job.ID, "limit": 10})
+	if err != nil || len(all.([]contract.ScheduledRun)) != 3 {
+		t.Fatalf("面板、Ely 显式与缺省请求应各产生一次执行 %v", err)
+	}
+
+	for _, key := range []any{"", " \t", nil, "key\n", strings.Repeat("中", 43)} {
+		if _, err := execAs(false, "cron_run_now", tools.Arguments{"id": job.ID, "requestId": key}); err == nil {
+			t.Fatal("显式无效标识不得回退至授权操作身份")
+		}
+	}
+	spaced, err := execAs(false, "cron_run_now", tools.Arguments{"id": job.ID, "requestId": " agent-req-1 "})
+	if err != nil || spaced.(map[string]any)["runId"] == agentRunID {
+		t.Fatal("Ely 应保留首尾空格", err)
+	}
+	spacedID := spaced.(map[string]any)["runId"].(string)
+	waitRunDone(spacedID)
+	check, err := execAs(true, "cron_run_now", tools.Arguments{"id": job.ID, "requestId": " agent-req-1 "})
+	if err != nil || check.(contract.ScheduledRun).ID != spacedID || check.(contract.ScheduledRun).Trigger != "agent" {
+		t.Fatal("面板应按精确标识回放 Ely 执行", err)
+	}
 
 	// cron_delete (panel -> map[string]bool{"ok": true})
 	if got, err := execAs(true, "cron_delete", tools.Arguments{"id": job.ID}); err != nil {
