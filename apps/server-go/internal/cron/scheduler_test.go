@@ -1,0 +1,380 @@
+package cron
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"elysian/server/internal/contract"
+)
+
+type fakeRunner struct {
+	mu      sync.Mutex
+	fn      func(ctx context.Context, job StoredJob, runID string, logPath string, onProgress func(int64, bool)) RunResult
+	started chan string
+}
+
+func newFakeRunner(fn func(ctx context.Context, job StoredJob, runID string, logPath string, onProgress func(int64, bool)) RunResult) *fakeRunner {
+	return &fakeRunner{
+		fn:      fn,
+		started: make(chan string, 32),
+	}
+}
+
+func (f *fakeRunner) Execute(ctx context.Context, job StoredJob, runID string, logPath string, onProgress func(int64, bool)) RunResult {
+	f.started <- runID
+	f.mu.Lock()
+	fn := f.fn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, job, runID, logPath, onProgress)
+	}
+	code := 0
+	return RunResult{Status: "succeeded", ExitCode: &code}
+}
+
+func openSchedulerTestStore(t *testing.T, nowFn func() time.Time) (*Store, string) {
+	t.Helper()
+	dir := t.TempDir()
+	store, err := OpenStore(filepath.Join(dir, "cron.sqlite"), filepath.Join(dir, "logs"), nowFn)
+	if err != nil {
+		t.Fatalf("OpenStore failed: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	return store, filepath.Join(dir, "logs")
+}
+
+func newTestJob(id string, enabled bool, overlap string, now time.Time) StoredJob {
+	ts := formatTimestamp(now)
+	return StoredJob{
+		ID:             id,
+		Name:           "task-" + id[:8],
+		Enabled:        enabled,
+		Schedule:       "* * * * *",
+		Payload:        contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo ok"},
+		RunAs:          "root",
+		TimeoutSeconds: 30,
+		OverlapPolicy:  overlap,
+		Env:            []StoredEnv{},
+		CreatedAt:      ts,
+		UpdatedAt:      ts,
+	}
+}
+
+func waitForCondition(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", desc)
+}
+
+func TestSchedulerTimerTriggerAndNotifyWake(t *testing.T) {
+	base := time.Date(2026, 12, 28, 10, 0, 59, 800_000_000, time.UTC)
+	startedAt := time.Now()
+	nowFn := func() time.Time { return base.Add(time.Since(startedAt)) }
+
+	store, _ := openSchedulerTestStore(t, nowFn)
+	runner := newFakeRunner(nil)
+	sched := NewScheduler(store, runner, nil, SchedulerOptions{Now: nowFn})
+	sched.Start()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = sched.Close(ctx)
+	})
+
+	// Create job after Start() — NotifyChanged must wake the sleeping timer immediately.
+	job := newTestJob("11111111-1111-4111-8111-111111111111", true, "skip", nowFn())
+	if err := store.CreateJob(job); err != nil {
+		t.Fatalf("CreateJob failed: %v", err)
+	}
+	sched.NotifyChanged()
+
+	select {
+	case <-runner.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("scheduled job did not fire on timer after NotifyChanged")
+	}
+
+	waitForCondition(t, 2*time.Second, "run finished in store", func() bool {
+		runs, err := store.ListRuns(job.ID, 10)
+		return err == nil && len(runs) == 1 && runs[0].Status == "succeeded" && runs[0].Trigger == "scheduled"
+	})
+}
+
+func TestSchedulerOverlapSkipPolicy(t *testing.T) {
+	base := time.Date(2026, 12, 28, 10, 0, 59, 800_000_000, time.UTC)
+	startedAt := time.Now()
+	nowFn := func() time.Time { return base.Add(time.Since(startedAt)) }
+
+	store, _ := openSchedulerTestStore(t, nowFn)
+	job := newTestJob("22222222-2222-4222-8222-222222222222", true, "skip", nowFn())
+	if err := store.CreateJob(job); err != nil {
+		t.Fatalf("CreateJob failed: %v", err)
+	}
+
+	release := make(chan struct{})
+	runner := newFakeRunner(func(ctx context.Context, _ StoredJob, _ string, _ string, _ func(int64, bool)) RunResult {
+		select {
+		case <-release:
+			code := 0
+			return RunResult{Status: "succeeded", ExitCode: &code}
+		case <-ctx.Done():
+			return RunResult{Status: "cancelled"}
+		}
+	})
+
+	sched := NewScheduler(store, runner, nil, SchedulerOptions{Now: nowFn})
+	t.Cleanup(func() {
+		close(release)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = sched.Close(ctx)
+	})
+
+	// Hold a manual run active when the timer fires at 10:01:00.
+	firstRun, err := sched.TriggerManual(context.Background(), job.ID, "manual", "req-1")
+	if err != nil {
+		t.Fatalf("TriggerManual failed: %v", err)
+	}
+	<-runner.started
+
+	sched.Start()
+
+	waitForCondition(t, 2*time.Second, "scheduled trigger recorded as skipped", func() bool {
+		runs, err := store.ListRuns(job.ID, 10)
+		if err != nil || len(runs) != 2 {
+			return false
+		}
+		for _, r := range runs {
+			if r.Trigger == "scheduled" && r.Status == "skipped" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Idempotent replay with same requestID returns original run without error.
+	replayed, err := sched.TriggerManual(context.Background(), job.ID, "manual", "req-1")
+	if err != nil || replayed.ID != firstRun.ID {
+		t.Fatalf("expected idempotent replay %s, got %+v err=%v", firstRun.ID, replayed, err)
+	}
+}
+
+func TestSchedulerGlobalMaxConcurrent(t *testing.T) {
+	base := time.Date(2026, 12, 28, 10, 0, 59, 800_000_000, time.UTC)
+	startedAt := time.Now()
+	nowFn := func() time.Time { return base.Add(time.Since(startedAt)) }
+
+	store, _ := openSchedulerTestStore(t, nowFn)
+	job := newTestJob("33333333-3333-4333-8333-333333333333", true, "allow", nowFn())
+	if err := store.CreateJob(job); err != nil {
+		t.Fatalf("CreateJob failed: %v", err)
+	}
+
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unlock := func() { releaseOnce.Do(func() { close(release) }) }
+
+	runner := newFakeRunner(func(ctx context.Context, _ StoredJob, _ string, _ string, _ func(int64, bool)) RunResult {
+		select {
+		case <-release:
+			code := 0
+			return RunResult{Status: "succeeded", ExitCode: &code}
+		case <-ctx.Done():
+			return RunResult{Status: "cancelled"}
+		}
+	})
+
+	sched := NewScheduler(store, runner, nil, SchedulerOptions{
+		MaxConcurrent: 2,
+		Now:           nowFn,
+	})
+	t.Cleanup(func() {
+		unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = sched.Close(ctx)
+	})
+
+	if _, err := sched.TriggerManual(context.Background(), job.ID, "manual", ""); err != nil {
+		t.Fatalf("manual run 1 failed: %v", err)
+	}
+	if _, err := sched.TriggerManual(context.Background(), job.ID, "manual", ""); err != nil {
+		t.Fatalf("manual run 2 failed: %v", err)
+	}
+	<-runner.started
+	<-runner.started
+
+	// Third manual trigger must return Chinese error when at global concurrency cap.
+	if _, err := sched.TriggerManual(context.Background(), job.ID, "manual", ""); err == nil || !strings.Contains(err.Error(), "并发上限") {
+		t.Fatalf("expected concurrency cap error, got %v", err)
+	}
+
+	// Scheduled trigger at 10:01:00 must be recorded as skipped.
+	sched.Start()
+	waitForCondition(t, 2*time.Second, "scheduled trigger skipped at maxConcurrent", func() bool {
+		runs, err := store.ListRuns(job.ID, 10)
+		if err != nil {
+			return false
+		}
+		for _, r := range runs {
+			if r.Trigger == "scheduled" && r.Status == "skipped" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestSchedulerDeleteJobSafeWhileRunning(t *testing.T) {
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	store, logsDir := openSchedulerTestStore(t, func() time.Time { return now })
+	job := newTestJob("44444444-4444-4444-8444-444444444444", false, "skip", now)
+	if err := store.CreateJob(job); err != nil {
+		t.Fatalf("CreateJob failed: %v", err)
+	}
+
+	release := make(chan struct{})
+	runner := newFakeRunner(func(ctx context.Context, j StoredJob, runID string, logPath string, _ func(int64, bool)) RunResult {
+		_ = os.MkdirAll(filepath.Dir(logPath), 0o700)
+		_ = os.WriteFile(logPath, []byte("still running\n"), 0o600)
+		select {
+		case <-release:
+			code := 0
+			return RunResult{Status: "succeeded", ExitCode: &code, LogBytes: 14}
+		case <-ctx.Done():
+			return RunResult{Status: "cancelled"}
+		}
+	})
+
+	sched := NewScheduler(store, runner, nil, SchedulerOptions{Now: func() time.Time { return now }})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = sched.Close(ctx)
+	})
+
+	run, err := sched.TriggerManual(context.Background(), job.ID, "manual", "")
+	if err != nil {
+		t.Fatalf("TriggerManual failed: %v", err)
+	}
+	<-runner.started
+
+	if !sched.IsRunning(job.ID) {
+		t.Fatal("expected IsRunning == true")
+	}
+
+	logPath := filepath.Join(logsDir, job.ID, run.ID+".log")
+	waitForCondition(t, time.Second, "log file written", func() bool {
+		_, err := os.Stat(logPath)
+		return err == nil
+	})
+
+	// DeleteJobSafe must atomically fail and keep log intact while running.
+	if err := sched.DeleteJobSafe(job.ID); err == nil || !strings.Contains(err.Error(), "正在运行") {
+		t.Fatalf("expected running conflict error, got %v", err)
+	}
+	if _, err := os.Stat(logPath); err != nil {
+		t.Fatalf("log file was deleted while job was running: %v", err)
+	}
+
+	// Once run finishes, DeleteJobSafe succeeds and cleans logs.
+	close(release)
+	waitForCondition(t, 2*time.Second, "job finishes", func() bool {
+		return !sched.IsRunning(job.ID)
+	})
+
+	if err := sched.DeleteJobSafe(job.ID); err != nil {
+		t.Fatalf("DeleteJobSafe after finish failed: %v", err)
+	}
+	if _, ok, err := store.GetJob(job.ID); err != nil || ok {
+		t.Fatalf("expected job deleted, ok=%v err=%v", ok, err)
+	}
+	if _, err := os.Stat(filepath.Join(logsDir, job.ID)); !os.IsNotExist(err) {
+		t.Fatalf("expected job log dir removed, err=%v", err)
+	}
+}
+
+func TestSchedulerCloseCancelsAndWaitsInFlightRuns(t *testing.T) {
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	store, _ := openSchedulerTestStore(t, func() time.Time { return now })
+	job := newTestJob("55555555-5555-4555-8555-555555555555", true, "skip", now)
+	if err := store.CreateJob(job); err != nil {
+		t.Fatalf("CreateJob failed: %v", err)
+	}
+
+	var cancelled atomic.Bool
+	runner := newFakeRunner(func(ctx context.Context, _ StoredJob, _ string, _ string, _ func(int64, bool)) RunResult {
+		<-ctx.Done()
+		cancelled.Store(true)
+		return RunResult{Status: "cancelled"}
+	})
+
+	sched := NewScheduler(store, runner, nil, SchedulerOptions{Now: func() time.Time { return now }})
+	sched.Start()
+
+	if _, err := sched.TriggerManual(context.Background(), job.ID, "manual", ""); err != nil {
+		t.Fatalf("TriggerManual failed: %v", err)
+	}
+	<-runner.started
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := sched.Close(ctx); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+	if !cancelled.Load() {
+		t.Fatal("expected in-flight run context to be cancelled on Close")
+	}
+	if _, err := sched.TriggerManual(context.Background(), job.ID, "manual", ""); err == nil {
+		t.Fatal("expected TriggerManual rejected after Close")
+	}
+}
+
+func TestSchedulerCancelRun(t *testing.T) {
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	store, _ := openSchedulerTestStore(t, func() time.Time { return now })
+	job := newTestJob("66666666-6666-4666-8666-666666666666", false, "skip", now)
+	if err := store.CreateJob(job); err != nil {
+		t.Fatalf("CreateJob failed: %v", err)
+	}
+
+	runner := newFakeRunner(func(ctx context.Context, _ StoredJob, _ string, _ string, _ func(int64, bool)) RunResult {
+		<-ctx.Done()
+		return RunResult{Status: "cancelled"}
+	})
+	sched := NewScheduler(store, runner, nil, SchedulerOptions{Now: func() time.Time { return now }})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = sched.Close(ctx)
+	})
+
+	run, err := sched.TriggerManual(context.Background(), job.ID, "manual", "")
+	if err != nil {
+		t.Fatalf("TriggerManual failed: %v", err)
+	}
+	<-runner.started
+
+	if err := sched.CancelRun(job.ID, run.ID); err != nil {
+		t.Fatalf("CancelRun failed: %v", err)
+	}
+	waitForCondition(t, 2*time.Second, "run cancelled in store", func() bool {
+		got, ok, err := store.GetRun(job.ID, run.ID)
+		return err == nil && ok && got.Status == "cancelled"
+	})
+	if err := sched.CancelRun(job.ID, run.ID); err == nil {
+		t.Fatal("expected error cancelling already-finished run")
+	}
+}
