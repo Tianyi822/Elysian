@@ -1,5 +1,5 @@
 import * as Tooltip from '@radix-ui/react-tooltip'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScheduledJob, ScheduledRun } from '@elysian/contracts'
@@ -193,6 +193,84 @@ describe('定时任务详情抽屉', () => {
       expect(readRunLogs).toHaveBeenNthCalledWith(3, 'job-detail-1', 'run-live', 14)
       expect(logRegion).toHaveTextContent('line-3')
       expect(logRegion.scrollTop).toBe(128)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('运行在 runs 中已达终态时不再回退到过期 job.lastRun，停止轮询并移除停止运行按钮', async () => {
+    vi.useFakeTimers()
+    try {
+      const staleSummary = makeRun({ id: 'run-stale', status: 'running' })
+      const finishedRun = makeRun({
+        id: 'run-stale',
+        status: 'succeeded',
+        finishedAt: '2026-12-28T05:00:05.000Z',
+        durationMs: 5000,
+        exitCode: 0,
+      })
+      const listRuns = vi.fn(async () => [finishedRun])
+      const readRunLogs = vi.fn(async () => ({
+        lines: ['completed'],
+        next: 10,
+        total: 10,
+        truncated: false,
+        status: 'succeeded' as const,
+      }))
+
+      renderSheet(makeJob({ lastRun: { ...staleSummary } }), { listRuns, readRunLogs })
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+
+      expect(screen.queryByRole('button', { name: '停止运行' })).not.toBeInTheDocument()
+      expect(listRuns).toHaveBeenCalledTimes(1)
+      expect(readRunLogs).toHaveBeenCalledTimes(1)
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000) })
+      expect(listRuns).toHaveBeenCalledTimes(1)
+      expect(readRunLogs).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('存在其他运行中实例时，切换查看历史已完成记录不会每 2 秒续读其日志', async () => {
+    vi.useFakeTimers()
+    try {
+      const runningRun = makeRun({ id: 'run-active', status: 'running', startedAt: '2026-12-28T05:05:00.000Z' })
+      const doneRun = makeRun({
+        id: 'run-done',
+        status: 'succeeded',
+        startedAt: '2026-12-28T04:00:00.000Z',
+        finishedAt: '2026-12-28T04:00:10.000Z',
+        durationMs: 10_000,
+        exitCode: 0,
+      })
+      const listRuns = vi.fn(async () => [runningRun, doneRun])
+      const readRunLogs = vi.fn<ElysianGateway['cron']['readRunLogs']>(async (_jobId, runId) => ({
+        lines: [`log for ${runId}`],
+        next: 16,
+        total: 16,
+        truncated: false,
+        status: runId === 'run-active' ? 'running' : 'succeeded',
+      }))
+
+      renderSheet(makeJob({ lastRun: { ...runningRun } }), { listRuns, readRunLogs })
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+
+      expect(readRunLogs).toHaveBeenCalledTimes(1)
+      expect(readRunLogs).toHaveBeenLastCalledWith('job-detail-1', 'run-active', 0)
+
+      // 切换查看已完成的 run-done，首次只读取一次 offset=0
+      fireEvent.click(screen.getByRole('button', { name: /成功/ }))
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+
+      expect(readRunLogs).toHaveBeenCalledTimes(2)
+      expect(readRunLogs).toHaveBeenLastCalledWith('job-detail-1', 'run-done', 0)
+
+      // 推进 6 秒：runs 仍继续刷新以跟踪 run-active，但 run-done 的日志不再被轮询
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000) })
+      expect(listRuns.mock.calls.length).toBeGreaterThan(1)
+      expect(readRunLogs).toHaveBeenCalledTimes(2)
     } finally {
       vi.useRealTimers()
     }

@@ -62,7 +62,9 @@ function CronDetailContent({
   const selectedRun = runs.find((run) => run.id === selectedRunId) ?? null
   const activeRunningRun =
     runs.find((run) => run.status === 'running') ??
-    (job.lastRun?.status === 'running' ? job.lastRun : null)
+    (job.lastRun?.status === 'running' && !runs.some((run) => run.id === job.lastRun?.id)
+      ? job.lastRun
+      : null)
 
   // 打开抽屉或切换任务时加载执行历史与最新记录日志
   useEffect(() => {
@@ -92,9 +94,14 @@ function CronDetailContent({
     return () => { active = false }
   }, [gateway, job.id, selectedRunId, loadRunLogs])
 
-  const shouldPoll = Boolean(
-    activeRunningRun || selectedRun?.status === 'running' || logPage?.status === 'running',
+  const shouldPollLogs = Boolean(
+    selectedRunId && (
+      selectedRun?.status === 'running' ||
+      logPage?.status === 'running' ||
+      (!selectedRun && activeRunningRun?.id === selectedRunId)
+    ),
   )
+  const shouldPoll = Boolean(activeRunningRun || shouldPollLogs)
 
   useSilentPolling(
     async () => {
@@ -103,7 +110,7 @@ function CronDetailContent({
         setPollError('执行状态同步失败，将自动重试')
         throw new Error('执行状态同步失败')
       }
-      if (selectedRunId) {
+      if (selectedRunId && shouldPollLogs) {
         const currentOffset = useCronStore.getState().logPagesByRun[selectedRunId]?.next ?? 0
         const page = await loadRunLogs(gateway, job.id, selectedRunId, currentOffset, { silent: true })
         if (!page) {

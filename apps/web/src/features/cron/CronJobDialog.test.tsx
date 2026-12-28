@@ -229,4 +229,46 @@ describe('定时任务新建/编辑弹窗', () => {
     expect(accountTrigger).toBeInTheDocument()
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
   })
+
+  it('预设数字输入为空或越界时显示行内错误并拒绝提交旧 Cron 表达式', async () => {
+    const user = userEvent.setup()
+    const createJob = vi.fn<ElysianGateway['cron']['createJob']>()
+    renderDialog(null, { createJob })
+    const dialog = screen.getByRole('dialog', { name: '新建定时任务' })
+
+    await user.type(within(dialog).getByLabelText('任务名称'), '预设校验任务')
+    await user.type(within(dialog).getByLabelText('脚本内容'), 'echo check')
+
+    // 每日预设清空小时：禁止 Number('') -> 0，必须阻断提交
+    const hourInput = within(dialog).getByLabelText('执行小时')
+    await user.clear(hourInput)
+    expect(within(dialog).getByText('请填写执行小时（0–23）')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: '创建任务' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('请填写执行小时（0–23）')
+    expect(createJob).not.toHaveBeenCalled()
+
+    // 切换到每隔分钟并填入越界值 60：必须阻断提交且不沿用旧表达式
+    await user.click(within(dialog).getByRole('button', { name: '每隔分钟' }))
+    const intervalInput = within(dialog).getByLabelText('间隔分钟')
+    await user.clear(intervalInput)
+    await user.type(intervalInput, '60')
+    expect(within(dialog).getByText('间隔分钟必须是 1–59 之间的整数')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: '创建任务' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('间隔分钟必须是 1–59 之间的整数')
+    expect(createJob).not.toHaveBeenCalled()
+  })
+
+  it('环境变量的移除变量按钮使用 IconButton 并提供 Tooltip 提示', async () => {
+    const user = userEvent.setup()
+    renderDialog(null)
+    const dialog = screen.getByRole('dialog', { name: '新建定时任务' })
+
+    await user.click(within(dialog).getByRole('button', { name: /高级选项/ }))
+    await user.click(within(dialog).getByRole('button', { name: '添加变量' }))
+    const removeBtn = within(dialog).getByRole('button', { name: '移除变量 未命名' })
+    expect(removeBtn).toHaveClass('icon-button')
+
+    await user.hover(removeBtn)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('移除变量 未命名')
+  })
 })

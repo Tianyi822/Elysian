@@ -22,6 +22,7 @@ import { useGateway } from '../../adapters/GatewayProvider'
 import { Button } from '../../components/Button'
 import { ChipGroup } from '../../components/ChipGroup'
 import { DialogCloseButton, DialogSurface } from '../../components/DialogSurface'
+import { IconButton } from '../../components/IconButton'
 import { ScrollArea } from '../../components/ScrollArea'
 import { SelectDropdown } from '../../components/SelectDropdown'
 import { ToggleSwitch } from '../../components/ToggleSwitch'
@@ -90,13 +91,23 @@ const SECRET_ACTION_ITEMS: readonly { value: CronEnvAction; label: string }[] = 
   { value: 'remove', label: '移除' },
 ]
 
-function clampInt(raw: string, min: number, max: number, fallback: number): number {
-  const num = Number(raw)
-  if (!Number.isInteger(num) || num < min || num > max) return fallback
-  return num
+function parseStrictInt(
+  raw: string,
+  min: number,
+  max: number,
+  label: string,
+): { value?: number; error?: string } {
+  const trimmed = raw.trim()
+  if (!trimmed) return { error: `请填写${label}（${min}–${max}）` }
+  if (!/^\d+$/.test(trimmed)) return { error: `${label}必须是 ${min}–${max} 之间的整数` }
+  const value = Number(trimmed)
+  if (!Number.isInteger(value) || value < min || value > max) {
+    return { error: `${label}必须是 ${min}–${max} 之间的整数` }
+  }
+  return { value }
 }
 
-function buildCronFromState(
+function resolveScheduleExpression(
   mode: ScheduleMode,
   interval: string,
   minute: string,
@@ -104,31 +115,59 @@ function buildCronFromState(
   weekday: string,
   day: string,
   custom: string,
-): string | null {
-  if (mode === 'custom') return custom.trim()
-  try {
-    let preset: CronPreset
-    switch (mode) {
-      case 'everyMinutes':
-        preset = { kind: 'everyMinutes', interval: Number(interval) }
-        break
-      case 'hourly':
-        preset = { kind: 'hourly', minute: Number(minute) }
-        break
-      case 'daily':
-        preset = { kind: 'daily', hour: Number(hour), minute: Number(minute) }
-        break
-      case 'weekly':
-        preset = { kind: 'weekly', weekday: Number(weekday), hour: Number(hour), minute: Number(minute) }
-        break
-      case 'monthly':
-        preset = { kind: 'monthly', day: Number(day), hour: Number(hour), minute: Number(minute) }
-        break
+): { expression?: string; error?: string } {
+  if (mode === 'custom') {
+    const normalized = custom.trim().replace(/\s+/g, ' ')
+    if (!normalized) return { error: '请填写 5 段 Cron 表达式' }
+    if (normalized.split(' ').length !== 5) {
+      return { error: 'Cron 表达式必须包含 5 个字段（分 时 日 月 周）' }
     }
-    return buildPresetCronExpression(preset)
-  } catch {
-    return null
+    return { expression: normalized }
   }
+  let preset: CronPreset
+  switch (mode) {
+    case 'everyMinutes': {
+      const parsed = parseStrictInt(interval, 1, 59, '间隔分钟')
+      if (parsed.error) return { error: parsed.error }
+      preset = { kind: 'everyMinutes', interval: parsed.value! }
+      break
+    }
+    case 'hourly': {
+      const parsed = parseStrictInt(minute, 0, 59, '执行分钟')
+      if (parsed.error) return { error: parsed.error }
+      preset = { kind: 'hourly', minute: parsed.value! }
+      break
+    }
+    case 'daily': {
+      const h = parseStrictInt(hour, 0, 23, '执行小时')
+      if (h.error) return { error: h.error }
+      const m = parseStrictInt(minute, 0, 59, '执行分钟')
+      if (m.error) return { error: m.error }
+      preset = { kind: 'daily', hour: h.value!, minute: m.value! }
+      break
+    }
+    case 'weekly': {
+      const w = parseStrictInt(weekday, 0, 6, '执行星期')
+      if (w.error) return { error: w.error }
+      const h = parseStrictInt(hour, 0, 23, '执行小时')
+      if (h.error) return { error: h.error }
+      const m = parseStrictInt(minute, 0, 59, '执行分钟')
+      if (m.error) return { error: m.error }
+      preset = { kind: 'weekly', weekday: w.value!, hour: h.value!, minute: m.value! }
+      break
+    }
+    case 'monthly': {
+      const d = parseStrictInt(day, 1, 31, '执行日期')
+      if (d.error) return { error: d.error }
+      const h = parseStrictInt(hour, 0, 23, '执行小时')
+      if (h.error) return { error: h.error }
+      const m = parseStrictInt(minute, 0, 59, '执行分钟')
+      if (m.error) return { error: m.error }
+      preset = { kind: 'monthly', day: d.value!, hour: h.value!, minute: m.value! }
+      break
+    }
+  }
+  return { expression: buildPresetCronExpression(preset) }
 }
 
 function initialEnvRows(job: ScheduledJob | null): EnvDraftRow[] {
@@ -175,6 +214,7 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
   const [weekday, setWeekday] = useState('1')
   const [day, setDay] = useState('1')
   const [schedule, setSchedule] = useState(() => job?.schedule ?? '0 3 * * *')
+  const [scheduleError, setScheduleError] = useState<string | undefined>(undefined)
   const [previewNonce, setPreviewNonce] = useState(0)
   const [previewDebounce, setPreviewDebounce] = useState(false)
 
@@ -227,6 +267,12 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
 
   // 实时预览未来 3 次触发时间：预设切换立即请求，手动输入轻微防抖。
   useEffect(() => {
+    if (scheduleError) {
+      setPreview(null)
+      setPreviewError(scheduleError)
+      setPreviewLoading(false)
+      return
+    }
     const trimmed = schedule.trim()
     if (!trimmed || trimmed.split(/\s+/).length !== 5) {
       setPreview(null)
@@ -267,7 +313,7 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [gateway, schedule, previewDebounce, previewNonce])
+  }, [gateway, schedule, scheduleError, previewDebounce, previewNonce])
 
   const accountItems = useMemo(
     () => hostAccounts.map((account) => ({ value: account, label: account })),
@@ -289,8 +335,11 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
     setWeekday(nextWeekday)
     setDay(nextDay)
     setPreviewDebounce(false)
-    if (nextMode === 'custom') return
-    const nextExpr = buildCronFromState(
+    if (nextMode === 'custom') {
+      setScheduleError(undefined)
+      return
+    }
+    const result = resolveScheduleExpression(
       nextMode,
       nextInterval,
       nextMinute,
@@ -299,9 +348,15 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
       nextDay,
       schedule,
     )
-    if (nextExpr) {
-      setSchedule(nextExpr)
+    if (result.expression) {
+      setSchedule(result.expression)
+      setScheduleError(undefined)
       setPreviewNonce((n) => n + 1)
+    } else {
+      setSchedule('')
+      setScheduleError(result.error)
+      setPreview(null)
+      setPreviewError(result.error)
     }
   }
 
@@ -328,10 +383,19 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
     if (Array.from(trimmedName).length > 80) return { error: '任务名称不能超过 80 个字符' }
     const trimmedDesc = description.trim()
     if (Array.from(trimmedDesc).length > 500) return { error: '任务备注不能超过 500 个字符' }
-    const trimmedCron = schedule.trim().replace(/\s+/g, ' ')
-    if (trimmedCron.split(' ').length !== 5) {
-      return { error: 'Cron 表达式必须包含 5 个字段（分 时 日 月 周）' }
+    const resolvedSchedule = resolveScheduleExpression(
+      scheduleMode,
+      interval,
+      minute,
+      hour,
+      weekday,
+      day,
+      schedule,
+    )
+    if (!resolvedSchedule.expression) {
+      return { error: resolvedSchedule.error ?? 'Cron 表达式必须包含 5 个字段（分 时 日 月 周）' }
     }
+    const trimmedCron = resolvedSchedule.expression
 
     let payload: CronPayload
     if (payloadMode === 'inline') {
@@ -504,12 +568,7 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                       min={1}
                       max={59}
                       value={interval}
-                      onChange={(e) => {
-                        const raw = e.target.value
-                        setInterval(raw)
-                        const val = clampInt(raw, 1, 59, -1)
-                        if (val >= 1) applyPresetState('everyMinutes', String(val))
-                      }}
+                      onChange={(e) => applyPresetState('everyMinutes', e.target.value)}
                       className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
                     />
                     <span>分钟执行一次</span>
@@ -525,12 +584,7 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                       min={0}
                       max={59}
                       value={minute}
-                      onChange={(e) => {
-                        const raw = e.target.value
-                        setMinute(raw)
-                        const val = clampInt(raw, 0, 59, -1)
-                        if (val >= 0) applyPresetState('hourly', interval, String(val))
-                      }}
+                      onChange={(e) => applyPresetState('hourly', interval, e.target.value)}
                       className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
                     />
                     <span>分执行</span>
@@ -546,12 +600,7 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                       min={0}
                       max={23}
                       value={hour}
-                      onChange={(e) => {
-                        const raw = e.target.value
-                        setHour(raw)
-                        const val = clampInt(raw, 0, 23, -1)
-                        if (val >= 0) applyPresetState('daily', interval, minute, String(val))
-                      }}
+                      onChange={(e) => applyPresetState('daily', interval, minute, e.target.value)}
                       className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
                     />
                     <span>时</span>
@@ -561,12 +610,7 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                       min={0}
                       max={59}
                       value={minute}
-                      onChange={(e) => {
-                        const raw = e.target.value
-                        setMinute(raw)
-                        const val = clampInt(raw, 0, 59, -1)
-                        if (val >= 0) applyPresetState('daily', interval, String(val), hour)
-                      }}
+                      onChange={(e) => applyPresetState('daily', interval, e.target.value, hour)}
                       className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
                     />
                     <span>分执行</span>
@@ -591,12 +635,7 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                       min={0}
                       max={23}
                       value={hour}
-                      onChange={(e) => {
-                        const raw = e.target.value
-                        setHour(raw)
-                        const val = clampInt(raw, 0, 23, -1)
-                        if (val >= 0) applyPresetState('weekly', interval, minute, String(val), weekday)
-                      }}
+                      onChange={(e) => applyPresetState('weekly', interval, minute, e.target.value, weekday)}
                       className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
                     />
                     <span>时</span>
@@ -606,12 +645,7 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                       min={0}
                       max={59}
                       value={minute}
-                      onChange={(e) => {
-                        const raw = e.target.value
-                        setMinute(raw)
-                        const val = clampInt(raw, 0, 59, -1)
-                        if (val >= 0) applyPresetState('weekly', interval, String(val), hour, weekday)
-                      }}
+                      onChange={(e) => applyPresetState('weekly', interval, e.target.value, hour, weekday)}
                       className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
                     />
                     <span>分</span>
@@ -627,12 +661,7 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                       min={1}
                       max={31}
                       value={day}
-                      onChange={(e) => {
-                        const raw = e.target.value
-                        setDay(raw)
-                        const val = clampInt(raw, 1, 31, -1)
-                        if (val >= 1) applyPresetState('monthly', interval, minute, hour, weekday, String(val))
-                      }}
+                      onChange={(e) => applyPresetState('monthly', interval, minute, hour, weekday, e.target.value)}
                       className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
                     />
                     <span>日</span>
@@ -642,12 +671,7 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                       min={0}
                       max={23}
                       value={hour}
-                      onChange={(e) => {
-                        const raw = e.target.value
-                        setHour(raw)
-                        const val = clampInt(raw, 0, 23, -1)
-                        if (val >= 0) applyPresetState('monthly', interval, minute, String(val), weekday, day)
-                      }}
+                      onChange={(e) => applyPresetState('monthly', interval, minute, e.target.value, weekday, day)}
                       className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
                     />
                     <span>时</span>
@@ -657,12 +681,7 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                       min={0}
                       max={59}
                       value={minute}
-                      onChange={(e) => {
-                        const raw = e.target.value
-                        setMinute(raw)
-                        const val = clampInt(raw, 0, 59, -1)
-                        if (val >= 0) applyPresetState('monthly', interval, String(val), hour, weekday, day)
-                      }}
+                      onChange={(e) => applyPresetState('monthly', interval, e.target.value, hour, weekday, day)}
                       className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
                     />
                     <span>分</span>
@@ -677,6 +696,7 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                       type="text"
                       value={schedule}
                       onChange={(e) => {
+                        setScheduleError(undefined)
                         setPreviewDebounce(true)
                         setSchedule(e.target.value)
                       }}
@@ -909,15 +929,14 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                                     />
                                     <span className="text-xs text-fg-muted">敏感</span>
                                   </div>
-                                  <Button
-                                    type="button"
-                                    size="icon"
+                                  <IconButton
+                                    label={`移除变量 ${row.key || '未命名'}`}
                                     variant="ghost"
-                                    aria-label={`移除变量 ${row.key || '未命名'}`}
-                                    onClick={() => removeEnvRow(row.id)}
+                                    tone="danger-hover"
+                                    onPress={() => removeEnvRow(row.id)}
                                   >
                                     <Trash2 aria-hidden size={14} />
-                                  </Button>
+                                  </IconButton>
                                 </div>
                               )}
                             </div>
