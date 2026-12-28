@@ -33,7 +33,7 @@ import { ChevronDown, Clock, Plus, Settings, Terminal, Trash2 } from '../../comp
 import { useImeEnterGuard } from '../../components/useImeEnterGuard'
 import { useCronStore } from '../../stores/cronStore'
 import { messageOf } from '../../utils/errorMessage'
-import { formatCronTime } from './CronTablePanel'
+import { cronTimezoneLabel, formatCronTime } from '../../utils/cronTime'
 
 type ScheduleMode = 'everyMinutes' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom'
 
@@ -636,11 +636,11 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                     <>
                       <div className="flex flex-wrap justify-between gap-x-2 text-fg-muted">
                         <span>未来 3 次触发时间</span>
-                        <span>{preview.timezone}</span>
+                        <span>{cronTimezoneLabel(preview.timezone)}</span>
                       </div>
                       <ul className="mt-1.5 grid grid-cols-3 gap-1 text-center font-mono tabular-nums text-fg sm:flex sm:justify-between">
                         {preview.nextRuns.slice(0, 3).map((time) => (
-                          <li key={time}><time dateTime={time}>{formatCronTime(time)}</time></li>
+                          <li key={time}><time dateTime={time}>{formatCronTime(time, preview.timezone)}</time></li>
                         ))}
                       </ul>
                     </>

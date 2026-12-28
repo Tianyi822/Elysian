@@ -67,14 +67,15 @@ function renderSheet(job: ScheduledJob | null, overrides: Partial<ElysianGateway
   const onClose = vi.fn()
   const onEdit = vi.fn()
   const onDelete = vi.fn()
-  const view = render(
+  const sheet = (item: ScheduledJob | null) => (
     <Tooltip.Provider delayDuration={0}>
       <GatewayProvider gateway={gateway}>
-        <CronDetailSheet job={job} timezone="Asia/Shanghai" onClose={onClose} onEdit={onEdit} onDelete={onDelete} />
+        <CronDetailSheet job={item} timezone="America/New_York" onClose={onClose} onEdit={onEdit} onDelete={onDelete} />
       </GatewayProvider>
-    </Tooltip.Provider>,
+    </Tooltip.Provider>
   )
-  return { ...view, gateway, onClose, onEdit, onDelete }
+  const view = render(sheet(job))
+  return { ...view, gateway, onClose, onEdit, onDelete, update: (item: ScheduledJob) => view.rerender(sheet(item)) }
 }
 
 function setVisibility(state: DocumentVisibilityState) {

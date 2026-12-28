@@ -16,7 +16,8 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../../components/e
 import { Pencil, Play, Square, Trash2, X } from '../../components/icons'
 import { useSilentPolling } from '../../components/useSilentPolling'
 import { useCronStore } from '../../stores/cronStore'
-import { CRON_RUN_STATUS_TONES, formatCronDuration, formatCronTime } from './CronTablePanel'
+import { cronTimezoneLabel, formatCronTime } from '../../utils/cronTime'
+import { CRON_RUN_STATUS_TONES, formatCronDuration } from './CronTablePanel'
 
 const EMPTY_RUNS: readonly [] = []
 
@@ -242,13 +243,13 @@ function CronDetailContent({
                 <dt className="text-fg-muted">定时规则</dt>
                 <dd className="min-w-0 [overflow-wrap:anywhere]">
                   <code className="font-mono text-fg">{job.schedule}</code>
-                  {timezone && <span className="ml-2 text-fg-muted">{timezone}</span>}
+                  {timezone && <span className="ml-2 text-fg-muted">{cronTimezoneLabel(timezone)}</span>}
                 </dd>
               </div>
               <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-3 py-1.5">
                 <dt className="text-fg-muted">下次执行</dt>
                 <dd className="tabular-nums text-fg">
-                  {job.enabled ? formatCronTime(job.nextRunAt) : '已停用'}
+                  {job.enabled ? formatCronTime(job.nextRunAt, timezone) : '已停用'}
                 </dd>
               </div>
               <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-3 py-1.5">
@@ -354,7 +355,7 @@ function CronDetailContent({
                           />
                           <span className="text-fg-muted">{CRON_RUN_TRIGGER_LABELS[run.trigger]}</span>
                           <span className="ml-auto tabular-nums text-fg-muted">
-                            {formatCronTime(run.startedAt)}
+                            {formatCronTime(run.startedAt, timezone)}
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-fg-muted tabular-nums">

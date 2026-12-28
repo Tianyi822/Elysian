@@ -14,7 +14,7 @@ import { TableBatchActions, type TableBatchOutcome } from '../../components/Tabl
 import { TableCreateButton } from '../../components/TableCreateButton'
 import { ToggleSwitch } from '../../components/ToggleSwitch'
 import { PillNavigation, type PillNavigationItem } from '../../components/easyui/PillNavigation'
-import { formatDateTimeWithYear } from '../../components/format'
+import { cronTimezoneLabel, formatCronTime } from '../../utils/cronTime'
 import { Pencil, Play, ScrollText, Square, Trash2 } from '../../components/icons'
 import type { CronBatchReceipt, CronJobFilter } from '../../stores/cronStore'
 import './cron-toolbar.css'
@@ -27,11 +27,6 @@ export const CRON_RUN_STATUS_TONES: Record<CronRunStatus, StatusTone> = {
   cancelled: 'neutral',
   skipped: 'warning',
   interrupted: 'warning',
-}
-
-export function formatCronTime(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  return formatDateTimeWithYear(iso) ?? iso
 }
 
 export function formatCronDuration(ms: number | null | undefined): string {
@@ -227,12 +222,12 @@ export function CronTablePanel({
             <div className="flex min-w-0 flex-col gap-0.5">
               <code className="font-mono text-xs text-fg">{job.schedule}</code>
               <span
-                className="truncate text-xs tabular-nums text-fg-muted"
-                title={timezone ? `时区：${timezone}` : undefined}
+                className="max-w-full whitespace-normal text-xs tabular-nums text-fg-muted"
+                title={timezone ? `时区：${cronTimezoneLabel(timezone)}` : undefined}
               >
                 {job.enabled
                   ? job.nextRunAt
-                    ? `下次：${formatCronTime(job.nextRunAt)}`
+                    ? `下次：${formatCronTime(job.nextRunAt, timezone)}`
                     : '下次：待计算'
                   : '已停用'}
               </span>
@@ -252,8 +247,8 @@ export function CronTablePanel({
                   label={CRON_RUN_STATUS_LABELS[job.lastRun.status]}
                   tone={CRON_RUN_STATUS_TONES[job.lastRun.status]}
                 />
-                <span className="truncate text-xs tabular-nums text-fg-muted">
-                  {formatCronTime(job.lastRun.startedAt)}
+                <span className="max-w-full whitespace-normal text-xs tabular-nums text-fg-muted">
+                  {formatCronTime(job.lastRun.startedAt, timezone)}
                 </span>
               </div>
             )

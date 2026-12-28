@@ -109,11 +109,11 @@ describe('定时任务新建/编辑弹窗', () => {
     const user = userEvent.setup()
     const previewSchedule = vi.fn<ElysianGateway['cron']['previewSchedule']>(async (expression) => ({
       expression,
-      timezone: 'Asia/Shanghai',
+      timezone: 'UTC',
       nextRuns: [
-        '2026-12-29T03:00:00+08:00',
-        '2026-12-30T03:00:00+08:00',
-        '2026-12-31T03:00:00+08:00',
+        '2026-12-29T03:00:00Z',
+        '2026-12-30T03:00:00Z',
+        '2026-12-31T03:00:00Z',
       ],
     }))
     renderDialog(null, { previewSchedule })
