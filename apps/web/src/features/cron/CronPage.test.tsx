@@ -48,6 +48,35 @@ beforeEach(() => {
 })
 
 describe('定时任务页面', () => {
+  it.each(['running', 'succeeded', '编辑后'] as const)('列表先读到新任务，创建回执保留 %s 快照和选择', async (status) => {
+    const created = makeJob({ id: 'new', name: '新任务' })
+    const latest = status === '编辑后'
+      ? { ...created, name: '已改期', schedule: '0 4 * * *', updatedAt: '2026-12-28T06:00:00Z', nextRunAt: '2026-12-29T04:00:00+08:00' }
+      : { ...created, lastRun: {
+        id: 'recent', trigger: 'scheduled' as const, status, startedAt: '2026-12-28T06:00:00Z',
+        finishedAt: null, durationMs: null, exitCode: null, errorSummary: null,
+      } }
+    let confirm!: (job: ScheduledJob) => void
+    const pending = new Promise<ScheduledJob>((resolve) => { confirm = resolve })
+    const listJobs = vi.fn().mockResolvedValueOnce({ jobs: [], timezone: 'UTC' })
+      .mockResolvedValue({ jobs: [latest], timezone: 'UTC' })
+    const gateway = gatewayWithCron({ listJobs, createJob: () => pending })
+    renderApp('/cron', { gateway })
+    await waitFor(() => expect(useCronStore.getState().status).toBe('ready'))
+    const store = useCronStore.getState()
+    const post = store.createJob(gateway, { ...created, env: [] })
+    await act(async () => { await store.load(gateway, { silent: true }) })
+    const selection = { name: '选择 ' + latest.name }
+    fireEvent.click(screen.getByRole('checkbox', selection))
+    await act(async () => { confirm(created); await post })
+    expect(useCronStore.getState().jobs).toEqual([latest])
+    expect(screen.getByRole('checkbox', selection)).toBeChecked()
+    expect(useMessageStore.getState().messages.filter(item => item.message.includes('已创建'))).toHaveLength(1)
+    await act(async () => { await store.load(gateway) })
+    expect(useCronStore.getState().refreshing).toBe(false)
+    expect(screen.getByRole('checkbox', selection)).toBeChecked()
+  })
+
   it('侧边栏包含「定时任务」，/cron 渲染 EasyUI DataTable 与演示数据标识', async () => {
     renderApp('/cron')
     const nav = await screen.findByRole('navigation', { name: '主导航' })
