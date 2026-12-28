@@ -89,6 +89,22 @@ describe('定时任务新建/编辑弹窗', () => {
     expect(dialog.querySelector('[data-press-button]')).toBeNull()
   })
 
+  it('每天、每周、每月共用执行时间，切换周期保留时分并更新表达式', async () => {
+    const user = userEvent.setup()
+    renderDialog(null)
+    const form = within(screen.getByRole('dialog'))
+    const hour = form.getByLabelText('执行小时')
+    await user.clear(hour)
+    await user.type(hour, '8')
+    await user.click(form.getByRole('button', { name: '每周' }))
+    expect(form.getByText('0 8 * * 1')).toBeInTheDocument()
+    await user.click(form.getByRole('button', { name: '每月' }))
+    await user.type(form.getByLabelText('执行日期'), '5')
+    expect(form.getByText('0 8 15 * *')).toBeInTheDocument()
+    await user.click(form.getByRole('button', { name: '每天' }))
+    expect(form.getByText('0 8 * * *')).toBeInTheDocument()
+  })
+
   it('切换常用周期自动生成 5 段 Cron 并调用 previewSchedule 渲染未来 3 次触发时间', async () => {
     const user = userEvent.setup()
     const previewSchedule = vi.fn<ElysianGateway['cron']['previewSchedule']>(async (expression) => ({

@@ -26,8 +26,10 @@ import { IconButton } from '../../components/IconButton'
 import { ScrollArea } from '../../components/ScrollArea'
 import { SelectDropdown } from '../../components/SelectDropdown'
 import { ToggleSwitch } from '../../components/ToggleSwitch'
-import { DIALOG_FORM_FIELD_CLASS, DIALOG_FORM_LABEL_CLASS } from '../../components/formControl'
-import { ChevronDown, Plus, Trash2 } from '../../components/icons'
+import { Badge } from '../../components/easyui/Badge'
+import { Input, Textarea } from '../../components/easyui/Form'
+import { DIALOG_FORM_LABEL_CLASS } from '../../components/formControl'
+import { ChevronDown, Clock, Plus, Settings, Terminal, Trash2 } from '../../components/icons'
 import { useImeEnterGuard } from '../../components/useImeEnterGuard'
 import { useCronStore } from '../../stores/cronStore'
 import { messageOf } from '../../utils/errorMessage'
@@ -43,6 +45,8 @@ type EnvDraftRow = {
   existingSecret: boolean
   action: CronEnvAction
 }
+
+const timeFieldClass = 'h-7 w-14 px-1.5 text-center text-[13px] tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none'
 
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
 
@@ -209,8 +213,8 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
 
   const [scheduleMode, setScheduleMode] = useState<ScheduleMode>(() => (job ? 'custom' : 'daily'))
   const [interval, setInterval] = useState('15')
-  const [minute, setMinute] = useState('0')
-  const [hour, setHour] = useState('3')
+  const [minute, setMinute] = useState('00')
+  const [hour, setHour] = useState('03')
   const [weekday, setWeekday] = useState('1')
   const [day, setDay] = useState('1')
   const [schedule, setSchedule] = useState(() => job?.schedule ?? '0 3 * * *')
@@ -509,197 +513,108 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
       <DialogSurface
         preventOutsideDismiss={submitting}
         aria-describedby={undefined}
-        className="flex max-h-[min(90dvh,54rem)] w-[min(44rem,calc(100vw-2rem))] flex-col overflow-hidden p-0 shadow-xl"
+        className="flex max-h-[min(90dvh,54rem)] w-[min(45rem,calc(100vw-2rem))] flex-col overflow-hidden p-0 shadow-xl"
       >
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-5 py-4">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-6">
           <Dialog.Title className="text-base font-semibold tracking-tight text-fg">
             {isEdit ? '编辑定时任务' : '新建定时任务'}
           </Dialog.Title>
           <DialogCloseButton disabled={submitting} tooltip={false} />
         </header>
 
-        <form id={formId} onSubmit={handleSubmit} {...guardProps} noValidate className="flex min-h-0 flex-1 flex-col">
+        <form id={formId} onSubmit={handleSubmit} {...guardProps} noValidate
+          className="flex min-h-0 flex-1 flex-col [&_:is(input,textarea,.ctl-select):focus-visible]:border-focus [&_:is(input,textarea,.ctl-select):focus-visible]:outline-none"
+        >
           <ScrollArea label="定时任务表单正文" className="min-h-0 flex-1">
-            <div className="space-y-5 px-5 py-4">
-              <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+            <div className="space-y-4 px-4 py-4 sm:px-6 sm:py-5">
+              <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
                 <div>
                   <label htmlFor={nameId} className={DIALOG_FORM_LABEL_CLASS}>任务名称</label>
-                  <input
-                    id={nameId}
-                    type="text"
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    placeholder="例如：日志与临时文件清理"
-                    maxLength={80}
-                    className={DIALOG_FORM_FIELD_CLASS}
-                  />
+                  <Input id={nameId} value={name} maxLength={80} className="h-9"
+                    onChange={(event) => setName(event.target.value)} placeholder="例如：日志与临时文件清理" />
                 </div>
-                <div className="flex h-9 items-center gap-2 pb-0.5">
-                  <ToggleSwitch compact label={isEdit ? '启用任务' : '创建后立即启用'} checked={enabled} onCheckedChange={setEnabled} />
-                  <span className="text-xs text-fg-muted">{enabled ? '已启用' : '已停用'}</span>
+                <div>
+                  <label htmlFor={descId} className={DIALOG_FORM_LABEL_CLASS}>任务备注</label>
+                  <Input id={descId} value={description} maxLength={500} className="h-9"
+                    onChange={(event) => setDescription(event.target.value)} placeholder="可选，简述任务用途" />
                 </div>
               </div>
 
-              <div>
-                <label htmlFor={descId} className={DIALOG_FORM_LABEL_CLASS}>任务备注</label>
-                <input
-                  id={descId}
-                  type="text"
-                  value={description}
-                  onChange={(event) => setDescription(event.target.value)}
-                  placeholder="可选，简述任务用途"
-                  maxLength={500}
-                  className={DIALOG_FORM_FIELD_CLASS}
-                />
-              </div>
-
-              <section aria-label="调度周期" className="space-y-3 rounded-xl border border-line bg-surface-raised/40 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-fg-muted">调度周期</span>
-                  <code className="font-mono text-xs text-fg">{schedule || '—'}</code>
+              <section aria-label="调度周期" className="space-y-3 border-t border-line pt-4 [--ctl-height:2rem]">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="flex shrink-0 items-center gap-2 text-sm font-semibold text-fg">
+                    <Clock aria-hidden size={16} className="text-fg-muted" />调度周期
+                  </h3>
+                  {scheduleMode !== 'custom' && (
+                    <Badge animateChanges={false} className="font-mono">
+                      <span className="sr-only">Cron 表达式</span>{schedule || '—'}
+                    </Badge>
+                  )}
                 </div>
                 <ChipGroup
                   ariaLabel="常用周期"
                   items={SCHEDULE_MODE_ITEMS}
                   value={scheduleMode}
                   onSelect={(next) => applyPresetState(next)}
-                  className="max-w-full"
-                  itemClassName="text-xs"
+                  className="flex w-full [&>div]:w-full"
+                  itemClassName="flex-1 justify-center px-1 text-xs sm:px-3 sm:text-[13px]"
                 />
 
                 {scheduleMode === 'everyMinutes' && (
-                  <div className="flex items-center gap-2 text-xs text-fg-muted">
-                    <span>每</span>
-                    <input
-                      aria-label="间隔分钟"
-                      type="number"
-                      min={1}
-                      max={59}
-                      value={interval}
+                  <div className="flex items-center gap-2 text-[13px] text-fg-muted">
+                    每隔
+                    <Input aria-label="间隔分钟" type="number" min={1} max={59} value={interval}
                       onChange={(e) => applyPresetState('everyMinutes', e.target.value)}
-                      className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
-                    />
-                    <span>分钟执行一次</span>
+                      className={timeFieldClass} />
+                    分钟执行一次
                   </div>
                 )}
 
                 {scheduleMode === 'hourly' && (
-                  <div className="flex items-center gap-2 text-xs text-fg-muted">
-                    <span>每小时第</span>
-                    <input
-                      aria-label="执行分钟"
-                      type="number"
-                      min={0}
-                      max={59}
-                      value={minute}
+                  <div className="flex items-center gap-2 text-[13px] text-fg-muted">
+                    每小时第
+                    <Input aria-label="执行分钟" type="number" min={0} max={59} value={minute}
                       onChange={(e) => applyPresetState('hourly', interval, e.target.value)}
-                      className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
-                    />
-                    <span>分执行</span>
+                      className={timeFieldClass} />
+                    分执行
                   </div>
                 )}
 
-                {scheduleMode === 'daily' && (
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
-                    <span>每天</span>
-                    <input
-                      aria-label="执行小时"
-                      type="number"
-                      min={0}
-                      max={23}
-                      value={hour}
-                      onChange={(e) => applyPresetState('daily', interval, minute, e.target.value)}
-                      className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
-                    />
-                    <span>时</span>
-                    <input
-                      aria-label="执行分钟"
-                      type="number"
-                      min={0}
-                      max={59}
-                      value={minute}
-                      onChange={(e) => applyPresetState('daily', interval, e.target.value, hour)}
-                      className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
-                    />
-                    <span>分执行</span>
-                  </div>
-                )}
-
-                {scheduleMode === 'weekly' && (
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
-                    <span>每</span>
-                    <div className="w-24">
-                      <SelectDropdown
-                        ariaLabel="执行星期"
-                        items={WEEKDAY_ITEMS}
-                        value={weekday}
-                        fullWidth
-                        onSelect={(next) => applyPresetState('weekly', interval, minute, hour, next)}
-                      />
+                {(scheduleMode === 'daily' || scheduleMode === 'weekly' || scheduleMode === 'monthly') && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-fg-muted [--ctl-height:1.75rem]">
+                    {scheduleMode === 'daily' && <span>执行时间</span>}
+                    {scheduleMode === 'weekly' && (
+                      <div className="w-24">
+                        <SelectDropdown ariaLabel="执行星期" items={WEEKDAY_ITEMS} value={weekday} fullWidth
+                          onSelect={(next) => applyPresetState('weekly', interval, minute, hour, next)} />
+                      </div>
+                    )}
+                    {scheduleMode === 'monthly' && (
+                      <div className="flex items-center gap-2">
+                        每月
+                        <Input aria-label="执行日期" type="number" min={1} max={31} value={day}
+                          onChange={(e) => applyPresetState('monthly', interval, minute, hour, weekday, e.target.value)}
+                          className={timeFieldClass} />
+                        日
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <Input aria-label="执行小时" type="number" min={0} max={23} value={hour}
+                        onChange={(e) => applyPresetState(scheduleMode, interval, minute, e.target.value)}
+                        className={timeFieldClass} />
+                      时
+                      <Input aria-label="执行分钟" type="number" min={0} max={59} value={minute}
+                        onChange={(e) => applyPresetState(scheduleMode, interval, e.target.value)}
+                        className={timeFieldClass} />
+                      分
                     </div>
-                    <input
-                      aria-label="执行小时"
-                      type="number"
-                      min={0}
-                      max={23}
-                      value={hour}
-                      onChange={(e) => applyPresetState('weekly', interval, minute, e.target.value, weekday)}
-                      className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
-                    />
-                    <span>时</span>
-                    <input
-                      aria-label="执行分钟"
-                      type="number"
-                      min={0}
-                      max={59}
-                      value={minute}
-                      onChange={(e) => applyPresetState('weekly', interval, e.target.value, hour, weekday)}
-                      className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
-                    />
-                    <span>分</span>
-                  </div>
-                )}
-
-                {scheduleMode === 'monthly' && (
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
-                    <span>每月</span>
-                    <input
-                      aria-label="执行日期"
-                      type="number"
-                      min={1}
-                      max={31}
-                      value={day}
-                      onChange={(e) => applyPresetState('monthly', interval, minute, hour, weekday, e.target.value)}
-                      className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
-                    />
-                    <span>日</span>
-                    <input
-                      aria-label="执行小时"
-                      type="number"
-                      min={0}
-                      max={23}
-                      value={hour}
-                      onChange={(e) => applyPresetState('monthly', interval, minute, e.target.value, weekday, day)}
-                      className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
-                    />
-                    <span>时</span>
-                    <input
-                      aria-label="执行分钟"
-                      type="number"
-                      min={0}
-                      max={59}
-                      value={minute}
-                      onChange={(e) => applyPresetState('monthly', interval, e.target.value, hour, weekday, day)}
-                      className={`${DIALOG_FORM_FIELD_CLASS} w-20`}
-                    />
-                    <span>分</span>
                   </div>
                 )}
 
                 {scheduleMode === 'custom' && (
                   <div>
                     <label htmlFor={cronId} className={DIALOG_FORM_LABEL_CLASS}>5 段 Cron 表达式（分 时 日 月 周）</label>
-                    <input
+                    <Input
                       id={cronId}
                       type="text"
                       value={schedule}
@@ -709,115 +624,92 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                         setSchedule(e.target.value)
                       }}
                       placeholder="0 3 * * *"
-                      className={`${DIALOG_FORM_FIELD_CLASS} font-mono`}
+                      className="h-9 font-mono"
                     />
                   </div>
                 )}
 
-                <div className="border-t border-line pt-2.5 text-xs">
+                <div aria-live="polite" className="min-h-16 rounded-xl bg-surface-raised px-3 py-2.5 text-xs">
                   {previewLoading && <p className="text-fg-muted">正在计算触发时间…</p>}
                   {!previewLoading && previewError && <p className="text-danger">{previewError}</p>}
                   {!previewLoading && preview && (
-                    <div className="space-y-1">
-                      <p className="text-fg-muted">未来 3 次触发时间（{preview.timezone}）：</p>
-                      <ul className="flex flex-wrap gap-x-4 gap-y-1 font-mono tabular-nums text-fg">
+                    <>
+                      <div className="flex flex-wrap justify-between gap-x-2 text-fg-muted">
+                        <span>未来 3 次触发时间</span>
+                        <span>{preview.timezone}</span>
+                      </div>
+                      <ul className="mt-1.5 grid grid-cols-3 gap-1 text-center font-mono tabular-nums text-fg sm:flex sm:justify-between">
                         {preview.nextRuns.slice(0, 3).map((time) => (
-                          <li key={time}>{formatCronTime(time)}</li>
+                          <li key={time}><time dateTime={time}>{formatCronTime(time)}</time></li>
                         ))}
                       </ul>
-                    </div>
+                    </>
                   )}
                 </div>
               </section>
 
-              <section aria-label="执行内容" className="space-y-3">
+              <section aria-label="执行内容" className="space-y-3 border-t border-line pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-fg-muted">执行方式</span>
-                  <ChipGroup
-                    ariaLabel="执行方式"
-                    items={PAYLOAD_MODE_ITEMS}
-                    value={payloadMode}
-                    onSelect={setPayloadMode}
-                    itemClassName="text-xs"
-                  />
+                  <h3 className="flex items-center gap-2 text-sm font-semibold text-fg">
+                    <Terminal aria-hidden size={16} className="text-fg-muted" />执行方式
+                  </h3>
+                  <ChipGroup ariaLabel="执行方式" items={PAYLOAD_MODE_ITEMS} value={payloadMode}
+                    onSelect={setPayloadMode} itemClassName="px-2 text-xs sm:px-3" />
                 </div>
 
                 {payloadMode === 'inline' ? (
-                  <div className="space-y-3">
-                    <div className="max-w-48">
-                      <span className={DIALOG_FORM_LABEL_CLASS}>运行环境</span>
-                      <SelectDropdown
-                        ariaLabel="运行环境"
-                        items={RUNTIME_ITEMS}
-                        value={runtime}
-                        fullWidth
-                        onSelect={setRuntime}
-                      />
+                  <div className="rounded-xl border border-control-line bg-surface-raised has-[textarea:focus]:border-focus">
+                    <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-1.5">
+                      <label htmlFor={contentId} className="text-xs font-medium text-fg-muted">脚本内容</label>
+                      <SelectDropdown ariaLabel="运行环境" items={RUNTIME_ITEMS} value={runtime}
+                        triggerClassName="focus-ring inline-flex h-7 items-center gap-2 rounded-lg px-2 text-xs font-medium text-fg hover:bg-line"
+                        onSelect={setRuntime} />
                     </div>
-                    <div>
-                      <label htmlFor={contentId} className={DIALOG_FORM_LABEL_CLASS}>脚本内容</label>
-                      <textarea
-                        id={contentId}
-                        rows={6}
-                        value={content}
-                        onChange={(e) => setContent(e.target.value)}
-                        placeholder="#!/usr/bin/env bash"
-                        className="w-full min-w-0 rounded-lg border border-control-line bg-surface-raised p-3 font-mono text-xs leading-5 text-fg placeholder:text-fg-subtle hover:border-fg-subtle"
-                      />
-                    </div>
+                    <Textarea id={contentId} rows={4} value={content} spellCheck={false}
+                      onChange={(e) => setContent(e.target.value)}
+                      placeholder={runtime === 'bash' ? '#!/usr/bin/env bash' : '输入脚本内容'}
+                      className="block h-28 rounded-t-none border-0 bg-transparent font-mono text-[13px] leading-5" />
                   </div>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_15rem]">
                     <div>
                       <label htmlFor={filePathId} className={DIALOG_FORM_LABEL_CLASS}>脚本文件路径</label>
-                      <input
-                        id={filePathId}
-                        type="text"
-                        value={filePath}
-                        onChange={(e) => setFilePath(e.target.value)}
-                        placeholder="/opt/scripts/backup.sh"
-                        className={`${DIALOG_FORM_FIELD_CLASS} font-mono`}
-                      />
+                      <Input id={filePathId} value={filePath} onChange={(e) => setFilePath(e.target.value)}
+                        placeholder="/opt/scripts/backup.sh" className="h-9 font-mono" />
                     </div>
-                    <div className="max-w-72">
+                    <div className="min-w-0">
                       <span className={DIALOG_FORM_LABEL_CLASS}>解释器（可选）</span>
-                      <SelectDropdown
-                        ariaLabel="文件解释器"
-                        items={INTERPRETER_ITEMS}
-                        value={interpreter}
-                        fullWidth
-                        onSelect={setInterpreter}
-                      />
+                      <SelectDropdown ariaLabel="文件解释器" items={INTERPRETER_ITEMS} value={interpreter}
+                        fullWidth onSelect={setInterpreter} />
                     </div>
-                    <div>
+                    <div className="sm:col-span-2">
                       <label htmlFor={argsId} className={DIALOG_FORM_LABEL_CLASS}>启动参数（可选，每行一个）</label>
-                      <textarea
-                        id={argsId}
-                        rows={3}
-                        value={argsText}
-                        onChange={(e) => setArgsText(e.target.value)}
-                        placeholder={'--compress\n--retain=7'}
-                        className="w-full min-w-0 rounded-lg border border-control-line bg-surface-raised p-3 font-mono text-xs leading-5 text-fg placeholder:text-fg-subtle hover:border-fg-subtle"
-                      />
+                      <Textarea id={argsId} rows={3} value={argsText} onChange={(e) => setArgsText(e.target.value)}
+                        placeholder={'--compress\n--retain=7'} className="block h-24 font-mono text-xs" />
                     </div>
                   </div>
                 )}
               </section>
 
-              <section aria-label="高级选项" className="rounded-xl border border-line">
+              <section aria-label="高级选项" className="overflow-hidden rounded-xl border border-line">
                 <Button
                   unstyled
                   type="button"
                   aria-expanded={advancedOpen}
                   aria-controls={advancedPanelId}
                   onClick={() => setAdvancedOpen((prev) => !prev)}
-                  className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-medium text-fg transition-colors hover:bg-surface-raised/60 focus-visible:outline-2 focus-visible:outline-focus"
+                  className="flex w-full items-center justify-between gap-3 px-3 py-3 text-left text-sm font-medium text-fg transition-colors hover:bg-surface-raised/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                 >
-                  <span>高级选项（账号、工作目录、超时、环境变量）</span>
+                  <span className="flex shrink-0 items-center gap-2">
+                    <Settings aria-hidden size={16} className="text-fg-muted" />高级选项
+                  </span>
+                  <span className="ml-auto truncate text-xs font-normal text-fg-muted">
+                    {runAs} · {timeoutSeconds || '—'} 秒 · {CRON_OVERLAP_POLICY_LABELS[overlapPolicy]}
+                  </span>
                   <ChevronDown
                     aria-hidden
                     size={14}
-                    className={`shrink-0 text-fg-muted transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
+                    className={`shrink-0 text-fg-muted motion-safe:transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
                   />
                 </Button>
 
@@ -847,25 +739,25 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                       </div>
                       <div>
                         <label htmlFor={workDirId} className={DIALOG_FORM_LABEL_CLASS}>工作目录（可选）</label>
-                        <input
+                        <Input
                           id={workDirId}
                           type="text"
                           value={workingDir}
                           onChange={(e) => setWorkingDir(e.target.value)}
                           placeholder="/opt/app"
-                          className={`${DIALOG_FORM_FIELD_CLASS} font-mono`}
+                          className="h-9 font-mono"
                         />
                       </div>
                       <div>
                         <label htmlFor={timeoutId} className={DIALOG_FORM_LABEL_CLASS}>超时时间（秒，5–86400）</label>
-                        <input
+                        <Input
                           id={timeoutId}
                           type="number"
                           min={5}
                           max={86400}
                           value={timeoutSeconds}
                           onChange={(e) => setTimeoutSeconds(e.target.value)}
-                          className={DIALOG_FORM_FIELD_CLASS}
+                          className="h-9"
                         />
                       </div>
                     </div>
@@ -899,35 +791,35 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                                     />
                                   </div>
                                   {row.action === 'replace' && (
-                                    <input
+                                    <Input
                                       aria-label={`${row.key} 新值`}
                                       type="password"
                                       autoComplete="new-password"
                                       value={row.value}
                                       onChange={(e) => updateEnvRow(row.id, { value: e.target.value })}
                                       placeholder="输入新密文值"
-                                      className={`${DIALOG_FORM_FIELD_CLASS} mt-1 w-full font-mono`}
+                                      className="mt-1 h-9 font-mono"
                                     />
                                   )}
                                 </div>
                               ) : (
                                 <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto_auto] sm:items-center">
-                                  <input
+                                  <Input
                                     aria-label="变量名"
                                     type="text"
                                     value={row.key}
                                     onChange={(e) => updateEnvRow(row.id, { key: e.target.value })}
                                     placeholder="KEY_NAME"
-                                    className={`${DIALOG_FORM_FIELD_CLASS} font-mono`}
+                                    className="h-9 font-mono"
                                   />
-                                  <input
+                                  <Input
                                     aria-label="变量值"
                                     type={row.secret ? 'password' : 'text'}
                                     autoComplete={row.secret ? 'new-password' : 'off'}
                                     value={row.value}
                                     onChange={(e) => updateEnvRow(row.id, { value: e.target.value })}
                                     placeholder={row.secret ? '密文值' : '变量值'}
-                                    className={`${DIALOG_FORM_FIELD_CLASS} font-mono`}
+                                    className="h-9 font-mono"
                                   />
                                   <div className="flex items-center gap-1.5">
                                     <ToggleSwitch
@@ -959,13 +851,17 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
             </div>
           </ScrollArea>
 
-          <footer className="shrink-0 space-y-2 border-t border-line px-5 py-3">
+          <footer className="shrink-0 space-y-2 border-t border-line px-4 py-3 sm:px-6">
             {submitError && (
               <p role="alert" className="text-xs text-danger">
                 {submitError}
               </p>
             )}
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <div className="mr-auto flex items-center gap-1.5">
+                <ToggleSwitch compact label={isEdit ? '启用任务' : '创建后立即启用'} checked={enabled} onCheckedChange={setEnabled} />
+                <span className="text-xs text-fg-muted">{isEdit ? '启用任务' : <><span className="max-[360px]:hidden">创建后</span>启用</>}</span>
+              </div>
               <Button type="button" variant="outline" disabled={submitting} onClick={onClose}>
                 取消
               </Button>
