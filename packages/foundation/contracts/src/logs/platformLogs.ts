@@ -64,6 +64,7 @@ export type OperationLogCategory =
   | 'logs'
   | 'containers'
   | 'websites'
+  | 'cron'
   | 'auth'
 
 export const OPERATION_LOG_CATEGORIES = [
@@ -74,6 +75,7 @@ export const OPERATION_LOG_CATEGORIES = [
   'logs',
   'containers',
   'websites',
+  'cron',
   'auth',
 ] as const satisfies readonly OperationLogCategory[]
 
@@ -85,6 +87,7 @@ export const OPERATION_LOG_CATEGORY_LABELS: Record<OperationLogCategory, string>
   logs: '日志管理',
   containers: '容器管理',
   websites: '网站管理',
+  cron: '定时任务',
   auth: '登录鉴权',
 }
 

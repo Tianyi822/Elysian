@@ -165,6 +165,31 @@ const ENUM_TABLES: ReadonlyArray<{
     values: contracts.FILE_PERMISSION_ACTIONS,
     labels: contracts.FILE_PERMISSION_ACTION_LABELS,
   },
+  {
+    name: 'CronRuntime',
+    values: contracts.CRON_RUNTIMES,
+    labels: contracts.CRON_RUNTIME_LABELS,
+  },
+  {
+    name: 'CronPayloadMode',
+    values: contracts.CRON_PAYLOAD_MODES,
+    labels: contracts.CRON_PAYLOAD_MODE_LABELS,
+  },
+  {
+    name: 'CronOverlapPolicy',
+    values: contracts.CRON_OVERLAP_POLICIES,
+    labels: contracts.CRON_OVERLAP_POLICY_LABELS,
+  },
+  {
+    name: 'CronRunTrigger',
+    values: contracts.CRON_RUN_TRIGGERS,
+    labels: contracts.CRON_RUN_TRIGGER_LABELS,
+  },
+  {
+    name: 'CronRunStatus',
+    values: contracts.CRON_RUN_STATUSES,
+    labels: contracts.CRON_RUN_STATUS_LABELS,
+  },
 ]
 
 describe('枚举与中文标签表', () => {

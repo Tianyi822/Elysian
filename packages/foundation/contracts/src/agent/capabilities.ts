@@ -1,5 +1,6 @@
 import type { RuntimeFailure, RuntimeJSONValue } from './runtime.ts'
 import type { AgentResourceClaim, AgentResourceRule } from './resources.ts'
+import type { CronApprovalPlan } from '../cron/cron.ts'
 
 /** 不可变配置身份；digest 用于固定包、目录或环境内容。 */
 export type AgentRevisionRef = { id: string; revision: number; digest?: string }
@@ -76,6 +77,7 @@ export const AGENT_OPERATION_STATUS_LABELS: Record<AgentOperationStatus, string>
   planned: '已规划', 'waiting-approval': '等待审批', 'waiting-resource': '等待资源', 'waiting-task': '等待平台任务', dispatched: '已派发', completed: '已确认完成', unknown: '结果未确认',
 }
 export type AgentOperation = {
+  cronPlan?: CronApprovalPlan
   hostPlan?: {
     action: string
     user: string

@@ -33,7 +33,7 @@ var platformLogLevels = []string{"debug", "info", "warning", "error"}
 
 // operationLogCategories 操作日志分类全集（校验与导入判据共用）。
 var operationLogCategories = []string{
-	"security", "files", "database", "terminals", "logs", "containers", "websites", "auth",
+	"security", "files", "database", "terminals", "logs", "containers", "websites", "cron", "auth",
 }
 
 // operationLogOutcomes 操作结果取值。

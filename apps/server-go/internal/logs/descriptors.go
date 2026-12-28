@@ -164,6 +164,32 @@ func ipRuleSummary(body map[string]any) *string {
 	return sp(fmt.Sprintf("来源 %s %s", *source, *label))
 }
 
+// cronJobSummary 定时任务创建/修改的参数摘要：仅取白名单字段 name、schedule、enabled，
+// 结构性忽略 env 与 payload.content 等敏感或大文本内容。
+func cronJobSummary(body map[string]any) *string {
+	if body == nil {
+		return nil
+	}
+	var parts []string
+	if name := bodyText(body, "name"); name != nil {
+		parts = append(parts, "名称 "+*name)
+	}
+	if schedule := bodyText(body, "schedule"); schedule != nil {
+		parts = append(parts, "规则 "+*schedule)
+	}
+	if enabled, ok := body["enabled"].(bool); ok {
+		if enabled {
+			parts = append(parts, "已启用")
+		} else {
+			parts = append(parts, "已停用")
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return sp(strings.Join(parts, "，"))
+}
+
 // targetOfID 路径参数直接作对象（target: param(params, 'id') 的简写）。
 func targetOfID(input *opInput) *string {
 	return paramValue(input.params, "id")
@@ -557,6 +583,39 @@ var operationDescriptors = map[string]*opDescriptor{
 	},
 	"DELETE /api/websites/:id": {
 		category: "websites", action: "删除网站项目", targetFn: targetOfID,
+	},
+
+	// 定时任务（/api/cron）：创建与修改仅提取 name/schedule/enabled 白名单摘要，忽略 env 与 payload.content。
+	"POST /api/cron/jobs": {
+		category: "cron", action: "创建定时任务",
+		targetFn:  func(input *opInput) *string { return bodyText(input.body, "name") },
+		summarize: func(input *opInput) *string { return cronJobSummary(input.body) },
+	},
+	"PUT /api/cron/jobs/:id": {
+		category: "cron", action: "修改定时任务", targetFn: targetOfID,
+		summarize: func(input *opInput) *string { return cronJobSummary(input.body) },
+	},
+	"DELETE /api/cron/jobs/:id": {
+		category: "cron", action: "删除定时任务", targetFn: targetOfID,
+	},
+	"PATCH /api/cron/jobs/:id/enabled": {
+		category: "cron", action: "启停定时任务", targetFn: targetOfID,
+		summarize: func(input *opInput) *string {
+			enabled, ok := input.body["enabled"].(bool)
+			if !ok {
+				return nil
+			}
+			if enabled {
+				return sp("已启用")
+			}
+			return sp("已停用")
+		},
+	},
+	"POST /api/cron/jobs/:id/run": {
+		category: "cron", action: "手动触发定时任务", targetFn: targetOfID,
+	},
+	"POST /api/cron/jobs/:id/runs/:runId/cancel": {
+		category: "cron", action: "中止定时任务执行", targetFn: targetOfID,
 	},
 
 	// 日志管理：清空本身也留痕（「想抹掉痕迹」只会留下「抹掉痕迹」这条痕迹）。

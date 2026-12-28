@@ -847,3 +847,109 @@ func TestShadowMatch(t *testing.T) {
 		}
 	}
 }
+
+// newCronMiniRouter 定时任务迷你子片：覆盖 6 条写端点。
+func newCronMiniRouter() chi.Router {
+	r := chi.NewRouter()
+	r.Use(middleware.SameOriginGuard())
+	fallback := func(w http.ResponseWriter, req *http.Request) {
+		shared.SendError(w, http.StatusNotFound, fmt.Sprintf("未知端点：%s %s", req.Method, req.URL.Path))
+	}
+	r.NotFound(fallback)
+	r.MethodNotAllowed(fallback)
+	ok := func(status int) http.HandlerFunc {
+		return func(w http.ResponseWriter, req *http.Request) {
+			if req.Body != nil {
+				_, _ = middleware.ReadJSONBody(w, req, 0)
+			}
+			shared.SendJSON(w, status, map[string]any{"ok": true})
+		}
+	}
+	r.Post("/jobs", ok(http.StatusCreated))
+	r.Put("/jobs/{id}", ok(http.StatusOK))
+	r.Delete("/jobs/{id}", ok(http.StatusOK))
+	r.Patch("/jobs/{id}/enabled", ok(http.StatusOK))
+	r.Post("/jobs/{id}/run", ok(http.StatusOK))
+	r.Post("/jobs/{id}/runs/{runId}/cancel", ok(http.StatusOK))
+	return r
+}
+
+// 定时任务写端点描述符全部落入 cron 分类，且 POST/PUT summarize 绝不读取或回显 env/payload.content。
+func TestCronOperationDescriptors(t *testing.T) {
+	if !containsString(operationLogCategories, "cron") {
+		t.Fatalf("operationLogCategories 缺少 cron：%v", operationLogCategories)
+	}
+	cases := []struct {
+		method string
+		path   string
+		key    string
+	}{
+		{http.MethodPost, "/api/cron/jobs", "POST /api/cron/jobs"},
+		{http.MethodPut, "/api/cron/jobs/job-1", "PUT /api/cron/jobs/:id"},
+		{http.MethodDelete, "/api/cron/jobs/job-1", "DELETE /api/cron/jobs/:id"},
+		{http.MethodPatch, "/api/cron/jobs/job-1/enabled", "PATCH /api/cron/jobs/:id/enabled"},
+		{http.MethodPost, "/api/cron/jobs/job-1/run", "POST /api/cron/jobs/:id/run"},
+		{http.MethodPost, "/api/cron/jobs/job-1/runs/run-9/cancel", "POST /api/cron/jobs/:id/runs/:runId/cancel"},
+	}
+	for _, tc := range cases {
+		key, desc, _, ok := shadowMatch(tc.method, tc.path)
+		if !ok || key != tc.key || desc == nil {
+			t.Fatalf("影子匹配失败：%s %s → ok=%v key=%q", tc.method, tc.path, ok, key)
+		}
+		if desc.category != "cron" {
+			t.Errorf("%s category = %q, want cron", tc.key, desc.category)
+		}
+	}
+
+	sink := &sinkService{}
+	parent := chi.NewRouter()
+	parent.Use(middleware.StripTailSlash)
+	parent.Use(OperationAuditMiddleware(sink))
+	parent.Mount("/api/cron", newCronMiniRouter())
+
+	secretEnv := "sk-live-super-secret-env-value"
+	secretScript := "echo top-secret-script-body"
+	rec := auditJSON(t, parent, http.MethodPost, "/api/cron/jobs", map[string]any{
+		"name":     "日志归档",
+		"schedule": "0 3 * * *",
+		"enabled":  true,
+		"payload":  map[string]any{"mode": "inline", "runtime": "bash", "content": secretScript},
+		"env":      []any{map[string]any{"key": "API_TOKEN", "value": secretEnv, "secret": true}},
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/cron/jobs = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = auditJSON(t, parent, http.MethodPut, "/api/cron/jobs/job-1", map[string]any{
+		"name":     "日志归档-新版",
+		"schedule": "30 4 * * *",
+		"enabled":  false,
+		"payload":  map[string]any{"mode": "inline", "runtime": "bash", "content": secretScript},
+		"env":      []any{map[string]any{"key": "API_TOKEN", "value": secretEnv, "secret": true}},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/cron/jobs/job-1 = %d %s", rec.Code, rec.Body.String())
+	}
+	ops := sink.operationsOf()
+	if len(ops) != 2 {
+		t.Fatalf("应记录 2 条操作，得 %d", len(ops))
+	}
+	serialized, _ := json.Marshal(ops)
+	for _, forbidden := range []string{secretEnv, secretScript, "API_TOKEN"} {
+		if strings.Contains(string(serialized), forbidden) {
+			t.Errorf("敏感字段泄漏进操作日志：%s", forbidden)
+		}
+	}
+	if !strings.Contains(strPtr(ops[0].Summary), "日志归档") ||
+		!strings.Contains(strPtr(ops[0].Summary), "0 3 * * *") ||
+		!strings.Contains(strPtr(ops[0].Summary), "已启用") {
+		t.Errorf("POST 摘要应包含白名单字段：%q", strPtr(ops[0].Summary))
+	}
+	if !strings.Contains(strPtr(ops[1].Summary), "日志归档-新版") ||
+		!strings.Contains(strPtr(ops[1].Summary), "30 4 * * *") ||
+		!strings.Contains(strPtr(ops[1].Summary), "已停用") {
+		t.Errorf("PUT 摘要应包含白名单字段：%q", strPtr(ops[1].Summary))
+	}
+	if strPtr(ops[1].Target) != "job-1" {
+		t.Errorf("PUT 对象应为 job-1，得 %q", strPtr(ops[1].Target))
+	}
+}

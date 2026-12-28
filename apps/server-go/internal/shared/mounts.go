@@ -26,6 +26,8 @@ const (
 	UsersMount = "/api/security/users"
 	// WebsitesMount 网站管理片挂载点。
 	WebsitesMount = "/api/websites"
+	// CronMount 定时任务片挂载点。
+	CronMount = "/api/cron"
 	// HealthPath 存活检查端点（鉴权豁免清单之首，无守卫）。
 	HealthPath = "/api/health"
 	// ResourcesHistoryPath 仪表盘资源历史端点（metrics 域；dev/preview 由 Vite mock

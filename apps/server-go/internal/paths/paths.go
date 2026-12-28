@@ -52,6 +52,8 @@ type ElysianPaths struct {
 	FirewallSqlite string
 	// LogsSqlite 面板日志库（运行/操作/登录三表）。
 	LogsSqlite string
+	// CronSqlite 定时任务定义、执行历史与触发去重库。
+	CronSqlite string
 	// HarnessSqlite Agent 任务、运行、工具调用与事件事实库。
 	HarnessSqlite string
 	// AgentModels 模型配置与仅父进程读取的凭据。
@@ -69,6 +71,8 @@ type ElysianPaths struct {
 	PanelPasswordAudit string
 	// PlatformLogsDir 平台日志根。
 	PlatformLogsDir string
+	// CronLogsDir 定时任务执行输出日志目录。
+	CronLogsDir string
 	// SshChangedAt SSH 配置最近变更时间戳。
 	SshChangedAt string
 	// SshRootPasswordResetAt root 密码最近重置时间戳。
@@ -83,6 +87,8 @@ type ElysianPaths struct {
 	WebsiteRuntimeCatalog string
 	// KeygenWorkspace 密钥生成工作区。
 	KeygenWorkspace string
+	// CronTmpDir 定时任务临时脚本工作区。
+	CronTmpDir string
 }
 
 // Default 按当前用户 home 计算的路径表；进程内共享同一份。
@@ -96,6 +102,7 @@ func buildPaths() ElysianPaths {
 		MetricsSqlite:          filepath.Join(DataDir, "metrics.sqlite"),
 		FirewallSqlite:         filepath.Join(DataDir, "firewall.sqlite"),
 		LogsSqlite:             filepath.Join(DataDir, "logs.sqlite"),
+		CronSqlite:             filepath.Join(DataDir, "cron.sqlite"),
 		HarnessSqlite:          filepath.Join(DataDir, HarnessSQLiteFilename),
 		AgentModels:            filepath.Join(agentConfigDir, "models.json"),
 		AgentSkills:            filepath.Join(agentConfigDir, "skills.json"),
@@ -107,6 +114,7 @@ func buildPaths() ElysianPaths {
 		SshdLog:                filepath.Join(LogsDir, "sshd.log"),
 		PanelPasswordAudit:     filepath.Join(LogsDir, "panel-password-audit.jsonl"),
 		PlatformLogsDir:        platformLogsDir,
+		CronLogsDir:            filepath.Join(LogsDir, "cron"),
 		SshChangedAt:           filepath.Join(StateDir, "ssh-changed-at"),
 		SshRootPasswordResetAt: filepath.Join(StateDir, "ssh-root-password-reset-at"),
 		PanelCredentials:       filepath.Join(ConfigDir, "panel-credentials.json"),
@@ -114,6 +122,7 @@ func buildPaths() ElysianPaths {
 		PanelSessions:          filepath.Join(StateDir, "panel-sessions.json"),
 		WebsiteRuntimeCatalog:  filepath.Join(StateDir, "website-runtime-catalog.json"),
 		KeygenWorkspace:        filepath.Join(TmpDir, "ssh-keygen"),
+		CronTmpDir:             filepath.Join(TmpDir, "cron"),
 	}
 }
 
