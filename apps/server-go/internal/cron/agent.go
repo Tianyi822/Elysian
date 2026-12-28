@@ -69,6 +69,15 @@ func (f *AgentFacade) Available() bool {
 }
 
 func (f *AgentFacade) check(ctx context.Context) error {
+	if err := f.checkAvailable(ctx); err != nil {
+		return err
+	}
+	return f.authorize(ctx)
+}
+
+// checkAvailable 校验上下文与门面装配状态，不消费单次派发授权票据。
+// 审批计划预构建由装配层注入 Harness，在用户批准和派发票据签发前执行。
+func (f *AgentFacade) checkAvailable(ctx context.Context) error {
 	if ctx == nil {
 		return shared.Unavailable("定时任务上下文不可用")
 	}
@@ -78,7 +87,7 @@ func (f *AgentFacade) check(ctx context.Context) error {
 	if !f.Available() || f.authorize == nil {
 		return shared.Unavailable("定时任务能力未就绪")
 	}
-	return f.authorize(ctx)
+	return nil
 }
 
 // List 按可选条件筛选定时任务，最多返回 200 条并标记 truncated。
@@ -287,8 +296,9 @@ func (f *AgentFacade) RunCancel(ctx context.Context, jobID, runID string) (contr
 }
 
 // PreparePlan 为 6 个写/控定时任务工具构造冻结的审批计划与稳定 SHA-256 摘要。
+// 该方法在审批与工具派发之前由装配层调用（与 docker.DescribeContainer 同口径），不消费单次派发授权票据。
 func (f *AgentFacade) PreparePlan(ctx context.Context, toolName string, rawArgs []byte) (*contract.CronPlan, error) {
-	if err := f.check(ctx); err != nil {
+	if err := f.checkAvailable(ctx); err != nil {
 		return nil, err
 	}
 	nowLocal := f.service.now().In(time.Local)

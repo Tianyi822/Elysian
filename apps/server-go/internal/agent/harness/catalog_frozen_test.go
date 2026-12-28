@@ -22,6 +22,7 @@ import (
 	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/mcp"
 	"elysian/server/internal/agent/tools"
+	crontools "elysian/server/internal/agent/tools/cron"
 	dbtools "elysian/server/internal/agent/tools/database"
 	filetools "elysian/server/internal/agent/tools/files"
 	firewalltools "elysian/server/internal/agent/tools/firewall"
@@ -72,7 +73,8 @@ func catalogTestBridgeSchemas(t *testing.T) []tools.PublicSchema {
 	schemas = append(schemas, firewalltools.AgentSchemas()...)
 	schemas = append(schemas, logtools.AgentSchemas()...)
 	schemas = append(schemas, paneltools.AgentSchemas()...)
-	return append(schemas, websitetools.AgentSchemas()...)
+	schemas = append(schemas, websitetools.AgentSchemas()...)
+	return append(schemas, crontools.AgentSchemas()...)
 }
 
 func currentBridgeSchemas(t *testing.T) map[string]tools.PublicSchema {

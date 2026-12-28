@@ -26,6 +26,7 @@ import (
 	"elysian/server/internal/agent/recovery"
 	"elysian/server/internal/agent/tools"
 	"elysian/server/internal/config"
+	"elysian/server/internal/contract"
 	"elysian/server/internal/files"
 	"elysian/server/internal/panel"
 	"elysian/server/internal/paths"
@@ -148,6 +149,7 @@ type harnessAssemblyOptions struct {
 	LookupTask       func(context.Context, tools.TaskReference) (tools.TaskReference, error)
 	VerifyTask       func(context.Context, tools.TaskVerification) (tools.TaskReference, error)
 	ReconcileTask    func(context.Context, tools.TaskReconciliation) error
+	PrepareCronPlan  func(context.Context, string, []byte) (*contract.CronPlan, error)
 }
 
 func assembleProductionHarness(cfg *config.Config, views seam.DockerViews, options harnessAssemblyOptions) (_ http.Handler, _ func(context.Context) error, resultErr error) {
@@ -215,6 +217,7 @@ func assembleProductionHarness(cfg *config.Config, views seam.DockerViews, optio
 	deps.LookupTask = options.LookupTask
 	deps.VerifyTask = options.VerifyTask
 	deps.ReconcileTask = options.ReconcileTask
+	deps.PrepareCronPlan = options.PrepareCronPlan
 	deps.Limits = harness.DefaultLimits()
 	deps.AgentLimits = harness.DefaultAgentLimits()
 	deps.Limits.Concurrency = concurrency

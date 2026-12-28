@@ -21,6 +21,562 @@
       }
     }
   },
+  "cron_create": {
+    "digest": "3acbd29f24ab1465e997523e2e78dbbc968e6ef342da8b390fc282ece5247950",
+    "schema": {
+      "name": "cron_create",
+      "description": "经面板用户逐次批准后创建定时任务；禁止提交敏感环境变量。",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "任务备注（不超过 500 字符）",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "是否启用调度",
+            "type": "boolean"
+          },
+          "env": {
+            "description": "可选非敏感环境变量列表；敏感变量仅允许在定时任务面板中配置",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "任务名称（1–80 字符）",
+            "type": "string"
+          },
+          "overlapPolicy": {
+            "description": "防重叠策略（默认 skip）",
+            "enum": [
+              "skip",
+              "allow"
+            ],
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": false,
+            "properties": {
+              "args": {
+                "description": "file 模式参数列表",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "content": {
+                "description": "inline 模式脚本正文（不超过 64 KiB）",
+                "type": "string"
+              },
+              "filePath": {
+                "description": "file 模式脚本或可执行文件绝对路径",
+                "type": "string"
+              },
+              "interpreter": {
+                "description": "file 模式可选解释器",
+                "enum": [
+                  "bash",
+                  "sh",
+                  "python3",
+                  "node"
+                ],
+                "type": "string"
+              },
+              "mode": {
+                "description": "执行模式：inline（内联脚本）或 file（宿主机绝对路径文件）",
+                "enum": [
+                  "inline",
+                  "file"
+                ],
+                "type": "string"
+              },
+              "runtime": {
+                "description": "inline 模式运行环境",
+                "enum": [
+                  "bash",
+                  "sh",
+                  "python3",
+                  "node"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "type": "object"
+          },
+          "runAs": {
+            "description": "执行账号（默认 root，或 UID 1000–60000 普通宿主账号）",
+            "type": "string"
+          },
+          "schedule": {
+            "description": "标准 5 段 Cron 表达式或 @daily 等预设",
+            "type": "string"
+          },
+          "timeoutSeconds": {
+            "description": "超时秒数（5–86400，默认 600）",
+            "type": "integer"
+          },
+          "workingDir": {
+            "description": "可选工作目录（绝对路径）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "schedule",
+          "payload"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "cron",
+        "action": "create",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "cron",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": false,
+        "default": true
+      }
+    }
+  },
+  "cron_delete": {
+    "digest": "87875862461ad72bbc8112a09880fcf0f935dfdd7432b9162a3225a9bdde1542",
+    "schema": {
+      "name": "cron_delete",
+      "description": "经面板用户逐次批准后永久删除指定定时任务及历史日志（运行中拒绝）。",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "cron",
+        "action": "delete",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "cron",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": false,
+        "default": true
+      }
+    }
+  },
+  "cron_get": {
+    "digest": "ef66e5500e5bf4d0bacce2cf2e696a753bb24690e9aa9d40661cc9af2bc31dc0",
+    "schema": {
+      "name": "cron_get",
+      "description": "读取指定定时任务详情；敏感环境变量仅返回键名列表。",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "cron",
+        "action": "get",
+        "effect": "read",
+        "exposure": "agent",
+        "resourceType": "cron",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": true,
+        "default": true
+      }
+    }
+  },
+  "cron_list": {
+    "digest": "681437fcd5b0104bda0464e1e08ff0f149b592634010a29eee00927bb52d0843",
+    "schema": {
+      "name": "cron_list",
+      "description": "列出定时任务配置及最近运行摘要；不返回敏感环境变量值。",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "query": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "cron",
+        "action": "list",
+        "effect": "read",
+        "exposure": "agent",
+        "resourceType": "cron",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": true,
+        "default": true
+      }
+    }
+  },
+  "cron_run_cancel": {
+    "digest": "dfdda278524589ff7251ea4ea507a97677bf6063ddfe22dbc1d1f94e1685b9ba",
+    "schema": {
+      "name": "cron_run_cancel",
+      "description": "经面板用户逐次批准后中止指定运行中的定时任务实例及其进程组。",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "runId"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "cron",
+        "action": "run_cancel",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "cron",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": false,
+        "default": true
+      }
+    }
+  },
+  "cron_run_logs": {
+    "digest": "43be78e9d53443e745c97b9f6c4168b8b9b4a0ebbc8b0bea8d570e554b13a2d8",
+    "schema": {
+      "name": "cron_run_logs",
+      "description": "按字节偏移分页读取定时任务单次执行日志。",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "runId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "runId"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "cron",
+        "action": "run_logs",
+        "effect": "read",
+        "exposure": "agent",
+        "resourceType": "cron",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": true,
+        "default": true
+      }
+    }
+  },
+  "cron_run_now": {
+    "digest": "b99b3f016bb8403d2421eebc53074c75bb8d3d8427b2cce912ce7b01a63e79bb",
+    "schema": {
+      "name": "cron_run_now",
+      "description": "经面板用户逐次批准后立即异步触发一次定时任务执行并立即返回运行 ID 与状态。",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "cron",
+        "action": "run_now",
+        "effect": "execute",
+        "exposure": "agent",
+        "resourceType": "cron",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": false,
+        "default": true
+      }
+    }
+  },
+  "cron_runs_list": {
+    "digest": "7b1f1e05bf8b6c19dfe143ade96719745b8ca3be69470ac4e267697375be2fd3",
+    "schema": {
+      "name": "cron_runs_list",
+      "description": "查询指定定时任务的历史执行记录（最多 50 条）。",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "cron",
+        "action": "runs_list",
+        "effect": "read",
+        "exposure": "agent",
+        "resourceType": "cron",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": true,
+        "default": true
+      }
+    }
+  },
+  "cron_toggle": {
+    "digest": "e6a1ec6dd2bd3aadfbfc696219a2096c7b4daf5ff5371886bd3e5e749c7f03d6",
+    "schema": {
+      "name": "cron_toggle",
+      "description": "经面板用户逐次批准后启用或停用指定定时任务。",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "cron",
+        "action": "toggle",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "cron",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": false,
+        "default": true
+      }
+    }
+  },
+  "cron_update": {
+    "digest": "4c6d818fe4f0795f6774e9e195c8fe6c66f021c2dbafd26fd5823201ffed8dbf",
+    "schema": {
+      "name": "cron_update",
+      "description": "经面板用户逐次批准后修改定时任务；执行前严格核对版本未漂移并保留原敏感环境变量。",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "任务备注（不超过 500 字符）",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "是否启用调度",
+            "type": "boolean"
+          },
+          "env": {
+            "description": "可选非敏感环境变量变更列表；未提及的敏感变量会自动保留",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "enum": [
+                    "remove"
+                  ],
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "expectedUpdatedAt": {
+            "description": "可选乐观锁修订时间；实际核验以冻结审批计划为准",
+            "type": "string"
+          },
+          "id": {
+            "description": "目标定时任务 ID",
+            "type": "string"
+          },
+          "name": {
+            "description": "任务名称（1–80 字符）",
+            "type": "string"
+          },
+          "overlapPolicy": {
+            "description": "防重叠策略（默认 skip）",
+            "enum": [
+              "skip",
+              "allow"
+            ],
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": false,
+            "properties": {
+              "args": {
+                "description": "file 模式参数列表",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "content": {
+                "description": "inline 模式脚本正文（不超过 64 KiB）",
+                "type": "string"
+              },
+              "filePath": {
+                "description": "file 模式脚本或可执行文件绝对路径",
+                "type": "string"
+              },
+              "interpreter": {
+                "description": "file 模式可选解释器",
+                "enum": [
+                  "bash",
+                  "sh",
+                  "python3",
+                  "node"
+                ],
+                "type": "string"
+              },
+              "mode": {
+                "description": "执行模式：inline（内联脚本）或 file（宿主机绝对路径文件）",
+                "enum": [
+                  "inline",
+                  "file"
+                ],
+                "type": "string"
+              },
+              "runtime": {
+                "description": "inline 模式运行环境",
+                "enum": [
+                  "bash",
+                  "sh",
+                  "python3",
+                  "node"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "type": "object"
+          },
+          "runAs": {
+            "description": "执行账号（默认 root，或 UID 1000–60000 普通宿主账号）",
+            "type": "string"
+          },
+          "schedule": {
+            "description": "标准 5 段 Cron 表达式或 @daily 等预设",
+            "type": "string"
+          },
+          "timeoutSeconds": {
+            "description": "超时秒数（5–86400，默认 600）",
+            "type": "integer"
+          },
+          "workingDir": {
+            "description": "可选工作目录（绝对路径）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "schedule",
+          "payload"
+        ],
+        "type": "object"
+      },
+      "metadata": {
+        "domain": "cron",
+        "action": "update",
+        "effect": "write",
+        "exposure": "agent",
+        "resourceType": "cron",
+        "resourceKeyArgument": "id",
+        "backend": "domain",
+        "version": "1",
+        "readOnly": false,
+        "default": true
+      }
+    }
+  },
   "database_instance_check": {
     "digest": "66b809bafd3e9f70fa8bdbdadc70e9528a8e1dbd245a2b4c784dd24d274ddefa",
     "schema": {

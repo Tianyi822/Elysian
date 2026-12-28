@@ -36,6 +36,7 @@ import (
 	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/recovery"
 	"elysian/server/internal/agent/tools"
+	toolcron "elysian/server/internal/agent/tools/cron"
 	tooldatabase "elysian/server/internal/agent/tools/database"
 	tooldocker "elysian/server/internal/agent/tools/docker"
 	toolfiles "elysian/server/internal/agent/tools/files"
@@ -51,6 +52,7 @@ import (
 	"elysian/server/internal/auth"
 	"elysian/server/internal/config"
 	"elysian/server/internal/contract"
+	"elysian/server/internal/cron"
 	"elysian/server/internal/database"
 	"elysian/server/internal/docker"
 	"elysian/server/internal/files"
@@ -218,6 +220,24 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 	panelManager := panel.Manager{Store: panelStore, Host: panel.SystemHost{Store: panelStore, DockerSocket: cfg.DockerSocket, AgentRecovery: recovery.Maintenance{}}, Source: panel.DefaultSource(), Ports: cfg.PanelPorts(), Enabled: cfg.BareMetal}
 	websiteDeps := websites.Deps{EngineAvailable: stack.Ready, Engine: stack.Engine, Views: stack.Views, SelfID: stack.SelfID, PortOpener: portOpener, Logs: appLogs, Cfg: cfg, AgentAuthorize: agentAuthorize}
 	websiteDeps.AgentFacade = websites.NewAgentFacade(websiteDeps)
+	cronStack, err := cron.Assemble(cron.Deps{
+		Available:      cfg.HostOpsAvailable(),
+		DBPath:         paths.Default.CronSqlite,
+		LogsDir:        paths.Default.CronLogsDir,
+		Accounts:       security.NewSystemAccounts(),
+		Logs:           appLogs,
+		AgentAuthorize: agentAuthorize,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("装配定时任务片失败：%w", err)
+	}
+	defer func() {
+		if resultErr != nil && cronStack.Close != nil {
+			if closeErr := cronStack.Close(context.Background()); closeErr != nil {
+				applog.Default().Printf("装配失败后关闭定时任务服务：%v", closeErr)
+			}
+		}
+	}()
 	plugins := []*kardia.Plugin{toolplatform.Plugin(toolplatform.Deps{Facade: platformDeps.AgentFacade}, toolplatform.Config{})}
 	plugins = append(plugins, toolpanel.Plugin(toolpanel.Deps{Manager: panelManager, Authorize: agentAuthorize}, toolpanel.Config{}))
 	plugins = append(plugins, toolwebfetch.Plugin(toolwebfetch.Deps{Fetcher: webfetch.New(webfetch.Options{}), Authorize: agentAuthorize}))
@@ -274,6 +294,17 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 	}
 	if websiteDeps.AgentFacade != nil {
 		plugins = append(plugins, toolwebsites.Plugin(toolwebsites.Deps{Facade: websiteDeps.AgentFacade}, toolwebsites.Config{}))
+	}
+	var prepareCronPlan func(context.Context, string, []byte) (*contract.CronPlan, error)
+	if cronStack.Agent.Available() {
+		prepareCronPlan = cronStack.Agent.PreparePlan
+		plugins = append(plugins, toolcron.Plugin(toolcron.Deps{
+			Facade: cronStack.Agent,
+			ExpectedPlan: func(ctx context.Context) *contract.CronPlan {
+				op, _ := tools.Payload(ctx).(harness.Operation)
+				return op.CronPlan
+			},
+		}, toolcron.Config{}))
 	}
 	if terminal != nil {
 		plugins = append(plugins, toolhost.Plugin(terminal, func(ctx context.Context) (*hostexec.Plan, *hostexec.Approval) {
@@ -364,8 +395,9 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 			Paths:            paths.Default, Home: paths.ElysianHome, Bridge: bridge, Authority: authority,
 			CancelTask:  agentTaskCanceller(websiteDeps.AgentFacade, stack.Agent, legacy, databaseDeps.AgentFacade),
 			InspectTask: inspect, VerifyTask: agentTaskVerifier(stack.Agent, databaseDeps.AgentFacade),
-			LookupTask:    agentTaskLookup(websiteDeps.AgentFacade, stack.Agent, legacy, databaseDeps.AgentFacade),
-			ReconcileTask: agentTaskReconciler(inspect, stack.Agent, databaseDeps.AgentFacade),
+			LookupTask:      agentTaskLookup(websiteDeps.AgentFacade, stack.Agent, legacy, databaseDeps.AgentFacade),
+			ReconcileTask:   agentTaskReconciler(inspect, stack.Agent, databaseDeps.AgentFacade),
+			PrepareCronPlan: prepareCronPlan,
 		})
 	})
 	if len(factories) > 0 && factories[0] != nil {
@@ -407,6 +439,9 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 		runtime.closeFuncs = append(runtime.closeFuncs, closeAgent)
 	}
 	runtime.closeFuncs = append(runtime.closeFuncs, bridge.Close)
+	if cronStack.Close != nil {
+		runtime.closeFuncs = append(runtime.closeFuncs, cronStack.Close)
+	}
 	if containerFirewall != nil {
 		runtime.closeFuncs = append(runtime.closeFuncs, firewall.WatchContainerFirewall(containerFirewall, func(err error) {
 			appLogs.Runtime("warn", "server.firewall", "Docker 放行规则清理未确认："+err.Error())
@@ -493,6 +528,7 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 		api.Mount(shared.DockerMount, stack.Router)
 		api.Mount(shared.DatabaseMount, database.NewRouter(databaseDeps))
 		api.Mount(shared.WebsitesMount, websites.NewRouter(websiteDeps))
+		api.Mount(shared.CronMount, cronStack.Router)
 		// metrics 域两个根级端点（无共同前缀，不走 Mount）：仪表盘历史查询与事件流。
 		metrics.Register(api, metricsService)
 

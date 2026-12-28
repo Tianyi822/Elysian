@@ -29,6 +29,7 @@ func panelTools(runtime *tools.Runtime, authority *tools.Authority) func(http.Ha
 				case "database_instances", "file_list", "logs_read":
 				case "website_start", "website_stop", "website_logs", "website_remove", "website_runtimes", "firewall_ip_unblock":
 				case "docker_container_recreate_preview", "docker_container_recreate":
+				case "cron_list", "cron_get", "cron_runs_list", "cron_run_logs", "cron_create", "cron_update", "cron_toggle", "cron_delete", "cron_run_now", "cron_run_cancel":
 				case "platform_sample", "platform_dependencies", "security_users", "security_login_records", "panel_info", "panel_update_check", "panel_update_history":
 				default:
 					return nil, errors.New("未登记的面板操作")

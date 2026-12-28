@@ -893,8 +893,11 @@ func TestAgentFacadeDeniedWithoutAuthorize(t *testing.T) {
 			if _, err := stack.Agent.RunCancel(ctx, "id", "r1"); err == nil {
 				t.Error("RunCancel should fail")
 			}
-			if _, err := stack.Agent.PreparePlan(ctx, "cron_create", []byte(`{}`)); err == nil {
-				t.Error("PreparePlan should fail")
+			// PreparePlan 在审批前由装配层调用（此时尚未签发单次派发票据），仅在未注入 AgentAuthorize 时拒绝。
+			if tc.auth == nil {
+				if _, err := stack.Agent.PreparePlan(ctx, "cron_create", []byte(`{}`)); err == nil {
+					t.Error("PreparePlan should fail when AgentAuthorize is nil")
+				}
 			}
 		})
 	}
