@@ -78,9 +78,10 @@ function CronDetailContent({
     void loadRuns(gateway, job.id).then((loaded) => {
       if (!active) return
       setRunsLoading(false)
-      const firstId = loaded?.[0]?.id ?? job.lastRun?.id ?? null
+      if (!loaded) return
+      const firstId = loaded[0]?.id ?? job.lastRun?.id ?? null
       setSelectedRunId((current) => {
-        if (current && loaded?.some((run) => run.id === current)) return current
+        if (current && loaded.some((run) => run.id === current)) return current
         return firstId
       })
     })
@@ -144,10 +145,7 @@ function CronDetailContent({
 
   const handleRunNow = async () => {
     const started = await runNow(gateway, job.id)
-    if (started) {
-      setSelectedRunId(started.id)
-      void loadRunLogs(gateway, job.id, started.id, 0)
-    }
+    if (started) setSelectedRunId(started.id)
   }
 
   const handleCancel = async () => {

@@ -104,6 +104,28 @@ describe('定时任务详情抽屉', () => {
     expect(log.textContent).toBe('a\r\n\nbc\nend')
   })
 
+  it('自动执行刷新历史及下次时间，保留选中的旧记录和日志，回读失败也不跳转', async () => {
+    const older = makeRun({ id: 'older', status: 'failed' })
+    const recent = makeRun({ id: 'recent', status: 'succeeded' })
+    const scheduled = makeRun({ id: 'auto', status: 'skipped', trigger: 'scheduled' })
+    const listRuns = vi.fn<ElysianGateway['cron']['listRuns']>()
+      .mockResolvedValueOnce([recent, older]).mockResolvedValueOnce([scheduled, recent, older])
+      .mockRejectedValueOnce(new Error('历史暂不可用'))
+    const readRunLogs = vi.fn<ElysianGateway['cron']['readRunLogs']>(async (_, id) => ({
+      lines: [`选中日志 ${id}`], next: 17, total: 17, truncated: false, status: 'succeeded',
+    }))
+    const { update } = renderSheet(makeJob({ lastRun: recent }), { listRuns, readRunLogs })
+    fireEvent.click(await screen.findByRole('button', { name: /失败/ }))
+    expect(await screen.findByText('选中日志 older')).toBeVisible()
+    update(makeJob({ lastRun: scheduled, nextRunAt: '2026-12-30T03:00:00Z' }))
+    expect(await screen.findByRole('button', { name: /已跳过/ })).toBeVisible()
+    expect(screen.getByText(/2026-12-29 22:00/)).toBeVisible()
+    await act(async () => update(makeJob({ lastRun: { ...scheduled, id: 'auto2' } })))
+    expect(screen.getByRole('button', { name: /失败/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByLabelText('执行输出日志')).toHaveTextContent('选中日志 older')
+    expect(readRunLogs).toHaveBeenCalledTimes(2)
+  })
+
   it('使用 EasyUI Sheet 展示配置摘要、立即执行/停止运行、执行历史与等宽日志（不回显密文）', async () => {
     const user = userEvent.setup()
     const runningRun = makeRun({ id: 'run-1', status: 'running' })
