@@ -146,6 +146,13 @@ func (s *Service) descriptors() []tools.Descriptor {
 	}
 
 	meta := func(action, effect string, readOnly bool, keyArg string) tools.Metadata {
+		version := "1"
+		switch action {
+		case "run_now":
+			version = "3"
+		case "run_logs":
+			version = "2"
+		}
 		return tools.Metadata{
 			Domain:              "cron",
 			Action:              action,
@@ -154,7 +161,7 @@ func (s *Service) descriptors() []tools.Descriptor {
 			ResourceType:        "cron",
 			ResourceKeyArgument: keyArg,
 			Backend:             "domain",
-			Version:             "1",
+			Version:             version,
 			ReadOnly:            readOnly,
 			Async:               false,
 			Default:             true,

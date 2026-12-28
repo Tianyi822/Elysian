@@ -98,7 +98,14 @@ func TestDescriptorsAndSchemas(t *testing.T) {
 	gotNames := make([]string, 0, len(schemas))
 	for _, s := range schemas {
 		gotNames = append(gotNames, s.Name)
-		if s.Metadata.Domain != "cron" || s.Metadata.Exposure != "agent" || s.Metadata.Version != "1" || !s.Metadata.Default || s.Metadata.Async {
+		version := "1"
+		switch s.Name {
+		case "cron_run_now":
+			version = "3"
+		case "cron_run_logs":
+			version = "2"
+		}
+		if s.Metadata.Domain != "cron" || s.Metadata.Exposure != "agent" || s.Metadata.Version != version || !s.Metadata.Default || s.Metadata.Async {
 			t.Fatalf("工具 %s 元数据不符：%+v", s.Name, s.Metadata)
 		}
 		isRead := slices.Contains(wantRead, s.Name)
