@@ -264,7 +264,7 @@ describe('定时任务页面', () => {
   })
 
   it('无 running 任务时不会周期性触发静默刷新', async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ now: new Date('2026-12-28T05:00:00Z') })
     try {
       const report: ScheduledJobListReport = {
         jobs: [makeJob({ id: 'job-idle', name: '空闲任务' })],
@@ -309,5 +309,187 @@ describe('定时任务页面', () => {
 
     fireEvent.click(within(table).getByRole('switch', { name: '启用任务 启用目标A' }))
     await waitFor(() => expect(setEnabled).toHaveBeenLastCalledWith('j-a', false))
+  })
+})
+
+describe('到点自动同步', () => {
+  const start = Date.parse('2026-12-28T05:59:55Z')
+  const due = '2026-12-28T06:00:00Z'
+  const next = '2026-12-28T06:01:00Z'
+  const job = makeJob({ id: 'auto', name: '自动同步', schedule: '* * * * *', nextRunAt: due })
+  const report = (item: ScheduledJob) => ({ jobs: [item], timezone: 'UTC' })
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const scheduled = {
+    id: 'scheduled-1', trigger: 'scheduled' as const, status: 'succeeded' as const,
+    startedAt: due, finishedAt: due, durationMs: 0, exitCode: 0, errorSummary: null,
+  }
+
+  it('同刻任务合并回读，忽略无效时间，运行结束后在下一分钟重新唤醒', async () => {
+    vi.useFakeTimers({ now: start })
+    try {
+      const second = { ...job, id: 'two', name: '第二项' }
+      const invalid = { ...job, id: 'invalid', name: '时间无效', nextRunAt: 'invalid' }
+      const done = { ...job, lastRun: scheduled, nextRunAt: next }
+      const running = { ...second, lastRun: { ...scheduled, id: 'r2', status: 'running' }, nextRunAt: next }
+      const finished = { ...running, lastRun: { ...scheduled, id: 'r2' } }
+      const listJobs = vi.fn()
+        .mockResolvedValueOnce({ jobs: [invalid, job, second], timezone: 'UTC' })
+        .mockResolvedValueOnce({ jobs: [done, running], timezone: 'UTC' })
+        .mockResolvedValue({ jobs: [done, finished], timezone: 'UTC' })
+      renderApp('/cron', { gateway: gatewayWithCron({ listJobs }) })
+      await advance(0)
+      await advance(5000)
+      expect(listJobs).toHaveBeenCalledTimes(2)
+      expect(useCronStore.getState().jobs).toEqual([done, running])
+      await advance(2000)
+      expect(useCronStore.getState().jobs).toEqual([done, finished])
+      await advance(57999)
+      expect(listJobs).toHaveBeenCalledTimes(3)
+      await advance(1)
+      expect(listJobs).toHaveBeenCalledTimes(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('下次时间先推进，期间其他任务刷新和手动执行均不取消到点复核', async () => {
+    vi.useFakeTimers({ now: start })
+    try {
+      const manual = { ...scheduled, id: 'manual', trigger: 'manual' as const }
+      const waiting = { ...job, nextRunAt: next, lastRun: manual }
+      const listJobs = vi.fn().mockResolvedValueOnce(report(job))
+        .mockResolvedValueOnce(report(waiting)).mockResolvedValueOnce(report({ ...waiting }))
+        .mockResolvedValue(report({ ...waiting, lastRun: scheduled }))
+      const gateway = gatewayWithCron({ listJobs })
+      renderApp('/cron', { gateway })
+      await advance(0)
+      await advance(5000)
+      await advance(500)
+      await act(async () => { await useCronStore.getState().load(gateway) })
+      await advance(1500)
+      expect(useCronStore.getState().jobs[0]?.lastRun).toEqual(scheduled)
+      await advance(6000)
+      expect(listJobs).toHaveBeenCalledTimes(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('停用撤销唤醒，启用后编辑改期仅按新时间回读', async () => {
+    vi.useFakeTimers({ now: start })
+    try {
+      const listJobs = vi.fn(async () => report(job))
+      const gateway = gatewayWithCron({
+        listJobs, setEnabled: async (_, enabled) => ({ ...job, enabled, nextRunAt: enabled ? next : null }),
+        updateJob: async () => ({ ...job, nextRunAt: '2026-12-28T06:02:00Z', schedule: '2 * * * *' }),
+      })
+      renderApp('/cron', { gateway })
+      await advance(0)
+      const store = useCronStore.getState()
+      await act(async () => { await store.setEnabled(gateway, job.id, false) })
+      await advance(6000)
+      await act(async () => { await store.setEnabled(gateway, job.id, true) })
+      await act(async () => { await store.updateJob(gateway, job.id, { ...job, env: [], schedule: '2 * * * *' }) })
+      await advance(118999)
+      expect(listJobs).toHaveBeenCalledTimes(1)
+      await advance(1)
+      expect(listJobs).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['succeeded', 'failed', 'skipped', 'running'] as const)('空闲页发现 %s 并更新下次时间，运行中才持续轮询', async status => {
+    vi.useFakeTimers({ now: start })
+    try {
+      const lastRun = {
+        id: 'new', trigger: 'scheduled' as const, status, startedAt: due,
+        finishedAt: null, durationMs: null, exitCode: null, errorSummary: null,
+      }
+      const updated = { ...job, nextRunAt: next, lastRun }
+      const listJobs = vi.fn().mockResolvedValueOnce(report(job)).mockResolvedValue(report(updated))
+      const view = renderApp('/cron', { gateway: gatewayWithCron({ listJobs }) })
+      await advance(0)
+      await advance(4999)
+      expect(listJobs).toHaveBeenCalledTimes(1)
+      await advance(1)
+      expect(useCronStore.getState().jobs[0]).toEqual(updated)
+      expect(screen.getByText(({ succeeded: '成功', failed: '失败', skipped: '已跳过', running: '运行中' })[status])).toBeVisible()
+      await advance(2000)
+      const count = status === 'running' ? 3 : 2
+      expect(listJobs).toHaveBeenCalledTimes(count)
+      view.unmount()
+      await advance(61000)
+      expect(listJobs).toHaveBeenCalledTimes(count)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('首屏列表到达时已经跨过触发点会核对，不持续轮询过期快照', async () => {
+    vi.useFakeTimers({ now: start + 5100 })
+    try {
+      const listJobs = vi.fn(async () => report({ ...job }))
+      renderApp('/cron', { gateway: gatewayWithCron({ listJobs }) })
+      await advance(0)
+      await advance(2000)
+      expect(listJobs).toHaveBeenCalledTimes(2)
+      await advance(10000)
+      expect(listJobs).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('到点合并到较早的在途请求时复核一次，确认改期后按新时间唤醒', async () => {
+    vi.useFakeTimers({ now: start })
+    try {
+      let finish!: (value: ScheduledJobListReport) => void
+      const early = new Promise<ScheduledJobListReport>(resolve => { finish = resolve })
+      const listJobs = vi.fn().mockResolvedValueOnce(report(job)).mockReturnValueOnce(early)
+        .mockResolvedValue(report({ ...job, nextRunAt: next }))
+      const gateway = gatewayWithCron({ listJobs })
+      renderApp('/cron', { gateway })
+      await advance(0)
+      act(() => { void useCronStore.getState().load(gateway) })
+      await advance(5000)
+      expect(listJobs).toHaveBeenCalledTimes(2)
+      await act(async () => { finish(report({ ...job })) })
+      await advance(2000)
+      expect(listJobs).toHaveBeenCalledTimes(3)
+      await advance(5000)
+      expect(listJobs).toHaveBeenCalledTimes(3)
+      await advance(53000)
+      expect(listJobs).toHaveBeenCalledTimes(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('隐藏跨过触发点，恢复时立即回读，记录晚于下次时间落库时补读一次', async () => {
+    vi.useFakeTimers({ now: start })
+    try {
+      const updated = { ...job, nextRunAt: next }
+      const listJobs = vi.fn().mockResolvedValueOnce(report(job)).mockResolvedValue(report(updated))
+      renderApp('/cron', { gateway: gatewayWithCron({ listJobs }) })
+      await advance(0)
+      act(() => setVisibility('hidden'))
+      await advance(6000)
+      expect(listJobs).toHaveBeenCalledTimes(1)
+      act(() => setVisibility('visible'))
+      await advance(0)
+      expect(listJobs).toHaveBeenCalledTimes(2)
+      await advance(2000)
+      expect(listJobs).toHaveBeenCalledTimes(3)
+      await advance(6000)
+      expect(listJobs).toHaveBeenCalledTimes(3)
+      act(() => clearPrivateDisplays())
+      act(() => setVisibility('hidden'))
+      act(() => setVisibility('visible'))
+      await advance(60000)
+      expect(listJobs).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

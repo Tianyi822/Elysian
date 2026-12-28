@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ScheduledJob } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
+import { subscribeWhileVisible } from '../../adapters/subscribeWhileVisible'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { DemoBadge } from '../../components/DemoBadge'
 import { deferredView } from '../../components/deferredView'
@@ -49,6 +50,64 @@ export function CronPage() {
   }, [gateway, load])
 
   const hasRunning = jobs.some((job) => job.lastRun?.status === 'running')
+  const deadlines = useRef(new Map<string, { at: number; version: string; retryAt?: number }>())
+  useEffect(() => {
+    const previous = deadlines.current
+    deadlines.current = new Map()
+    if (status !== 'ready') return
+
+    const now = Date.now()
+    let wakeAt = Infinity
+    for (const job of jobs) {
+      if (!job.enabled || !job.nextRunAt) continue
+      const next = Date.parse(job.nextRunAt)
+      if (!Number.isFinite(next)) continue
+      const prior = previous.get(job.id)
+      const version = job.updatedAt
+      const due = prior?.version === version && prior.at <= now ? prior : { at: next, version }
+      const confirmed = job.lastRun?.trigger === 'scheduled' && Date.parse(job.lastRun.startedAt) >= due.at
+      // 下次时间可能先推进。复核时刻固定，途中的刷新既不推迟也不取消它。
+      if (due.at <= now && !confirmed) {
+        const retryAt = due.retryAt ?? now + 2000
+        if (retryAt > now || next === due.at) {
+          deadlines.current.set(job.id, { ...due, retryAt })
+          if (retryAt > now) wakeAt = Math.min(wakeAt, retryAt)
+          continue
+        }
+      }
+      if (next > now) {
+        deadlines.current.set(job.id, { at: next, version })
+        wakeAt = Math.min(wakeAt, next)
+      }
+    }
+    if (hasRunning) return
+
+    let resumed = document.visibilityState === 'hidden'
+    return subscribeWhileVisible(() => {
+      let timer: ReturnType<typeof setTimeout>
+      let active = true
+      const read = async () => {
+        await load(gateway, { silent: true })
+        if (active && useCronStore.getState().errorMessage) {
+          timer = setTimeout(read, 60_000)
+        }
+      }
+      const arm = () => {
+        const delay = wakeAt - Date.now()
+        timer = delay > 2_147_483_647
+          ? setTimeout(arm, 2_147_483_647)
+          : setTimeout(read, Math.max(0, delay))
+      }
+      if (resumed) void read()
+      else if (Number.isFinite(wakeAt)) arm()
+      resumed = true
+      return () => {
+        active = false
+        clearTimeout(timer)
+      }
+    })
+  }, [gateway, hasRunning, jobs, load, status])
+
   useSilentPolling(
     async () => {
       await load(gateway, { silent: true })
