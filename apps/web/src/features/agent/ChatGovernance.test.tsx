@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { useEffect, useMemo } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useStore } from 'zustand'
-import type { AgentApproval, AgentExecutionGrant, AgentExecutionProfile, AgentRuntimeAccess } from '@elysian/contracts'
+import type { AgentApproval, AgentExecutionGrant, AgentExecutionProfile, AgentRuntimeAccess, CronApprovalPlan } from '@elysian/contracts'
 import type { AgentChatGovernance } from '../../contracts/agentChat'
 import { ChatApprovals as ChatApprovalsPanel } from './ChatApprovals'
 import { createChatApprovalsStore } from '../../stores/chatApprovalsStore'
@@ -48,6 +48,125 @@ describe('聊天审批和执行范围', () => {
     expect(screen.queryByText('本次会话始终允许')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '批准' }))
     await waitFor(() => expect(api.decide).toHaveBeenCalledWith('approval', 'approved'))
+    expect(api.decideAccess).not.toHaveBeenCalled()
+  })
+
+  it('定时任务创建审批展示计划详情、未来三次触发、脚本全文与有效期，且不重复通用警示', async () => {
+    const api = governance()
+    const nextRuns = ['2026-12-28T06:00:00Z', '2026-12-28T07:00:00Z', '2026-12-28T08:00:00Z']
+    const script = 'find /tmp -type f -mtime +7 -delete\necho done'
+    const cronPlan: CronApprovalPlan = {
+      action: 'cron_create',
+      jobName: '清理临时文件',
+      schedule: '0 * * * *',
+      nextRuns,
+      payloadMode: 'inline',
+      runtime: 'bash',
+      content: script,
+      runAs: 'elysian',
+      workingDir: '/srv/app',
+      timeoutSeconds: 120,
+      overlapPolicy: 'skip',
+      impact: '将创建定时任务「清理临时文件」，以 elysian 身份按规则 0 * * * * 在宿主机执行命令或脚本。',
+      digest: 'cron-digest-1',
+    }
+    vi.mocked(api.approvals).mockResolvedValue([{
+      ...approval,
+      expiresAt: '2026-12-28T05:45:00Z',
+      operation: {
+        ...approval.operation!,
+        capability: { ...approval.operation!.capability, source: 'builtin', name: 'cron_create', readOnly: false },
+        execution: undefined,
+        argumentsJson: JSON.stringify({ name: cronPlan.jobName, schedule: cronPlan.schedule }),
+        cronPlan,
+      },
+    }])
+    render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
+    const card = await screen.findByLabelText('定时任务变更计划')
+    for (const expected of [
+      '创建定时任务',
+      '清理临时文件',
+      '0 * * * *',
+      'elysian',
+      '/srv/app',
+      '120',
+      '跳过本次',
+      'Bash',
+      cronPlan.impact,
+      '仅限本次操作，有效至',
+      new Date('2026-12-28T05:45:00Z').toLocaleString(),
+    ]) expect(card).toHaveTextContent(expected)
+    for (const runAt of nextRuns) expect(card).toHaveTextContent(new Date(runAt).toLocaleString())
+    const pre = card.querySelector('pre')
+    expect(pre).not.toBeNull()
+    expect(pre).toHaveAttribute('dir', 'ltr')
+    expect(pre).toHaveClass('whitespace-pre-wrap', 'font-mono')
+    expect(pre?.textContent).toBe(script)
+    expect(screen.queryByText('可能产生不可回滚的外部修改或删除。')).not.toBeInTheDocument()
+    expect(screen.queryByText('本次会话始终允许')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '批准' }))
+    await waitFor(() => expect(api.decide).toHaveBeenCalledWith('approval', 'approved'))
+    expect(api.decideAccess).not.toHaveBeenCalled()
+  })
+
+  it('定时任务修改审批展示文件模式参数、字段与脚本修改前后对比，并支持拒绝', async () => {
+    const api = governance()
+    const cronPlan: CronApprovalPlan = {
+      action: 'cron_update',
+      jobId: 'job-cleanup-1',
+      jobName: '备份脚本',
+      schedule: '30 2 * * *',
+      nextRuns: ['2026-12-29T02:30:00Z'],
+      payloadMode: 'file',
+      filePath: '/opt/scripts/backup.py',
+      interpreter: 'python3',
+      args: ['--full', '--verify'],
+      runAs: 'elysian',
+      workingDir: '/opt/scripts',
+      timeoutSeconds: 300,
+      overlapPolicy: 'allow',
+      diffs: [
+        { field: 'schedule', label: '定时规则', before: '0 2 * * *', after: '30 2 * * *' },
+        { field: 'payload.content', label: '脚本内容', before: 'echo old', after: 'echo new' },
+      ],
+      impact: '将修改定时任务「备份脚本」（共 2 处变更），执行前会核对任务版本未发生漂移。',
+      digest: 'cron-digest-2',
+    }
+    vi.mocked(api.approvals).mockResolvedValue([{
+      ...approval,
+      operation: {
+        ...approval.operation!,
+        capability: { ...approval.operation!.capability, source: 'builtin', name: 'cron_update', readOnly: false },
+        execution: undefined,
+        argumentsJson: JSON.stringify({ id: cronPlan.jobId }),
+        cronPlan,
+      },
+    }])
+    render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
+    const card = await screen.findByLabelText('定时任务变更计划')
+    for (const expected of [
+      '修改定时任务',
+      '备份脚本',
+      'job-cleanup-1',
+      '宿主机文件',
+      '/opt/scripts/backup.py',
+      'Python 3',
+      '--full',
+      '--verify',
+      '允许并发',
+      '定时规则',
+      '0 2 * * *',
+      '30 2 * * *',
+      '脚本内容',
+      '修改前',
+      'echo old',
+      '修改后',
+      'echo new',
+      cronPlan.impact,
+    ]) expect(card).toHaveTextContent(expected)
+    expect(screen.queryByText('可能产生不可回滚的外部修改或删除。')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '拒绝' }))
+    await waitFor(() => expect(api.decide).toHaveBeenCalledWith('approval', 'denied'))
     expect(api.decideAccess).not.toHaveBeenCalled()
   })
 

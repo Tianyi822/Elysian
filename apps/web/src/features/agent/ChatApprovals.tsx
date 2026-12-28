@@ -1,4 +1,9 @@
-import type { AgentApproval } from '@elysian/contracts'
+import {
+  CRON_OVERLAP_POLICY_LABELS,
+  CRON_PAYLOAD_MODE_LABELS,
+  CRON_RUNTIME_LABELS,
+  type AgentApproval,
+} from '@elysian/contracts'
 import { Check, ShieldAlert, Square, X } from '../../components/icons'
 import { RuntimeAccessCard } from '../../components/RuntimeAccessCard'
 import { ApprovalCard, ApprovalDetails } from '../../components/ApprovalCard'
@@ -6,6 +11,15 @@ import { Button } from '../../components/Button'
 import type { ChatApprovalHandoff, createChatApprovalsStore } from '../../stores/chatApprovalsStore'
 
 export type ChatApprovalState = ReturnType<ReturnType<typeof createChatApprovalsStore>['getState']>
+
+const cronActionLabels: Record<string, string> = {
+  cron_create: '创建定时任务',
+  cron_update: '修改定时任务',
+  cron_toggle: '切换定时任务状态',
+  cron_delete: '删除定时任务',
+  cron_run_now: '立即执行定时任务',
+  cron_run_cancel: '中止定时任务执行',
+}
 
 export function showChatApproval(approval: AgentApproval, handoff?: ChatApprovalHandoff) {
   return approval.kind !== 'workflow-gate' && approval.status === 'pending' && !handoff
@@ -24,6 +38,7 @@ export function ChatApprovals({ state, onChanged, onCancel }: { state: ChatAppro
     {approvals.map(approval => {
       const operation = approval.operation
       const host = operation.hostPlan
+      const cronPlan = operation.cronPlan
       const grant = operation.execution?.grant
       const targetLabel = approval.target && [approval.target.label, ...approval.target.notes].join(' · ')
       if (approval.access) return <RuntimeAccessCard key={approval.id} title={operation.capability.source === 'mcp' ? operation.capability.originalName ?? operation.capability.name : operation.capability.name} access={approval.access} operation={operation} targetLabel={targetLabel}
@@ -40,6 +55,52 @@ export function ChatApprovals({ state, onChanged, onCancel }: { state: ChatAppro
           </div>}
           <p className="text-xs text-fg-muted">仅限本次操作，有效至 {new Date(approval.expiresAt).toLocaleString()}</p>
         </section>}
+        {cronPlan && <section aria-label="定时任务变更计划" className="min-w-0 space-y-2 wrap-anywhere">
+          <p className="font-medium">
+            {cronActionLabels[cronPlan.action] ?? cronPlan.action}
+            {cronPlan.jobName ? ` · ${cronPlan.jobName}` : ''}
+            {cronPlan.jobId ? `（${cronPlan.jobId}）` : ''}
+            {cronPlan.runId ? ` · 实例 ${cronPlan.runId}` : ''}
+          </p>
+          {cronPlan.schedule && <div className="space-y-1">
+            <p>定时规则 <code className="font-mono" dir="ltr">{cronPlan.schedule}</code></p>
+            {!!cronPlan.nextRuns?.length && <p className="text-fg-muted">未来触发：{cronPlan.nextRuns.slice(0, 3).map(item => new Date(item).toLocaleString()).join('、')}</p>}
+          </div>}
+          {(cronPlan.runAs || cronPlan.workingDir || cronPlan.timeoutSeconds !== undefined || cronPlan.overlapPolicy) && <p className="text-fg-muted">
+            {[
+              cronPlan.runAs ? `执行账号 ${cronPlan.runAs}` : '',
+              cronPlan.workingDir ? `工作目录 ${cronPlan.workingDir}` : '',
+              cronPlan.timeoutSeconds !== undefined ? `超时 ${cronPlan.timeoutSeconds} 秒` : '',
+              cronPlan.overlapPolicy ? `防重叠 ${CRON_OVERLAP_POLICY_LABELS[cronPlan.overlapPolicy]}` : '',
+            ].filter(Boolean).join(' · ')}
+          </p>}
+          {cronPlan.payloadMode === 'inline' && <div className="space-y-1">
+            <p className="text-fg-muted">{CRON_PAYLOAD_MODE_LABELS.inline}{cronPlan.runtime ? ` · ${CRON_RUNTIME_LABELS[cronPlan.runtime]}` : ''}</p>
+            {cronPlan.content !== undefined && <pre className="whitespace-pre-wrap font-mono" dir="ltr">{cronPlan.content}</pre>}
+          </div>}
+          {cronPlan.payloadMode === 'file' && <div className="space-y-1">
+            <p className="text-fg-muted">{CRON_PAYLOAD_MODE_LABELS.file}{cronPlan.interpreter ? ` · ${CRON_RUNTIME_LABELS[cronPlan.interpreter]}` : ''}</p>
+            {cronPlan.filePath && <p>文件路径 <code className="font-mono" dir="ltr">{cronPlan.filePath}</code></p>}
+            {!!cronPlan.args?.length && <p>执行参数 <code className="font-mono" dir="ltr">{JSON.stringify(cronPlan.args)}</code></p>}
+          </div>}
+          {!!cronPlan.diffs?.length && <div className="space-y-2 border-t border-line pt-2">
+            {cronPlan.diffs.map(diff => <div key={diff.field} className="min-w-0 space-y-1">
+              <p className="font-medium">{diff.label ?? diff.field}</p>
+              <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+                <div className="min-w-0">
+                  <p className="text-fg-muted">修改前</p>
+                  <pre className="whitespace-pre-wrap break-all font-mono text-fg-muted" dir="ltr">{diff.before || '空'}</pre>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-fg-muted">修改后</p>
+                  <pre className="whitespace-pre-wrap break-all font-mono" dir="ltr">{diff.after || '空'}</pre>
+                </div>
+              </div>
+            </div>)}
+          </div>}
+          <p className="whitespace-pre-wrap text-danger">{cronPlan.impact || '可能产生宿主机定时任务变更或脚本执行。'}</p>
+          <p className="text-xs text-fg-muted">仅限本次操作，有效至 {new Date(approval.expiresAt).toLocaleString()}</p>
+        </section>}
         {operation.capability.name === 'host_process_cancel' && <p>停止当前任务中以 ely-agent 运行的进程及其子进程 <code>{operation.argumentsJson}</code>，有效至 {new Date(approval.expiresAt).toLocaleString()}</p>}
         {!!operation.resourceClaims?.length && <ul aria-label="操作目标" className="space-y-1 font-mono">{operation.resourceClaims.map((claim, index) => <li key={index} className="wrap-anywhere">{claim.kind} / {claim.authority} / {claim.key} · {claim.access}{claim.subtree && ' · 含子项'}</li>)}</ul>}
         {grant && !!(grant.directories.length || grant.network.length) && <div className="space-y-1 text-sm leading-5 wrap-anywhere">
@@ -47,7 +108,7 @@ export function ChatApprovals({ state, onChanged, onCancel }: { state: ChatAppro
           {grant.directories.map((directory, index) => <code key={directory.path} className="block text-xs">{directory.path} → /grants/{index} · {directory.access}</code>)}
           {grant.network.map(endpoint => <code key={`${endpoint.host}:${endpoint.port}`} className="block text-xs">{endpoint.scheme}://{endpoint.host}:{endpoint.port}</code>)}
         </div>}
-        {(!host && operation.capability.name !== 'host_process_cancel' && !operation.capability.readOnly && (operation.capability.source === 'builtin' || grant?.directories.some(d => d.access === 'rw'))) && <p className="text-xs text-danger">可能产生不可回滚的外部修改或删除。</p>}
+        {(!host && !cronPlan && operation.capability.name !== 'host_process_cancel' && !operation.capability.readOnly && (operation.capability.source === 'builtin' || grant?.directories.some(d => d.access === 'rw'))) && <p className="text-xs text-danger">可能产生不可回滚的外部修改或删除。</p>}
         <ApprovalDetails operation={operation} runtimeDetails={
           <div className="space-y-2">
             <p>任务工作区 v{operation.workspaceRevision}</p>
