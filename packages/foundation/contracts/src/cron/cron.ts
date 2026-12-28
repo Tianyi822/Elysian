@@ -194,6 +194,15 @@ export type CronPreviewReport = {
   nextRuns: readonly string[]
 }
 
+/** 显式执行标识按原文去重，保留首尾空白。仅省略字段时使用入口提供的缺省身份。 */
+export function validateCronRequestId(requestId?: string): void {
+  if (requestId === undefined) return
+  if (typeof requestId !== 'string' || /^\p{White_Space}*$/u.test(requestId)
+    || /[\0\r\n]/.test(requestId) || new TextEncoder().encode(requestId).byteLength > 128) {
+    throw new Error('请求标识格式非法')
+  }
+}
+
 /** 执行日志字节偏移分页响应。 */
 export type CronRunLogsPage = {
   lines: readonly string[]

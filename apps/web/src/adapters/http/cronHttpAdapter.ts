@@ -4,6 +4,7 @@ import {
   CRON_RUNTIMES,
   CRON_RUN_STATUSES,
   CRON_RUN_TRIGGERS,
+  validateCronRequestId,
 } from '@elysian/contracts'
 import type {
   CronEnvView,
@@ -301,7 +302,8 @@ export function createHttpCronAdapter(baseUrl = '/api/cron'): CronAdapter {
     },
 
     async runNow(jobId, requestId) {
-      const payload = requestId && requestId.trim().length > 0 ? { requestId: requestId.trim() } : {}
+      validateCronRequestId(requestId)
+      const payload = requestId === undefined ? {} : { requestId }
       return parseScheduledRun(await sendJson(`/jobs/${encodeURIComponent(jobId)}/run`, 'POST', payload))
     },
 

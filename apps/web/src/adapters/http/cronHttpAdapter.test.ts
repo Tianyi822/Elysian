@@ -140,7 +140,7 @@ describe('cronHttpAdapter 传输与错误映射', () => {
     } as ScheduledJobInput & { extraIgnored: string }
 
     await adapter.createJob(input)
-    await adapter.runNow('job/1', 'req-123')
+    await adapter.runNow('job/1', ' req-123 ')
     await adapter.readRunLogs('job/1', 'run/1', 128)
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/cron/jobs')
@@ -161,7 +161,7 @@ describe('cronHttpAdapter 传输与错误映射', () => {
     })
 
     expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/cron/jobs/job%2F1/run')
-    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ requestId: 'req-123' })
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ requestId: ' req-123 ' })
     expect(fetchMock.mock.calls[2]?.[0]).toBe('/api/cron/jobs/job%2F1/runs/run%2F1/logs?offset=128')
   })
 
