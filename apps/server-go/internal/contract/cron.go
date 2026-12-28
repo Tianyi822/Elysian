@@ -85,7 +85,7 @@ type CronPreviewReport struct {
 	NextRuns   []string `json:"nextRuns"`
 }
 
-// CronRunLogsPage 定时任务执行日志字节偏移分页响应。
+// CronRunLogsPage 保留原始换行和跨页片段，直接拼接 Lines 并从 Next 字节偏移续读。
 type CronRunLogsPage struct {
 	Lines     []string `json:"lines"`
 	Next      int64    `json:"next"`

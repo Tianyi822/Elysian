@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"elysian/server/internal/contract"
 	"elysian/server/internal/seam"
@@ -410,17 +411,42 @@ func (s *service) RunLogs(_ context.Context, jobID, runID string, offset, window
 	if err != nil {
 		return contract.CronRunLogsPage{}, err
 	}
-	lines := page.Lines
-	if lines == nil {
-		lines = []string{}
+	if page.Next < page.Total || run.Status == "running" {
+		deferIncompleteRune(&page)
+	}
+	for i, line := range page.Lines {
+		page.Lines[i] = strings.ToValidUTF8(line, "�")
 	}
 	return contract.CronRunLogsPage{
-		Lines:     lines,
+		Lines:     page.Lines,
 		Next:      page.Next,
 		Total:     page.Total,
 		Truncated: run.LogTruncated,
 		Status:    run.Status,
 	}, nil
+}
+
+// 页尾最多有三个字节属于尚未读完的字符。保留原文件偏移，等下一页一起解码。
+func deferIncompleteRune(page *tasklog.Page) {
+	if len(page.Lines) == 0 {
+		return
+	}
+	last := len(page.Lines) - 1
+	line := page.Lines[last]
+	for i := len(line) - 1; i >= 0 && len(line)-i < utf8.UTFMax; i-- {
+		if !utf8.RuneStart(line[i]) {
+			continue
+		}
+		if !utf8.FullRuneInString(line[i:]) {
+			page.Next -= int64(len(line) - i)
+			if i == 0 {
+				page.Lines = page.Lines[:last]
+			} else {
+				page.Lines[last] = line[:i]
+			}
+		}
+		return
+	}
 }
 
 func (s *service) CancelRun(_ context.Context, jobID, runID string) (contract.ScheduledRun, error) {

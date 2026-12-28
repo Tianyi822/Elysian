@@ -635,6 +635,93 @@ func TestAgentFacadeBoundsAndRedaction(t *testing.T) {
 	}
 }
 
+func TestCronLogUTF8Windows(t *testing.T) {
+	stack, _, logs := newTestStack(t, nil)
+	store := stack.service.store
+	job := newTestJob("aaaaaaaa", false, "skip", store.now())
+	if err := store.CreateJob(job); err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := store.CreateRun(StoredRun{JobID: job.ID, Trigger: "scheduled", Status: "running"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(logs, job.ID, run.ID+".log")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(offset int64, agent bool) contract.CronRunLogsPage {
+		t.Helper()
+		var raw []byte
+		if agent {
+			page, err := stack.Agent.RunLogs(t.Context(), job.ID, run.ID, offset)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err = json.Marshal(page)
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			url := fmt.Sprintf("/jobs/%s/runs/%s/logs?offset=%d", job.ID, run.ID, offset)
+			rec := doJSONRequest(stack.Router, "GET", url, nil)
+			if rec.Code != 200 {
+				t.Fatal(rec.Code)
+			}
+			raw = rec.Body.Bytes()
+		}
+		var page contract.CronRunLogsPage
+		if err := json.Unmarshal(raw, &page); err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	if page := read(0, false); page.Next != 0 || page.Lines == nil || len(page.Lines) != 0 {
+		t.Fatal("空日志应返回空数组")
+	}
+	for _, window := range []int64{DefaultHTTPLogWindowBytes, AgentLogWindowBytes} {
+		agent := window == AgentLogWindowBytes
+		for _, char := range []string{"é", "中", "🕒"} {
+			for split := 1; split < len(char); split++ {
+				prefix := strings.Repeat("a", int(window)-split)
+				content := prefix + char + "\r\nend"
+				write(content)
+				first := read(0, agent)
+				last := read(first.Next, agent)
+				if first.Next != int64(len(prefix)) || first.Truncated != agent || last.Truncated ||
+					last.Next != int64(len(content)) || last.Total != last.Next || strings.Join(append(first.Lines, last.Lines...), "") != content {
+					t.Errorf("窗口 %d，%s 第 %d 字节跨页，偏移 %d → %d", window, char, split, first.Next, last.Next)
+				}
+			}
+		}
+	}
+	write("ok\n\xe4\xb8")
+	if page := read(0, false); page.Next != 3 || page.Total != 5 || !reflect.DeepEqual(page.Lines, []string{"ok\n"}) {
+		t.Errorf("运行中应保留未写完的字符 %+v", page)
+	}
+	if page := read(3, false); page.Next != 3 || len(page.Lines) != 0 {
+		t.Errorf("未追加时不得越过半个字符 %+v", page)
+	}
+	write("ok\n中")
+	if page := read(3, false); page.Next != 6 || strings.Join(page.Lines, "") != "中" {
+		t.Errorf("追加后续读不符 %+v", page)
+	}
+	run.Status, run.LogTruncated, run.LogBytes = "succeeded", true, MaxRunLogBytes
+	if err := store.FinishRun(run); err != nil {
+		t.Fatal(err)
+	}
+	write(strings.Repeat("a", int(MaxRunLogBytes)-3) + "\xffx\xe4")
+	if page := read(MaxRunLogBytes-3, false); page.Next != MaxRunLogBytes || !page.Truncated || strings.Join(page.Lines, "") != "�x�" {
+		t.Errorf("终态非法字节与截断尾部应替换并推进偏移 %+v", page)
+	}
+}
+
 func TestAgentFacadePreparePlanAndDriftProtection(t *testing.T) {
 	stack, _, _ := newTestStack(t, nil)
 	ctx := context.Background()
