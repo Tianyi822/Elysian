@@ -190,15 +190,32 @@ func ToContractJob(job StoredJob, nextRunAt *string, lastRun *StoredRun) contrac
 	}
 }
 
+// 未命名的服务器时区按每个执行时刻分别换算，库中的 UTC 值保持不变。
+func runTimes(run StoredRun) (string, *string) {
+	start, end := run.StartedAt, copyStringPtr(run.FinishedAt)
+	if localTimezone() == "Local" {
+		if t, err := parseTimestamp(start); err == nil {
+			start = t.Local().Format(time.RFC3339Nano)
+		}
+		if end != nil {
+			if t, err := parseTimestamp(*end); err == nil {
+				*end = t.Local().Format(time.RFC3339Nano)
+			}
+		}
+	}
+	return start, end
+}
+
 // ToContractRun 将内部执行记录投影为对外视图。
 func ToContractRun(run StoredRun) contract.ScheduledRun {
+	start, end := runTimes(run)
 	return contract.ScheduledRun{
 		ID:           run.ID,
 		JobID:        run.JobID,
 		Trigger:      run.Trigger,
 		Status:       run.Status,
-		StartedAt:    run.StartedAt,
-		FinishedAt:   copyStringPtr(run.FinishedAt),
+		StartedAt:    start,
+		FinishedAt:   end,
 		DurationMs:   copyInt64Ptr(run.DurationMs),
 		ExitCode:     copyIntPtr(run.ExitCode),
 		ErrorSummary: copyStringPtr(run.ErrorSummary),
@@ -212,12 +229,13 @@ func ToContractRunSummary(run *StoredRun) *contract.ScheduledRunSummary {
 	if run == nil {
 		return nil
 	}
+	start, end := runTimes(*run)
 	return &contract.ScheduledRunSummary{
 		ID:           run.ID,
 		Trigger:      run.Trigger,
 		Status:       run.Status,
-		StartedAt:    run.StartedAt,
-		FinishedAt:   copyStringPtr(run.FinishedAt),
+		StartedAt:    start,
+		FinishedAt:   end,
 		DurationMs:   copyInt64Ptr(run.DurationMs),
 		ExitCode:     copyIntPtr(run.ExitCode),
 		ErrorSummary: copyStringPtr(run.ErrorSummary),

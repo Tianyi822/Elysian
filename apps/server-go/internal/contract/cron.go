@@ -114,6 +114,7 @@ type CronPlan struct {
 	JobID             string         `json:"jobId,omitempty"`
 	JobName           string         `json:"jobName,omitempty"`
 	Schedule          string         `json:"schedule,omitempty"`
+	Timezone          string         `json:"timezone,omitempty"`
 	NextRuns          []string       `json:"nextRuns,omitempty"`
 	PayloadMode       string         `json:"payloadMode,omitempty"`
 	Runtime           string         `json:"runtime,omitempty"`

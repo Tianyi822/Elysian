@@ -994,3 +994,79 @@ func TestAssembleRecoversInterruptedRuns(t *testing.T) {
 		t.Fatalf("expected interrupted run after Assemble, got %+v", run)
 	}
 }
+
+func TestCronScheduleTimezone(t *testing.T) {
+	original := time.Local
+	defer func() { time.Local = original }()
+	for _, tc := range []struct{ zone, from, first, second string }{
+		{"UTC", "2026-02-28T23:00:00Z", "2026-02-28T23:30:00Z", "2026-03-01T00:30:00Z"},
+		{"Asia/Shanghai", "2026-02-28T15:00:00Z", "2026-02-28T23:30:00+08:00", "2026-03-01T00:30:00+08:00"},
+		{"America/New_York", "2026-03-08T06:00:00Z", "2026-03-08T01:30:00-05:00", "2026-03-08T03:30:00-04:00"},
+		{"America/New_York", "2026-11-01T05:00:00Z", "2026-11-01T01:30:00-04:00", "2026-11-01T01:30:00-05:00"},
+	} {
+		t.Run(tc.zone+tc.from, func(t *testing.T) {
+			loc, err := time.LoadLocation(tc.zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			time.Local = loc
+			instant, _ := time.Parse(time.RFC3339, tc.from)
+			stack, _, _ := newTestStack(t, func(d *Deps) { d.Now = func() time.Time { return instant.In(loc) } })
+			plan, err := stack.Agent.PreparePlan(t.Context(), "cron_create", []byte(`{"name":"校时","schedule":"30 * * * *","payload":{"mode":"inline","runtime":"sh","content":"echo ok"}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			preview, err := stack.service.Preview(t.Context(), plan.Schedule)
+			if err != nil || plan.Timezone != tc.zone || preview.Timezone != tc.zone || len(plan.NextRuns) != 3 || !reflect.DeepEqual(preview.NextRuns, plan.NextRuns) || plan.NextRuns[0] != tc.first || plan.NextRuns[1] != tc.second {
+				t.Fatalf("审批时区 %q，预览 %+v，错误 %v", plan.Timezone, preview, err)
+			}
+			job := newTestJob("timezone", true, "skip", instant)
+			job.Schedule = plan.Schedule
+			if err := stack.service.store.CreateJob(job); err != nil {
+				t.Fatal(err)
+			}
+			list, err := stack.service.List(t.Context())
+			if err != nil || list.Timezone != tc.zone || len(list.Jobs) != 1 || list.Jobs[0].NextRunAt == nil || *list.Jobs[0].NextRunAt != tc.first {
+				t.Fatal("列表与预览不一致", err)
+			}
+			entries, _ := stack.service.sched.recomputeEntries(instant.In(loc))
+			if !entries[job.ID].next.Equal(instant.Add(30 * time.Minute)) {
+				t.Fatal("调度器下次时间与预览不一致")
+			}
+			for i, raw := range plan.NextRuns {
+				at, err := time.Parse(time.RFC3339, raw)
+				if err != nil || !at.Equal(instant.Add(30*time.Minute+time.Duration(i)*time.Hour)) {
+					t.Fatalf("第 %d 次触发的绝对时刻不符 %s", i+1, raw)
+				}
+			}
+		})
+	}
+}
+
+func TestCronUnnamedLocalZone(t *testing.T) {
+	original := time.Local
+	defer func() { time.Local = original }()
+	data, err := os.ReadFile("/usr/share/zoneinfo/America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, err := time.LoadLocationFromTZData("Local", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Local = loc
+	run := StoredRun{StartedAt: "2026-11-01T05:30:00Z"}
+	finish := "2026-11-01T06:30:00Z"
+	run.FinishedAt = &finish
+	got := ToContractRun(run)
+	if localTimezone() != "Local" || got.StartedAt != "2026-11-01T01:30:00-04:00" || *got.FinishedAt != "2026-11-01T01:30:00-05:00" || ToContractRunSummary(&run).StartedAt != got.StartedAt {
+		t.Fatalf("时间偏移不符 %+v", got)
+	}
+	if run.StartedAt != "2026-11-01T05:30:00Z" || *run.FinishedAt != "2026-11-01T06:30:00Z" {
+		t.Fatal("历史投影修改了原始 UTC 值")
+	}
+	time.Local = time.FixedZone("CST", 8*3600)
+	if localTimezone() != "Local" || ToContractRun(run).StartedAt != "2026-11-01T13:30:00+08:00" {
+		t.Fatal("含糊的缩写应由服务器提供逐时刻偏移")
+	}
+}

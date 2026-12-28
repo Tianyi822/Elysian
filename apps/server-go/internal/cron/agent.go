@@ -619,6 +619,7 @@ func (f *AgentFacade) PreparePlan(ctx context.Context, toolName string, rawArgs 
 		return nil, shared.InvalidRequest("不支持的定时任务审批工具：" + toolName)
 	}
 
+	plan.Timezone = localTimezone()
 	digest, err := computePlanDigest(plan)
 	if err != nil {
 		return nil, err

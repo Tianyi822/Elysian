@@ -142,7 +142,7 @@ func (s *service) List(_ context.Context) (contract.ScheduledJobListReport, erro
 	}
 	return contract.ScheduledJobListReport{
 		Jobs:     out,
-		Timezone: localTimezone(nowLocal),
+		Timezone: localTimezone(),
 	}, nil
 }
 
@@ -327,7 +327,7 @@ func (s *service) Preview(_ context.Context, expr string) (contract.CronPreviewR
 	}
 	return contract.CronPreviewReport{
 		Expression: sched.String(),
-		Timezone:   localTimezone(nowLocal),
+		Timezone:   localTimezone(),
 		NextRuns:   nextRuns,
 	}, nil
 }
@@ -475,18 +475,13 @@ func previewNextRuns(expr string, nowLocal time.Time, count int) ([]string, erro
 	return out, nil
 }
 
-func localTimezone(now time.Time) string {
-	loc := now.Location()
-	if loc == nil {
-		loc = time.Local
-	}
-	if name := loc.String(); name != "" && name != "Local" {
+// 系统 /etc/localtime 加载的位置名为 Local。缩写不能确定时区，此时各时间戳自带偏移。
+func localTimezone() string {
+	name := time.Local.String()
+	if name == "UTC" || strings.Contains(name, "/") {
 		return name
 	}
-	if zone, _ := now.Zone(); zone != "" {
-		return zone
-	}
-	return "UTC"
+	return "Local"
 }
 
 func nextTimestamp(prev string, now time.Time) string {
