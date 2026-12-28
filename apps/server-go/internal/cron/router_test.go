@@ -639,7 +639,7 @@ func TestAgentFacadePreparePlanAndDriftProtection(t *testing.T) {
 	stack, _, _ := newTestStack(t, nil)
 	ctx := context.Background()
 
-	// 1. cron_create plan with full script, 3 nextRuns, deterministic digest.
+	// 1. cron_create plan with full script, 3 nextRuns, sorted non-secret env, deterministic digest.
 	createArgs, _ := json.Marshal(map[string]any{
 		"name":     "清理临时文件",
 		"schedule": "0 */2 * * *",
@@ -652,7 +652,10 @@ func TestAgentFacadePreparePlanAndDriftProtection(t *testing.T) {
 		"workingDir":     "/tmp",
 		"timeoutSeconds": 300,
 		"overlapPolicy":  "skip",
-		"env":            []map[string]any{{"key": "DRY_RUN", "value": "1", "secret": false}},
+		"env": []map[string]any{
+			{"key": "Z_MODE", "value": "strict", "secret": false},
+			{"key": "DRY_RUN", "value": "1", "secret": false},
+		},
 	})
 	createPlan, err := stack.Agent.PreparePlan(ctx, "cron_create", createArgs)
 	if err != nil {
@@ -661,15 +664,47 @@ func TestAgentFacadePreparePlanAndDriftProtection(t *testing.T) {
 	if createPlan.Action != "cron_create" || createPlan.Content != "find /tmp -type f -mtime +7 -delete" {
 		t.Fatalf("unexpected create plan: %+v", createPlan)
 	}
+	wantEnv := []contract.CronPlanEnv{
+		{Key: "DRY_RUN", Value: "1"},
+		{Key: "Z_MODE", Value: "strict"},
+	}
+	if !reflect.DeepEqual(createPlan.Env, wantEnv) {
+		t.Fatalf("expected sorted plan env %+v, got %+v", wantEnv, createPlan.Env)
+	}
 	if len(createPlan.NextRuns) != 3 {
 		t.Fatalf("expected 3 nextRuns, got %v", createPlan.NextRuns)
 	}
 	if got := recomputeDigestForTest(t, createPlan); createPlan.Digest != got {
 		t.Fatalf("digest mismatch: plan=%s recomputed=%s", createPlan.Digest, got)
 	}
-	createPlan2, err := stack.Agent.PreparePlan(ctx, "cron_create", createArgs)
+	tamperedEnvPlan := *createPlan
+	tamperedEnvPlan.Env = []contract.CronPlanEnv{
+		{Key: "DRY_RUN", Value: "0"},
+		{Key: "Z_MODE", Value: "strict"},
+	}
+	if createPlan.Digest == recomputeDigestForTest(t, &tamperedEnvPlan) {
+		t.Fatal("expected cron_create Digest to bind Env values")
+	}
+	reversedEnvArgs, _ := json.Marshal(map[string]any{
+		"name":     "清理临时文件",
+		"schedule": "0 */2 * * *",
+		"payload": map[string]any{
+			"mode":    "inline",
+			"runtime": "bash",
+			"content": "find /tmp -type f -mtime +7 -delete",
+		},
+		"runAs":          "root",
+		"workingDir":     "/tmp",
+		"timeoutSeconds": 300,
+		"overlapPolicy":  "skip",
+		"env": []map[string]any{
+			{"key": "DRY_RUN", "value": "1", "secret": false},
+			{"key": "Z_MODE", "value": "strict", "secret": false},
+		},
+	})
+	createPlan2, err := stack.Agent.PreparePlan(ctx, "cron_create", reversedEnvArgs)
 	if err != nil || createPlan2.Digest != createPlan.Digest {
-		t.Fatalf("expected deterministic digest, got %s vs %s (err=%v)", createPlan.Digest, createPlan2.Digest, err)
+		t.Fatalf("expected deterministic digest across env ordering, got %s vs %s (err=%v)", createPlan.Digest, createPlan2.Digest, err)
 	}
 
 	// Reject secret env in Agent cron_create plan.

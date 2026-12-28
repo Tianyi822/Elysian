@@ -211,6 +211,12 @@ export type CronPlanDiff = {
   after: string
 }
 
+/** 审批计划中的非敏感环境变量条目。 */
+export type CronPlanEnv = {
+  key: string
+  value: string
+}
+
 /** 冻结在 AgentOperation 上的定时任务审批计划，与 Go contract.CronPlan 字段逐字对齐。 */
 export type CronApprovalPlan = {
   action: string
@@ -229,6 +235,7 @@ export type CronApprovalPlan = {
   timeoutSeconds?: number
   overlapPolicy?: CronOverlapPolicy
   enabled?: boolean
+  env?: readonly CronPlanEnv[]
   runId?: string
   expectedUpdatedAt?: string
   diffs?: readonly CronPlanDiff[]

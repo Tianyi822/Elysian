@@ -335,6 +335,7 @@ func (f *AgentFacade) PreparePlan(ctx context.Context, toolName string, rawArgs 
 			TimeoutSeconds: validated.TimeoutSeconds,
 			OverlapPolicy:  validated.OverlapPolicy,
 			Enabled:        &enabled,
+			Env:            nonSecretPlanEnv(validated.Env),
 			Diffs:          []contract.CronPlanDiff{},
 			Impact:         fmt.Sprintf("将创建定时任务「%s」，以 %s 身份按规则 %s 在宿主机执行命令或脚本。", validated.Name, validated.RunAs, validated.Schedule),
 		}
@@ -689,6 +690,27 @@ func marshalArgsForDiff(args []string) string {
 		return strings.Join(args, " ")
 	}
 	return string(raw)
+}
+
+// nonSecretPlanEnv 仅提取非敏感环境变量并按键名排序，供审批计划展示与摘要绑定。
+func nonSecretPlanEnv(envs []StoredEnv) []contract.CronPlanEnv {
+	out := make([]contract.CronPlanEnv, 0)
+	for _, item := range envs {
+		if item.Secret {
+			continue
+		}
+		out = append(out, contract.CronPlanEnv{
+			Key:   item.Key,
+			Value: item.Value,
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Key < out[j].Key
+	})
+	return out
 }
 
 // nonSecretEnvSignature 仅对非敏感环境变量构造稳定比对文本，杜绝密钥进入审批计划差异。

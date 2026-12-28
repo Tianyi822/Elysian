@@ -40,6 +40,7 @@ export function CronPage() {
 
   const [dialogTarget, setDialogTarget] = useState<ScheduledJob | null | undefined>(undefined)
   const [detailJobId, setDetailJobId] = useState<string | null>(null)
+  const [hasOpenedDetail, setHasOpenedDetail] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<ScheduledJob | null>(null)
 
   useEffect(() => {
@@ -107,7 +108,10 @@ export function CronPage() {
           setDetailJobId(null)
           setDialogTarget(job)
         }}
-        onViewDetail={(job) => setDetailJobId(job.id)}
+        onViewDetail={(job) => {
+          setHasOpenedDetail(true)
+          setDetailJobId(job.id)
+        }}
         onToggleEnabled={(job, next) => void setEnabled(gateway, job.id, next)}
         onRunNow={(job) => void runNow(gateway, job.id)}
         onCancelRun={(job, runId) => void cancelRun(gateway, job.id, runId)}
@@ -124,11 +128,14 @@ export function CronPage() {
         />
       ) : null}
 
-      {detailJob ? (
+      {hasOpenedDetail ? (
         <CronDetailSheet
           job={detailJob}
           timezone={timezone}
-          closeLoading={() => setDetailJobId(null)}
+          closeLoading={() => {
+            setDetailJobId(null)
+            setHasOpenedDetail(false)
+          }}
           onClose={() => setDetailJobId(null)}
           onEdit={(job) => {
             setDetailJobId(null)

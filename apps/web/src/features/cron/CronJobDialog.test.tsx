@@ -2,7 +2,7 @@ import * as Tooltip from '@radix-ui/react-tooltip'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ScheduledJob, ScheduledJobInput } from '@elysian/contracts'
+import type { HostUser, ScheduledJob, ScheduledJobInput } from '@elysian/contracts'
 import { GatewayProvider } from '../../adapters/GatewayProvider'
 import { createMockGateway } from '../../adapters/mock/gateway'
 import type { ElysianGateway } from '../../contracts/adapters'
@@ -37,7 +37,7 @@ function makeSecretJob(): ScheduledJob {
 function renderDialog(
   job: ScheduledJob | null,
   overrides: Partial<ElysianGateway['cron']> = {},
-  options: { usersFail?: boolean } = {},
+  options: { usersFail?: boolean; users?: readonly HostUser[] } = {},
 ) {
   const base = createMockGateway({ eventStream: 'memory', eventIntervalMs: 60_000 })
   Object.assign(base.cron, overrides)
@@ -48,7 +48,12 @@ function renderDialog(
           ...base.users,
           list: vi.fn(async () => { throw new Error('无权读取宿主账号') }),
         }
-      : base.users,
+      : options.users
+        ? {
+            ...base.users,
+            list: vi.fn(async () => options.users!),
+          }
+        : base.users,
   }
   const onClose = vi.fn()
   const onSaved = vi.fn()
@@ -270,5 +275,36 @@ describe('定时任务新建/编辑弹窗', () => {
 
     await user.hover(removeBtn)
     expect(await screen.findByRole('tooltip')).toHaveTextContent('移除变量 未命名')
+  })
+
+  it('执行账号下拉过滤专用/保留/冲突账号，编辑态使用「启用任务」并提示敏感变量脱敏阈值', async () => {
+    const user = userEvent.setup()
+    const baseUser = { isAdmin: false, loginMethod: 'none' as const, status: 'active' as const, note: null, createdAt: null }
+    const users: readonly HostUser[] = [
+      { ...baseUser, id: 'u-ops', name: 'ops', uid: 1001, accountType: 'regular', readOnly: false, readOnlyReason: '' },
+      { ...baseUser, id: 'u-deploy', name: 'deploy', uid: 1002, accountType: 'regular', readOnly: false, readOnlyReason: '' },
+      { ...baseUser, id: 'u-agent', name: 'ely-agent', uid: 998, accountType: 'ely-agent', readOnly: true, readOnlyReason: '专用' },
+      { ...baseUser, id: 'u-sqlite', name: 'elysian-sqlite', uid: 2001, accountType: 'sqlite', readOnly: true, readOnlyReason: '专用' },
+      { ...baseUser, id: 'u-build', name: 'elysian-build', uid: 1003, accountType: 'regular', readOnly: true, readOnlyReason: '只读' },
+      { ...baseUser, id: 'u-panel', name: 'elysian', uid: 999, accountType: 'panel', readOnly: true, readOnlyReason: '面板' },
+      { ...baseUser, id: 'u-conflict', name: 'conflict-user', uid: 1005, accountType: 'conflict', readOnly: true, readOnlyReason: '冲突' },
+      { ...baseUser, id: 'u-sys', name: 'sys-low', uid: 500, accountType: 'regular', readOnly: false, readOnlyReason: '' },
+    ]
+    renderDialog(makeSecretJob(), {}, { users })
+    const dialog = screen.getByRole('dialog', { name: '编辑定时任务' })
+
+    expect(within(dialog).getByRole('switch', { name: '启用任务' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('switch', { name: '创建后立即启用' })).not.toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: /高级选项/ }))
+    expect(within(dialog).getByText('敏感变量值建议至少 4 个字符；不足 4 字节的值不会在日志中脱敏。')).toBeInTheDocument()
+
+    const accountTrigger = within(dialog).getByRole('button', { name: /执行账号：root/ })
+    await user.click(accountTrigger)
+    await waitFor(() => expect(screen.getAllByRole('menuitemradio').map((el) => el.textContent)).toEqual([
+      'root',
+      'ops',
+      'deploy',
+    ]))
   })
 })

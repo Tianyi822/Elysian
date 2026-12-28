@@ -275,4 +275,28 @@ describe('定时任务详情抽屉', () => {
       vi.useRealTimers()
     }
   })
+
+  it('截断日志准确提示保留前部内容并停止记录后续输出', async () => {
+    const finishedRun = makeRun({
+      id: 'run-trunc',
+      status: 'succeeded',
+      finishedAt: '2026-12-28T05:01:00.000Z',
+      exitCode: 0,
+      logTruncated: true,
+    })
+    renderSheet(makeJob({ lastRun: { ...finishedRun } }), {
+      listRuns: vi.fn(async () => [finishedRun]),
+      readRunLogs: vi.fn(async () => ({
+        lines: ['head line'],
+        next: 10,
+        total: 10,
+        truncated: true,
+        status: 'succeeded' as const,
+      })),
+    })
+
+    const dialog = await screen.findByRole('dialog', { name: /日志巡检任务/ })
+    expect(within(dialog).getByText('日志超过单次上限（2 MiB），已保留前部内容并停止记录后续输出。')).toBeInTheDocument()
+    expect(within(dialog).queryByText(/仅保留尾部内容/)).not.toBeInTheDocument()
+  })
 })

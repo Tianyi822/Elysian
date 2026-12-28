@@ -244,6 +244,7 @@ describe('agentChatGovernance 解析 operation.cronPlan', () => {
       timeoutSeconds: 120,
       overlapPolicy: 'skip',
       enabled: true,
+      env: [{ key: 'APP_ENV', value: 'prod' }],
       expectedUpdatedAt: '2026-12-28T04:00:00Z',
       diffs: [{ field: 'schedule', label: '调度规则', before: '*/30 * * * *', after: '*/15 * * * *' }],
       impact: '修改定时任务的调度频率',
@@ -276,6 +277,14 @@ describe('agentChatGovernance 解析 operation.cronPlan', () => {
       operation: {
         ...baseApproval.operation,
         cronPlan: { action: 'update', diffs: [{ field: 'schedule', before: 'a' }], impact: '修改', digest: 'd1' },
+      },
+    })).toThrow('Agent 权限响应格式无效')
+
+    expect(() => parseApproval({
+      ...baseApproval,
+      operation: {
+        ...baseApproval.operation,
+        cronPlan: { action: 'cron_create', env: [{ key: 'A', value: 1 }], impact: '创建', digest: 'd1' },
       },
     })).toThrow('Agent 权限响应格式无效')
   })

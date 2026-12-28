@@ -102,6 +102,12 @@ type CronPlanDiff struct {
 	After  string `json:"after"`
 }
 
+// CronPlanEnv 审批计划中的非敏感环境变量条目。
+type CronPlanEnv struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
 // CronPlan 冻结在 harness Operation 上的定时任务审批计划，供 cron、tools/cron、harness/state 与 app 共享。
 type CronPlan struct {
 	Action            string         `json:"action"`
@@ -120,6 +126,7 @@ type CronPlan struct {
 	TimeoutSeconds    int            `json:"timeoutSeconds,omitempty"`
 	OverlapPolicy     string         `json:"overlapPolicy,omitempty"`
 	Enabled           *bool          `json:"enabled,omitempty"`
+	Env               []CronPlanEnv  `json:"env,omitempty"`
 	RunID             string         `json:"runId,omitempty"`
 	ExpectedUpdatedAt string         `json:"expectedUpdatedAt,omitempty"`
 	Diffs             []CronPlanDiff `json:"diffs,omitempty"`

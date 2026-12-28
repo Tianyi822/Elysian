@@ -40,6 +40,19 @@ var (
 		"elysian-sqlite": true,
 		"elysian-build":  true,
 	}
+	protectedEnvKeys = map[string]bool{
+		"HOME":            true,
+		"USER":            true,
+		"LOGNAME":         true,
+		"LD_PRELOAD":      true,
+		"LD_LIBRARY_PATH": true,
+		"LD_AUDIT":        true,
+		"BASH_ENV":        true,
+		"ENV":             true,
+		"NODE_OPTIONS":    true,
+		"PYTHONPATH":      true,
+		"PYTHONSTARTUP":   true,
+	}
 )
 
 // JobMutationInput 创建或更新定时任务的业务输入。
@@ -288,7 +301,7 @@ func validateRunAs(ctx context.Context, raw string, accounts seam.SystemAccounts
 		return "", shared.InvalidRequest("执行账号不存在：" + runAs)
 	}
 	// 裸机环境下的 elysian 面板专用账号禁止执行定时任务；开发容器普通登录账号 elysian 仍需通过 UID 与家目录检查。
-	if runAs == "elysian" && (rec.Home == "/var/lib/elysian" || isNoLoginShell(rec.Shell)) {
+	if runAs == "elysian" && (filepath.Clean(rec.Home) == "/var/lib/elysian" || isNoLoginShell(rec.Shell)) {
 		return "", shared.InvalidRequest("禁止使用面板专用账号执行定时任务：elysian")
 	}
 	if rec.UID < ManagedUIDMin || rec.UID > ManagedUIDMax {
@@ -337,6 +350,9 @@ func validateEnv(inputs []contract.CronEnvInput, existing *StoredJob, forAgent b
 			return nil, shared.InvalidRequest("环境变量键名重复：" + item.Key)
 		}
 		seen[item.Key] = true
+		if protectedEnvKeys[item.Key] {
+			return nil, shared.InvalidRequest("禁止覆盖受保护的运行时环境变量：" + item.Key)
+		}
 
 		action := strings.TrimSpace(item.Action)
 		if action != "" && action != "keep" && action != "replace" && action != "remove" {
@@ -374,6 +390,14 @@ func validateEnv(inputs []contract.CronEnvInput, existing *StoredJob, forAgent b
 			handledSecrets[item.Key] = true
 			result = append(result, origSecret)
 			continue
+		}
+
+		if action == "replace" && existing == nil {
+			return nil, shared.InvalidRequest("新建任务不支持 replace 环境变量操作")
+		}
+
+		if existing != nil && wasSecret && !item.Secret {
+			return nil, shared.InvalidRequest("不可将敏感环境变量降级为普通变量，请明确指定 remove 或保留敏感标记：" + item.Key)
 		}
 
 		if strings.ContainsRune(item.Value, '\x00') {

@@ -252,7 +252,15 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
         const names = new Set<string>(['root'])
         if (job?.runAs) names.add(job.runAs)
         for (const user of users) {
-          if (user.name) names.add(user.name)
+          if (
+            user.name &&
+            user.accountType === 'regular' &&
+            !user.readOnly &&
+            user.uid >= 1000 &&
+            user.uid <= 60000
+          ) {
+            names.add(user.name)
+          }
         }
         setHostAccounts([...names])
       } catch {
@@ -527,7 +535,7 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                   />
                 </div>
                 <div className="flex h-9 items-center gap-2 pb-0.5">
-                  <ToggleSwitch compact label="创建后立即启用" checked={enabled} onCheckedChange={setEnabled} />
+                  <ToggleSwitch compact label={isEdit ? '启用任务' : '创建后立即启用'} checked={enabled} onCheckedChange={setEnabled} />
                   <span className="text-xs text-fg-muted">{enabled ? '已启用' : '已停用'}</span>
                 </div>
               </div>
@@ -870,6 +878,7 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                           添加变量
                         </Button>
                       </div>
+                      <p className="text-xs text-fg-muted">敏感变量值建议至少 4 个字符；不足 4 字节的值不会在日志中脱敏。</p>
                       {envRows.length === 0 ? (
                         <p className="text-xs text-fg-subtle">未配置自定义环境变量。</p>
                       ) : (

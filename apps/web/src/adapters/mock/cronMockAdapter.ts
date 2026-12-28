@@ -138,6 +138,12 @@ function validateEnv(inputs: readonly CronEnvPatch[] | undefined, existing: Mock
       result.push({ ...origSecret })
       continue
     }
+    if (action === 'replace' && !existing) {
+      throw new Error('新建任务不支持 replace 环境变量操作')
+    }
+    if (existing && origSecret && !item.secret) {
+      throw new Error(`不可将敏感环境变量降级为普通变量，请明确指定 remove 或保留敏感标记：${item.key}`)
+    }
     const value = item.value ?? ''
     if (item.secret) {
       if (!existing && value.length === 0) throw new Error(`敏感环境变量值不能为空：${item.key}`)

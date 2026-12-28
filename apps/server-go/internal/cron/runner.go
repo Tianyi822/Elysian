@@ -276,7 +276,7 @@ func (r *HostRunner) resolveAccount(ctx context.Context, raw string) (*seam.Pass
 	if rec == nil {
 		return nil, shared.InvalidRequest("执行账号不存在：" + runAs)
 	}
-	if runAs == "elysian" && (rec.Home == "/var/lib/elysian" || isNoLoginShell(rec.Shell)) {
+	if runAs == "elysian" && (filepath.Clean(rec.Home) == "/var/lib/elysian" || isNoLoginShell(rec.Shell)) {
 		return nil, shared.InvalidRequest("禁止使用面板专用账号执行定时任务：elysian")
 	}
 	if rec.UID < ManagedUIDMin || rec.UID > ManagedUIDMax {

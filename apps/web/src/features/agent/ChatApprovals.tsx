@@ -66,8 +66,9 @@ export function ChatApprovals({ state, onChanged, onCancel }: { state: ChatAppro
             <p>定时规则 <code className="font-mono" dir="ltr">{cronPlan.schedule}</code></p>
             {!!cronPlan.nextRuns?.length && <p className="text-fg-muted">未来触发：{cronPlan.nextRuns.slice(0, 3).map(item => new Date(item).toLocaleString()).join('、')}</p>}
           </div>}
-          {(cronPlan.runAs || cronPlan.workingDir || cronPlan.timeoutSeconds !== undefined || cronPlan.overlapPolicy) && <p className="text-fg-muted">
+          {(cronPlan.runAs || cronPlan.workingDir || cronPlan.timeoutSeconds !== undefined || cronPlan.overlapPolicy || (cronPlan.action === 'cron_create' && cronPlan.enabled !== undefined)) && <p className="text-fg-muted">
             {[
+              cronPlan.action === 'cron_create' && cronPlan.enabled !== undefined ? `初始状态 ${cronPlan.enabled ? '启用' : '停用'}` : '',
               cronPlan.runAs ? `执行账号 ${cronPlan.runAs}` : '',
               cronPlan.workingDir ? `工作目录 ${cronPlan.workingDir}` : '',
               cronPlan.timeoutSeconds !== undefined ? `超时 ${cronPlan.timeoutSeconds} 秒` : '',
@@ -82,6 +83,12 @@ export function ChatApprovals({ state, onChanged, onCancel }: { state: ChatAppro
             <p className="text-fg-muted">{CRON_PAYLOAD_MODE_LABELS.file}{cronPlan.interpreter ? ` · ${CRON_RUNTIME_LABELS[cronPlan.interpreter]}` : ''}</p>
             {cronPlan.filePath && <p>文件路径 <code className="font-mono" dir="ltr">{cronPlan.filePath}</code></p>}
             {!!cronPlan.args?.length && <p>执行参数 <code className="font-mono" dir="ltr">{JSON.stringify(cronPlan.args)}</code></p>}
+          </div>}
+          {!!cronPlan.env?.length && <div className="space-y-1">
+            <p className="text-fg-muted">环境变量</p>
+            <ul aria-label="环境变量" className="space-y-0.5 font-mono" dir="ltr">
+              {cronPlan.env.map(item => <li key={item.key}>{item.key}={item.value}</li>)}
+            </ul>
           </div>}
           {!!cronPlan.diffs?.length && <div className="space-y-2 border-t border-line pt-2">
             {cronPlan.diffs.map(diff => <div key={diff.field} className="min-w-0 space-y-1">

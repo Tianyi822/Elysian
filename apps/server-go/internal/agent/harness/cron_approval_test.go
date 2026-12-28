@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"elysian/server/internal/agent/kardia"
 	"elysian/server/internal/agent/tools"
 	"elysian/server/internal/contract"
+	"elysian/server/internal/shared"
 )
 
 func testCronPlanDigest(t *testing.T, plan contract.CronPlan) string {
@@ -523,5 +525,138 @@ func TestCronExtensionsPrepareAndDispatchExpiryGuards(t *testing.T) {
 	staleEpoch.Human = &staleHuman
 	if _, err := m.authorizeDispatch(t.Context(), snap, staleEpoch); err == nil {
 		t.Fatal("ApprovalActive 返回 false 时必须拒绝派发")
+	}
+
+	// 5. PrepareCronPlan 的 4xx 校验/冲突错误包装为 cron-plan，取消/503/内部错误保持原样。
+	for _, errCase := range []struct {
+		name     string
+		err      error
+		wantCode string
+	}{
+		{name: "invalid-request", err: shared.InvalidRequest("Cron 表达式无效"), wantCode: "cron-plan"},
+		{name: "not-found", err: shared.NotFound("未找到定时任务"), wantCode: "cron-plan"},
+		{name: "conflict", err: shared.Conflict("任务版本已变化"), wantCode: "cron-plan"},
+		{name: "unavailable", err: shared.Unavailable("定时任务服务不可用"), wantCode: ""},
+		{name: "canceled", err: context.Canceled, wantCode: ""},
+		{name: "internal", err: errors.New("sqlite io error"), wantCode: ""},
+	} {
+		t.Run("prepare-err-"+errCase.name, func(t *testing.T) {
+			e := &Extensions{
+				PrepareCronPlan: func(context.Context, string, []byte) (*contract.CronPlan, error) {
+					return nil, errCase.err
+				},
+			}
+			_, gotErr := e.Prepare(t.Context(), snap, writeOp)
+			var hErr *Error
+			if errCase.wantCode != "" {
+				if !errors.As(gotErr, &hErr) || hErr.Code != errCase.wantCode {
+					t.Fatalf("expected harness error code %q, got %v", errCase.wantCode, gotErr)
+				}
+			} else if !errors.Is(gotErr, errCase.err) {
+				t.Fatalf("expected original fatal error %v, got %v", errCase.err, gotErr)
+			}
+		})
+	}
+}
+
+func TestCronPreparePlanRejectionRecoversRun(t *testing.T) {
+	for _, path := range []string{"extensions-prepare", "deps-fallback"} {
+		t.Run(path, func(t *testing.T) {
+			st := &stubCronState{updatedAt: "T1", jobName: "新任务"}
+			bridge, err := toolbridge.NewWithPlugins(nil, stubCronPlugin(t, st))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer bridge.Close(t.Context())
+
+			baseNow := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+			var proposed atomic.Int32
+			prepareFn := func(_ context.Context, toolName string, rawArgs []byte) (*contract.CronPlan, error) {
+				var args struct {
+					Name     string `json:"name"`
+					Schedule string `json:"schedule"`
+				}
+				_ = json.Unmarshal(rawArgs, &args)
+				if args.Schedule == "bad-cron" {
+					return nil, shared.InvalidRequest("Cron 表达式无效")
+				}
+				p := contract.CronPlan{
+					Action:   toolName,
+					JobName:  args.Name,
+					Schedule: args.Schedule,
+					Impact:   "将创建定时任务",
+				}
+				p.Digest = testCronPlanDigest(t, p)
+				return &p, nil
+			}
+
+			m, session, _ := agentManager(t, func(_ context.Context, _ model.Profile, r model.Request) (model.Response, error) {
+				if r.ToolChoice == "store_working_memory" {
+					return memoryReply(r), nil
+				}
+				switch proposed.Add(1) {
+				case 1:
+					rawArgs, _ := json.Marshal(map[string]any{"name": "测试任务", "schedule": "bad-cron"})
+					return model.Response{FinishReason: "tool_calls", ToolCalls: []model.ToolCall{{ID: "c1", Name: "cron_create", Arguments: rawArgs}}}, nil
+				case 2:
+					text := allRequestText(r)
+					if !strings.Contains(text, "not-started") || !strings.Contains(text, "cron-plan") || !strings.Contains(text, "correct") || !strings.Contains(text, "Cron 表达式无效") {
+						t.Errorf("第二轮缺少可纠正的 cron-plan 拒绝回执：%s", text)
+					}
+					rawArgs, _ := json.Marshal(map[string]any{"name": "测试任务", "schedule": "0 * * * *"})
+					return model.Response{FinishReason: "tool_calls", ToolCalls: []model.ToolCall{{ID: "c2", Name: "cron_create", Arguments: rawArgs}}}, nil
+				default:
+					return finalReply("已按正确表达式创建"), nil
+				}
+			}, func(d *Deps) {
+				continuousDeps(d)
+				d.Tools = bridge
+				ext := &Extensions{}
+				if path == "extensions-prepare" {
+					ext.PrepareCronPlan = prepareFn
+				} else {
+					d.PrepareCronPlan = prepareFn
+				}
+				d.Catalog = ext
+				d.Now = func() time.Time { return baseNow }
+				d.Approver = func(context.Context) *hostexec.Approval {
+					return &hostexec.Approval{User: "admin", Session: "s1", Epoch: "e1"}
+				}
+				d.ApprovalActive = func(a hostexec.Approval) bool { return a.Session == "s1" && a.Epoch == "e1" }
+			})
+
+			run := agentHTTPJSON[Run](t, m.Router(), "POST", "/sessions/"+session.ID+"/tasks", AgentInput{
+				RequestID:         "cron-recover-" + path,
+				Content:           "帮我创建定时任务",
+				AuthorizationMode: AuthorizationOnDemand,
+				ExtensionMode:     "enabled",
+				PermissionMode:    PermissionFull,
+			}, http.StatusAccepted)
+
+			approval := waitingApproval(t, m, run.ID)
+			if approval.Operation.CronPlan == nil || approval.Operation.CronPlan.Schedule != "0 * * * *" {
+				t.Fatalf("应进入纠正后的审批请求，实际：%+v", approval.Operation.CronPlan)
+			}
+			if _, err := m.Decide(t.Context(), approval.ID, "approved"); err != nil {
+				t.Fatalf("批准失败：%v", err)
+			}
+			done := runtimeFinished(t, m, run.ID)
+			if done.Status != StateSucceeded || proposed.Load() != 3 {
+				t.Fatalf("纠正后运行应成功结束：status=%s proposals=%d err=%+v", done.Status, proposed.Load(), done.Error)
+			}
+			calls, err := m.Calls(t.Context(), run.ID, "", 20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			foundRejected := false
+			for _, call := range calls.Items {
+				if call.Tool == "cron_create" && call.Status == StateFailed && call.Error != nil && call.Error.Code == "cron-plan" && call.Evidence != nil && call.Evidence.Execution == "not-started" && call.Evidence.Changes == "none" && call.Evidence.Recovery == "correct" {
+					foundRejected = true
+				}
+			}
+			if !foundRejected {
+				t.Fatalf("未记录可恢复的 cron-plan 拒绝调用证据：%+v", calls.Items)
+			}
+		})
 	}
 }

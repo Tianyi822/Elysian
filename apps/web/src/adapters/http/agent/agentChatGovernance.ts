@@ -87,11 +87,19 @@ export function parseApproval(value: unknown): AgentApproval {
         after: text(diff.after),
       }
     })
+    const env = plan.env === undefined ? undefined : list(plan.env, (item) => {
+      const entry = row(item)
+      return {
+        key: text(entry.key),
+        value: text(entry.value),
+      }
+    })
     operation.cronPlan = {
       ...plan,
       ...(nextRuns === undefined ? {} : { nextRuns }),
       ...(args === undefined ? {} : { args }),
       ...(diffs === undefined ? {} : { diffs }),
+      ...(env === undefined ? {} : { env }),
     }
   }
   if (o.execution !== undefined) {

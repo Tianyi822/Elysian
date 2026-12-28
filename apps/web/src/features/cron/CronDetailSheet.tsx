@@ -30,12 +30,14 @@ export interface CronDetailSheetProps {
 
 function CronDetailContent({
   job,
+  open,
   timezone,
   onClose,
   onEdit,
   onDelete,
 }: {
   job: ScheduledJob
+  open: boolean
   timezone: string
   onClose: () => void
   onEdit: (job: ScheduledJob) => void
@@ -68,6 +70,7 @@ function CronDetailContent({
 
   // 打开抽屉或切换任务时加载执行历史与最新记录日志
   useEffect(() => {
+    if (!open) return
     let active = true
     setRunsLoading(true)
     setPollError(undefined)
@@ -81,18 +84,18 @@ function CronDetailContent({
       })
     })
     return () => { active = false }
-  }, [gateway, job.id, job.lastRun?.id, loadRuns])
+  }, [gateway, job.id, job.lastRun?.id, loadRuns, open])
 
   // 选中运行记录变化时从头读取输出日志
   useEffect(() => {
-    if (!selectedRunId) return
+    if (!open || !selectedRunId) return
     let active = true
     setLogsLoading(true)
     void loadRunLogs(gateway, job.id, selectedRunId, 0).then(() => {
       if (active) setLogsLoading(false)
     })
     return () => { active = false }
-  }, [gateway, job.id, selectedRunId, loadRunLogs])
+  }, [gateway, job.id, loadRunLogs, open, selectedRunId])
 
   const shouldPollLogs = Boolean(
     selectedRunId && (
@@ -122,7 +125,7 @@ function CronDetailContent({
     },
     {
       intervalMs: 2000,
-      enabled: shouldPoll,
+      enabled: open && shouldPoll,
       pauseOnHidden: true,
       scope: `${job.id}:${selectedRunId ?? ''}`,
     },
@@ -379,7 +382,7 @@ function CronDetailContent({
               )}
             </div>
             {logPage?.truncated && (
-              <p className="text-xs text-warning">日志超过保留上限，仅保留尾部内容。</p>
+              <p className="text-xs text-warning">日志超过单次上限（2 MiB），已保留前部内容并停止记录后续输出。</p>
             )}
             <pre
               ref={logViewportRef}
@@ -452,6 +455,7 @@ export function CronDetailSheet({ job, timezone, onClose, onEdit, onDelete }: Cr
         <CronDetailContent
           key={current.id}
           job={current}
+          open={Boolean(job)}
           timezone={timezone}
           onClose={onClose}
           onEdit={onEdit}

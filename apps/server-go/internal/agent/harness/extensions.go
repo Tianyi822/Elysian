@@ -20,6 +20,7 @@ import (
 	"elysian/server/internal/agent/mcp"
 	"elysian/server/internal/agent/tools"
 	"elysian/server/internal/contract"
+	"elysian/server/internal/shared"
 )
 
 // Extensions 的资源由装配层构造并注入；Worker 永远不接触这些对象。
@@ -313,6 +314,10 @@ func (e *Extensions) Prepare(ctx context.Context, s CapabilitySnapshot, o Operat
 		}
 		plan, err := e.PrepareCronPlan(ctx, o.Capability.Name, []byte(o.ArgumentsJSON))
 		if err != nil {
+			var invalid *shared.InvalidRequestError
+			if errors.As(err, &invalid) && invalid.Status >= 400 && invalid.Status < 500 {
+				return o, bad("cron-plan", invalid.Message)
+			}
 			return o, err
 		}
 		if plan == nil {

@@ -18,6 +18,7 @@ import (
 	"elysian/server/internal/agent/mcp"
 	"elysian/server/internal/agent/tools"
 	"elysian/server/internal/applog"
+	"elysian/server/internal/shared"
 )
 
 func (a *agentExecution) capability(name string) (Capability, bool) {
@@ -355,6 +356,10 @@ func (a *agentExecution) resolveInvocationLocked(ctx, dbCtx context.Context, exe
 					o.Error = &Failure{Code: failure.Code, Message: failure.Message, Evidence: &tools.ExecutionEvidence{Execution: "not-started", Changes: "none", Stage: "host-plan"}}
 					return m.recordRejectedOperation(dbCtx, run, o, "host/plan-rejected")
 				}
+				if c.Metadata.Domain == "cron" && run.WorkflowID == "" && state.EvidenceRecoveryRun(run) && errors.As(err, &failure) && failure.Code == "cron-plan" {
+					o.Error = &Failure{Code: failure.Code, Message: failure.Message, Evidence: &tools.ExecutionEvidence{Execution: "not-started", Changes: "none", Recovery: "correct", Stage: "cron-plan"}}
+					return m.recordRejectedOperation(dbCtx, run, o, "cron/plan-rejected")
+				}
 				return err
 			}
 		}
@@ -370,6 +375,15 @@ func (a *agentExecution) resolveInvocationLocked(ctx, dbCtx context.Context, exe
 				return context.Canceled
 			}
 			if planErr != nil {
+				var invalid *shared.InvalidRequestError
+				if errors.As(planErr, &invalid) && invalid.Status >= 400 && invalid.Status < 500 {
+					planErr = bad("cron-plan", invalid.Message)
+				}
+				var failure *Error
+				if run.WorkflowID == "" && state.EvidenceRecoveryRun(run) && errors.As(planErr, &failure) && failure.Code == "cron-plan" {
+					o.Error = &Failure{Code: failure.Code, Message: failure.Message, Evidence: &tools.ExecutionEvidence{Execution: "not-started", Changes: "none", Recovery: "correct", Stage: "cron-plan"}}
+					return m.recordRejectedOperation(dbCtx, run, o, "cron/plan-rejected")
+				}
 				return planErr
 			}
 			if plan == nil {

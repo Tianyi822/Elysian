@@ -227,6 +227,26 @@ func TestValidateJobInputRunAs(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("reject bare-metal elysian with trailing slash home", func(t *testing.T) {
+		accounts := testAccounts()
+		accounts.records["elysian"] = seam.PasswdRecord{
+			Name:  "elysian",
+			UID:   1005,
+			GID:   1005,
+			Home:  "/var/lib/elysian/",
+			Shell: "/bin/bash",
+		}
+		in := baseInlineInput()
+		in.RunAs = "elysian"
+		if _, err := ValidateJobInput(context.Background(), in, nil, accounts, fakeLookupBin); err == nil {
+			t.Fatal("expected bare-metal elysian with trailing slash home to be rejected")
+		}
+		runner := NewHostRunner(accounts).(*HostRunner)
+		if _, err := runner.resolveAccount(context.Background(), "elysian"); err == nil {
+			t.Fatal("expected HostRunner.resolveAccount to reject bare-metal elysian with trailing slash home")
+		}
+	})
 }
 
 func TestValidateJobInputEnvAndSecretSemantics(t *testing.T) {
@@ -235,6 +255,29 @@ func TestValidateJobInputEnvAndSecretSemantics(t *testing.T) {
 		in.Env = []contract.CronEnvInput{{Key: "1BAD", Value: "v", Secret: false}}
 		if _, err := ValidateJobInput(context.Background(), in, nil, testAccounts(), fakeLookupBin); err == nil {
 			t.Fatal("expected error for invalid env key")
+		}
+	})
+
+	t.Run("protected runtime env keys rejected", func(t *testing.T) {
+		for _, key := range []string{
+			"HOME", "USER", "LOGNAME",
+			"LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT",
+			"BASH_ENV", "ENV", "NODE_OPTIONS",
+			"PYTHONPATH", "PYTHONSTARTUP",
+		} {
+			in := baseInlineInput()
+			in.Env = []contract.CronEnvInput{{Key: key, Value: "override", Secret: false}}
+			if _, err := ValidateJobInput(context.Background(), in, nil, testAccounts(), fakeLookupBin); err == nil {
+				t.Fatalf("expected protected env key %s to be rejected", key)
+			}
+		}
+	})
+
+	t.Run("create rejects replace env action", func(t *testing.T) {
+		in := baseInlineInput()
+		in.Env = []contract.CronEnvInput{{Key: "API_TOKEN", Value: "val-1234", Secret: true, Action: "replace"}}
+		if _, err := ValidateJobInput(context.Background(), in, nil, testAccounts(), fakeLookupBin); err == nil {
+			t.Fatal("expected replace action on create to be rejected")
 		}
 	})
 
@@ -316,6 +359,16 @@ func TestValidateJobInputEnvAndSecretSemantics(t *testing.T) {
 		in.Env = []contract.CronEnvInput{{Key: "API_TOKEN", Value: "override", Secret: false}}
 		if _, err := ValidateJobInput(context.Background(), in, existing, testAccounts(), fakeLookupBin); err == nil {
 			t.Fatal("expected error when agent tries to overwrite existing secret env")
+		}
+	})
+
+	t.Run("web update rejects silent secret to plaintext downgrade", func(t *testing.T) {
+		for _, action := range []string{"", "replace"} {
+			in := baseInlineInput()
+			in.Env = []contract.CronEnvInput{{Key: "API_TOKEN", Value: "downgraded", Secret: false, Action: action}}
+			if _, err := ValidateJobInput(context.Background(), in, existing, testAccounts(), fakeLookupBin); err == nil {
+				t.Fatalf("expected silent secret-to-plaintext downgrade (action=%q) to be rejected", action)
+			}
 		}
 	})
 }

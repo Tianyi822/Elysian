@@ -55,4 +55,40 @@ describe('MockCronAdapter 演示种子与分页', () => {
     const http = createMockGateway({ eventStream: 'memory', cron: 'http' })
     expect(http.cron).not.toBeInstanceOf(MockCronAdapter)
   })
+
+  it('拒绝新建时使用 replace 以及更新时将敏感变量静默降级为普通变量', async () => {
+    const adapter = new MockCronAdapter({ now: () => new Date('2026-12-28T05:00:00.000Z') })
+    await expect(adapter.createJob({
+      name: '非法替换',
+      enabled: true,
+      schedule: '0 * * * *',
+      payload: { mode: 'inline', runtime: 'bash', content: 'echo hi' },
+      env: [{ key: 'API_KEY', value: 'secret-1234', secret: true, action: 'replace' }],
+    })).rejects.toThrow('新建任务不支持 replace 环境变量操作')
+
+    const created = await adapter.createJob({
+      name: '密文保护',
+      enabled: true,
+      schedule: '0 * * * *',
+      payload: { mode: 'inline', runtime: 'bash', content: 'echo hi' },
+      env: [{ key: 'API_KEY', value: 'secret-1234', secret: true }],
+    })
+    for (const action of [undefined, 'replace'] as const) {
+      await expect(adapter.updateJob(created.id, {
+        name: '密文降级尝试',
+        enabled: true,
+        schedule: '0 * * * *',
+        payload: created.payload,
+        env: [{ key: 'API_KEY', value: 'plain', secret: false, ...(action ? { action } : {}) }],
+      })).rejects.toThrow('不可将敏感环境变量降级为普通变量')
+    }
+    const removed = await adapter.updateJob(created.id, {
+      name: '显式移除密文',
+      enabled: true,
+      schedule: '0 * * * *',
+      payload: created.payload,
+      env: [{ key: 'API_KEY', secret: true, action: 'remove' }],
+    })
+    expect(removed.env).toEqual([])
+  })
 })
