@@ -69,17 +69,54 @@ CREATE TABLE IF NOT EXISTS cron_runs (
 CREATE INDEX IF NOT EXISTS cron_runs_job_started ON cron_runs (job_id, started_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS cron_runs_status ON cron_runs (status);
 
+`
+
+const requestSchemaSQL = `
 CREATE TABLE IF NOT EXISTS cron_run_requests (
   request_id TEXT PRIMARY KEY,
   job_id TEXT NOT NULL,
   run_id TEXT NOT NULL,
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
-  FOREIGN KEY (job_id) REFERENCES cron_jobs(id) ON DELETE CASCADE,
-  FOREIGN KEY (run_id) REFERENCES cron_runs(id) ON DELETE CASCADE
+  receipt BLOB
 );
 CREATE INDEX IF NOT EXISTS cron_run_requests_expires ON cron_run_requests (expires_at);
+CREATE INDEX IF NOT EXISTS cron_run_requests_run ON cron_run_requests (run_id);
+CREATE TRIGGER IF NOT EXISTS cron_forget_deleted_job AFTER DELETE ON cron_jobs
+BEGIN
+  UPDATE cron_run_requests SET job_id = '', run_id = '', created_at = '', receipt = NULL WHERE job_id = OLD.id;
+END;
 `
+
+// 旧表同时依赖任务和执行行，任一删除都会提前释放请求标识。
+func initRequests(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var legacy bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_list('cron_run_requests'))`).Scan(&legacy); err != nil {
+		return err
+	}
+	if legacy {
+		if _, err := tx.Exec(`ALTER TABLE cron_run_requests RENAME TO cron_run_requests_old;
+ DROP INDEX IF EXISTS cron_run_requests_expires;`); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(requestSchemaSQL); err != nil {
+		return err
+	}
+	if legacy {
+		if _, err := tx.Exec(`INSERT INTO cron_run_requests(request_id,job_id,run_id,created_at,expires_at)
+ SELECT request_id,job_id,run_id,created_at,expires_at FROM cron_run_requests_old;
+ DROP TABLE cron_run_requests_old;`); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
 
 // StoredJob 数据库层持有的完整定时任务记录（含明文敏感 env，仅供执行器使用）。
 type StoredJob struct {
@@ -243,6 +280,10 @@ func OpenStore(dbPath, logsDir string, now func() time.Time) (*Store, error) {
 		return nil, fmt.Errorf("初始化定时任务表结构失败：%w", err)
 	}
 
+	if err := initRequests(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("初始化定时任务去重记录失败：%w", err)
+	}
 	return &Store{
 		db:      db,
 		dbPath:  dbPath,
@@ -483,7 +524,7 @@ func (s *Store) SetEnabled(id string, enabled bool, updatedAt string) (StoredJob
 	return scanJob(row)
 }
 
-// DeleteJob 删除任务记录（级联删除执行记录与去重映射）并清理任务日志目录。
+// DeleteJob 删除任务记录（清除执行记录和回执，标识保留到期）并清理任务日志目录。
 func (s *Store) DeleteJob(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -525,6 +566,11 @@ func (s *Store) HasRunningRun(jobID string) (bool, error) {
 
 // CreateRun 创建执行记录；若 requestID 非空且在去重有效期内已存在，幂等返回原记录并置第二个返回值为 true。
 func (s *Store) CreateRun(run StoredRun, requestID string) (StoredRun, bool, error) {
+	return s.createRun(run, requestID, nil)
+}
+
+// 先重放已受理请求，仅对新执行检查调度器的并发限制。
+func (s *Store) createRun(run StoredRun, requestID string, admit func() error) (StoredRun, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -536,39 +582,27 @@ func (s *Store) CreateRun(run StoredRun, requestID string) (StoredRun, bool, err
 
 	now := s.now().UTC()
 	if requestID != "" {
-		var mappedJobID, expiresAtStr string
-		var existing StoredRun
-		var logTruncated int
-		err := tx.QueryRow(`
-			SELECT req.job_id, req.expires_at,
-			       r.id, r.job_id, r.trigger, r.status, r.started_at,
-			       r.finished_at, r.duration_ms, r.exit_code, r.error_summary,
-			       r.log_bytes, r.log_truncated
-			FROM cron_run_requests req
-			JOIN cron_runs r ON r.id = req.run_id
-			WHERE req.request_id = ?
-		`, requestID).Scan(
-			&mappedJobID, &expiresAtStr,
-			&existing.ID, &existing.JobID, &existing.Trigger, &existing.Status, &existing.StartedAt,
-			&existing.FinishedAt, &existing.DurationMs, &existing.ExitCode, &existing.ErrorSummary,
-			&existing.LogBytes, &logTruncated,
-		)
+		var jobID, runID string
+		var receipt []byte
+		err := tx.QueryRow(`SELECT job_id,run_id,receipt FROM cron_run_requests WHERE request_id=? AND expires_at>?`, requestID, formatTimestamp(now)).Scan(&jobID, &runID, &receipt)
 		if err == nil {
-			existing.LogTruncated = logTruncated != 0
-			if mappedJobID != run.JobID {
+			if jobID != run.JobID {
 				return StoredRun{}, false, shared.Conflict("请求标识已用于其他定时任务")
 			}
-			expiresAt, parseErr := parseTimestamp(expiresAtStr)
-			if parseErr == nil && now.Before(expiresAt) {
-				if err := tx.Commit(); err != nil {
-					return StoredRun{}, false, err
-				}
-				return existing, true, nil
+			var existing StoredRun
+			if receipt != nil {
+				err = json.Unmarshal(receipt, &existing)
+			} else {
+				existing, err = scanRun(tx.QueryRow(runByIDSQL, runID, jobID))
 			}
-			if _, delErr := tx.Exec(`DELETE FROM cron_run_requests WHERE request_id = ?`, requestID); delErr != nil {
-				return StoredRun{}, false, delErr
-			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
+			return existing, err == nil, err
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return StoredRun{}, false, err
+		}
+	}
+	if admit != nil {
+		if err := admit(); err != nil {
 			return StoredRun{}, false, err
 		}
 	}
@@ -593,7 +627,7 @@ func (s *Store) CreateRun(run StoredRun, requestID string) (StoredRun, bool, err
 
 	if requestID != "" {
 		if _, err := tx.Exec(`
-			INSERT INTO cron_run_requests (request_id, job_id, run_id, created_at, expires_at)
+			INSERT OR REPLACE INTO cron_run_requests (request_id, job_id, run_id, created_at, expires_at)
 			VALUES (?, ?, ?, ?, ?)
 		`, requestID, run.JobID, run.ID, formatTimestamp(now), formatTimestamp(now.Add(RequestDedupTTL))); err != nil {
 			return StoredRun{}, false, err
@@ -694,17 +728,19 @@ func (s *Store) ListRuns(jobID string, limit int) ([]StoredRun, error) {
 	return runs, nil
 }
 
+const runByIDSQL = `
+		SELECT id, job_id, trigger, status, started_at, finished_at,
+		       duration_ms, exit_code, error_summary, log_bytes, log_truncated
+		FROM cron_runs
+		WHERE id = ? AND job_id = ?
+	`
+
 // GetRun 按 jobID 与 runID 查询单条执行记录。
 func (s *Store) GetRun(jobID, runID string) (StoredRun, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	row := s.db.QueryRow(`
-		SELECT id, job_id, trigger, status, started_at, finished_at,
-		       duration_ms, exit_code, error_summary, log_bytes, log_truncated
-		FROM cron_runs
-		WHERE id = ? AND job_id = ?
-	`, runID, jobID)
+	row := s.db.QueryRow(runByIDSQL, runID, jobID)
 	run, err := scanRun(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return StoredRun{}, false, nil
@@ -767,6 +803,24 @@ func (s *Store) PruneRuns(jobID string) error {
 	}
 
 	for _, id := range toDelete {
+		// 只在历史即将裁剪时保存终态，运行期间始终读取真实执行行。
+		var requested bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM cron_run_requests WHERE run_id=?)`, id).Scan(&requested); err != nil {
+			return err
+		}
+		if requested {
+			run, err := scanRun(tx.QueryRow(runByIDSQL, id, jobID))
+			if err != nil {
+				return err
+			}
+			receipt, err := json.Marshal(run)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE cron_run_requests SET receipt=? WHERE run_id=?`, receipt, id); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(`DELETE FROM cron_runs WHERE id = ? AND job_id = ?`, id, jobID); err != nil {
 			return err
 		}
