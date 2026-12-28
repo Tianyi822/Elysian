@@ -660,3 +660,15 @@ func TestCronPreparePlanRejectionRecoversRun(t *testing.T) {
 		})
 	}
 }
+
+func TestCronApprovalLocalExpiry(t *testing.T) {
+	original := time.Local
+	time.Local = time.FixedZone("Local", -5*3600)
+	defer func() { time.Local = original }()
+	const expires = "2026-11-01T06:02:00Z"
+	approvals := []Approval{{ExpiresAt: expires, Operation: Operation{CronPlan: &contract.CronPlan{}}}, {ExpiresAt: expires}}
+	got := new(Manager).approvalResponses(t.Context(), approvals)
+	if got[0].approval.ExpiresAt != "2026-11-01T01:02:00-05:00" || got[1].approval.ExpiresAt != expires || approvals[0].ExpiresAt != expires {
+		t.Fatal("定时任务审批到期时刻只应在本域响应中按服务器偏移展示")
+	}
+}

@@ -49,6 +49,12 @@ func (m *Manager) approvalResponses(ctx context.Context, approvals []Approval) [
 	var targets = make(map[string]*ApprovalTarget)
 	for i, approval := range approvals {
 		out[i].approval = approval
+		// 旧计划和未命名的调度时区都需要响应携带到期时刻自身的偏移。
+		if plan := approval.Operation.CronPlan; plan != nil && (plan.Timezone == "" || plan.Timezone == "Local") {
+			if expires, err := time.Parse(time.RFC3339Nano, approval.ExpiresAt); err == nil {
+				out[i].approval.ExpiresAt = expires.Local().Format(time.RFC3339Nano)
+			}
+		}
 		if m.deps.DescribeTarget == nil || ctx.Err() != nil ||
 			approval.Kind == "workflow-gate" || (approval.Status != "pending" && approval.Status != "approved") {
 			continue
