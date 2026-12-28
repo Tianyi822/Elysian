@@ -223,6 +223,7 @@ export type CronApprovalPlan = {
   jobId?: string
   jobName?: string
   schedule?: string
+  timezone?: string
   nextRuns?: readonly string[]
   payloadMode?: CronPayloadMode
   runtime?: CronRuntime

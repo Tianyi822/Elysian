@@ -234,6 +234,7 @@ describe('agentChatGovernance 解析 operation.cronPlan', () => {
       jobId: 'job-1',
       jobName: '站点健康巡检',
       schedule: '*/15 * * * *',
+      timezone: 'UTC',
       nextRuns: ['2026-12-28T05:15:00Z', '2026-12-28T05:30:00Z', '2026-12-28T05:45:00Z'],
       payloadMode: 'file',
       filePath: '/opt/scripts/check.py',
@@ -255,6 +256,9 @@ describe('agentChatGovernance 解析 operation.cronPlan', () => {
       operation: { ...baseApproval.operation, cronPlan },
     })
     expect(parsed.operation?.cronPlan).toEqual(cronPlan)
+    expect(() => parseApproval({
+      ...baseApproval, operation: { ...baseApproval.operation, cronPlan: { ...cronPlan, timezone: 8 } },
+    })).toThrow()
     expect(parseApproval(baseApproval).operation).not.toHaveProperty('cronPlan')
   })
 

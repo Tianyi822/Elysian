@@ -4,6 +4,7 @@ import {
   CRON_RUNTIME_LABELS,
   type AgentApproval,
 } from '@elysian/contracts'
+import { cronTimezoneLabel, formatCronTime } from '../../utils/cronTime'
 import { Check, ShieldAlert, Square, X } from '../../components/icons'
 import { RuntimeAccessCard } from '../../components/RuntimeAccessCard'
 import { ApprovalCard, ApprovalDetails } from '../../components/ApprovalCard'
@@ -62,9 +63,10 @@ export function ChatApprovals({ state, onChanged, onCancel }: { state: ChatAppro
             {cronPlan.jobId ? `（${cronPlan.jobId}）` : ''}
             {cronPlan.runId ? ` · 实例 ${cronPlan.runId}` : ''}
           </p>
+          {cronPlan.timezone && <p className="text-fg-muted">调度时区：{cronTimezoneLabel(cronPlan.timezone)}</p>}
           {cronPlan.schedule && <div className="space-y-1">
             <p>定时规则 <code className="font-mono" dir="ltr">{cronPlan.schedule}</code></p>
-            {!!cronPlan.nextRuns?.length && <p className="text-fg-muted">未来触发：{cronPlan.nextRuns.slice(0, 3).map(item => new Date(item).toLocaleString()).join('、')}</p>}
+            {!!cronPlan.nextRuns?.length && <p className="text-fg-muted">未来触发：{cronPlan.nextRuns.slice(0, 3).map(item => formatCronTime(item, cronPlan.timezone)).join('、')}</p>}
           </div>}
           {(cronPlan.runAs || cronPlan.workingDir || cronPlan.timeoutSeconds !== undefined || cronPlan.overlapPolicy || (cronPlan.action === 'cron_create' && cronPlan.enabled !== undefined)) && <p className="text-fg-muted">
             {[
@@ -106,7 +108,7 @@ export function ChatApprovals({ state, onChanged, onCancel }: { state: ChatAppro
             </div>)}
           </div>}
           <p className="whitespace-pre-wrap text-danger">{cronPlan.impact || '可能产生宿主机定时任务变更或脚本执行。'}</p>
-          <p className="text-xs text-fg-muted">仅限本次操作，有效至 {new Date(approval.expiresAt).toLocaleString()}</p>
+          <p className="text-xs text-fg-muted">仅限本次操作，有效至 {formatCronTime(approval.expiresAt, cronPlan.timezone)}</p>
         </section>}
         {operation.capability.name === 'host_process_cancel' && <p>停止当前任务中以 ely-agent 运行的进程及其子进程 <code>{operation.argumentsJson}</code>，有效至 {new Date(approval.expiresAt).toLocaleString()}</p>}
         {!!operation.resourceClaims?.length && <ul aria-label="操作目标" className="space-y-1 font-mono">{operation.resourceClaims.map((claim, index) => <li key={index} className="wrap-anywhere">{claim.kind} / {claim.authority} / {claim.key} · {claim.access}{claim.subtree && ' · 含子项'}</li>)}</ul>}

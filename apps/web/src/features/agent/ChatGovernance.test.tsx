@@ -59,6 +59,7 @@ describe('聊天审批和执行范围', () => {
       action: 'cron_create',
       jobName: '清理临时文件',
       schedule: '0 * * * *',
+      timezone: 'America/New_York',
       nextRuns,
       payloadMode: 'inline',
       runtime: 'bash',
@@ -103,9 +104,10 @@ describe('聊天审批和执行范围', () => {
       'LOG_LEVEL=info',
       cronPlan.impact,
       '仅限本次操作，有效至',
-      new Date('2026-12-28T05:45:00Z').toLocaleString(),
+      'America/New_York',
+      '2026-12-28 00:45:00',
     ]) expect(card).toHaveTextContent(expected)
-    for (const runAt of nextRuns) expect(card).toHaveTextContent(new Date(runAt).toLocaleString())
+    for (const hour of ['01', '02', '03']) expect(card).toHaveTextContent(`2026-12-28 ${hour}:00:00`)
     const pre = card.querySelector('pre')
     expect(pre).not.toBeNull()
     expect(pre).toHaveAttribute('dir', 'ltr')
@@ -116,6 +118,27 @@ describe('聊天审批和执行范围', () => {
     fireEvent.click(screen.getByRole('button', { name: '批准' }))
     await waitFor(() => expect(api.decide).toHaveBeenCalledWith('approval', 'approved'))
     expect(api.decideAccess).not.toHaveBeenCalled()
+  })
+
+  it.each(['America/New_York', 'Local', undefined])('定时任务审批跨回拨时按各时刻的偏移展示，时区 %s', async timezone => {
+    const api = governance()
+    const cronPlan: CronApprovalPlan = {
+      action: 'cron_create', timezone, schedule: '30 * * * *', impact: '测试', digest: 'plan',
+      nextRuns: ['2026-11-01T01:30:00-04:00', '2026-11-01T01:30:00-05:00', '2026-11-01T02:30:00-05:00'],
+    }
+    vi.mocked(api.approvals).mockResolvedValue([{
+      ...approval, expiresAt: '2026-11-01T01:02:00-05:00',
+      operation: {
+        ...approval.operation!, execution: undefined, cronPlan,
+        capability: { ...approval.operation!.capability, name: 'cron_create', source: 'builtin' },
+      },
+    }])
+    render(<ChatApprovals api={api} runId="run" onChanged={vi.fn()} onCancel={vi.fn()} />)
+    const card = await screen.findByLabelText('定时任务变更计划')
+    for (const time of ['01:30:00 GMT−04:00', '01:30:00 GMT−05:00', '02:30:00 GMT−05:00']) {
+      expect(card).toHaveTextContent(`2026-11-01 ${time}`)
+    }
+    expect(card).toHaveTextContent('有效至 2026-11-01 01:02:00 GMT−05:00')
   })
 
   it('定时任务修改审批展示文件模式参数、字段与脚本修改前后对比，并支持拒绝', async () => {
