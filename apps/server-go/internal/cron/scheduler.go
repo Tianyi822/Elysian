@@ -2,8 +2,6 @@ package cron
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -132,25 +130,17 @@ func (s *Scheduler) TriggerManual(ctx context.Context, jobID, trigger, requestID
 		return StoredRun{}, ErrNotFound
 	}
 
-	// 幂等重放优先于并发上限与防重叠检查，确保不确定派发重试时返回原执行记录。
-	if requestID != "" {
-		existing, found, findErr := findRunByRequest(s.store, jobID, requestID, s.now().UTC())
-		if findErr != nil {
-			return StoredRun{}, findErr
+	admit := func() error {
+		if len(s.activeRuns) >= s.maxConcurrent {
+			return shared.Conflict("已达到定时任务全局并发上限，请稍后重试")
 		}
-		if found {
-			return existing, nil
+		if job.OverlapPolicy == "skip" && s.runningByJob[jobID] > 0 {
+			return shared.Conflict("该任务前一次执行尚未结束，请先停止或等待完成后重试")
 		}
-	}
 
-	if len(s.activeRuns) >= s.maxConcurrent {
-		return StoredRun{}, shared.Conflict("已达到定时任务全局并发上限，请稍后重试")
+		return nil
 	}
-	if job.OverlapPolicy == "skip" && s.runningByJob[jobID] > 0 {
-		return StoredRun{}, shared.Conflict("该任务前一次执行尚未结束，请先停止或等待完成后重试")
-	}
-
-	return s.launchRunLocked(job, trigger, requestID, s.now().UTC())
+	return s.launchRunLocked(job, trigger, requestID, s.now().UTC(), admit)
 }
 
 // CancelRun 中止指定的运行中执行实例及其进程组。
@@ -369,7 +359,7 @@ func (s *Scheduler) startScheduledRun(jobID string, now time.Time) bool {
 		return true
 	}
 
-	if _, err := s.launchRunLocked(job, "scheduled", "", now.UTC()); err != nil {
+	if _, err := s.launchRunLocked(job, "scheduled", "", now.UTC(), nil); err != nil {
 		s.mu.Unlock()
 		s.logRuntime("error", fmt.Sprintf("启动定时任务 %s 失败", job.ID))
 		return true
@@ -378,13 +368,13 @@ func (s *Scheduler) startScheduledRun(jobID string, now time.Time) bool {
 	return true
 }
 
-func (s *Scheduler) launchRunLocked(job StoredJob, trigger, requestID string, startedAt time.Time) (StoredRun, error) {
-	created, replayed, err := s.store.CreateRun(StoredRun{
+func (s *Scheduler) launchRunLocked(job StoredJob, trigger, requestID string, startedAt time.Time, admit func() error) (StoredRun, error) {
+	created, replayed, err := s.store.createRun(StoredRun{
 		JobID:     job.ID,
 		Trigger:   trigger,
 		Status:    "running",
 		StartedAt: formatTimestamp(startedAt),
-	}, requestID)
+	}, requestID, admit)
 	if err != nil {
 		return StoredRun{}, err
 	}
@@ -492,44 +482,6 @@ func (s *Scheduler) logRuntime(level, message string) {
 		return
 	}
 	s.logs.Runtime(level, "cron", message)
-}
-
-func findRunByRequest(store *Store, jobID, requestID string, now time.Time) (StoredRun, bool, error) {
-	store.mu.Lock()
-	defer store.mu.Unlock()
-
-	var mappedJobID, expiresAtStr string
-	var existing StoredRun
-	var logTruncated int
-	err := store.db.QueryRow(`
-		SELECT req.job_id, req.expires_at,
-		       r.id, r.job_id, r.trigger, r.status, r.started_at,
-		       r.finished_at, r.duration_ms, r.exit_code, r.error_summary,
-		       r.log_bytes, r.log_truncated
-		FROM cron_run_requests req
-		JOIN cron_runs r ON r.id = req.run_id
-		WHERE req.request_id = ?
-	`, requestID).Scan(
-		&mappedJobID, &expiresAtStr,
-		&existing.ID, &existing.JobID, &existing.Trigger, &existing.Status, &existing.StartedAt,
-		&existing.FinishedAt, &existing.DurationMs, &existing.ExitCode, &existing.ErrorSummary,
-		&existing.LogBytes, &logTruncated,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return StoredRun{}, false, nil
-	}
-	if err != nil {
-		return StoredRun{}, false, err
-	}
-	if mappedJobID != jobID {
-		return StoredRun{}, false, shared.Conflict("请求标识已用于其他定时任务")
-	}
-	expiresAt, parseErr := parseTimestamp(expiresAtStr)
-	if parseErr != nil || !now.Before(expiresAt) {
-		return StoredRun{}, false, nil
-	}
-	existing.LogTruncated = logTruncated != 0
-	return existing, true, nil
 }
 
 func stopTimer(t *time.Timer) {
