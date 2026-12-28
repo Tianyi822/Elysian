@@ -257,7 +257,11 @@ func (s *service) Update(ctx context.Context, id string, input JobMutationInput,
 	return s.buildJobView(updated, now.In(time.Local)), nil
 }
 
-func (s *service) Toggle(_ context.Context, id string, enabled bool) (contract.ScheduledJob, error) {
+func (s *service) Toggle(ctx context.Context, id string, enabled bool) (contract.ScheduledJob, error) {
+	return s.toggle(ctx, id, enabled, "")
+}
+
+func (s *service) toggle(_ context.Context, id string, enabled bool, expectedUpdatedAt string) (contract.ScheduledJob, error) {
 	jobID, err := requireJobID(id)
 	if err != nil {
 		return contract.ScheduledJob{}, err
@@ -273,6 +277,9 @@ func (s *service) Toggle(_ context.Context, id string, enabled bool) (contract.S
 	if !ok {
 		return contract.ScheduledJob{}, ErrNotFound
 	}
+	if expected := strings.TrimSpace(expectedUpdatedAt); expected != "" && existing.UpdatedAt != expected {
+		return contract.ScheduledJob{}, shared.Conflict(errApprovalDrift)
+	}
 	now := s.now()
 	updated, err := s.store.SetEnabled(jobID, enabled, nextTimestamp(existing.UpdatedAt, now))
 	if err != nil {
@@ -282,10 +289,28 @@ func (s *service) Toggle(_ context.Context, id string, enabled bool) (contract.S
 	return s.buildJobView(updated, now.In(time.Local)), nil
 }
 
-func (s *service) Delete(_ context.Context, id string) error {
+func (s *service) Delete(ctx context.Context, id string) error {
+	return s.deleteWithExpected(ctx, id, "")
+}
+
+func (s *service) deleteWithExpected(_ context.Context, id, expectedUpdatedAt string) error {
 	jobID, err := requireJobID(id)
 	if err != nil {
 		return err
+	}
+	if expected := strings.TrimSpace(expectedUpdatedAt); expected != "" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		existing, ok, err := s.store.GetJob(jobID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrNotFound
+		}
+		if existing.UpdatedAt != expected {
+			return shared.Conflict(errApprovalDrift)
+		}
 	}
 	return s.sched.DeleteJobSafe(jobID)
 }
@@ -308,6 +333,10 @@ func (s *service) Preview(_ context.Context, expr string) (contract.CronPreviewR
 }
 
 func (s *service) RunNow(ctx context.Context, jobID, trigger, requestID string) (contract.ScheduledRun, error) {
+	return s.runNowWithExpected(ctx, jobID, trigger, requestID, "")
+}
+
+func (s *service) runNowWithExpected(ctx context.Context, jobID, trigger, requestID, expectedUpdatedAt string) (contract.ScheduledRun, error) {
 	id, err := requireJobID(jobID)
 	if err != nil {
 		return contract.ScheduledRun{}, err
@@ -315,6 +344,20 @@ func (s *service) RunNow(ctx context.Context, jobID, trigger, requestID string) 
 	reqID := strings.TrimSpace(requestID)
 	if len(reqID) > MaxRequestIDLen || strings.ContainsAny(reqID, "\x00\r\n") {
 		return contract.ScheduledRun{}, shared.InvalidRequest("请求标识格式非法")
+	}
+	if expected := strings.TrimSpace(expectedUpdatedAt); expected != "" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		existing, ok, err := s.store.GetJob(id)
+		if err != nil {
+			return contract.ScheduledRun{}, err
+		}
+		if !ok {
+			return contract.ScheduledRun{}, ErrNotFound
+		}
+		if existing.UpdatedAt != expected {
+			return contract.ScheduledRun{}, shared.Conflict(errApprovalDrift)
+		}
 	}
 	run, err := s.sched.TriggerManual(ctx, id, trigger, reqID)
 	if err != nil {

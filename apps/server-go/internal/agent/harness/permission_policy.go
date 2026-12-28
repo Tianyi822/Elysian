@@ -51,7 +51,8 @@ func confirmedPlatformRead(c Capability) bool {
 		"firewall_snapshot", "database_instances", toolmeta.DatabaseInstanceCheck,
 		"logs_read", "platform_sample", "platform_dependencies", "panel_info", "panel_update_check", "panel_update_history", "web_fetch",
 		"docker_host_capacity", "docker_registry_list", "docker_registry_probe", "docker_container_inspect", "docker_image_inspect", "docker_image_search", "docker_image_tags", "docker_image_pull_get", "docker_container_logs", "docker_container_stats", "docker_container_recreate_preview", "docker_networks_list", "docker_volumes_list", "website_list", "caddy_config_current", "website_runtimes", "website_source_get",
-		"website_deployments_list", "website_deployment_get", "website_logs", "website_sources_list", "website_access_logs":
+		"website_deployments_list", "website_deployment_get", "website_logs", "website_sources_list", "website_access_logs",
+		"cron_list", "cron_get", "cron_runs_list", "cron_run_logs":
 		return true
 	}
 	return false
@@ -70,6 +71,12 @@ func operationDecision(s CapabilitySnapshot, o Operation) (bool, string) {
 			return false, "human-approval"
 		case "host_process_output":
 			return true, "trusted-read-only"
+		}
+		if c.Metadata.Domain == "cron" {
+			if c.ReadOnly && confirmedPlatformRead(c) {
+				return true, "trusted-read-only"
+			}
+			return false, "human-approval"
 		}
 	}
 	if c.Source == "builtin" && c.Metadata.Exposure != "" && c.Metadata.Exposure != "agent" {

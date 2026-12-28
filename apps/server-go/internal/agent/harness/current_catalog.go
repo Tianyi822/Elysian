@@ -29,6 +29,12 @@ func (m *Manager) filterSavedTools(env *Environment) {
 
 var hostTools = []string{"host_exec", "host_process_output", "host_process_cancel"}
 
+var cronTools = []string{
+	"cron_list", "cron_get", "cron_runs_list", "cron_run_logs",
+	"cron_create", "cron_update", "cron_toggle", "cron_delete",
+	"cron_run_now", "cron_run_cancel",
+}
+
 // 普通聊天按已装配的当前目录补齐审核过的配套工具，不修改持久记录。
 func (m *Manager) withCurrentAgentTools(env Environment) Environment {
 	env = m.withDatabaseTools(env)
@@ -37,7 +43,9 @@ func (m *Manager) withCurrentAgentTools(env Environment) Environment {
 	website := map[string]bool{}
 	if m.deps.Tools != nil {
 		for _, schema := range m.deps.Tools.Schemas() {
-			if schema.Metadata.Exposure == "agent" && (!contains(hostTools, schema.Name) || schema.Metadata.Domain == "host") {
+			if schema.Metadata.Exposure == "agent" &&
+				(!contains(hostTools, schema.Name) || schema.Metadata.Domain == "host") &&
+				(!contains(cronTools, schema.Name) || schema.Metadata.Domain == "cron") {
 				available[schema.Name] = true
 				if schema.Metadata.Domain == "website" {
 					website[schema.Name] = true
@@ -45,10 +53,12 @@ func (m *Manager) withCurrentAgentTools(env Environment) Environment {
 			}
 		}
 	}
-	// 宿主执行服务可能在启动自检后停用。不能让失效的选择或信任阻断会话。
-	missingHost := func(name string) bool { return contains(hostTools, name) && !available[name] }
-	env.Tools = slices.DeleteFunc(slices.Clone(env.Tools), missingHost)
-	env.TrustedReadOnly = slices.DeleteFunc(slices.Clone(env.TrustedReadOnly), missingHost)
+	// 宿主执行或定时任务服务可能未装配或已停用。不能让失效的选择或信任阻断会话。
+	missingUnavailable := func(name string) bool {
+		return (contains(hostTools, name) || contains(cronTools, name)) && !available[name]
+	}
+	env.Tools = slices.DeleteFunc(slices.Clone(env.Tools), missingUnavailable)
+	env.TrustedReadOnly = slices.DeleteFunc(slices.Clone(env.TrustedReadOnly), missingUnavailable)
 	selected := map[string]bool{}
 	for _, name := range env.Tools {
 		selected[name] = true
@@ -65,6 +75,11 @@ func (m *Manager) withCurrentAgentTools(env Environment) Environment {
 		env.Tools = append(env.Tools, "website_access_logs")
 	}
 	for _, name := range hostTools {
+		if available[name] && !selected[name] {
+			env.Tools = append(env.Tools, name)
+		}
+	}
+	for _, name := range cronTools {
 		if available[name] && !selected[name] {
 			env.Tools = append(env.Tools, name)
 		}

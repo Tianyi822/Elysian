@@ -35,6 +35,14 @@ func (m *Manager) authorizeDispatch(ctx context.Context, s CapabilitySnapshot, o
 				return bad("host-approval", "终端批准已过期或登录身份发生变化")
 			}
 		}
+		if o.Capability.Metadata.Domain == "cron" && !o.ReadOnly() {
+			if o.CronPlan == nil || o.CronPlan.Digest == "" || o.Human == nil || o.Human.Digest != o.CronPlan.Digest {
+				return bad("cron-approval", "定时任务计划与本次批准不符")
+			}
+			if o.DecisionSource != "human-approval" || o.ApprovalID == "" || m.deps.ApprovalActive == nil || !m.deps.ApprovalActive(*o.Human) || approvalExpired(Approval{ExpiresAt: o.Human.ExpiresAt}, m.deps.Now()) {
+				return bad("cron-approval", "定时任务批准已过期或登录身份发生变化")
+			}
+		}
 		if err := m.store.DispatchError(); err != nil {
 			return err
 		}

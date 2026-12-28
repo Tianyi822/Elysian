@@ -199,28 +199,83 @@ func (f *AgentFacade) Update(ctx context.Context, id string, input JobMutationIn
 	return f.service.Update(ctx, id, input, true)
 }
 
-// Toggle 由 Ely 经审批后启用或停用指定定时任务。
-func (f *AgentFacade) Toggle(ctx context.Context, id string, enabled bool) (contract.ScheduledJob, error) {
+// PanelList 供面板 HTTP 适配器经统一工具通道读取完整任务列表（不截断、保留视图结构）。
+func (f *AgentFacade) PanelList(ctx context.Context) (contract.ScheduledJobListReport, error) {
+	if err := f.check(ctx); err != nil {
+		return contract.ScheduledJobListReport{}, err
+	}
+	return f.service.List(ctx)
+}
+
+// PanelGet 供面板 HTTP 适配器读取任务详情，保留敏感环境变量的脱敏占位条目。
+func (f *AgentFacade) PanelGet(ctx context.Context, id string) (contract.ScheduledJob, error) {
 	if err := f.check(ctx); err != nil {
 		return contract.ScheduledJob{}, err
 	}
-	return f.service.Toggle(ctx, id, enabled)
+	return f.service.Get(ctx, id)
+}
+
+// PanelRunsList 供面板 HTTP 适配器读取任务执行历史切片。
+func (f *AgentFacade) PanelRunsList(ctx context.Context, jobID string, limit int) ([]contract.ScheduledRun, error) {
+	if err := f.check(ctx); err != nil {
+		return nil, err
+	}
+	return f.service.ListRuns(ctx, jobID, limit)
+}
+
+// PanelRunLogs 供面板 HTTP 适配器按 64 KiB 窗口读取执行日志。
+func (f *AgentFacade) PanelRunLogs(ctx context.Context, jobID, runID string, offset int64) (contract.CronRunLogsPage, error) {
+	if err := f.check(ctx); err != nil {
+		return contract.CronRunLogsPage{}, err
+	}
+	return f.service.RunLogs(ctx, jobID, runID, offset, DefaultHTTPLogWindowBytes)
+}
+
+// PanelRunNow 供面板 HTTP 适配器手动触发一次执行（trigger 固定为 manual）。
+func (f *AgentFacade) PanelRunNow(ctx context.Context, jobID, requestID string) (contract.ScheduledRun, error) {
+	if err := f.check(ctx); err != nil {
+		return contract.ScheduledRun{}, err
+	}
+	return f.service.RunNow(ctx, jobID, "manual", requestID)
+}
+
+// Toggle 由 Ely 经审批后启用或停用指定定时任务。
+func (f *AgentFacade) Toggle(ctx context.Context, id string, enabled bool) (contract.ScheduledJob, error) {
+	return f.ToggleIfUnchanged(ctx, id, enabled, "")
+}
+
+// ToggleIfUnchanged 在给定 expectedUpdatedAt 时于锁内原子核验任务未被修改后再切换启停状态。
+func (f *AgentFacade) ToggleIfUnchanged(ctx context.Context, id string, enabled bool, expectedUpdatedAt string) (contract.ScheduledJob, error) {
+	if err := f.check(ctx); err != nil {
+		return contract.ScheduledJob{}, err
+	}
+	return f.service.toggle(ctx, id, enabled, expectedUpdatedAt)
 }
 
 // Delete 由 Ely 经审批后删除指定定时任务（运行中拒绝）。
 func (f *AgentFacade) Delete(ctx context.Context, id string) error {
+	return f.DeleteIfUnchanged(ctx, id, "")
+}
+
+// DeleteIfUnchanged 在给定 expectedUpdatedAt 时于锁内原子核验任务未被修改后再删除。
+func (f *AgentFacade) DeleteIfUnchanged(ctx context.Context, id, expectedUpdatedAt string) error {
 	if err := f.check(ctx); err != nil {
 		return err
 	}
-	return f.service.Delete(ctx, id)
+	return f.service.deleteWithExpected(ctx, id, expectedUpdatedAt)
 }
 
 // RunNow 由 Ely 经审批后立即异步触发一次执行（trigger 固定为 agent），支持 requestID 幂等重放。
 func (f *AgentFacade) RunNow(ctx context.Context, jobID, requestID string) (contract.ScheduledRun, error) {
+	return f.RunNowIfUnchanged(ctx, jobID, requestID, "")
+}
+
+// RunNowIfUnchanged 在给定 expectedUpdatedAt 时于锁内原子核验任务未被修改后再立即触发执行。
+func (f *AgentFacade) RunNowIfUnchanged(ctx context.Context, jobID, requestID, expectedUpdatedAt string) (contract.ScheduledRun, error) {
 	if err := f.check(ctx); err != nil {
 		return contract.ScheduledRun{}, err
 	}
-	return f.service.RunNow(ctx, jobID, "agent", requestID)
+	return f.service.runNowWithExpected(ctx, jobID, "agent", requestID, expectedUpdatedAt)
 }
 
 // RunCancel 由 Ely 经审批后中止指定运行中实例及其进程组。

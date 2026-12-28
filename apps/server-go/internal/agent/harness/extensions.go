@@ -19,10 +19,12 @@ import (
 	"elysian/server/internal/agent/jsonvalue"
 	"elysian/server/internal/agent/mcp"
 	"elysian/server/internal/agent/tools"
+	"elysian/server/internal/contract"
 )
 
 // Extensions 的资源由装配层构造并注入；Worker 永远不接触这些对象。
 type Extensions struct {
+	PrepareCronPlan func(ctx context.Context, toolName string, rawArgs []byte) (*contract.CronPlan, error)
 	MountRoot       string
 	InspectFileRoot func(context.Context, string, bool) (FileRootIdentity, error)
 	BuiltinSchemas  func() []tools.PublicSchema
@@ -300,6 +302,24 @@ func (e *Extensions) Prepare(ctx context.Context, s CapabilitySnapshot, o Operat
 		o.HostPlan = &plan
 		return o, nil
 	case "host_process_output", "host_process_cancel":
+		return o, nil
+	}
+	if o.Capability.Metadata.Domain == "cron" {
+		if o.Capability.ReadOnly {
+			return o, nil
+		}
+		if e.PrepareCronPlan == nil {
+			return o, nil
+		}
+		plan, err := e.PrepareCronPlan(ctx, o.Capability.Name, []byte(o.ArgumentsJSON))
+		if err != nil {
+			return o, err
+		}
+		if plan == nil {
+			return o, bad("cron-plan", "缺少定时任务审批计划")
+		}
+		o.CronPlan = plan
+		o.Access = nil
 		return o, nil
 	}
 	if s.AuthorizationMode == AuthorizationOnDemand {

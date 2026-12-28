@@ -18,6 +18,7 @@ import (
 	"elysian/server/internal/agent/harness/workspace"
 	"elysian/server/internal/agent/toolmeta"
 	"elysian/server/internal/agent/tools"
+	"elysian/server/internal/contract"
 )
 
 type ToolInvoker interface {
@@ -32,6 +33,7 @@ type ToolHost interface {
 }
 
 type Deps struct {
+	PrepareCronPlan       func(ctx context.Context, toolName string, rawArgs []byte) (*contract.CronPlan, error)
 	StopHostProcesses     func(string)
 	Approver              func(context.Context) *hostexec.Approval
 	ApprovalActive        func(hostexec.Approval) bool

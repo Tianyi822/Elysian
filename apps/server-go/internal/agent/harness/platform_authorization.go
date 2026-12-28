@@ -31,6 +31,15 @@ func authorizeOperationScope(s CapabilitySnapshot, o Operation) error {
 			return nil
 		}
 	}
+	if c.Metadata.Domain == "cron" {
+		if c.ReadOnly {
+			return nil
+		}
+		if o.CronPlan == nil {
+			return bad("cron-plan", "缺少定时任务审批计划")
+		}
+		return nil
+	}
 	args, err := jsonvalue.Object([]byte(o.ArgumentsJSON))
 	if err != nil {
 		return err

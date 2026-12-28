@@ -452,17 +452,30 @@ func (m *Manager) Decide(ctx context.Context, id, decision string) (Approval, er
 			return &Error{Status: 409, Code: "run-state-conflict", Message: "运行已不在审批等待状态"}
 		}
 		if decision == "approved" {
-			if a.Operation.Capability.Metadata.Domain == "host" {
+			if domain := a.Operation.Capability.Metadata.Domain; domain == "host" || domain == "cron" {
 				if m.deps.Approver == nil {
+					if domain == "cron" {
+						return bad("cron-approval", "缺少面板登录身份")
+					}
 					return bad("host-approval", "缺少面板登录身份")
 				}
 				a.Human = m.deps.Approver(ctx)
 				if a.Human == nil {
+					if domain == "cron" {
+						return bad("cron-approval", "请在面板中确认本次定时任务操作")
+					}
 					return bad("host-approval", "请在面板中确认本次终端操作")
 				}
-				a.Human.Digest = hstate.DigestJSON(a.Operation.ArgumentsJSON)
-				if p := a.Operation.HostPlan; p != nil {
-					a.Human.Digest = p.Digest
+				if domain == "cron" {
+					if a.Operation.CronPlan == nil || a.Operation.CronPlan.Digest == "" {
+						return bad("cron-plan", "缺少定时任务审批计划")
+					}
+					a.Human.Digest = a.Operation.CronPlan.Digest
+				} else {
+					a.Human.Digest = hstate.DigestJSON(a.Operation.ArgumentsJSON)
+					if p := a.Operation.HostPlan; p != nil {
+						a.Human.Digest = p.Digest
+					}
 				}
 				a.Human.ExpiresAt = a.ExpiresAt
 			}

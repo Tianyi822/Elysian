@@ -335,7 +335,7 @@ func (a *agentExecution) resolveInvocationLocked(ctx, dbCtx context.Context, exe
 			return err
 		}
 		if preparer, ok := m.deps.Catalog.(operationPreparer); ok {
-			if a.run.Snapshot.AuthorizationMode == AuthorizationOnDemand || c.Name == "host_exec" {
+			if a.run.Snapshot.AuthorizationMode == AuthorizationOnDemand || c.Name == "host_exec" || c.Metadata.Domain == "cron" {
 				m.mu.Unlock()
 				*o, err = preparer.Prepare(ctx, *a.run.Snapshot, *o)
 				m.mu.Lock()
@@ -357,6 +357,26 @@ func (a *agentExecution) resolveInvocationLocked(ctx, dbCtx context.Context, exe
 				}
 				return err
 			}
+		}
+		if c.Metadata.Domain == "cron" && !c.ReadOnly && o.CronPlan == nil && m.deps.PrepareCronPlan != nil {
+			m.mu.Unlock()
+			plan, planErr := m.deps.PrepareCronPlan(ctx, c.Name, []byte(o.ArgumentsJSON))
+			m.mu.Lock()
+			current, readErr := m.store.Get(dbCtx, run.ID)
+			if readErr != nil {
+				return storageFailure(readErr)
+			}
+			if m.closed || current.CancelRequestedAt != "" || current.Status != StateRunning || ctx.Err() != nil {
+				return context.Canceled
+			}
+			if planErr != nil {
+				return planErr
+			}
+			if plan == nil {
+				return bad("cron-plan", "缺少定时任务审批计划")
+			}
+			o.CronPlan = plan
+			o.Access = nil
 		}
 
 		if o.Access != nil && o.Execution != nil {
@@ -519,7 +539,7 @@ func (a *agentExecution) consumeApprovalLocked(ctx, dbCtx context.Context, execu
 		o.ApprovalID = m.deps.NewID()
 		approval := Approval{Kind: "operation", WorkflowID: run.WorkflowID, WorkflowStepID: run.WorkflowStepID, WorkflowAttempt: run.WorkflowAttempt, ID: o.ApprovalID, RunID: o.RunID, OperationID: o.ID, Status: "pending", CreatedAt: o.CreatedAt, ExpiresAt: stamp(m.deps.Now().Add(24 * time.Hour)), Operation: *o}
 		approval.ScopeID, approval.NodeID = run.ScopeID, run.NodeID
-		if o.Capability.Metadata.Domain == "host" {
+		if o.Capability.Metadata.Domain == "host" || o.Capability.Metadata.Domain == "cron" {
 			approval.ExpiresAt = stamp(m.deps.Now().Add(5 * time.Minute))
 		}
 		approval.Access = o.Access
@@ -559,8 +579,11 @@ func (a *agentExecution) consumeApprovalLocked(ctx, dbCtx context.Context, execu
 			return false, nil, bad("approval-invalid", "审批已失效或操作发生变化")
 		}
 		approval = &aa
-		if o.Capability.Metadata.Domain == "host" {
+		if o.Capability.Metadata.Domain == "host" || o.Capability.Metadata.Domain == "cron" {
 			if aa.Human == nil {
+				if o.Capability.Metadata.Domain == "cron" {
+					return false, nil, bad("cron-approval", "必须由面板用户确认本次定时任务操作")
+				}
 				return false, nil, bad("host-approval", "必须由面板用户确认本次终端操作")
 			}
 		}

@@ -67,6 +67,7 @@ var Capabilities = map[string]CapabilityRule{
 		AgentImports: []string{Agent + "toolmeta"},
 		RequireTests: true,
 	},
+	Tools + "/cron":     {Domain: Internal + "cron", RequireTests: true},
 	Tools + "/docker":   {Domain: Internal + "docker", RequireTests: true},
 	Tools + "/files":    {Domain: Internal + "files", RequireTests: true},
 	Tools + "/firewall": {Domain: Internal + "firewall", RequireTests: true},

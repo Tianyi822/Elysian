@@ -12,6 +12,7 @@ import (
 	"elysian/server/internal/agent/harness/model"
 	"elysian/server/internal/agent/mcp"
 	"elysian/server/internal/agent/tools"
+	"elysian/server/internal/contract"
 )
 
 type RevisionRef struct {
@@ -120,6 +121,7 @@ type OperationFileChange struct {
 
 type Operation struct {
 	HostPlan                *hostexec.Plan          `json:"hostPlan,omitempty"`
+	CronPlan                *contract.CronPlan      `json:"cronPlan,omitempty"`
 	Human                   *hostexec.Approval      `json:"human,omitempty"`
 	Recovery                *RunRecovery            `json:"recovery,omitempty"`
 	Preparation             *RuntimePreparation     `json:"preparation,omitempty"`
