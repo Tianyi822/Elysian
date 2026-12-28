@@ -63,7 +63,7 @@ describe('模板外壳', () => {
     await user.click(screen.getByRole('button', { name: '打开主导航' }))
     expect(within(screen.getByRole('dialog', { name: '主导航' })).getByTitle(name)).toHaveTextContent(name)
   })
-  it('侧边栏包含仪表盘、安全、Docker、数据库、文件管理、平台日志、终端、网站、Ely 智能体与设置十项', () => {
+  it('侧边栏包含仪表盘、安全、Docker、数据库、文件管理、平台日志、终端、网站、定时任务、Ely 智能体与设置十一项', () => {
     renderApp('/')
     const nav = screen.getByRole('navigation', { name: '主导航' })
     const links = within(nav).getAllByRole('link')
@@ -77,6 +77,7 @@ describe('模板外壳', () => {
       '平台日志',
       '终端',
       '网站',
+      '定时任务',
       'Ely 智能体',
       '设置',
     ])

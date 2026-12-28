@@ -227,6 +227,7 @@ describe('cronStore 批量执行回执、会话清理与局部刷新', () => {
     expect(useCronStore.getState().status).toBe('ready')
     expect(useCronStore.getState().jobs).toEqual([seedJob])
     expect(useCronStore.getState().errorMessage).toBe('静默刷新网络中断')
+    expect(useMessageStore.getState().messages).toHaveLength(1)
   })
 
   it('按顺序偏移追加日志页并在 offset=0 时重置', async () => {

@@ -66,6 +66,17 @@ describe('路由表', () => {
     expect(screen.queryByRole('group', { name: '网站页签' })).not.toBeInTheDocument()
   })
 
+  it('/cron 渲染定时任务页并执行访问权限检查', async () => {
+    renderApp('/cron')
+    expect(await screen.findByRole('heading', { level: 1, name: '定时任务' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: '定时任务表' })).toBeInTheDocument()
+
+    const gateway = createMockGateway({ eventStream: 'memory', eventIntervalMs: 60_000 })
+    vi.spyOn(gateway.session, 'canView').mockResolvedValue(false)
+    renderApp('/cron', { gateway })
+    expect(await screen.findByText('无权限查看「定时任务」')).toBeInTheDocument()
+  })
+
   it('账号安全页签渲染密码表单和设置导航', async () => {
     renderApp('/settings?tab=account')
     expect(await screen.findByRole('heading', { level: 1, name: '设置' })).toBeInTheDocument()

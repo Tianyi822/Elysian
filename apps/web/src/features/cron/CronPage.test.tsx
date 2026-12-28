@@ -1,0 +1,262 @@
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ScheduledJob, ScheduledJobListReport } from '@elysian/contracts'
+import { createMockGateway } from '../../adapters/mock/gateway'
+import type { ElysianGateway } from '../../contracts/adapters'
+import { useCronStore } from '../../stores/cronStore'
+import { useMessageStore } from '../../stores/messageStore'
+import { clearPrivateDisplays } from '../../stores/sessionCleanup'
+import { renderApp } from '../../test/renderApp'
+
+function makeJob(overrides: Partial<ScheduledJob> & Pick<ScheduledJob, 'id' | 'name'>): ScheduledJob {
+  return {
+    description: '测试任务说明',
+    enabled: true,
+    schedule: '0 3 * * *',
+    payload: { mode: 'inline', runtime: 'bash', content: 'echo ok' },
+    runAs: 'root',
+    workingDir: '/tmp',
+    timeoutSeconds: 300,
+    overlapPolicy: 'skip',
+    env: [],
+    nextRunAt: '2026-12-29T03:00:00+08:00',
+    lastRun: null,
+    createdAt: '2026-12-28T00:00:00.000Z',
+    updatedAt: '2026-12-28T00:00:00.000Z',
+    ...overrides,
+  }
+}
+
+function gatewayWithCron(overrides: Partial<ElysianGateway['cron']> = {}): ElysianGateway {
+  const base = createMockGateway({ eventStream: 'memory', eventIntervalMs: 60_000 })
+  Object.assign(base.cron, overrides)
+  return base
+}
+
+function setVisibility(state: DocumentVisibilityState) {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
+  Object.defineProperty(document, 'hidden', { configurable: true, value: state === 'hidden' })
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+
+beforeEach(() => {
+  clearPrivateDisplays()
+  useMessageStore.setState(useMessageStore.getInitialState())
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+})
+
+describe('定时任务页面', () => {
+  it('侧边栏包含「定时任务」，/cron 渲染 EasyUI DataTable 与演示数据标识', async () => {
+    renderApp('/cron')
+    const nav = await screen.findByRole('navigation', { name: '主导航' })
+    const cronLink = within(nav).getByRole('link', { name: '定时任务' })
+    expect(cronLink).toHaveAttribute('href', '/cron')
+    expect(cronLink).toHaveAttribute('aria-current', 'page')
+
+    const tableRegion = await screen.findByRole('region', { name: '定时任务表' })
+    expect(tableRegion).toHaveClass('easyui-data-table')
+    expect(screen.getByText('演示数据')).toHaveAttribute('role', 'status')
+    expect(within(tableRegion).getByRole('searchbox', { name: /搜索名称/ })).toBeInTheDocument()
+    expect(within(tableRegion).getByRole('group', { name: '任务状态筛选' })).toBeInTheDocument()
+    expect(within(tableRegion).getByRole('button', { name: '新建任务' })).toBeInTheDocument()
+    expect(within(tableRegion).getByText('日志与临时文件清理')).toBeInTheDocument()
+    expect(within(tableRegion).getByRole('switch', { name: '启用任务 日志与临时文件清理' })).toBeChecked()
+  })
+
+  it('无权限访问 /cron 时渲染 NoPermissionState', async () => {
+    const base = createMockGateway({ eventStream: 'memory', eventIntervalMs: 60_000 })
+    vi.spyOn(base.session, 'canView').mockImplementation(async (area) => area !== 'cron')
+    renderApp('/cron', { gateway: base })
+
+    expect(await screen.findByText('无权限查看「定时任务」')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '定时任务表' })).not.toBeInTheDocument()
+  })
+
+  it('首次加载失败显示 ErrorState，点击重试可恢复列表', async () => {
+    const user = userEvent.setup()
+    const seedJob = makeJob({ id: 'job-recover', name: '恢复后任务' })
+    const listJobs = vi.fn<ElysianGateway['cron']['listJobs']>()
+      .mockRejectedValueOnce(new Error('调度器暂不可用'))
+      .mockResolvedValueOnce({ jobs: [seedJob], timezone: 'Asia/Shanghai' })
+
+    renderApp('/cron', { gateway: gatewayWithCron({ listJobs }) })
+    expect(await screen.findByRole('region', { name: '定时任务加载失败' })).toBeInTheDocument()
+    expect(screen.getByText('调度器暂不可用')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    expect(await screen.findByText('恢复后任务')).toBeInTheDocument()
+    expect(listJobs).toHaveBeenCalledTimes(2)
+  })
+
+  it('支持 toolbarNavigation 状态筛选与内建搜索过滤', async () => {
+    const user = userEvent.setup()
+    renderApp('/cron')
+    const table = await screen.findByRole('region', { name: '定时任务表' })
+
+    const filterGroup = within(table).getByRole('group', { name: '任务状态筛选' })
+    expect(within(filterGroup).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      '全部',
+      '已启用',
+      '已停用',
+    ])
+
+    await user.click(within(filterGroup).getByRole('button', { name: '已停用' }))
+    expect(within(table).getByText('数据库每日备份脚本')).toBeInTheDocument()
+    expect(within(table).queryByText('站点健康巡检')).not.toBeInTheDocument()
+
+    await user.click(within(filterGroup).getByRole('button', { name: '全部' }))
+    const search = within(table).getByRole('searchbox')
+    await user.type(search, 'python3')
+    // searchText 应覆盖描述/表达式/脚本/账号等非直接展示字段
+    await user.clear(search)
+    await user.type(search, 'TARGET_ENV')
+    expect(within(table).getByText('站点健康巡检')).toBeInTheDocument()
+    await waitFor(() => expect(within(table).queryByText('数据库每日备份脚本')).not.toBeInTheDocument())
+  })
+
+  it('ToggleSwitch 切换单个任务启用状态', async () => {
+    const user = userEvent.setup()
+    renderApp('/cron')
+    const table = await screen.findByRole('region', { name: '定时任务表' })
+    const toggle = within(table).getByRole('switch', { name: '启用任务 站点健康巡检' })
+    expect(toggle).toBeChecked()
+
+    await user.click(toggle)
+    await waitFor(() => expect(toggle).not.toBeChecked())
+  })
+
+  it('多选 TableBatchActions 批量删除遇首错中断并展示逐项结果与汇总提示', async () => {
+    const user = userEvent.setup()
+    const j1 = makeJob({ id: 'j-1', name: '任务甲' })
+    const j2 = makeJob({ id: 'j-2', name: '任务乙' })
+    const j3 = makeJob({ id: 'j-3', name: '任务丙' })
+    const deleteJob = vi.fn<ElysianGateway['cron']['deleteJob']>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('该任务正在运行中，请先停止后再删除'))
+      .mockResolvedValueOnce(undefined)
+
+    const gateway = gatewayWithCron({
+      listJobs: vi.fn(async () => ({ jobs: [j1, j2, j3], timezone: 'Asia/Shanghai' })),
+      deleteJob,
+    })
+    renderApp('/cron', { gateway })
+    const table = await screen.findByRole('region', { name: '定时任务表' })
+
+    await user.click(within(table).getByRole('checkbox', { name: '选择 任务甲' }))
+    await user.click(within(table).getByRole('checkbox', { name: '选择 任务乙' }))
+    await user.click(within(table).getByRole('checkbox', { name: '选择 任务丙' }))
+
+    expect(within(table).getByText('已选 3 项')).toBeInTheDocument()
+    await user.click(within(table).getByRole('button', { name: '批量删除' }))
+    const dialog = await screen.findByRole('dialog', { name: '确认批量删除？' })
+    await user.click(within(dialog).getByRole('button', { name: '确认批量删除' }))
+
+    await waitFor(() => expect(deleteJob).toHaveBeenCalledTimes(2))
+    expect(deleteJob).toHaveBeenNthCalledWith(1, 'j-1')
+    expect(deleteJob).toHaveBeenNthCalledWith(2, 'j-2')
+
+    const reportDialog = await screen.findByRole('dialog', { name: '批量删除结果' })
+    const reportItems = within(reportDialog).getAllByRole('listitem').map((el) => el.textContent)
+    expect(reportItems[0]).toMatch(/任务甲.*成功/)
+    expect(reportItems[1]).toMatch(/任务乙.*失败.*该任务正在运行中/)
+    expect(reportItems[2]).toMatch(/任务丙.*未执行/)
+    expect(useMessageStore.getState().messages[0]?.tone).toBe('danger')
+    expect(useMessageStore.getState().messages[0]?.message).toContain('成功 1、失败 1')
+  })
+
+  it('存在 running 任务时可见页每 2 秒静默刷新，隐藏页暂停，失败不弹出全局 toast', async () => {
+    vi.useFakeTimers()
+    try {
+      const runningJob = makeJob({
+        id: 'job-running',
+        name: '运行中任务',
+        lastRun: {
+          id: 'run-1',
+          trigger: 'manual',
+          status: 'running',
+          startedAt: '2026-12-28T05:00:00.000Z',
+          finishedAt: null,
+          durationMs: null,
+          exitCode: null,
+          errorSummary: null,
+        },
+      })
+      const listJobs = vi.fn<ElysianGateway['cron']['listJobs']>()
+        .mockResolvedValueOnce({ jobs: [runningJob], timezone: 'Asia/Shanghai' })
+        .mockResolvedValueOnce({ jobs: [runningJob], timezone: 'Asia/Shanghai' })
+        .mockRejectedValueOnce(new Error('网络波动'))
+
+      renderApp('/cron', { gateway: gatewayWithCron({ listJobs }) })
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      expect(listJobs).toHaveBeenCalledTimes(1)
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      expect(listJobs).toHaveBeenCalledTimes(2)
+
+      // 隐藏页面后不再触发轮询
+      act(() => { setVisibility('hidden') })
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000) })
+      expect(listJobs).toHaveBeenCalledTimes(2)
+
+      // 恢复可见后立即补跑一次，静默失败仅展示行内过期提示，不发全局通知
+      act(() => { setVisibility('visible') })
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(listJobs).toHaveBeenCalledTimes(3)
+      expect(useCronStore.getState().jobs).toHaveLength(1)
+      expect(screen.getByRole('alert')).toHaveTextContent('网络波动')
+      expect(useMessageStore.getState().messages).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('无 running 任务时不会周期性触发静默刷新', async () => {
+    vi.useFakeTimers()
+    try {
+      const report: ScheduledJobListReport = {
+        jobs: [makeJob({ id: 'job-idle', name: '空闲任务' })],
+        timezone: 'Asia/Shanghai',
+      }
+      const listJobs = vi.fn(async () => report)
+      renderApp('/cron', { gateway: gatewayWithCron({ listJobs }) })
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      expect(listJobs).toHaveBeenCalledTimes(1)
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+      expect(listJobs).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('点击批量启用与批量停用调用对应 store 动作并更新表格状态', async () => {
+    const user = userEvent.setup()
+    const j1 = makeJob({ id: 'j-a', name: '启用目标A', enabled: false })
+    const j2 = makeJob({ id: 'j-b', name: '启用目标B', enabled: false })
+    const setEnabled = vi.fn<ElysianGateway['cron']['setEnabled']>(async (id, enabled) =>
+      makeJob({ id, name: id === 'j-a' ? '启用目标A' : '启用目标B', enabled }),
+    )
+    renderApp('/cron', {
+      gateway: gatewayWithCron({
+        listJobs: vi.fn(async () => ({ jobs: [j1, j2], timezone: 'Asia/Shanghai' })),
+        setEnabled,
+      }),
+    })
+    const table = await screen.findByRole('region', { name: '定时任务表' })
+    await user.click(within(table).getByRole('checkbox', { name: '选择 启用目标A' }))
+    await user.click(within(table).getByRole('checkbox', { name: '选择 启用目标B' }))
+    await user.click(within(table).getByRole('button', { name: '批量启用' }))
+    const dialog = await screen.findByRole('dialog', { name: '确认批量启用？' })
+    await user.click(within(dialog).getByRole('button', { name: '确认批量启用' }))
+
+    await waitFor(() => expect(setEnabled).toHaveBeenCalledTimes(2))
+    expect(setEnabled).toHaveBeenNthCalledWith(1, 'j-a', true)
+    expect(setEnabled).toHaveBeenNthCalledWith(2, 'j-b', true)
+    await user.click(within(await screen.findByRole('dialog', { name: '批量启用结果' })).getByRole('button', { name: '关闭' }))
+
+    fireEvent.click(within(table).getByRole('switch', { name: '启用任务 启用目标A' }))
+    await waitFor(() => expect(setEnabled).toHaveBeenLastCalledWith('j-a', false))
+  })
+})

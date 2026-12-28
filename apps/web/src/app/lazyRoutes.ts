@@ -32,6 +32,7 @@ export const importers = {
   logs: sharedImport(() => import('../features/logs/LogsPage')),
   terminal: sharedImport(() => import('../features/terminal/TerminalPage')),
   websites: sharedImport(() => import('../features/websites/WebsitesPage')),
+  cron: sharedImport(() => import('../features/cron/CronPage')),
   agent: sharedImport(() => import('../features/agent/AgentChatPage')),
   settings: sharedImport(() => import('../features/settings/SettingsPage')),
 } as const
@@ -45,5 +46,6 @@ export const FilesPage = importers.files.page(m => m.FilesPage)
 export const LogsPage = importers.logs.page(m => m.LogsPage)
 export const TerminalPage = importers.terminal.page(m => m.TerminalPage)
 export const WebsitesPage = importers.websites.page(m => m.WebsitesPage)
+export const CronPage = importers.cron.page(m => m.CronPage)
 export const AgentChatPage = importers.agent.page(m => m.AgentChatPage)
 export const SettingsPage = importers.settings.page(m => m.SettingsPage)

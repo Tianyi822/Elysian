@@ -55,10 +55,10 @@ type CronState = {
   deleteJob: (gateway: ElysianGateway, jobId: string) => Promise<boolean>
   runNow: (gateway: ElysianGateway, jobId: string, requestId?: string) => Promise<ScheduledRun | undefined>
   cancelRun: (gateway: ElysianGateway, jobId: string, runId: string) => Promise<ScheduledRun | undefined>
-  loadRuns: (gateway: ElysianGateway, jobId: string, limit?: number) => Promise<readonly ScheduledRun[] | undefined>
-  loadRunLogs: (gateway: ElysianGateway, jobId: string, runId: string, offset?: number) => Promise<CronRunLogsPage | undefined>
-  batchSetEnabled: (gateway: ElysianGateway, jobIds: readonly string[], enabled: boolean) => Promise<CronBatchReceipt>
-  batchDelete: (gateway: ElysianGateway, jobIds: readonly string[]) => Promise<CronBatchReceipt>
+  loadRuns: (gateway: ElysianGateway, jobId: string, limit?: number, options?: { silent?: boolean }) => Promise<readonly ScheduledRun[] | undefined>
+  loadRunLogs: (gateway: ElysianGateway, jobId: string, runId: string, offset?: number, options?: { silent?: boolean }) => Promise<CronRunLogsPage | undefined>
+  batchSetEnabled: (gateway: ElysianGateway, jobIds: readonly string[], enabled: boolean, options?: { notify?: boolean }) => Promise<CronBatchReceipt>
+  batchDelete: (gateway: ElysianGateway, jobIds: readonly string[], options?: { notify?: boolean }) => Promise<CronBatchReceipt>
 }
 
 function notify(message: string, tone: 'success' | 'danger' = 'success'): void {
@@ -138,6 +138,7 @@ export const useCronStore = create<CronState>((set, get) => {
     jobIds: readonly string[],
     busyKey: 'togglingIds' | 'runningActionIds',
     executeOne: (id: string) => Promise<() => void>,
+    options?: { notify?: boolean },
   ): Promise<CronBatchReceipt> {
     const targets = freezeTargets(jobIds)
     const current = mutations.capture()
@@ -206,7 +207,7 @@ export const useCronStore = create<CronState>((set, get) => {
     }
 
     const receipt = buildReceipt(action, items, stoppedEarly)
-    if (current() && targets.length > 0) {
+    if (options?.notify !== false && current() && targets.length > 0) {
       notify(
         `${batchActionLabel(action)}：成功 ${receipt.succeededCount}、失败 ${receipt.failedCount}、未执行 ${receipt.pendingCount}`,
         receipt.failedCount > 0 ? 'danger' : 'success',
@@ -265,7 +266,7 @@ export const useCronStore = create<CronState>((set, get) => {
             status: hadData ? 'ready' : 'error',
             errorMessage: message,
           })
-          if (hadData) notify(message, 'danger')
+          if (hadData && !options?.silent) notify(message, 'danger')
         } finally {
           if (pendingLoad === operation) {
             pendingLoad = undefined
@@ -399,7 +400,7 @@ export const useCronStore = create<CronState>((set, get) => {
       }
     },
 
-    async loadRuns(gateway, jobId, limit) {
+    async loadRuns(gateway, jobId, limit, options) {
       const seq = (runsSeqByJob.get(jobId) ?? 0) + 1
       runsSeqByJob.set(jobId, seq)
       const isActive = runsGuard.capture()
@@ -411,14 +412,14 @@ export const useCronStore = create<CronState>((set, get) => {
         }))
         return runs
       } catch (error) {
-        if (isActive() && runsSeqByJob.get(jobId) === seq) {
+        if (!options?.silent && isActive() && runsSeqByJob.get(jobId) === seq) {
           notify(messageOf(error, '读取执行历史失败'), 'danger')
         }
         return undefined
       }
     },
 
-    async loadRunLogs(gateway, jobId, runId, offset = 0) {
+    async loadRunLogs(gateway, jobId, runId, offset = 0, options) {
       const seq = (logsSeqByRun.get(runId) ?? 0) + 1
       logsSeqByRun.set(runId, seq)
       const isActive = logsGuard.capture()
@@ -437,30 +438,30 @@ export const useCronStore = create<CronState>((set, get) => {
         })
         return page
       } catch (error) {
-        if (isActive() && logsSeqByRun.get(runId) === seq) {
+        if (!options?.silent && isActive() && logsSeqByRun.get(runId) === seq) {
           notify(messageOf(error, '读取执行日志失败'), 'danger')
         }
         return undefined
       }
     },
 
-    batchSetEnabled(gateway, jobIds, enabled) {
+    batchSetEnabled(gateway, jobIds, enabled, options) {
       return runBatch(enabled ? 'enable' : 'disable', jobIds, 'togglingIds', async (id) => {
         const updated = await gateway.cron.setEnabled(id, enabled)
         return () => set((state) => ({
           jobs: state.jobs.map((job) => (job.id === updated.id ? updated : job)),
         }))
-      })
+      }, options)
     },
 
-    batchDelete(gateway, jobIds) {
+    batchDelete(gateway, jobIds, options) {
       return runBatch('delete', jobIds, 'runningActionIds', async (id) => {
         await gateway.cron.deleteJob(id)
         return () => set((state) => ({
           jobs: state.jobs.filter((job) => job.id !== id),
           runsByJob: withoutJobRuns(state.runsByJob, id),
         }))
-      })
+      }, options)
     },
   }
 })

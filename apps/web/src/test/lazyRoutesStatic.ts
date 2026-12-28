@@ -10,6 +10,7 @@ import { FilesPage } from '../features/files/FilesPage'
 import { LogsPage } from '../features/logs/LogsPage'
 import { TerminalPage } from '../features/terminal/TerminalPage'
 import { WebsitesPage } from '../features/websites/WebsitesPage'
+import { CronPage } from '../features/cron/CronPage'
 import { AgentChatPage } from '../features/agent/AgentChatPage'
 import { SettingsPage } from '../features/settings/SettingsPage'
 
@@ -23,6 +24,7 @@ export {
   LogsPage,
   TerminalPage,
   WebsitesPage,
+  CronPage,
   AgentChatPage,
   SettingsPage,
 }
@@ -37,6 +39,7 @@ export const importers = {
   logs: async () => ({ LogsPage }),
   terminal: async () => ({ TerminalPage }),
   websites: async () => ({ WebsitesPage }),
+  cron: async () => ({ CronPage }),
   agent: async () => ({ AgentChatPage }),
   settings: async () => ({ SettingsPage }),
 } as const

@@ -32,6 +32,7 @@ export {
   CircleHelp,
   CircleMinus,
   ClipboardPaste,
+  Clock,
   Container,
   Copy,
   Database,

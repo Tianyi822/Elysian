@@ -1,4 +1,4 @@
-import { Bot, Container, Database, FolderTree, Globe, LayoutDashboard, ScrollText, Settings, ShieldCheck, Terminal } from '../components/icons'
+import { Bot, Clock, Container, Database, FolderTree, Globe, LayoutDashboard, ScrollText, Settings, ShieldCheck, Terminal } from '../components/icons'
 import type { IconComponent } from '../components/icons'
 
 export type NavItem = {
@@ -22,6 +22,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { to: '/logs', label: '平台日志', icon: ScrollText },
   { to: '/terminals', label: '终端', icon: Terminal },
   { to: '/websites', label: '网站', icon: Globe },
+  { to: '/cron', label: '定时任务', icon: Clock },
   { to: '/agent', label: 'Ely 智能体', icon: Bot },
   { to: '/settings', label: '设置', icon: Settings },
 ]

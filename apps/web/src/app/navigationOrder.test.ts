@@ -44,6 +44,7 @@ describe('导航顺序合并', () => {
       '/files',
       '/logs',
       '/terminals',
+      '/cron',
       '/agent',
       '/settings',
     ])

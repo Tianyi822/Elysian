@@ -7,6 +7,7 @@ import {
   AgentChatPage,
   AppShell,
   ContainerPage,
+  CronPage,
   DashboardPage,
   DatabasePage,
   FilesPage,
@@ -153,6 +154,14 @@ export const routes: RouteObject[] = [
         element: (
           <RequireArea area="websites" title="网站">
             <WebsitesPage />
+          </RequireArea>
+        ),
+      },
+      {
+        path: 'cron',
+        element: (
+          <RequireArea area="cron" title="定时任务">
+            <CronPage />
           </RequireArea>
         ),
       },

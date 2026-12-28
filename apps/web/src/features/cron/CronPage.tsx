@@ -1,0 +1,163 @@
+import { useEffect, useState } from 'react'
+import type { ScheduledJob } from '@elysian/contracts'
+import { useGateway } from '../../adapters/GatewayProvider'
+import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { DemoBadge } from '../../components/DemoBadge'
+import { deferredView } from '../../components/deferredView'
+import { ErrorState, LoadingState } from '../../components/states/StateViews'
+import { StaleDataBanner } from '../../components/states/StaleDataBanner'
+import { useSilentPolling } from '../../components/useSilentPolling'
+import { useCronStore } from '../../stores/cronStore'
+import { isDockerRuntime } from '../../utils/isDockerRuntime'
+import { CronTablePanel } from './CronTablePanel'
+
+const CronJobDialog = deferredView(() => import('./CronJobDialog').then((m) => m.CronJobDialog))
+const CronDetailSheet = deferredView(() => import('./CronDetailSheet').then((m) => m.CronDetailSheet))
+
+/**
+ * 定时任务管理页：组合四态、局部刷新、运行中可见轮询（每 2 秒静默刷新）、
+ * 演示状态徽标，并按需加载新建/编辑弹窗与详情日志抽屉。
+ */
+export function CronPage() {
+  const gateway = useGateway()
+  const status = useCronStore((s) => s.status)
+  const jobs = useCronStore((s) => s.jobs)
+  const timezone = useCronStore((s) => s.timezone)
+  const refreshing = useCronStore((s) => s.refreshing)
+  const errorMessage = useCronStore((s) => s.errorMessage)
+  const filter = useCronStore((s) => s.filter)
+  const togglingIds = useCronStore((s) => s.togglingIds)
+  const runningActionIds = useCronStore((s) => s.runningActionIds)
+
+  const load = useCronStore((s) => s.load)
+  const setFilter = useCronStore((s) => s.setFilter)
+  const setEnabled = useCronStore((s) => s.setEnabled)
+  const deleteJob = useCronStore((s) => s.deleteJob)
+  const runNow = useCronStore((s) => s.runNow)
+  const cancelRun = useCronStore((s) => s.cancelRun)
+  const batchSetEnabled = useCronStore((s) => s.batchSetEnabled)
+  const batchDelete = useCronStore((s) => s.batchDelete)
+
+  const [dialogTarget, setDialogTarget] = useState<ScheduledJob | null | undefined>(undefined)
+  const [detailJobId, setDetailJobId] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<ScheduledJob | null>(null)
+
+  useEffect(() => {
+    void load(gateway, { silent: true })
+  }, [gateway, load])
+
+  const hasRunning = jobs.some((job) => job.lastRun?.status === 'running')
+  useSilentPolling(
+    async () => {
+      await load(gateway, { silent: true })
+      const err = useCronStore.getState().errorMessage
+      if (err) throw new Error(err)
+    },
+    {
+      intervalMs: 2000,
+      enabled: status === 'ready' && hasRunning,
+      pauseOnHidden: true,
+      scope: gateway,
+    },
+  )
+
+  const detailJob = detailJobId ? jobs.find((job) => job.id === detailJobId) ?? null : null
+  const deleting = deleteTarget ? runningActionIds.includes(deleteTarget.id) : false
+
+  if (status === 'loading' || status === 'idle') {
+    return <LoadingState label="正在加载定时任务…" />
+  }
+
+  if (status === 'error') {
+    return (
+      <ErrorState
+        title="定时任务加载失败"
+        description={errorMessage}
+        onRetry={() => void load(gateway)}
+      />
+    )
+  }
+
+  return (
+    <div className="space-y-4">
+      {errorMessage ? (
+        <StaleDataBanner error={errorMessage} onRetry={() => void load(gateway)} />
+      ) : null}
+
+      {!isDockerRuntime() ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 panel-surface px-4 py-3">
+          <DemoBadge />
+          {timezone ? <span className="text-xs text-fg-muted">时区：{timezone}</span> : null}
+        </div>
+      ) : timezone ? (
+        <p className="text-xs text-fg-muted">调度时区：{timezone}</p>
+      ) : null}
+
+      <CronTablePanel
+        jobs={jobs}
+        timezone={timezone}
+        filter={filter}
+        onFilterChange={setFilter}
+        refreshing={refreshing}
+        togglingIds={togglingIds}
+        runningActionIds={runningActionIds}
+        onRefresh={() => void load(gateway)}
+        onCreate={() => setDialogTarget(null)}
+        onEdit={(job) => {
+          setDetailJobId(null)
+          setDialogTarget(job)
+        }}
+        onViewDetail={(job) => setDetailJobId(job.id)}
+        onToggleEnabled={(job, next) => void setEnabled(gateway, job.id, next)}
+        onRunNow={(job) => void runNow(gateway, job.id)}
+        onCancelRun={(job, runId) => void cancelRun(gateway, job.id, runId)}
+        onDelete={(job) => setDeleteTarget(job)}
+        onBatchSetEnabled={(ids, next) => batchSetEnabled(gateway, ids, next, { notify: false })}
+        onBatchDelete={(ids) => batchDelete(gateway, ids, { notify: false })}
+      />
+
+      {dialogTarget !== undefined ? (
+        <CronJobDialog
+          job={dialogTarget}
+          closeLoading={() => setDialogTarget(undefined)}
+          onClose={() => setDialogTarget(undefined)}
+        />
+      ) : null}
+
+      {detailJob ? (
+        <CronDetailSheet
+          job={detailJob}
+          timezone={timezone}
+          closeLoading={() => setDetailJobId(null)}
+          onClose={() => setDetailJobId(null)}
+          onEdit={(job) => {
+            setDetailJobId(null)
+            setDialogTarget(job)
+          }}
+          onDelete={(job) => setDeleteTarget(job)}
+        />
+      ) : null}
+
+      {deleteTarget ? (
+        <ConfirmDialog
+          title={`删除定时任务「${deleteTarget.name}」？`}
+          description={<p className="mt-2 text-xs text-fg-muted">删除后将移除该任务及其执行历史与日志，且无法恢复。</p>}
+          confirmLabel="确认删除"
+          danger
+          busy={deleting}
+          blockCloseWhileBusy
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={() => {
+            const targetId = deleteTarget.id
+            void deleteJob(gateway, targetId).then((removed) => {
+              if (removed) {
+                setDeleteTarget(null)
+                setDetailJobId((current) => (current === targetId ? null : current))
+              }
+            })
+          }}
+        />
+      ) : null}
+    </div>
+  )
+}

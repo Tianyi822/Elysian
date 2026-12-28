@@ -16,7 +16,7 @@ export function preloadDashboard() {
 const routes: Record<string, keyof typeof importers> = {
   '/': 'dashboard', '/security': 'security', '/docker': 'container', '/databases': 'database',
   '/files': 'files', '/logs': 'logs', '/terminals': 'terminal', '/websites': 'websites',
-  '/agent': 'agent', '/settings': 'settings',
+  '/cron': 'cron', '/agent': 'agent', '/settings': 'settings',
 }
 
 export function preloadRoute(path: string) {

@@ -1,0 +1,200 @@
+import * as Tooltip from '@radix-ui/react-tooltip'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ScheduledJob, ScheduledRun } from '@elysian/contracts'
+import { GatewayProvider } from '../../adapters/GatewayProvider'
+import { createMockGateway } from '../../adapters/mock/gateway'
+import type { ElysianGateway } from '../../contracts/adapters'
+import { useMessageStore } from '../../stores/messageStore'
+import { clearPrivateDisplays } from '../../stores/sessionCleanup'
+import { CronDetailSheet } from './CronDetailSheet'
+
+function makeJob(overrides: Partial<ScheduledJob> = {}): ScheduledJob {
+  return {
+    id: 'job-detail-1',
+    name: '日志巡检任务',
+    description: '每天检查应用日志与磁盘告警',
+    enabled: true,
+    schedule: '0 3 * * *',
+    payload: { mode: 'inline', runtime: 'bash', content: 'echo "check ok"' },
+    runAs: 'root',
+    workingDir: '/opt/elysian',
+    timeoutSeconds: 300,
+    overlapPolicy: 'skip',
+    env: [
+      { key: 'LOG_LEVEL', value: 'info', secret: false, hasValue: true },
+      { key: 'API_KEY', value: null, secret: true, hasValue: true },
+    ],
+    nextRunAt: '2026-12-29T03:00:00+08:00',
+    lastRun: {
+      id: 'run-1',
+      trigger: 'manual',
+      status: 'running',
+      startedAt: '2026-12-28T05:00:00.000Z',
+      finishedAt: null,
+      durationMs: null,
+      exitCode: null,
+      errorSummary: null,
+    },
+    createdAt: '2026-12-27T00:00:00.000Z',
+    updatedAt: '2026-12-28T05:00:00.000Z',
+    ...overrides,
+  }
+}
+
+function makeRun(overrides: Partial<ScheduledRun> = {}): ScheduledRun {
+  return {
+    id: 'run-1',
+    jobId: 'job-detail-1',
+    trigger: 'manual',
+    status: 'running',
+    startedAt: '2026-12-28T05:00:00.000Z',
+    finishedAt: null,
+    durationMs: null,
+    exitCode: null,
+    errorSummary: null,
+    logBytes: 24,
+    logTruncated: false,
+    ...overrides,
+  }
+}
+
+function renderSheet(job: ScheduledJob | null, overrides: Partial<ElysianGateway['cron']> = {}) {
+  const base = createMockGateway({ eventStream: 'memory', eventIntervalMs: 60_000 })
+  Object.assign(base.cron, overrides)
+  const gateway: ElysianGateway = base
+  const onClose = vi.fn()
+  const onEdit = vi.fn()
+  const onDelete = vi.fn()
+  const view = render(
+    <Tooltip.Provider delayDuration={0}>
+      <GatewayProvider gateway={gateway}>
+        <CronDetailSheet job={job} timezone="Asia/Shanghai" onClose={onClose} onEdit={onEdit} onDelete={onDelete} />
+      </GatewayProvider>
+    </Tooltip.Provider>,
+  )
+  return { ...view, gateway, onClose, onEdit, onDelete }
+}
+
+function setVisibility(state: DocumentVisibilityState) {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
+  Object.defineProperty(document, 'hidden', { configurable: true, value: state === 'hidden' })
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+
+beforeEach(() => {
+  clearPrivateDisplays()
+  useMessageStore.setState(useMessageStore.getInitialState())
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+})
+
+describe('定时任务详情抽屉', () => {
+  it('使用 EasyUI Sheet 展示配置摘要、立即执行/停止运行、执行历史与等宽日志（不回显密文）', async () => {
+    const user = userEvent.setup()
+    const runningRun = makeRun({ id: 'run-1', status: 'running' })
+    const cancelRun = vi.fn<ElysianGateway['cron']['cancelRun']>(async () =>
+      makeRun({ id: 'run-1', status: 'cancelled', finishedAt: '2026-12-28T05:01:00.000Z', durationMs: 60_000 }),
+    )
+    const listRuns = vi.fn(async () => [runningRun])
+    const readRunLogs = vi.fn(async () => ({
+      lines: ['[05:00:00] start job', '[05:00:01] scanning...'],
+      next: 42,
+      total: 42,
+      truncated: false,
+      status: 'running' as const,
+    }))
+
+    renderSheet(makeJob(), { listRuns, readRunLogs, cancelRun })
+    const dialog = await screen.findByRole('dialog', { name: /日志巡检任务/ })
+    expect(dialog).toHaveAttribute('data-easyui', 'sheet')
+    expect(within(dialog).getByText('0 3 * * *')).toBeInTheDocument()
+    expect(within(dialog).getByText(/Asia\/Shanghai/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/API_KEY/)).toBeInTheDocument()
+    expect(within(dialog).getByText('已隐藏')).toBeInTheDocument()
+    expect(within(dialog).getByText(/\[05:00:00\] start job/)).toBeInTheDocument()
+
+    const stopBtn = within(dialog).getByRole('button', { name: '停止运行' })
+    await user.click(stopBtn)
+    await waitFor(() => expect(cancelRun).toHaveBeenCalledWith('job-detail-1', 'run-1'))
+  })
+
+  it('日志分页「加载更多」按 next 偏移追加输出', async () => {
+    const user = userEvent.setup()
+    const finishedRun = makeRun({
+      id: 'run-paged',
+      status: 'succeeded',
+      finishedAt: '2026-12-28T05:01:00.000Z',
+      exitCode: 0,
+      logBytes: 40,
+    })
+    const readRunLogs = vi.fn<ElysianGateway['cron']['readRunLogs']>()
+      .mockResolvedValueOnce({ lines: ['first chunk line'], next: 17, total: 40, truncated: false, status: 'succeeded' })
+      .mockResolvedValueOnce({ lines: ['second chunk line'], next: 40, total: 40, truncated: false, status: 'succeeded' })
+
+    renderSheet(makeJob({ lastRun: { ...finishedRun } }), {
+      listRuns: vi.fn(async () => [finishedRun]),
+      readRunLogs,
+    })
+
+    const dialog = await screen.findByRole('dialog', { name: /日志巡检任务/ })
+    expect(await within(dialog).findByText('first chunk line')).toBeInTheDocument()
+    const loadMore = within(dialog).getByRole('button', { name: '加载更多' })
+    await user.click(loadMore)
+
+    await waitFor(() => expect(readRunLogs).toHaveBeenNthCalledWith(2, 'job-detail-1', 'run-paged', 17))
+    const logRegion = within(dialog).getByLabelText('执行输出日志')
+    await waitFor(() => expect(logRegion).toHaveTextContent('second chunk line'))
+    expect(logRegion).toHaveTextContent('first chunk line')
+    expect(within(dialog).queryByRole('button', { name: '加载更多' })).not.toBeInTheDocument()
+  })
+
+  it('运行中日志随可见轮询按原偏移续读且不重置滚动位置', async () => {
+    vi.useFakeTimers()
+    try {
+      const runningRun = makeRun({ id: 'run-live', status: 'running' })
+      const finishedRun = makeRun({
+        id: 'run-live',
+        status: 'succeeded',
+        finishedAt: '2026-12-28T05:00:04.000Z',
+        exitCode: 0,
+      })
+      const listRuns = vi.fn<ElysianGateway['cron']['listRuns']>()
+        .mockResolvedValueOnce([runningRun])
+        .mockResolvedValueOnce([runningRun])
+        .mockResolvedValueOnce([finishedRun])
+      const readRunLogs = vi.fn<ElysianGateway['cron']['readRunLogs']>()
+        .mockResolvedValueOnce({ lines: ['line-1'], next: 7, total: 7, truncated: false, status: 'running' })
+        .mockResolvedValueOnce({ lines: ['line-2'], next: 14, total: 14, truncated: false, status: 'running' })
+        .mockResolvedValueOnce({ lines: ['line-3'], next: 21, total: 21, truncated: false, status: 'succeeded' })
+
+      renderSheet(makeJob({ lastRun: { ...runningRun } }), { listRuns, readRunLogs })
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+
+      const logRegion = screen.getByLabelText('执行输出日志')
+      expect(logRegion).toHaveTextContent('line-1')
+      logRegion.scrollTop = 128
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      expect(readRunLogs).toHaveBeenNthCalledWith(2, 'job-detail-1', 'run-live', 7)
+      expect(logRegion).toHaveTextContent('line-1')
+      expect(logRegion).toHaveTextContent('line-2')
+      expect(logRegion.scrollTop).toBe(128)
+
+      // 隐藏页面暂停轮询
+      act(() => { setVisibility('hidden') })
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000) })
+      expect(readRunLogs).toHaveBeenCalledTimes(2)
+
+      // 恢复可见后补读
+      act(() => { setVisibility('visible') })
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(readRunLogs).toHaveBeenNthCalledWith(3, 'job-detail-1', 'run-live', 14)
+      expect(logRegion).toHaveTextContent('line-3')
+      expect(logRegion.scrollTop).toBe(128)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
