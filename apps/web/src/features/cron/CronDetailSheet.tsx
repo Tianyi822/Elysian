@@ -397,7 +397,7 @@ function CronDetailContent({
                 : logsLoading && !logPage
                   ? '正在加载日志…'
                   : logPage && logPage.lines.length > 0
-                    ? logPage.lines.join('\n')
+                    ? logPage.lines.join('')
                     : '暂无输出日志。'}
             </pre>
             {logPage && logPage.next < logPage.total && (

@@ -92,6 +92,18 @@ beforeEach(() => {
 })
 
 describe('定时任务详情抽屉', () => {
+  it('跨页半行直接拼接，保留原始换行、空行及无换行的末行', async () => {
+    const run = makeRun({ status: 'succeeded', logBytes: 10 })
+    const readRunLogs = vi.fn<ElysianGateway['cron']['readRunLogs']>()
+      .mockResolvedValueOnce({ lines: ['a\r\n', '\n', 'b'], next: 5, total: 10, truncated: false, status: 'succeeded' })
+      .mockResolvedValueOnce({ lines: ['c\n', 'end'], next: 10, total: 10, truncated: false, status: 'succeeded' })
+    renderSheet(makeJob({ lastRun: run }), { listRuns: async () => [run], readRunLogs })
+    fireEvent.click(await screen.findByRole('button', { name: '加载更多' }))
+    const log = screen.getByLabelText('执行输出日志')
+    await waitFor(() => expect(log.textContent).toContain('end'))
+    expect(log.textContent).toBe('a\r\n\nbc\nend')
+  })
+
   it('使用 EasyUI Sheet 展示配置摘要、立即执行/停止运行、执行历史与等宽日志（不回显密文）', async () => {
     const user = userEvent.setup()
     const runningRun = makeRun({ id: 'run-1', status: 'running' })
@@ -166,9 +178,9 @@ describe('定时任务详情抽屉', () => {
         .mockResolvedValueOnce([runningRun])
         .mockResolvedValueOnce([finishedRun])
       const readRunLogs = vi.fn<ElysianGateway['cron']['readRunLogs']>()
-        .mockResolvedValueOnce({ lines: ['line-1'], next: 7, total: 7, truncated: false, status: 'running' })
-        .mockResolvedValueOnce({ lines: ['line-2'], next: 14, total: 14, truncated: false, status: 'running' })
-        .mockResolvedValueOnce({ lines: ['line-3'], next: 21, total: 21, truncated: false, status: 'succeeded' })
+        .mockResolvedValueOnce({ lines: ['line-1\n'], next: 7, total: 7, truncated: false, status: 'running' })
+        .mockResolvedValueOnce({ lines: ['line-2\n'], next: 14, total: 14, truncated: false, status: 'running' })
+        .mockResolvedValueOnce({ lines: ['line-3\n'], next: 21, total: 21, truncated: false, status: 'succeeded' })
 
       renderSheet(makeJob({ lastRun: { ...runningRun } }), { listRuns, readRunLogs })
       await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
@@ -193,6 +205,7 @@ describe('定时任务详情抽屉', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })
       expect(readRunLogs).toHaveBeenNthCalledWith(3, 'job-detail-1', 'run-live', 14)
       expect(logRegion).toHaveTextContent('line-3')
+      expect(logRegion.textContent).toBe('line-1\nline-2\nline-3\n')
       expect(logRegion.scrollTop).toBe(128)
     } finally {
       vi.useRealTimers()
