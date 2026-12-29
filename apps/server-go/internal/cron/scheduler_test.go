@@ -432,7 +432,7 @@ func TestScheduledRevisionChangedBeforeAdmission(t *testing.T) {
 	}
 	s := NewScheduler(store, newFakeRunner(nil), nil, SchedulerOptions{})
 	defer s.Close(context.Background())
-	entries, _ := s.recomputeEntries(now)
+	entries, _ := s.recomputeEntries(now, nil)
 	old := entries[job.ID]
 	before := job.UpdatedAt
 	job.UpdatedAt = nextTimestamp(before, now)
@@ -523,7 +523,7 @@ func TestScheduledAdmissionFreezesOriginalConfig(t *testing.T) {
 	})
 	sched := NewScheduler(store, runner, nil, SchedulerOptions{})
 	defer sched.Close(t.Context())
-	entries, _ := sched.recomputeEntries(now)
+	entries, _ := sched.recomputeEntries(now, nil)
 	entry := entries[job.ID]
 	if !sched.startScheduledRun(entry, entry.next) {
 		t.Fatal("有效修订未受理")
@@ -551,5 +551,70 @@ func TestScheduledAdmissionFreezesOriginalConfig(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("运行未回读")
+	}
+}
+
+func TestSchedulerClockJumpCoalescesAndKeepsWatermark(t *testing.T) {
+	base := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	var minutes atomic.Int64
+	var reads atomic.Int64
+	clock := func() time.Time { n := minutes.Load(); reads.Add(1); return base.Add(time.Duration(n) * time.Minute) }
+	store, _ := openSchedulerTestStore(t, time.Now)
+	job := newTestJob("jump-job", true, "allow", base.Add(-time.Hour))
+	if err := store.CreateJob(job); err != nil {
+		t.Fatal(err)
+	}
+	runner := newFakeRunner(nil)
+	sched := NewScheduler(store, runner, nil, SchedulerOptions{Now: clock})
+	sched.Start()
+	defer sched.Close(context.Background())
+	waitForCondition(t, time.Second, "初始装载", func() bool { return reads.Load() >= 2 })
+	if len(runner.started) != 0 {
+		t.Fatal("启动时补跑了历史任务")
+	}
+	jump := func(m int64) {
+		t.Helper()
+		initial := reads.Load()
+		minutes.Store(m)
+		sched.NotifyChanged()
+		waitForCondition(t, time.Second, "重算", func() bool { return reads.Load() >= initial+2 })
+	}
+	jump(35)
+	waitForCondition(t, time.Second, "合并一次", func() bool { return len(runner.started) == 1 && !sched.IsRunning(job.ID) })
+	jump(1)
+	jump(35)
+	if len(runner.started) != 1 {
+		t.Fatal("回拨后重复触发")
+	}
+	jump(36)
+	waitForCondition(t, time.Second, "下一次到点", func() bool { return len(runner.started) == 2 && !sched.IsRunning(job.ID) })
+	job.UpdatedAt = formatTimestamp(base.Add(37 * time.Minute))
+	if err := store.UpdateJob(job, formatTimestamp(base.Add(-time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	jump(60)
+	if len(runner.started) != 2 {
+		t.Fatal("修改后的任务补跑了旧修订")
+	}
+}
+
+func TestWallTimerRearmAndClose(t *testing.T) {
+	timer, err := newWallTimer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer timer.close()
+	for _, d := range []time.Duration{time.Hour, 10 * time.Millisecond} {
+		if err := timer.arm(time.Now().Add(d)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case _, ok := <-timer.tick:
+		if !ok {
+			t.Fatal("墙钟定时器意外停止")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("墙钟定时器未唤醒")
 	}
 }

@@ -1135,7 +1135,7 @@ func TestCronScheduleTimezone(t *testing.T) {
 			if err != nil || list.Timezone != tc.zone || len(list.Jobs) != 1 || list.Jobs[0].NextRunAt == nil || *list.Jobs[0].NextRunAt != tc.first {
 				t.Fatal("列表与预览不一致", err)
 			}
-			entries, _ := stack.service.sched.recomputeEntries(instant.In(loc))
+			entries, _ := stack.service.sched.recomputeEntries(instant.In(loc), nil)
 			if !entries[job.ID].next.Equal(instant.Add(30 * time.Minute)) {
 				t.Fatal("调度器下次时间与预览不一致")
 			}

@@ -45,6 +45,7 @@ type Scheduler struct {
 	logs          seam.Logs
 	maxConcurrent int
 	now           func() time.Time
+	useWallTimer  bool
 
 	mu           sync.Mutex
 	started      bool
@@ -74,6 +75,7 @@ func NewScheduler(store *Store, runner Runner, logs seam.Logs, opts SchedulerOpt
 		logs:          logs,
 		maxConcurrent: maxConc,
 		now:           nowFn,
+		useWallTimer:  opts.Now == nil,
 		activeRuns:    make(map[string]*activeRun),
 		runningByJob:  make(map[string]int),
 		deletingJobs:  make(map[string]bool),
@@ -238,11 +240,21 @@ func (s *Scheduler) Close(ctx context.Context) error {
 func (s *Scheduler) loop() {
 	defer s.wg.Done()
 
-	lastPrune := s.now()
-	entries, retryAt := s.recomputeEntries(lastPrune)
-	timer := time.NewTimer(time.Hour)
-	defer stopTimer(timer)
-
+	var wall *wallTimer
+	if s.useWallTimer {
+		var err error
+		wall, err = newWallTimer()
+		if err != nil {
+			s.logRuntime("warning", "无法监听系统改钟，使用相对定时器")
+		}
+		defer func() {
+			if wall != nil {
+				wall.close()
+			}
+		}()
+	}
+	lastPrune := s.now().Round(0)
+	entries, retryAt := s.recomputeEntries(lastPrune, nil)
 	for {
 		now := s.now()
 		wakeAt := lastPrune.Add(dailyPruneInterval)
@@ -255,56 +267,75 @@ func (s *Scheduler) loop() {
 			}
 		}
 
-		wait := wakeAt.Sub(now)
-		if wait < 0 {
-			wait = 0
+		var tick <-chan time.Time
+		if wall != nil {
+			if err := wall.arm(wakeAt); err != nil {
+				wall.close()
+				wall = nil
+				s.logRuntime("warning", "墙钟定时器设置失败，使用相对定时器")
+			} else {
+				tick = wall.tick
+			}
 		}
-		resetTimer(timer, wait)
-
+		if tick == nil {
+			tick = time.After(wakeAt.Sub(now))
+		}
+		changed := false
 		select {
 		case <-s.stopCh:
 			return
 		case <-s.wakeCh:
-			entries, retryAt = s.recomputeEntries(s.now())
-		case <-timer.C:
-			fireNow := s.now()
-			if !retryAt.IsZero() && !retryAt.After(fireNow) {
-				entries, retryAt = s.recomputeEntries(fireNow)
+			changed = true
+		case _, ok := <-tick:
+			if !ok {
+				wall.close()
+				wall = nil
+				s.logRuntime("warning", "墙钟定时器读取失败，使用相对定时器")
 			}
-			for id, entry := range entries {
-				if entry.next.After(fireNow) {
-					continue
-				}
-				if keep := s.startScheduledRun(entry, fireNow); !keep {
-					delete(entries, id)
-					continue
-				}
-				next, err := entry.sched.NextAfter(fireNow)
-				if err != nil {
-					s.logRuntime("warning", fmt.Sprintf("定时任务 %s 无后续有效触发时间，已移出调度", id))
-					delete(entries, id)
-					continue
-				}
-				entry.next = next
-				entries[id] = entry
+		}
+		// 即使配置通知和到点同时发生，也先按原修订核实到点任务。多个错过的时刻合并为一次。
+		fireNow := s.now().Round(0)
+		for id, entry := range entries {
+			if entry.next.After(fireNow) {
+				continue
 			}
-			if !fireNow.Before(lastPrune.Add(dailyPruneInterval)) {
-				s.pruneAllJobs()
-				lastPrune = fireNow
+			if keep := s.startScheduledRun(entry, fireNow); !keep {
+				delete(entries, id)
+				continue
 			}
+			next, err := entry.sched.NextAfter(fireNow)
+			if err != nil {
+				s.logRuntime("warning", fmt.Sprintf("定时任务 %s 无后续有效触发时间，已移出调度", id))
+				delete(entries, id)
+				continue
+			}
+			entry.next = next
+			entries[id] = entry
+		}
+		if !fireNow.Before(lastPrune.Add(dailyPruneInterval)) {
+			s.pruneAllJobs()
+			lastPrune = fireNow
+		}
+		if changed || (!retryAt.IsZero() && !retryAt.After(fireNow)) {
+			entries, retryAt = s.recomputeEntries(fireNow, entries)
 		}
 	}
 }
 
-func (s *Scheduler) recomputeEntries(now time.Time) (map[string]scheduleEntry, time.Time) {
+func (s *Scheduler) recomputeEntries(now time.Time, previous map[string]scheduleEntry) (map[string]scheduleEntry, time.Time) {
 	jobs, err := s.store.ListJobs()
 	if err != nil {
 		s.logRuntime("error", "读取定时任务列表失败，将在退避后重试")
-		return map[string]scheduleEntry{}, now.Add(scheduleErrorBackoff)
+		return previous, now.Add(scheduleErrorBackoff)
 	}
 	entries := make(map[string]scheduleEntry, len(jobs))
 	for _, job := range jobs {
 		if !job.Enabled {
+			continue
+		}
+		// 保留原修订的下一触发时刻，回拨后不再执行已处理过的分钟。
+		if prior, ok := previous[job.ID]; ok && prior.revision == job.UpdatedAt {
+			entries[job.ID] = prior
 			continue
 		}
 		sched, parseErr := ParseSchedule(job.Schedule)
@@ -488,18 +519,4 @@ func (s *Scheduler) logRuntime(level, message string) {
 		return
 	}
 	s.logs.Runtime(level, "cron", message)
-}
-
-func stopTimer(t *time.Timer) {
-	if !t.Stop() {
-		select {
-		case <-t.C:
-		default:
-		}
-	}
-}
-
-func resetTimer(t *time.Timer, d time.Duration) {
-	stopTimer(t)
-	t.Reset(d)
 }
