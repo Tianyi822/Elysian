@@ -970,6 +970,20 @@ func TestAgentFacadeRunNowIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first RunNow failed: %v", err)
 	}
+	// 面板仅按原标识核实，未命中也不能启动第二个进程。
+	for _, key := range []string{"missing", "idem-key-1"} {
+		rec := doJSONRequest(stack.Router, http.MethodGet, "/jobs/"+job.ID+"/run-request?requestId="+key, nil)
+		var reply struct {
+			Run *contract.ScheduledRun `json:"run"`
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &reply) != nil ||
+			(key == "missing" && reply.Run != nil) || (key != "missing" && (reply.Run == nil || reply.Run.ID != first.ID)) {
+			t.Fatal("原请求核实不符", rec.Code)
+		}
+	}
+	if runs, err := stack.service.store.ListRuns(job.ID, 50); err != nil || len(runs) != 1 {
+		t.Fatal("只读核实改变了执行次数", err)
+	}
 	second, err := stack.Agent.RunNow(ctx, job.ID, "idem-key-1")
 	if err != nil {
 		t.Fatalf("second RunNow failed: %v", err)

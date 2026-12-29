@@ -382,6 +382,22 @@ func (s *service) runNowWithExpected(ctx context.Context, jobID, trigger, reques
 	return ToContractRun(run), nil
 }
 
+func (s *service) LookupRun(jobID, key string) (*contract.ScheduledRun, error) {
+	id, err := requireJobID(jobID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateRunRequestID(key); err != nil {
+		return nil, err
+	}
+	run, found, err := s.store.LookupRun(id, key)
+	if err != nil || !found {
+		return nil, err
+	}
+	view := ToContractRun(run)
+	return &view, nil
+}
+
 func (s *service) ListRuns(_ context.Context, jobID string, limit int) ([]contract.ScheduledRun, error) {
 	id, err := requireJobID(jobID)
 	if err != nil {

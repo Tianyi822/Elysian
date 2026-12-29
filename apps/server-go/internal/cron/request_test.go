@@ -150,6 +150,20 @@ func TestRequestWindow(t *testing.T) {
 	if _, ok, err := s.GetRun(a.ID, first.ID); ok || err != nil {
 		t.Fatal("原历史未裁剪", err)
 	}
+	if got, ok, err := s.LookupRun(a.ID, "original-key"); err != nil || !ok || got.ID != first.ID || got.Status != "interrupted" {
+		t.Fatalf("只读核实裁剪回执：%+v %v", got, err)
+	}
+	if _, _, err := s.LookupRun(b.ID, "original-key"); err == nil {
+		t.Fatal("跨任务读取应冲突")
+	}
+	if _, ok, err := s.LookupRun(a.ID, "missing"); ok || err != nil {
+		t.Fatal("未受理请求被错误命中", err)
+	}
+	now = base.Add(24 * time.Hour)
+	if _, ok, err := s.LookupRun(a.ID, "original-key"); ok || err != nil {
+		t.Fatal("过期请求被错误命中", err)
+	}
+	now = base.Add(time.Hour)
 	runner := newFakeRunner(nil)
 	sched := NewScheduler(s, runner, nil, SchedulerOptions{Now: clock})
 	replay, err := sched.TriggerManual(t.Context(), a.ID, "manual", "original-key")

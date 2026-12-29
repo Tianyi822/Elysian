@@ -196,6 +196,15 @@ func newRouter(svc *service, available bool) chi.Router {
 		return nil
 	}))
 
+	r.Get("/jobs/{id}/run-request", middleware.HandleError(func(w http.ResponseWriter, req *http.Request) error {
+		run, err := svc.LookupRun(chi.URLParam(req, "id"), req.URL.Query().Get("requestId"))
+		if err != nil {
+			return err
+		}
+		shared.SendJSON(w, http.StatusOK, map[string]*contract.ScheduledRun{"run": run})
+		return nil
+	}))
+
 	r.Post("/jobs/{id}/run", middleware.HandleError(func(w http.ResponseWriter, req *http.Request) error {
 		requestID, err := readOptionalRunRequestID(w, req)
 		if err != nil {

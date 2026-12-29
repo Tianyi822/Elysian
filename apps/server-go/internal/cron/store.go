@@ -602,6 +602,47 @@ func (s *Store) CreateRun(run StoredRun, requestID string) (StoredRun, bool, err
 	return s.createRun(run, requestID, nil)
 }
 
+// 与触发去重共用查找规则。未命中时只读入口绝不进入受理流程。
+func lookupRun(tx *sql.Tx, jobID, key string, now time.Time) (StoredRun, bool, error) {
+	var owner, id string
+	var receipt []byte
+	err := tx.QueryRow(`SELECT job_id,run_id,receipt FROM cron_run_requests WHERE request_id=? AND expires_at>?`, key, formatTimestamp(now)).Scan(&owner, &id, &receipt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return StoredRun{}, false, nil
+	}
+	if err != nil {
+		return StoredRun{}, false, err
+	}
+	if owner != jobID {
+		return StoredRun{}, false, shared.Conflict("请求标识已用于其他定时任务")
+	}
+	var run StoredRun
+	if receipt != nil {
+		err = json.Unmarshal(receipt, &run)
+	} else {
+		run, err = scanRun(tx.QueryRow(runByIDSQL, id, owner))
+	}
+	return run, err == nil, err
+}
+
+func (s *Store) LookupRun(jobID, key string) (StoredRun, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return StoredRun{}, false, err
+	}
+	defer tx.Rollback()
+	var exists bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM cron_jobs WHERE id=?)", jobID).Scan(&exists); err != nil {
+		return StoredRun{}, false, err
+	}
+	if !exists {
+		return StoredRun{}, false, ErrNotFound
+	}
+	return lookupRun(tx, jobID, key, s.now().UTC())
+}
+
 // 先重放已受理请求，仅对新执行检查调度器的并发限制。
 func (s *Store) createRun(run StoredRun, requestID string, admit func() error) (StoredRun, bool, error) {
 	s.mu.Lock()
@@ -615,23 +656,8 @@ func (s *Store) createRun(run StoredRun, requestID string, admit func() error) (
 
 	now := s.now().UTC()
 	if requestID != "" {
-		var jobID, runID string
-		var receipt []byte
-		err := tx.QueryRow(`SELECT job_id,run_id,receipt FROM cron_run_requests WHERE request_id=? AND expires_at>?`, requestID, formatTimestamp(now)).Scan(&jobID, &runID, &receipt)
-		if err == nil {
-			if jobID != run.JobID {
-				return StoredRun{}, false, shared.Conflict("请求标识已用于其他定时任务")
-			}
-			var existing StoredRun
-			if receipt != nil {
-				err = json.Unmarshal(receipt, &existing)
-			} else {
-				existing, err = scanRun(tx.QueryRow(runByIDSQL, runID, jobID))
-			}
-			return existing, err == nil, err
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return StoredRun{}, false, err
+		if prev, found, err := lookupRun(tx, run.JobID, requestID, now); found || err != nil {
+			return prev, found, err
 		}
 	}
 	if admit != nil {
