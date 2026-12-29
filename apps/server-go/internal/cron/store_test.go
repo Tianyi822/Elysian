@@ -288,3 +288,104 @@ func TestStorePruneRunsAndLogFiles(t *testing.T) {
 		t.Fatalf("expected run-54.log kept, err=%v", err)
 	}
 }
+
+func TestDailyMaintenanceAfterLastJobDeleted(t *testing.T) {
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	store, _ := openTestStore(t, &now)
+	job := sampleStoredJob("job", now)
+	if err := store.CreateJob(job); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.CreateRun(StoredRun{JobID: job.ID, ID: "one", Status: "succeeded", Trigger: "manual"}, "request"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteJob(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	sched := NewScheduler(store, nil, nil, SchedulerOptions{})
+	now = now.Add(RequestDedupTTL - time.Microsecond)
+	for _, want := range []int{1, 0} {
+		sched.pruneAllJobs()
+		var n int
+		if err := store.db.QueryRow("SELECT count(*) FROM cron_run_requests").Scan(&n); err != nil || n != want {
+			t.Fatalf("有效标识应为 %d，实际 %d：%v", want, n, err)
+		}
+		now = now.Add(time.Microsecond)
+	}
+}
+
+func TestLogCleanupCommitAndRetry(t *testing.T) {
+	for _, deleting := range []bool{true, false} {
+		t.Run(fmt.Sprintf("删除任务=%t", deleting), func(t *testing.T) {
+			now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+			store, root := openTestStore(t, &now)
+			job := sampleStoredJob("cleanup", now)
+			if err := store.CreateJob(job); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(root, job.ID)
+			blocked := filepath.Join(dir, "one.log")
+			if err := os.MkdirAll(blocked, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"one.log/unknown", "two.log", "unowned.log"} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("abc"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, id := range []string{"one", "two"} {
+				if _, _, err := store.CreateRun(StoredRun{JobID: job.ID, ID: id, Status: "succeeded", Trigger: "manual", StartedAt: formatTimestamp(now.Add(-31 * 24 * time.Hour))}, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mutate := func() error {
+				if deleting {
+					return store.DeleteJob(job.ID)
+				}
+				return store.PruneRuns(job.ID)
+			}
+			if _, err := store.db.Exec("CREATE TRIGGER abort_cleanup AFTER DELETE ON cron_runs BEGIN SELECT RAISE(ABORT,'rollback'); END"); err != nil {
+				t.Fatal(err)
+			}
+			if err := mutate(); err == nil {
+				t.Fatal("应当回滚")
+			}
+			if _, err := os.Stat(filepath.Join(dir, "two.log")); err != nil {
+				t.Fatal("回滚不应删除日志", err)
+			}
+			if _, err := store.db.Exec("DROP TRIGGER abort_cleanup"); err != nil {
+				t.Fatal(err)
+			}
+			if err := mutate(); err != nil {
+				t.Fatal("已提交的操作被误报为失败", err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "unowned.log")); err != nil {
+				t.Fatal("未登记文件不应被移除", err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "two.log")); !os.IsNotExist(err) {
+				t.Fatal("其他登记日志应已移除", err)
+			}
+			if err := os.Rename(blocked, blocked+".bak"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(blocked, []byte("abc"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := OpenStore(store.dbPath, root, store.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			if _, err := os.Stat(blocked); !os.IsNotExist(err) {
+				t.Fatal("重启未重试", err)
+			}
+			var n int
+			if err := reopened.db.QueryRow("SELECT count(*) FROM cron_log_cleanup").Scan(&n); err != nil || n != 0 {
+				t.Fatalf("遗留记录 %d：%v", n, err)
+			}
+		})
+	}
+}
