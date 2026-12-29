@@ -58,6 +58,7 @@ describe('聊天审批和执行范围', () => {
     const cronPlan: CronApprovalPlan = {
       action: 'cron_create',
       jobName: '清理临时文件',
+      description: '只清理过期文件',
       schedule: '0 * * * *',
       timezone: 'America/New_York',
       nextRuns,
@@ -71,7 +72,7 @@ describe('聊天审批和执行范围', () => {
       enabled: false,
       env: [
         { key: 'DRY_RUN', value: '1' },
-        { key: 'LOG_LEVEL', value: 'info' },
+        { key: 'LOG_LEVEL', value: 'info\nA=1' },
       ],
       impact: '将创建定时任务「清理临时文件」，以 elysian 身份按规则 0 * * * * 在宿主机执行命令或脚本。',
       digest: 'cron-digest-1',
@@ -100,8 +101,9 @@ describe('聊天审批和执行范围', () => {
       '跳过本次',
       'Bash',
       '环境变量',
-      'DRY_RUN=1',
-      'LOG_LEVEL=info',
+      '只清理过期文件',
+      'DRY_RUN="1"',
+      'LOG_LEVEL="info\\nA=1"',
       cronPlan.impact,
       '仅限本次操作，有效至',
       'America/New_York',

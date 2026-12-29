@@ -256,6 +256,7 @@ export type CronApprovalPlan = {
   action: string
   jobId?: string
   jobName?: string
+  description?: string
   schedule?: string
   timezone?: string
   nextRuns?: readonly string[]

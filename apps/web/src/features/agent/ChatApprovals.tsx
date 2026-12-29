@@ -63,6 +63,7 @@ export function ChatApprovals({ state, onChanged, onCancel }: { state: ChatAppro
             {cronPlan.jobId ? `（${cronPlan.jobId}）` : ''}
             {cronPlan.runId ? ` · 实例 ${cronPlan.runId}` : ''}
           </p>
+          {cronPlan.description && <p className="whitespace-pre-wrap">任务备注：{cronPlan.description}</p>}
           {cronPlan.timezone && <p className="text-fg-muted">调度时区：{cronTimezoneLabel(cronPlan.timezone)}</p>}
           {cronPlan.schedule && <div className="space-y-1">
             <p>定时规则 <code className="font-mono" dir="ltr">{cronPlan.schedule}</code></p>
@@ -89,7 +90,7 @@ export function ChatApprovals({ state, onChanged, onCancel }: { state: ChatAppro
           {!!cronPlan.env?.length && <div className="space-y-1">
             <p className="text-fg-muted">环境变量</p>
             <ul aria-label="环境变量" className="space-y-0.5 font-mono" dir="ltr">
-              {cronPlan.env.map(item => <li key={item.key}>{item.key}={item.value}</li>)}
+              {cronPlan.env.map(item => <li key={item.key}>{item.key}={JSON.stringify(item.value)}</li>)}
             </ul>
           </div>}
           {!!cronPlan.diffs?.length && <div className="space-y-2 border-t border-line pt-2">

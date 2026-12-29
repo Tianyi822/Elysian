@@ -237,6 +237,7 @@ describe('agentChatGovernance 解析 operation.cronPlan', () => {
       action: 'update',
       jobId: 'job-1',
       jobName: '站点健康巡检',
+      description: '观测业务状态',
       schedule: '*/15 * * * *',
       timezone: 'UTC',
       nextRuns: ['2026-12-28T05:15:00Z', '2026-12-28T05:30:00Z', '2026-12-28T05:45:00Z'],

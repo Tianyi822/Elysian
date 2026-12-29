@@ -64,7 +64,7 @@ export function parseApproval(value: unknown): AgentApproval {
   if (o.cronPlan !== undefined) {
     const plan = row(o.cronPlan)
     for (const key of ['action', 'impact', 'digest']) text(plan[key])
-    for (const key of ['jobId', 'jobName', 'schedule', 'timezone', 'content', 'filePath', 'runAs', 'workingDir', 'runId', 'expectedUpdatedAt']) {
+    for (const key of ['jobId', 'jobName', 'description', 'schedule', 'timezone', 'content', 'filePath', 'runAs', 'workingDir', 'runId', 'expectedUpdatedAt']) {
       if (plan[key] !== undefined) text(plan[key])
     }
     if (plan.payloadMode !== undefined && !(CRON_PAYLOAD_MODES as readonly string[]).includes(text(plan.payloadMode))) throw invalid()
