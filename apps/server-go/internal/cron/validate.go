@@ -428,7 +428,7 @@ func validateEnv(inputs []contract.CronEnvInput, existing *StoredJob, forAgent b
 		}
 
 		if item.Secret {
-			if existing == nil && item.Value == "" {
+			if !wasSecret && action != "replace" && item.Value == "" {
 				return nil, shared.InvalidRequest("敏感环境变量值不能为空：" + item.Key)
 			}
 			if action == "replace" && item.Value == "" {

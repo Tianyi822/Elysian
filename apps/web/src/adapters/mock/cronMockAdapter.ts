@@ -161,7 +161,7 @@ function validateEnv(inputs: readonly CronEnvPatch[] | undefined, existing: Mock
     const value = item.value ?? ''
     if (value.includes('\0')) throw new Error('环境变量值不能包含空字符：' + item.key)
     if (item.secret) {
-      if (!existing && value.length === 0) throw new Error(`敏感环境变量值不能为空：${item.key}`)
+      if (!origSecret && action !== 'replace' && value.length === 0) throw new Error(`敏感环境变量值不能为空：${item.key}`)
       if (action === 'replace' && value.length === 0) throw new Error(`敏感环境变量替换值不能为空：${item.key}`)
       if (origSecret && action === undefined) {
         throw new Error(`更新敏感环境变量须明确指定 keep、replace 或 remove：${item.key}`)

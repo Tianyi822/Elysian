@@ -380,3 +380,9 @@ func TestValidateJobInputEnvAndSecretSemantics(t *testing.T) {
 		}
 	})
 }
+
+func TestUpdatedJobRejectsNewEmptySecret(t *testing.T) {
+	if _, err := validateEnv([]contract.CronEnvInput{{Key: "NEW", Secret: true}}, &StoredJob{}, false); err == nil {
+		t.Fatal("新增空密钥应拒绝")
+	}
+}
