@@ -287,7 +287,8 @@ describe('cronStore 批量执行回执、会话清理与局部刷新', () => {
 
 it('每次主动触发使用独立请求标识，核实已有请求时沿用原标识', async () => {
   const runNow = vi.fn<ElysianGateway['cron']['runNow']>(async () => makeRun('r', 'j'))
-  const gateway = gatewayWithCron({ runNow })
+  const lookupRun = vi.fn(async () => makeRun('r', 'j'))
+  const gateway = gatewayWithCron({ runNow, lookupRun })
   const trigger = useCronStore.getState().runNow
   await trigger(gateway, 'j')
   await trigger(gateway, 'j')
@@ -295,7 +296,8 @@ it('每次主动触发使用独立请求标识，核实已有请求时沿用原�
   expect(first![1]).toBeTruthy()
   expect(second![1]).not.toBe(first![1])
   await trigger(gateway, 'j', first![1])
-  expect(runNow.mock.calls[2]![1]).toBe(first![1])
+  expect(runNow).toHaveBeenCalledTimes(2)
+  expect(lookupRun).toHaveBeenCalledWith('j', first![1])
 })
 
 it('显式 null 不得转成新标识发起执行', async () => {
@@ -314,7 +316,7 @@ it('核实被裁剪请求时返回原回执，不插回历史或覆盖最近执�
     startedAt: new Date(Date.parse(old.startedAt) + (50 - index) * 1000).toISOString(),
   }))
   job.lastRun = runs[0]!
-  const gateway = gatewayWithCron({ runNow: async () => old })
+  const gateway = gatewayWithCron({ lookupRun: async () => old })
   useCronStore.setState({ jobs: [job], runsByJob: { a: runs }, status: 'ready' })
   expect(await useCronStore.getState().runNow(gateway, 'a', 'known')).toEqual(old)
   expect(useCronStore.getState().runsByJob.a).toEqual(runs)
@@ -512,6 +514,23 @@ it('订阅合并通知，读取中有新事件时补读，清理后丢弃回调'
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('执行结果未知时沿用原标识只读核实，未命中不重投', async () => {
+  const runNow = vi.fn().mockRejectedValue(Object.assign(new Error('断线'), { uncertain: true }))
+  const lookupRun = vi.fn().mockResolvedValueOnce(null).mockResolvedValue(makeRun('original','a'))
+  const gateway = gatewayWithCron({ runNow, lookupRun })
+  useCronStore.setState({ jobs: [makeJob('a','原任务')], status: 'ready' })
+  const store = useCronStore.getState()
+  await store.runNow(gateway, 'a')
+  const id = runNow.mock.calls[0]![1]
+  expect(useCronStore.getState().unknownRequests.a).toBe(id)
+  await store.verifyRun(gateway,'a')
+  expect(lookupRun).toHaveBeenCalledWith('a', id)
+  expect(useCronStore.getState().unknownRequests.a).toBe(id)
+  await store.verifyRun(gateway,'a')
+  expect(useCronStore.getState().unknownRequests.a).toBeUndefined()
+  expect(runNow).toHaveBeenCalledOnce()
 })
 
 it('隐藏时退订，清理后恢复可见不会再次注册旧网关', () => {

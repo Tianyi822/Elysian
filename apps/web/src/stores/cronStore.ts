@@ -51,6 +51,9 @@ type CronState = {
   togglingIds: readonly string[]
   runningActionIds: readonly string[]
   pendingStops: readonly { jobId: string; runId: string }[]
+  unknownRequests: Readonly<Record<string, string>>
+  verifyRun: (gateway: ElysianGateway, jobId: string) => Promise<ScheduledRun | undefined>
+  dismissRequest: (jobId: string) => void
   runsByJob: Readonly<Record<string, readonly ScheduledRun[]>>
   logPagesByRun: Readonly<Record<string, CronRunLogsPage>>
   clearDisplay: () => void
@@ -119,6 +122,7 @@ const initialDisplay = {
   togglingIds: [] as readonly string[],
   runningActionIds: [] as readonly string[],
   pendingStops: [] as CronState['pendingStops'],
+  unknownRequests: {} as Readonly<Record<string, string>>,
   runsByJob: {} as Readonly<Record<string, readonly ScheduledRun[]>>,
   logPagesByRun: {} as Readonly<Record<string, CronRunLogsPage>>,
 }
@@ -161,6 +165,12 @@ export const useCronStore = create<CronState>((set, get) => {
     set((state) => ({ ...update(state), refreshing: false }))
   }
 
+  function forgetRequest(jobId: string) {
+    const requests = { ...get().unknownRequests }
+    delete requests[jobId]
+    return requests
+  }
+
   function commitDeletion(jobId: string, fromList = false) {
     const logPagesByRun = { ...get().logPagesByRun }
     for (const [runId, request] of logRequests) {
@@ -171,6 +181,7 @@ export const useCronStore = create<CronState>((set, get) => {
     const update = (state: CronState) => ({
       jobs: state.jobs.filter((job) => job.id !== jobId),
       runsByJob: withoutJobRuns(state.runsByJob, jobId),
+      unknownRequests: forgetRequest(jobId),
       pendingStops: state.pendingStops.filter(stop => stop.jobId !== jobId),
       logPagesByRun,
     })
@@ -478,42 +489,65 @@ export const useCronStore = create<CronState>((set, get) => {
       }
     },
 
+    dismissRequest(jobId) {
+      set({ unknownRequests: forgetRequest(jobId) })
+    },
+
+    async verifyRun(gateway, jobId) {
+      const id = get().unknownRequests[jobId]
+      if (id) return get().runNow(gateway, jobId, id)
+    },
+
     async runNow(gateway, jobId, requestId) {
       const nextBusy = withBusyId(get().runningActionIds, jobId)
-      if (!nextBusy) return undefined
+      if (!nextBusy || (requestId === undefined && get().unknownRequests[jobId])) return undefined
       const current = mutations.capture()
-      const label = get().jobs.find((job) => job.id === jobId)?.name ?? jobId
+      const before = get().jobs.find(job => job.id === jobId)
+      const label = before?.name ?? jobId
+      const key = requestId === undefined ? randomId() : requestId
       set({ runningActionIds: nextBusy })
       try {
-        const run = await gateway.cron.runNow(jobId, requestId === undefined ? randomId() : requestId)
-        if (!current()) return undefined
-        const latest = get().jobs.find((job) => job.id === jobId)?.lastRun
-        // 核实旧请求只更新仍可见的记录，不能把已裁剪的回执插回历史。
-        const older = requestId && latest && latest.id !== run.id && Date.parse(run.startedAt) <= Date.parse(latest.startedAt)
-        if (older) {
-          const history = get().runsByJob[jobId]
-          if (history?.some((item) => item.id === run.id)) {
-            advanceRunsSequence(jobId)
-            set({ runsByJob: { ...get().runsByJob, [jobId]: history.map((item) => item.id === run.id ? run : item) } })
+        if (requestId !== undefined) {
+          const run = await gateway.cron.lookupRun(jobId, requestId)
+          if (!current() || (before && !get().jobs.some(job => job.id === jobId))) return
+          if (!run) {
+            notify('暂时无法确认原请求，可能尚未受理或已超过 24 小时核实期限', 'danger')
+            return
           }
-          notify(`已核实定时任务「${label}」的原执行结果`)
+          set({ unknownRequests: forgetRequest(jobId) })
+          notify(`已核实定时任务「${label}」的原执行结果：${CRON_RUN_STATUS_LABELS[run.status]}（${run.id}）`)
+          recheck?.()
           return run
         }
-        commitJobs((state) => {
-          const prevRuns = state.runsByJob[jobId] ?? []
-          const nextRuns = [run, ...prevRuns.filter((item) => item.id !== run.id)]
-          return {
-            runsByJob: { ...state.runsByJob, [jobId]: nextRuns },
-            jobs: state.jobs.map((job) => (job.id === jobId ? { ...job, lastRun: toRunSummary(run) } : job)),
-          }
-        }, jobId)
+        const run = await gateway.cron.runNow(jobId, key)
+        if (!current()) return
+        const job = get().jobs.find(job => job.id === jobId)
+        if (before && !job) return
+        const history = get().runsByJob[jobId] ?? []
+        const known = history.find(item => item.id === run.id)
+        const latest = job?.lastRun
+        if ((known && known.status !== 'running') || (latest && (latest.id === run.id
+          ? latest.status !== 'running' : Date.parse(latest.startedAt) >= Date.parse(run.startedAt)))) {
+          recheck?.()
+          return known
+        }
+        commitJobs(state => ({
+          runsByJob: { ...state.runsByJob, [jobId]: [run, ...history.filter(item => item.id !== run.id)].slice(0, 50) },
+          jobs: state.jobs.map(item => item.id === jobId ? {
+            ...item, lastRun: toRunSummary(run),
+            activeRuns: [run, ...(item.activeRuns ?? []).filter(r => r.id !== run.id)].filter(r => r.status === 'running'),
+          } : item),
+        }), jobId)
         notify(`定时任务「${label}」已触发执行`)
         return run
       } catch (error) {
-        if (current()) notify(messageOf(error, '触发定时任务失败'), 'danger')
-        return undefined
+        if (!current() || (before && !get().jobs.some(job => job.id === jobId))) return
+        if (requestId === undefined && error instanceof Error && 'uncertain' in error && error.uncertain) {
+          set(state => ({ unknownRequests: { ...state.unknownRequests, [jobId]: key } }))
+        }
+        notify(messageOf(error, requestId === undefined ? '触发定时任务失败' : '核实原请求失败'), 'danger')
       } finally {
-        if (current()) set((state) => ({ runningActionIds: withoutBusyId(state.runningActionIds, jobId) }))
+        if (current()) set(state => ({ runningActionIds: withoutBusyId(state.runningActionIds, jobId) }))
       }
     },
 
