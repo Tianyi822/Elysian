@@ -69,6 +69,16 @@ CREATE TABLE IF NOT EXISTS cron_runs (
 CREATE INDEX IF NOT EXISTS cron_runs_job_started ON cron_runs (job_id, started_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS cron_runs_status ON cron_runs (status);
 
+-- 同一事务覆盖历史裁剪和任务级联删除；只登记有执行事实的日志。
+CREATE TABLE IF NOT EXISTS cron_log_cleanup (
+  job_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  PRIMARY KEY (job_id, run_id)
+);
+CREATE TRIGGER IF NOT EXISTS cron_enqueue_log_cleanup AFTER DELETE ON cron_runs BEGIN
+  INSERT OR IGNORE INTO cron_log_cleanup(job_id,run_id) VALUES(OLD.job_id,OLD.id);
+END;
+
 `
 
 const requestSchemaSQL = `
@@ -302,12 +312,14 @@ func OpenStore(dbPath, logsDir string, now func() time.Time) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("初始化定时任务去重记录失败：%w", err)
 	}
-	return &Store{
+	store := &Store{
 		db:      db,
 		dbPath:  dbPath,
 		logsDir: logsDir,
 		now:     now,
-	}, nil
+	}
+	store.cleanupLogsLocked("")
+	return store, nil
 }
 
 // Close 关闭底层数据库连接。
@@ -558,11 +570,7 @@ func (s *Store) DeleteJob(id string) error {
 	if affected == 0 {
 		return ErrNotFound
 	}
-	if isSafePathSegment(id) {
-		if err := os.RemoveAll(filepath.Join(s.logsDir, id)); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
+	s.cleanupLogsLocked(id)
 	return nil
 }
 
@@ -783,10 +791,6 @@ func (s *Store) PruneRuns(jobID string) error {
 	now := s.now().UTC()
 	cutoff := now.Add(-RunRetentionDays * 24 * time.Hour)
 
-	if _, err := tx.Exec(`DELETE FROM cron_run_requests WHERE expires_at <= ?`, formatTimestamp(now)); err != nil {
-		return err
-	}
-
 	rows, err := tx.Query(`
 		SELECT id, status, started_at
 		FROM cron_runs
@@ -847,16 +851,8 @@ func (s *Store) PruneRuns(jobID string) error {
 		return err
 	}
 
-	if isSafePathSegment(jobID) {
-		for _, id := range toDelete {
-			if !isSafePathSegment(id) {
-				continue
-			}
-			logPath := filepath.Join(s.logsDir, jobID, id+".log")
-			if err := os.Remove(logPath); err != nil && !os.IsNotExist(err) {
-				return err
-			}
-		}
+	if len(toDelete) > 0 {
+		s.cleanupLogsLocked(jobID)
 	}
 	return nil
 }

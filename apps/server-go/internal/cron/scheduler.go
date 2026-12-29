@@ -465,6 +465,9 @@ func (s *Scheduler) recordSkipped(jobID string, now time.Time, reason string) {
 }
 
 func (s *Scheduler) pruneAllJobs() {
+	if err := s.store.maintain(); err != nil {
+		s.logRuntime("warning", "清理定时任务过期请求标识失败")
+	}
 	jobs, err := s.store.ListJobs()
 	if err != nil {
 		s.logRuntime("warning", "每日裁剪定时任务历史时读取列表失败")
