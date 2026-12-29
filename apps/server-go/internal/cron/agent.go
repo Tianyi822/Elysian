@@ -32,23 +32,30 @@ type AgentListQuery struct {
 
 // AgentJobSummary 用于列表和变更回执；脚本、启动参数及环境变量只在详情中提供。
 type AgentJobSummary struct {
-	ID          string                        `json:"id"`
-	Name        string                        `json:"name"`
-	Enabled     bool                          `json:"enabled"`
-	Schedule    string                        `json:"schedule"`
-	RunAs       string                        `json:"runAs"`
-	PayloadMode string                        `json:"payloadMode"`
-	NextRunAt   *string                       `json:"nextRunAt"`
-	LastRun     *contract.ScheduledRunSummary `json:"lastRun"`
-	ActiveCount int                           `json:"activeCount"`
-	UpdatedAt   string                        `json:"updatedAt"`
+	ID           string                        `json:"id"`
+	Name         string                        `json:"name"`
+	Enabled      bool                          `json:"enabled"`
+	Schedule     string                        `json:"schedule"`
+	RunAs        string                        `json:"runAs"`
+	PayloadMode  string                        `json:"payloadMode"`
+	NextRunAt    *string                       `json:"nextRunAt"`
+	LastRun      *contract.ScheduledRunSummary `json:"lastRun"`
+	PendingCount int                           `json:"pendingCount,omitempty"`
+	ActiveCount  int                           `json:"activeCount"`
+	UpdatedAt    string                        `json:"updatedAt"`
 }
 
 func SummarizeJob(job contract.ScheduledJob) AgentJobSummary {
+	pending := 0
+	for _, run := range job.ActiveRuns {
+		if run.ResultPending {
+			pending++
+		}
+	}
 	return AgentJobSummary{
 		ID: job.ID, Name: job.Name, Enabled: job.Enabled, Schedule: job.Schedule, RunAs: job.RunAs,
 		PayloadMode: job.Payload.Mode, NextRunAt: job.NextRunAt, LastRun: job.LastRun,
-		ActiveCount: len(job.ActiveRuns), UpdatedAt: job.UpdatedAt,
+		PendingCount: pending, ActiveCount: len(job.ActiveRuns) - pending, UpdatedAt: job.UpdatedAt,
 	}
 }
 
@@ -111,11 +118,12 @@ type AgentRunsResult struct {
 
 // AgentRunLogsResult 供 Ely 消费的有界执行日志分页回执。
 type AgentRunLogsResult struct {
-	Lines     []string `json:"lines"`
-	Next      int64    `json:"next"`
-	Total     int64    `json:"total"`
-	Truncated bool     `json:"truncated"`
-	Status    string   `json:"status"`
+	ResultPending bool     `json:"resultPending,omitempty"`
+	Lines         []string `json:"lines"`
+	Next          int64    `json:"next"`
+	Total         int64    `json:"total"`
+	Truncated     bool     `json:"truncated"`
+	Status        string   `json:"status"`
 }
 
 // AgentFacade 为 Kardia cron 工具层提供受授权约束的窄门面。
@@ -246,11 +254,12 @@ func (f *AgentFacade) RunLogs(ctx context.Context, jobID, runID string, offset i
 		lines = []string{}
 	}
 	return AgentRunLogsResult{
-		Lines:     lines,
-		Next:      page.Next,
-		Total:     page.Total,
-		Truncated: page.Truncated || page.Next < page.Total,
-		Status:    page.Status,
+		Lines:         lines,
+		Next:          page.Next,
+		Total:         page.Total,
+		Truncated:     page.Truncated || page.Next < page.Total,
+		Status:        page.Status,
+		ResultPending: page.ResultPending,
 	}, nil
 }
 
@@ -563,6 +572,9 @@ func (f *AgentFacade) PreparePlan(ctx context.Context, toolName string, rawArgs 
 		if !ok {
 			return nil, ErrNotFound
 		}
+		if f.service.store.hasPending(jobID) {
+			return nil, shared.Conflict(pendingMessage)
+		}
 		if f.service.sched.IsRunning(jobID) {
 			return nil, shared.Conflict("该任务正在运行中，请先停止后再删除")
 		}
@@ -605,6 +617,16 @@ func (f *AgentFacade) PreparePlan(ctx context.Context, toolName string, rawArgs 
 		}
 		if !ok {
 			return nil, ErrNotFound
+		}
+		if f.service.store.hasPending(jobID) {
+			if body.RequestID == "" {
+				return nil, shared.Conflict(pendingMessage)
+			}
+			if _, found, err := f.service.store.LookupRun(jobID, string(body.RequestID)); err != nil {
+				return nil, err
+			} else if !found {
+				return nil, shared.Conflict(pendingMessage)
+			}
 		}
 		nextRuns := []string{}
 		if existing.Enabled {
@@ -662,6 +684,9 @@ func (f *AgentFacade) PreparePlan(ctx context.Context, toolName string, rawArgs 
 		}
 		if !ok {
 			return nil, ErrRunNotFound
+		}
+		if run.ResultPending {
+			return nil, shared.Conflict(pendingCancelMessage)
 		}
 		if run.Status != "running" {
 			return nil, shared.Conflict("该执行记录已结束，无法中止")
