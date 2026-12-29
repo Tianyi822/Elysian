@@ -456,10 +456,10 @@ data_category_label() {
 
 data_category_note() {
   case "$1" in
-    data) printf 'metrics/firewall/logs/harness.sqlite、data/sqlite 托管实例、Agent 记录' ;;
+    data) printf 'metrics/firewall/logs/harness.sqlite、data/cron.sqlite 定时任务、data/sqlite 托管实例、Agent 记录' ;;
     config) printf '凭据、端口、数据库/网站/容器登记、SSO 白名单、站点证书、Agent 配置' ;;
-    logs) printf 'panel.log 等面板日志' ;;
-    state) printf 'backups、state、tmp、ely CLI 本地数据（%s）' "$CLI_DATA_DIR" ;;
+    logs) printf 'panel.log 等面板日志、logs/cron/ 定时任务执行日志' ;;
+    state) printf 'backups、state、tmp（含 tmp/cron/ 临时脚本）、ely CLI 本地数据（%s）' "$CLI_DATA_DIR" ;;
   esac
 }
 

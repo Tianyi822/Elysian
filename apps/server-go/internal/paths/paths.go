@@ -6,8 +6,8 @@
 // UserHomeDir 走真实路径。
 //
 // 面板自管数据统一放部署机器的 ~/.Elysian 下、按类别分目录：data/（metrics.sqlite、
-// firewall.sqlite、harness.sqlite）、logs/（sshd.log）、state/（启停与密码重置时间戳）、backups/
-// （写系统文件前的应用侧备份）、tmp/（密钥生成工作区）、config/（面板凭据、单点登录
+// firewall.sqlite、cron.sqlite、harness.sqlite）、logs/（sshd.log、cron/）、state/（启停与密码重置时间戳）、backups/
+// （写系统文件前的应用侧备份）、tmp/（密钥生成工作区、cron/ 临时脚本）、config/（面板凭据、单点登录
 // 回跳白名单、数据库与网站登记）。系统自身文件（/etc/ufw、/etc/ssh/sshd_config、
 // authorized_keys）不属于面板数据，路径常量定义在各域内。MetricsSqlite 仅保留路径常量
 // （服务端无 metrics 域）。
@@ -26,7 +26,7 @@ var (
 	resolvedHome, homeErr = resolveHome()
 	// ElysianHome 面板自管数据根：~/.Elysian。$HOME 未定义时保持空串，由入口在需要时经 RequireHome 报错。
 	ElysianHome = joinIfHome(resolvedHome, ".Elysian")
-	// DataDir 数据库：metrics 指标库、防火墙规则时间账本与 Agent 任务事实库。
+	// DataDir 数据库：metrics 指标库、防火墙规则时间账本、定时任务与 Agent 任务事实库。
 	DataDir = joinIfHome(ElysianHome, "data")
 	// LogsDir 日志：面板托管的 sshd 定向日志。
 	LogsDir = joinIfHome(ElysianHome, "logs")
