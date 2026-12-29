@@ -5,7 +5,7 @@ import type {
   ScheduledRun,
   ScheduledRunSummary,
 } from '@elysian/contracts'
-import { activeCronRuns, CRON_RUN_STATUS_LABELS } from '@elysian/contracts'
+import { activeCronRuns, cronRunStatusLabel, hasPendingCronResult, unsettledCronRuns } from '@elysian/contracts'
 import { create } from 'zustand'
 import { subscribeWhileVisible } from '../adapters/subscribeWhileVisible'
 import type { ElysianGateway } from '../contracts/adapters'
@@ -82,6 +82,7 @@ function toRunSummary(run: ScheduledRun): ScheduledRunSummary {
     id: run.id,
     trigger: run.trigger,
     status: run.status,
+    resultPending: run.resultPending,
     startedAt: run.startedAt,
     finishedAt: run.finishedAt,
     durationMs: run.durationMs,
@@ -154,7 +155,7 @@ export const useCronStore = create<CronState>((set, get) => {
     if (!completed.length) return
     set(state => ({ pendingStops: state.pendingStops.filter(stop => !completed.some(run => run.id === stop.runId)) }))
     for (const run of completed) {
-      notify('定时任务「' + job.name + '」执行结果：' + CRON_RUN_STATUS_LABELS[run.status] + '（' + run.id + '）',
+      notify('定时任务「' + job.name + '」执行结果：' + cronRunStatusLabel(run) + '（' + run.id + '）',
         run.status === 'succeeded' || run.status === 'cancelled' ? 'success' : 'danger')
     }
   }
@@ -171,6 +172,13 @@ export const useCronStore = create<CronState>((set, get) => {
       if (recheck) recheck()
       else void get().load(gateway, { silent: true })
     }, 40)
+  }
+
+  function resultPending(jobId: string, runId?: string) {
+    const job = get().jobs.find(item => item.id === jobId)
+    if (job && !runId) return hasPendingCronResult(job)
+    return (job && unsettledCronRuns(job).some(run => run.id === runId && run.resultPending))
+      || get().runsByJob[jobId]?.some(run => run.id === runId && run.resultPending)
   }
 
   // 配置版本不代表执行顺序。请求发出后已读到新快照时，仅合并确定更新的配置。
@@ -353,7 +361,7 @@ export const useCronStore = create<CronState>((set, get) => {
           set(state => ({ syncVersion: state.syncVersion + 1 }))
           if (pendingLoad) schedule()
           // 运行中的任务由页面两秒轮询在恢复时立即补读。
-          else if (!get().pendingStops.length && !get().jobs.some(job => activeCronRuns(job).length)) {
+          else if (!get().pendingStops.length && !get().jobs.some(job => unsettledCronRuns(job).length)) {
             void get().load(gateway, { silent: true })
           }
         }
@@ -417,7 +425,7 @@ export const useCronStore = create<CronState>((set, get) => {
           const followUp = new Map<string, string[]>()
           for (const { jobId, runId: id } of get().pendingStops) {
             const job = report.jobs.find(item => item.id === jobId)
-            if (!job || activeCronRuns(job).some(run => run.id === id)) continue
+            if (!job || unsettledCronRuns(job).some(run => run.id === id)) continue
             if (job.lastRun?.id === id) settleStops(job, [job.lastRun])
             else followUp.set(job.id, [...(followUp.get(job.id) ?? []), id])
           }
@@ -499,6 +507,7 @@ export const useCronStore = create<CronState>((set, get) => {
     },
 
     async deleteJob(gateway, jobId) {
+      if (resultPending(jobId)) return false
       const nextBusy = withBusyId(get().runningActionIds, jobId)
       if (!nextBusy) return false
       const current = mutations.capture()
@@ -528,6 +537,7 @@ export const useCronStore = create<CronState>((set, get) => {
     },
 
     async runNow(gateway, jobId, requestId) {
+      if (requestId === undefined && resultPending(jobId)) return
       const nextBusy = withBusyId(get().runningActionIds, jobId)
       if (!nextBusy || (requestId === undefined && get().unknownRequests[jobId])) return undefined
       const current = mutations.capture()
@@ -544,8 +554,8 @@ export const useCronStore = create<CronState>((set, get) => {
             return
           }
           set({ unknownRequests: forgetRequest(jobId) })
-          notify(`已核实定时任务「${label}」的原执行结果：${CRON_RUN_STATUS_LABELS[run.status]}（${run.id}）`)
-          recheck?.()
+          notify(`已核实定时任务「${label}」的原执行结果：${cronRunStatusLabel(run)}（${run.id}）`)
+          reconcile(gateway)
           return run
         }
         const run = await gateway.cron.runNow(jobId, key)
@@ -555,7 +565,7 @@ export const useCronStore = create<CronState>((set, get) => {
         const history = get().runsByJob[jobId] ?? []
         const known = history.find(item => item.id === run.id)
         const latest = job?.lastRun
-        if ((known && known.status !== 'running') || (latest && (latest.id === run.id
+        if (resultPending(jobId, run.id) || (known && known.status !== 'running') || (latest && (latest.id === run.id
           ? latest.status !== 'running' : Date.parse(latest.startedAt) >= Date.parse(run.startedAt)))) {
           recheck?.()
           return known
@@ -567,7 +577,7 @@ export const useCronStore = create<CronState>((set, get) => {
             activeRuns: [run, ...(item.activeRuns ?? []).filter(r => r.id !== run.id)].filter(r => r.status === 'running'),
           } : item),
         }), jobId)
-        notify(`定时任务「${label}」已触发执行`)
+        notify(run.resultPending ? `定时任务「${label}」执行已结束，结果待保存` : `定时任务「${label}」已触发执行`)
         return run
       } catch (error) {
         if (!current() || (before && !get().jobs.some(job => job.id === jobId))) return
@@ -581,6 +591,7 @@ export const useCronStore = create<CronState>((set, get) => {
     },
 
     async cancelRun(gateway, jobId, runId) {
+      if (resultPending(jobId, runId)) return
       if (get().pendingStops.some(stop => stop.runId === runId)) return
       const nextBusy = withBusyId(get().runningActionIds, jobId)
       if (!nextBusy) return undefined
@@ -591,6 +602,10 @@ export const useCronStore = create<CronState>((set, get) => {
         if (!current()) return undefined
         const job = get().jobs.find(item => item.id === jobId)
         const known = get().runsByJob[jobId]?.find(item => item.id === runId)
+        if (run.resultPending || resultPending(jobId, runId)) {
+          reconcile(gateway)
+          return
+        }
         if (run.status === 'running') {
           if (!job || (known && known.status !== 'running')) return
           if (job.activeRuns !== undefined || !known) {
@@ -616,7 +631,7 @@ export const useCronStore = create<CronState>((set, get) => {
             ),
           }
         }, jobId)
-        notify(`执行结果：${CRON_RUN_STATUS_LABELS[run.status]}`)
+        notify(`执行结果：${cronRunStatusLabel(run)}`)
         return run
       } catch (error) {
         if (current()) {
@@ -690,6 +705,7 @@ export const useCronStore = create<CronState>((set, get) => {
 
     batchDelete(gateway, jobIds, options) {
       return runBatch('delete', jobIds, 'runningActionIds', async (id) => {
+        if (resultPending(id)) throw new Error('执行结果待保存，暂时不能删除')
         await gateway.cron.deleteJob(id)
         return () => commitDeletion(id)
       }, options)

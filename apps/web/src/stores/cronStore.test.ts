@@ -614,3 +614,27 @@ it('无订阅时在配置回执与列表交错后补读运行事实', async () =
     expect(useCronStore.getState().jobs[0]?.activeRuns).toEqual([run])
   } finally { vi.useRealTimers() }
 })
+
+it('待保存时保留已受理的中止，允许只读核实且不会重投', async () => {
+  const job = makeJob('waiting', '等待保存')
+  const pending = { ...makeRun('original', job.id), resultPending: true }
+  const view = { ...job, activeRuns: [pending], lastRun: pending }
+  const runNow = vi.fn(), deleteJob = vi.fn(), cancelRun = vi.fn()
+  const lookupRun = vi.fn(async () => pending)
+  const gateway = gatewayWithCron({ runNow, deleteJob, cancelRun, lookupRun, listJobs: async () => ({ jobs: [view], timezone: 'UTC' }) })
+  useCronStore.setState({ jobs: [view], status: 'ready', pendingStops: [{ jobId: job.id, runId: pending.id }], unknownRequests: { [job.id]: 'key' } })
+  const store = useCronStore.getState()
+  await store.load(gateway)
+  expect(useCronStore.getState().pendingStops).toHaveLength(1)
+  await store.verifyRun(gateway, job.id)
+  expect(lookupRun).toHaveBeenCalledWith(job.id, 'key')
+  expect(useMessageStore.getState().messages[0]?.message).toContain('结果待保存')
+  await store.runNow(gateway, job.id)
+  await store.deleteJob(gateway, job.id)
+  await store.batchDelete(gateway, [job.id])
+  await store.cancelRun(gateway, job.id, pending.id)
+  expect(runNow).not.toHaveBeenCalled()
+  expect(deleteJob).not.toHaveBeenCalled()
+  expect(cancelRun).not.toHaveBeenCalled()
+  clearPrivateDisplays()
+})
