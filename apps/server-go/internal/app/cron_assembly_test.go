@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -592,6 +593,33 @@ func TestCronAssemblyElyApprovalFlow(t *testing.T) {
 		t.Fatalf("cron_create 审批有效期 = %s，期望约 5m", ttl)
 	}
 
+	// 两个独立页面在批准前完成订阅，均须收到已提交的任务变更。
+	server := httptest.NewServer(runtime)
+	defer server.Close()
+	client := server.Client()
+	client.Timeout = 20 * time.Second
+	var streams []*bufio.Scanner
+	for range 2 {
+		req, err := http.NewRequest(http.MethodGet, server.URL+"/api/cron/events", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(&http.Cookie{Name: "elysian_session", Value: session.ID})
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+			t.Fatalf("订阅失败：%d", resp.StatusCode)
+		}
+		scan := bufio.NewScanner(resp.Body)
+		if !scan.Scan() || !strings.HasPrefix(scan.Text(), "retry:") || !scan.Scan() {
+			t.Fatal("未收到订阅初始帧", scan.Err())
+		}
+		streams = append(streams, scan)
+	}
+
 	// 面板登录管理员批准后，真实创建定时任务并推进运行至 succeeded。
 	decideRec := httptest.NewRecorder()
 	runtime.ServeHTTP(decideRec, cronAdminRequest(http.MethodPost, "/api/agent/approvals/"+pending.ID+"/decision", `{"decision":"approved"}`, session.ID))
@@ -638,5 +666,28 @@ func TestCronAssemblyElyApprovalFlow(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("GET /api/cron/jobs 未读回 Ely 创建的任务：%+v", report.Jobs)
+	}
+	for _, scan := range streams {
+		if !scan.Scan() || scan.Text() != `data: {"jobId":"`+report.Jobs[0].ID+`","kind":"created"}` {
+			t.Fatal("Ely 写入通知与已提交事实不符", scan.Err())
+		}
+	}
+	if err := runtime.DrainConnections(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, scan := range streams {
+		for scan.Scan() {
+			if scan.Text() != "" {
+				t.Fatal("关停期间仍发送事件")
+			}
+		}
+		if err := scan.Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retry := httptest.NewRecorder()
+	runtime.ServeHTTP(retry, cronAdminRequest("GET", "/api/cron/events", "", session.ID))
+	if retry.Code != 503 {
+		t.Fatalf("排空时仍接收订阅：%d", retry.Code)
 	}
 }

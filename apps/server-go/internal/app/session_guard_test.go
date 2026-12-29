@@ -47,6 +47,8 @@ func TestOnlyAgentOutputUsesPassiveStreamGuard(t *testing.T) {
 		{http.MethodGet, "/api/agent/runs/run-1/output", true, false},
 		{http.MethodGet, "/api/events", true, false},
 		{http.MethodPost, "/api/events", false, false},
+		{http.MethodGet, "/api/cron/events", true, false},
+		{http.MethodGet, "/api/cron/jobs", false, false},
 		{http.MethodGet, "/api/docker/events", true, false},
 		{http.MethodPost, "/api/docker/events", false, false},
 		{http.MethodGet, "/api/agent/runs/run-1", false, false},

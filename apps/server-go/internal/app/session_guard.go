@@ -53,7 +53,7 @@ func panelSessionGuardWithDrain(deps auth.Deps, isDraining func() bool) func(htt
 }
 
 func isPassiveStreamPath(path string) bool {
-	if path == shared.EventsStreamPath || path == shared.DockerMount+"/events" {
+	if path == shared.EventsStreamPath || path == shared.DockerMount+"/events" || path == shared.CronMount+"/events" {
 		return true
 	}
 	id, found := strings.CutPrefix(path, agentMount+"/runs/")

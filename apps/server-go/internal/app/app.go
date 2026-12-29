@@ -426,6 +426,12 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 		sessionConns.RevokeAll()
 		return nil
 	})
+	if cronStack.CloseEvents != nil {
+		runtime.drainFuncs = append(runtime.drainFuncs, func(context.Context) error {
+			cronStack.CloseEvents()
+			return nil
+		})
+	}
 	if stack.CloseEventsHub != nil {
 		runtime.drainFuncs = append(runtime.drainFuncs, func(context.Context) error {
 			stack.CloseEventsHub()
