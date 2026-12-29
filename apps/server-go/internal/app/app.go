@@ -225,6 +225,7 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 		DBPath:         paths.Default.CronSqlite,
 		LogsDir:        paths.Default.CronLogsDir,
 		Accounts:       security.NewSystemAccounts(),
+		GroupIDs:       security.SystemGroupIDs,
 		Logs:           appLogs,
 		AgentAuthorize: agentAuthorize,
 	})

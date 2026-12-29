@@ -34,6 +34,7 @@ type Deps struct {
 	DBPath         string
 	LogsDir        string
 	Accounts       seam.SystemAccounts
+	GroupIDs       func(context.Context, string) ([]uint32, error)
 	Logs           seam.Logs
 	AgentAuthorize func(context.Context) error
 	Now            func() time.Time

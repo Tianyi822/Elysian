@@ -6,6 +6,9 @@ package security
 
 import (
 	"context"
+	"errors"
+	"strconv"
+	"strings"
 
 	"elysian/server/internal/seam"
 )
@@ -55,4 +58,30 @@ func (s *systemAccounts) getent(ctx context.Context, args ...string) (string, er
 	return runGetentViaExecFile(func(name string, argv []string) (string, string, error) {
 		return exec(ctx, name, argv)
 	}, args)
+}
+
+// SystemGroupIDs 通过宿主 NSS 查询主组和补充组。id 对账号不存在返回失败，
+// 避免 getent initgroups 将查无账号与没有补充组都返回空列表。
+func SystemGroupIDs(ctx context.Context, name string) ([]uint32, error) {
+	output, _, err := execContextOutput(ctx, "id", []string{"-G", "--", name})
+	if err != nil {
+		return nil, errors.New("查询宿主账号组失败")
+	}
+	return parseGroupIDs(output)
+}
+
+func parseGroupIDs(output string) ([]uint32, error) {
+	fields := strings.Fields(output)
+	if len(fields) == 0 {
+		return nil, errors.New("宿主账号组为空")
+	}
+	groups := make([]uint32, 0, len(fields))
+	for _, field := range fields {
+		gid, err := strconv.ParseUint(field, 10, 32)
+		if err != nil || gid == 1<<32-1 {
+			return nil, errors.New("宿主账号组标识无效")
+		}
+		groups = append(groups, uint32(gid))
+	}
+	return groups, nil
 }
