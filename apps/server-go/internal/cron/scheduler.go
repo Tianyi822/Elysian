@@ -54,9 +54,13 @@ type Scheduler struct {
 	runningByJob map[string]int
 	deletingJobs map[string]bool
 
-	wakeCh chan struct{}
-	stopCh chan struct{}
-	wg     sync.WaitGroup
+	wakeCh    chan struct{}
+	stopCh    chan struct{}
+	wg        sync.WaitGroup
+	retryOnce sync.Once
+	retryWake chan struct{}
+	done      chan struct{}
+	closeErr  error
 }
 
 // NewScheduler 构造定时任务调度器；调用 Start 后进入事件驱动休眠调度。
@@ -80,6 +84,8 @@ func NewScheduler(store *Store, runner Runner, logs seam.Logs, opts SchedulerOpt
 		runningByJob:  make(map[string]int),
 		deletingJobs:  make(map[string]bool),
 		wakeCh:        make(chan struct{}, 1),
+		retryWake:     make(chan struct{}, 1),
+		done:          make(chan struct{}),
 		stopCh:        make(chan struct{}),
 	}
 }

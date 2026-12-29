@@ -147,17 +147,18 @@ type StoredJob struct {
 
 // StoredRun 数据库层持有的单次执行记录。
 type StoredRun struct {
-	ID           string
-	JobID        string
-	Trigger      string
-	Status       string
-	StartedAt    string
-	FinishedAt   *string
-	DurationMs   *int64
-	ExitCode     *int
-	ErrorSummary *string
-	LogBytes     int64
-	LogTruncated bool
+	ResultPending bool `json:"-"`
+	ID            string
+	JobID         string
+	Trigger       string
+	Status        string
+	StartedAt     string
+	FinishedAt    *string
+	DurationMs    *int64
+	ExitCode      *int
+	ErrorSummary  *string
+	LogBytes      int64
+	LogTruncated  bool
 }
 
 // ToContractJob 将内部任务记录投影为对外视图，强制脱敏全部 secret: true 环境变量。
@@ -220,17 +221,18 @@ func runTimes(run StoredRun) (string, *string) {
 func ToContractRun(run StoredRun) contract.ScheduledRun {
 	start, end := runTimes(run)
 	return contract.ScheduledRun{
-		ID:           run.ID,
-		JobID:        run.JobID,
-		Trigger:      run.Trigger,
-		Status:       run.Status,
-		StartedAt:    start,
-		FinishedAt:   end,
-		DurationMs:   copyInt64Ptr(run.DurationMs),
-		ExitCode:     copyIntPtr(run.ExitCode),
-		ErrorSummary: copyStringPtr(run.ErrorSummary),
-		LogBytes:     run.LogBytes,
-		LogTruncated: run.LogTruncated,
+		ID:            run.ID,
+		JobID:         run.JobID,
+		Trigger:       run.Trigger,
+		Status:        run.Status,
+		ResultPending: run.ResultPending,
+		StartedAt:     start,
+		FinishedAt:    end,
+		DurationMs:    copyInt64Ptr(run.DurationMs),
+		ExitCode:      copyIntPtr(run.ExitCode),
+		ErrorSummary:  copyStringPtr(run.ErrorSummary),
+		LogBytes:      run.LogBytes,
+		LogTruncated:  run.LogTruncated,
 	}
 }
 
@@ -241,19 +243,21 @@ func ToContractRunSummary(run *StoredRun) *contract.ScheduledRunSummary {
 	}
 	start, end := runTimes(*run)
 	return &contract.ScheduledRunSummary{
-		ID:           run.ID,
-		Trigger:      run.Trigger,
-		Status:       run.Status,
-		StartedAt:    start,
-		FinishedAt:   end,
-		DurationMs:   copyInt64Ptr(run.DurationMs),
-		ExitCode:     copyIntPtr(run.ExitCode),
-		ErrorSummary: copyStringPtr(run.ErrorSummary),
+		ID:            run.ID,
+		Trigger:       run.Trigger,
+		Status:        run.Status,
+		ResultPending: run.ResultPending,
+		StartedAt:     start,
+		FinishedAt:    end,
+		DurationMs:    copyInt64Ptr(run.DurationMs),
+		ExitCode:      copyIntPtr(run.ExitCode),
+		ErrorSummary:  copyStringPtr(run.ErrorSummary),
 	}
 }
 
 // Store 封装 cron.sqlite 的串行持久化与日志保留裁剪。
 type Store struct {
+	pending map[string]pendingResult
 	db      *sql.DB
 	dbPath  string
 	logsDir string
@@ -314,6 +318,7 @@ func OpenStore(dbPath, logsDir string, now func() time.Time) (*Store, error) {
 		return nil, fmt.Errorf("初始化定时任务去重记录失败：%w", err)
 	}
 	store := &Store{
+		pending: make(map[string]pendingResult),
 		db:      db,
 		dbPath:  dbPath,
 		logsDir: logsDir,
@@ -640,7 +645,8 @@ func (s *Store) LookupRun(jobID, key string) (StoredRun, bool, error) {
 	if !exists {
 		return StoredRun{}, false, ErrNotFound
 	}
-	return lookupRun(tx, jobID, key, s.now().UTC())
+	run, found, err := lookupRun(tx, jobID, key, s.now().UTC())
+	return s.runViewLocked(run), found, err
 }
 
 // 先重放已受理请求，仅对新执行检查调度器的并发限制。
@@ -657,8 +663,11 @@ func (s *Store) createRun(run StoredRun, requestID string, admit func() error) (
 	now := s.now().UTC()
 	if requestID != "" {
 		if prev, found, err := lookupRun(tx, run.JobID, requestID, now); found || err != nil {
-			return prev, found, err
+			return s.runViewLocked(prev), found, err
 		}
+	}
+	if run.Status == "running" && s.hasPendingLocked(run.JobID) {
+		return StoredRun{}, false, shared.Conflict(pendingMessage)
 	}
 	if admit != nil {
 		if err := admit(); err != nil {
@@ -705,11 +714,33 @@ func (s *Store) FinishRun(run StoredRun) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if err := s.saveResultLocked(run); err != nil {
+		previous := s.pending[run.ID]
+		delay := min(30*time.Second, max(time.Second, previous.delay*2))
+		s.pending[run.ID] = pendingResult{run: run, delay: delay, next: time.Now().Add(delay)}
+		return err
+	}
+	delete(s.pending, run.ID)
+	s.events.publish(run.JobID, "finished")
+	return nil
+}
+
+// 重试前先核实原记录，包含上次写入成功但回执丢失的情况。
+func (s *Store) saveResultLocked(run StoredRun) error {
+	if _, retry := s.pending[run.ID]; retry {
+		existing, err := scanRun(s.db.QueryRow(runByIDSQL, run.ID, run.JobID))
+		if err != nil {
+			return err
+		}
+		if existing.Status != "running" {
+			return nil
+		}
+	}
 	res, err := s.db.Exec(`
 		UPDATE cron_runs SET
 			status = ?, finished_at = ?, duration_ms = ?, exit_code = ?,
 			error_summary = ?, log_bytes = ?, log_truncated = ?
-		WHERE id = ? AND job_id = ?
+		WHERE id = ? AND job_id = ? AND status='running'
 	`,
 		run.Status, run.FinishedAt, run.DurationMs, run.ExitCode,
 		run.ErrorSummary, run.LogBytes, boolToInt(run.LogTruncated),
@@ -725,7 +756,6 @@ func (s *Store) FinishRun(run StoredRun) error {
 	if affected == 0 {
 		return ErrRunNotFound
 	}
-	s.events.publish(run.JobID, "finished")
 	return nil
 }
 
@@ -788,7 +818,7 @@ func (s *Store) queryRunsLocked(clause string, args ...any) ([]StoredRun, error)
 		if err != nil {
 			return nil, err
 		}
-		runs = append(runs, run)
+		runs = append(runs, s.runViewLocked(run))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -816,7 +846,7 @@ func (s *Store) GetRun(jobID, runID string) (StoredRun, bool, error) {
 	if err != nil {
 		return StoredRun{}, false, err
 	}
-	return run, true, nil
+	return s.runViewLocked(run), true, nil
 }
 
 // PruneRuns 保留指定任务最近 50 条且 30 天内的执行记录，跳过 running 记录并同步删除对应日志。
