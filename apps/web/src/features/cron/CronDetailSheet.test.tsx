@@ -6,6 +6,7 @@ import type { ScheduledJob, ScheduledRun } from '@elysian/contracts'
 import { GatewayProvider } from '../../adapters/GatewayProvider'
 import { createMockGateway } from '../../adapters/mock/gateway'
 import type { ElysianGateway } from '../../contracts/adapters'
+import { useCronStore } from '../../stores/cronStore'
 import { useMessageStore } from '../../stores/messageStore'
 import { clearPrivateDisplays } from '../../stores/sessionCleanup'
 import { CronDetailSheet } from './CronDetailSheet'
@@ -352,4 +353,28 @@ it('两次执行并发时只中止用户选中且仍在运行的那次', async (
   fireEvent.click(screen.getByRole('button', { name: '停止运行' }))
   await waitFor(() => expect(cancelRun).toHaveBeenCalledWith('job-detail-1','older'))
   expect(listRuns).toHaveBeenCalledWith('job-detail-1', 50)
+})
+
+it('轮询被新历史读取取代时不告警，下一轮真实失败才显示重试提示', async () => {
+  vi.useFakeTimers()
+  try {
+    const run = makeRun()
+    let reject!: (error: Error) => void
+    const listRuns = vi.fn<ElysianGateway['cron']['listRuns']>()
+      .mockResolvedValueOnce([run])
+      .mockImplementationOnce(() => new Promise((_, fail) => { reject = fail }))
+      .mockResolvedValueOnce([run])
+      .mockRejectedValueOnce(new Error('网络错误'))
+    const { gateway } = renderSheet(makeJob(), { listRuns, readRunLogs: async () => ({
+      lines: ['日志'], next: 6, total: 6, truncated: false, status: 'running',
+    }) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    await act(async () => {
+      await useCronStore.getState().loadRuns(gateway, run.jobId, 50)
+      reject(new Error('已失效'))
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(screen.getByRole('alert')).toHaveTextContent('执行状态同步失败')
+  } finally { vi.useRealTimers() }
 })

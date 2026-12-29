@@ -126,20 +126,23 @@ function CronDetailContent({
 
   useSilentPolling(
     async () => {
-      const updatedRuns = await loadRuns(gateway, job.id, 50, { silent: true })
-      if (!updatedRuns) {
-        setPollError('执行状态同步失败，将自动重试')
-        throw new Error('执行状态同步失败')
-      }
-      if (selectedRunId && shouldPollLogs) {
-        const currentOffset = useCronStore.getState().logPagesByRun[selectedRunId]?.next ?? 0
-        const page = await loadRunLogs(gateway, job.id, selectedRunId, currentOffset, { silent: true })
-        if (!page) {
-          setPollError('输出日志续读失败，将自动重试')
-          throw new Error('输出日志续读失败')
+      const options = { silent: true, throwOnError: true }
+      let failure = '执行状态同步失败'
+      try {
+        // 被通知或新请求取代时没有结果，也无需退避。
+        const updatedRuns = await loadRuns(gateway, job.id, 50, options)
+        if (!updatedRuns) return
+        if (selectedRunId && shouldPollLogs) {
+          failure = '输出日志续读失败'
+          const currentOffset = useCronStore.getState().logPagesByRun[selectedRunId]?.next ?? 0
+          const page = await loadRunLogs(gateway, job.id, selectedRunId, currentOffset, options)
+          if (!page) return
         }
+        setPollError(undefined)
+      } catch (error) {
+        setPollError(failure + '，将自动重试')
+        throw error
       }
-      setPollError(undefined)
     },
     {
       intervalMs: 2000,
