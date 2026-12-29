@@ -525,3 +525,34 @@ it('隐藏时退订，清理后恢复可见不会再次注册旧网关', () => {
   window.dispatchEvent(new Event('pageshow'))
   expect(subscribeChanges).toHaveBeenCalledOnce()
 })
+
+it.each([false, true])('中止受理按执行标识追踪，终态先到：%s', async earlier => {
+  const a = makeRun('a', 'job')
+  const b = makeRun('b', 'job')
+  const job = { ...makeJob('job', '并行'), lastRun: b, activeRuns: [b, a] }
+  const accepted = deferred<ScheduledRun>()
+  const cancelRun = vi.fn(() => accepted.promise)
+  const gateway = gatewayWithCron({
+    cancelRun,
+    listRuns: vi.fn().mockRejectedValueOnce(new Error('断线')).mockResolvedValue([b, { ...a, status: 'succeeded' }]),
+    listJobs: async () => ({ jobs: [{ ...job, activeRuns: [b] }], timezone: 'UTC' }),
+  })
+  useCronStore.setState({ jobs: [job], status: 'ready', runsByJob: { job: [b, a] } })
+  const store = useCronStore.getState()
+  const done = store.cancelRun(gateway, job.id, a.id)
+  if (earlier) await store.load(gateway)
+  accepted.resolve(a)
+  await done
+  if (!earlier) {
+    expect(useCronStore.getState().pendingStops).toEqual([{ jobId: job.id, runId: a.id }])
+    await store.cancelRun(gateway, job.id, a.id)
+    expect(cancelRun).toHaveBeenCalledOnce()
+    await store.load(gateway)
+    expect(useCronStore.getState().pendingStops).toHaveLength(1)
+    await store.load(gateway)
+    expect(useMessageStore.getState().messages.filter(m => m.message.includes('执行结果：成功（a）'))).toHaveLength(1)
+  }
+  expect(useMessageStore.getState().messages.some(m => m.message === '已请求中止')).toBe(!earlier)
+  expect(useCronStore.getState().pendingStops).toEqual([])
+  expect(useCronStore.getState().jobs[0]?.activeRuns).toEqual([b])
+})

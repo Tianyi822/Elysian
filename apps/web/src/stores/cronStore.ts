@@ -5,7 +5,7 @@ import type {
   ScheduledRun,
   ScheduledRunSummary,
 } from '@elysian/contracts'
-import { activeCronRuns } from '@elysian/contracts'
+import { activeCronRuns, CRON_RUN_STATUS_LABELS } from '@elysian/contracts'
 import { create } from 'zustand'
 import { subscribeWhileVisible } from '../adapters/subscribeWhileVisible'
 import type { ElysianGateway } from '../contracts/adapters'
@@ -50,6 +50,7 @@ type CronState = {
   filter: CronJobFilter
   togglingIds: readonly string[]
   runningActionIds: readonly string[]
+  pendingStops: readonly { jobId: string; runId: string }[]
   runsByJob: Readonly<Record<string, readonly ScheduledRun[]>>
   logPagesByRun: Readonly<Record<string, CronRunLogsPage>>
   clearDisplay: () => void
@@ -117,6 +118,7 @@ const initialDisplay = {
   filter: 'all' as CronJobFilter,
   togglingIds: [] as readonly string[],
   runningActionIds: [] as readonly string[],
+  pendingStops: [] as CronState['pendingStops'],
   runsByJob: {} as Readonly<Record<string, readonly ScheduledRun[]>>,
   logPagesByRun: {} as Readonly<Record<string, CronRunLogsPage>>,
 }
@@ -138,6 +140,19 @@ export const useCronStore = create<CronState>((set, get) => {
     return seq
   }
 
+  // 列表和详情都可能先看到终态，只结算一次。中止受理后仍可能自然完成。
+  function settleStops(job: ScheduledJob, runs: readonly ScheduledRunSummary[]) {
+    const pending = get().pendingStops
+    if (!pending.length) return
+    const completed = runs.filter(run => run.status !== 'running' && pending.some(stop => stop.runId === run.id))
+    if (!completed.length) return
+    set(state => ({ pendingStops: state.pendingStops.filter(stop => !completed.some(run => run.id === stop.runId)) }))
+    for (const run of completed) {
+      notify('定时任务「' + job.name + '」执行结果：' + CRON_RUN_STATUS_LABELS[run.status] + '（' + run.id + '）',
+        run.status === 'succeeded' || run.status === 'cancelled' ? 'success' : 'danger')
+    }
+  }
+
   // 写入回执生效后，之前的列表快照不能再提交或供后续刷新复用。
   function commitJobs(update: (state: CronState) => Partial<CronState>, changedHistory?: string) {
     if (pendingLoad) recheck?.()
@@ -156,6 +171,7 @@ export const useCronStore = create<CronState>((set, get) => {
     const update = (state: CronState) => ({
       jobs: state.jobs.filter((job) => job.id !== jobId),
       runsByJob: withoutJobRuns(state.runsByJob, jobId),
+      pendingStops: state.pendingStops.filter(stop => stop.jobId !== jobId),
       logPagesByRun,
     })
     if (fromList) {
@@ -297,7 +313,7 @@ export const useCronStore = create<CronState>((set, get) => {
           set(state => ({ syncVersion: state.syncVersion + 1 }))
           if (pendingLoad) schedule()
           // 运行中的任务由页面两秒轮询在恢复时立即补读。
-          else if (!get().jobs.some(job => activeCronRuns(job).length)) {
+          else if (!get().pendingStops.length && !get().jobs.some(job => activeCronRuns(job).length)) {
             void get().load(gateway, { silent: true })
           }
         }
@@ -356,6 +372,13 @@ export const useCronStore = create<CronState>((set, get) => {
           for (const job of get().jobs) {
             if (!ids.has(job.id)) commitDeletion(job.id, true)
           }
+          const followUp = new Map<string, string[]>()
+          for (const { jobId, runId: id } of get().pendingStops) {
+            const job = report.jobs.find(item => item.id === jobId)
+            if (!job || activeCronRuns(job).some(run => run.id === id)) continue
+            if (job.lastRun?.id === id) settleStops(job, [job.lastRun])
+            else followUp.set(job.id, [...(followUp.get(job.id) ?? []), id])
+          }
           const serverNow = Date.parse(report.serverNow ?? '')
           set({
             clockOffset: Number.isFinite(serverNow) ? serverNow - Date.now() : 0,
@@ -364,6 +387,16 @@ export const useCronStore = create<CronState>((set, get) => {
             status: 'ready',
             errorMessage: undefined,
           })
+          // 最新记录可能是另一条执行或跳过记录。仅在目标退出活动集合时按任务补读。
+          await Promise.all([...followUp].map(async ([jobId, ended]) => {
+            const runs = await get().loadRuns(gateway, jobId, 50, { silent: true })
+            if (!current() || !runs) return
+            const missing = ended.filter(id => !runs.some(run => run.id === id))
+            if (missing.length) {
+              set(state => ({ pendingStops: state.pendingStops.filter(stop => !missing.includes(stop.runId)) }))
+              notify('执行记录已超出保留范围，无法核实中止结果', 'danger')
+            }
+          }))
         } catch (error) {
           if (!current()) return
           const message = messageOf(error, '定时任务列表读取失败')
@@ -485,6 +518,7 @@ export const useCronStore = create<CronState>((set, get) => {
     },
 
     async cancelRun(gateway, jobId, runId) {
+      if (get().pendingStops.some(stop => stop.runId === runId)) return
       const nextBusy = withBusyId(get().runningActionIds, jobId)
       if (!nextBusy) return undefined
       const current = mutations.capture()
@@ -492,6 +526,18 @@ export const useCronStore = create<CronState>((set, get) => {
       try {
         const run = await gateway.cron.cancelRun(jobId, runId)
         if (!current()) return undefined
+        const job = get().jobs.find(item => item.id === jobId)
+        const known = get().runsByJob[jobId]?.find(item => item.id === runId)
+        if (run.status === 'running') {
+          if (!job || (known && known.status !== 'running')) return
+          if (job.activeRuns !== undefined || !known) {
+            if (!activeCronRuns(job).some(item => item.id === runId)) return
+          }
+          set(state => ({ pendingStops: [...state.pendingStops, { jobId, runId }] }))
+          notify('已请求中止')
+          recheck?.()
+          return run
+        }
         commitJobs((state) => {
           const prevRuns = state.runsByJob[jobId]
           const nextRunsByJob = prevRuns
@@ -500,16 +546,20 @@ export const useCronStore = create<CronState>((set, get) => {
           return {
             runsByJob: nextRunsByJob,
             jobs: state.jobs.map((job) =>
-              job.id === jobId && job.lastRun?.id === run.id
-                ? { ...job, lastRun: toRunSummary(run) }
+              job.id === jobId
+                ? { ...job, lastRun: job.lastRun?.id === run.id ? toRunSummary(run) : job.lastRun,
+                    activeRuns: job.activeRuns?.filter(item => item.id !== run.id) }
                 : job,
             ),
           }
         }, jobId)
-        notify('已中止定时任务执行')
+        notify(`执行结果：${CRON_RUN_STATUS_LABELS[run.status]}`)
         return run
       } catch (error) {
-        if (current()) notify(messageOf(error, '中止定时任务失败'), 'danger')
+        if (current()) {
+          notify(messageOf(error, '中止定时任务失败'), 'danger')
+          recheck?.()
+        }
         return undefined
       } finally {
         if (current()) set((state) => ({ runningActionIds: withoutBusyId(state.runningActionIds, jobId) }))
@@ -525,6 +575,8 @@ export const useCronStore = create<CronState>((set, get) => {
         set((state) => ({
           runsByJob: { ...state.runsByJob, [jobId]: runs },
         }))
+        const job = get().jobs.find(item => item.id === jobId)
+        if (job) settleStops(job, runs)
         return runs
       } catch (error) {
         if (!options?.silent && isActive() && runsSeqByJob.get(jobId) === seq) {
