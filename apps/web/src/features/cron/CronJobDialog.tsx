@@ -70,7 +70,7 @@ const RUNTIME_ITEMS = CRON_RUNTIMES.map((runtime) => ({
 }))
 
 const INTERPRETER_ITEMS: readonly { value: CronRuntime | ''; label: string }[] = [
-  { value: '', label: '默认（按文件头或可执行权限）' },
+  { value: '', label: '默认（直接执行，文件须有可执行权限）' },
   ...RUNTIME_ITEMS,
 ]
 
