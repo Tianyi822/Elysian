@@ -91,11 +91,12 @@ type CronPreviewReport struct {
 
 // CronRunLogsPage 保留原始换行和跨页片段，直接拼接 Lines 并从 Next 字节偏移续读。
 type CronRunLogsPage struct {
-	Lines     []string `json:"lines"`
-	Next      int64    `json:"next"`
-	Total     int64    `json:"total"`
-	Truncated bool     `json:"truncated"`
-	Status    string   `json:"status"`
+	ResultPending bool     `json:"resultPending,omitempty"`
+	Lines         []string `json:"lines"`
+	Next          int64    `json:"next"`
+	Total         int64    `json:"total"`
+	Truncated     bool     `json:"truncated"`
+	Status        string   `json:"status"`
 }
 
 // CronPlanDiff cron_update 审批计划中的单字段变更前后对比。
