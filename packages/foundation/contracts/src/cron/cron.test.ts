@@ -13,6 +13,7 @@ import {
   OPERATION_LOG_CATEGORIES,
   OPERATION_LOG_CATEGORY_LABELS,
   buildPresetCronExpression,
+  cronRunStatusLabel,
 } from '../index.ts'
 
 const CRON_ENUM_CASES: ReadonlyArray<{
@@ -74,4 +75,10 @@ describe('操作日志分类新增定时任务', () => {
     expect(OPERATION_LOG_CATEGORIES).toContain('cron')
     expect(OPERATION_LOG_CATEGORY_LABELS.cron).toBe('定时任务')
   })
+})
+
+
+it('待保存与仍在运行共用持久化状态，标签区分进程是否已退出', () => {
+  expect(cronRunStatusLabel({ status: 'running' })).toBe('运行中')
+  expect(cronRunStatusLabel({ status: 'running', resultPending: true })).toBe('结果待保存')
 })

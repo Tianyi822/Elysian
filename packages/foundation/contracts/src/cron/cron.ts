@@ -124,6 +124,8 @@ export type CronEnvPatch = {
 export type ScheduledRunSummary = {
   id: string
   trigger: CronRunTrigger
+  /** 进程组已退出，终态尚未确认落库。 */
+  resultPending?: boolean
   status: CronRunStatus
   startedAt: string
   finishedAt: string | null
@@ -137,6 +139,8 @@ export type ScheduledRun = {
   id: string
   jobId: string
   trigger: CronRunTrigger
+  /** 进程组已退出，终态尚未确认落库。 */
+  resultPending?: boolean
   status: CronRunStatus
   startedAt: string
   finishedAt: string | null
@@ -162,7 +166,7 @@ export type ScheduledJob = {
   env: readonly CronEnvView[]
   nextRunAt: string | null
   lastRun: ScheduledRunSummary | null
-  /** 全部运行中的执行，独立于最近一条及历史窗口。 */
+  /** 全部运行中或结果待保存的执行，独立于最近一条及历史窗口。 */
   activeRuns?: readonly ScheduledRun[]
   createdAt: string
   updatedAt: string
@@ -175,8 +179,20 @@ export type ScheduledJobListReport = {
   timezone: string
 }
 
-export function activeCronRuns(job: ScheduledJob): readonly ScheduledRunSummary[] {
+export function unsettledCronRuns(job: ScheduledJob): readonly ScheduledRunSummary[] {
   return job.activeRuns ?? (job.lastRun?.status === 'running' ? [job.lastRun] : [])
+}
+
+export function activeCronRuns(job: ScheduledJob): readonly ScheduledRunSummary[] {
+  return unsettledCronRuns(job).filter(run => !run.resultPending)
+}
+
+export function hasPendingCronResult(job: ScheduledJob): boolean {
+  return unsettledCronRuns(job).some(run => run.resultPending)
+}
+
+export function cronRunStatusLabel(run: Pick<ScheduledRunSummary, 'status' | 'resultPending'>): string {
+  return run.resultPending ? '结果待保存' : CRON_RUN_STATUS_LABELS[run.status]
 }
 
 /** 新建或更新定时任务的请求输入。 */
@@ -216,6 +232,8 @@ export type CronRunLogsPage = {
   next: number
   total: number
   truncated: boolean
+  /** 进程组已退出，终态尚未确认落库。 */
+  resultPending?: boolean
   status: CronRunStatus
 }
 

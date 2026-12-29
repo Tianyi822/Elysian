@@ -28,29 +28,31 @@ type CronEnvInput struct {
 
 // ScheduledRunSummary 定时任务列表展示用的最近一次执行记录摘要。
 type ScheduledRunSummary struct {
-	ID           string  `json:"id"`
-	Trigger      string  `json:"trigger"`
-	Status       string  `json:"status"`
-	StartedAt    string  `json:"startedAt"`
-	FinishedAt   *string `json:"finishedAt"`
-	DurationMs   *int64  `json:"durationMs"`
-	ExitCode     *int    `json:"exitCode"`
-	ErrorSummary *string `json:"errorSummary"`
+	ResultPending bool    `json:"resultPending,omitempty"`
+	ID            string  `json:"id"`
+	Trigger       string  `json:"trigger"`
+	Status        string  `json:"status"`
+	StartedAt     string  `json:"startedAt"`
+	FinishedAt    *string `json:"finishedAt"`
+	DurationMs    *int64  `json:"durationMs"`
+	ExitCode      *int    `json:"exitCode"`
+	ErrorSummary  *string `json:"errorSummary"`
 }
 
 // ScheduledRun 定时任务单次执行记录。
 type ScheduledRun struct {
-	ID           string  `json:"id"`
-	JobID        string  `json:"jobId"`
-	Trigger      string  `json:"trigger"`
-	Status       string  `json:"status"`
-	StartedAt    string  `json:"startedAt"`
-	FinishedAt   *string `json:"finishedAt"`
-	DurationMs   *int64  `json:"durationMs"`
-	ExitCode     *int    `json:"exitCode"`
-	ErrorSummary *string `json:"errorSummary"`
-	LogBytes     int64   `json:"logBytes"`
-	LogTruncated bool    `json:"logTruncated"`
+	ResultPending bool    `json:"resultPending,omitempty"`
+	ID            string  `json:"id"`
+	JobID         string  `json:"jobId"`
+	Trigger       string  `json:"trigger"`
+	Status        string  `json:"status"`
+	StartedAt     string  `json:"startedAt"`
+	FinishedAt    *string `json:"finishedAt"`
+	DurationMs    *int64  `json:"durationMs"`
+	ExitCode      *int    `json:"exitCode"`
+	ErrorSummary  *string `json:"errorSummary"`
+	LogBytes      int64   `json:"logBytes"`
+	LogTruncated  bool    `json:"logTruncated"`
 }
 
 // ScheduledJob 定时任务对外视图模型。
