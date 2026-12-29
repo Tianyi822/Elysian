@@ -216,6 +216,7 @@ export class MockCronAdapter implements CronAdapter {
   private runs: MockStoredRun[]
   private logs: Record<string, string[]>
   private readonly requests = new Map<string, { run?: MockStoredRun; expiresAt: number }>()
+  private readonly completions = new Map<string, ReturnType<typeof setTimeout>>()
   private jobSeq = 1
   private runSeq = 1
   private readonly now: () => Date
@@ -248,6 +249,7 @@ export class MockCronAdapter implements CronAdapter {
       overlapPolicy: job.overlapPolicy,
       env: maskMockEnv(job.env),
       nextRunAt,
+      activeRuns: jobRuns.filter(run => run.status === 'running').map(cloneRun),
       lastRun: latest ? toSummary(latest) : null,
       createdAt: job.createdAt,
       updatedAt: job.updatedAt,
@@ -434,6 +436,7 @@ export class MockCronAdapter implements CronAdapter {
     }
     if (requestId !== undefined) this.requests.set(requestId, { run, expiresAt: now.getTime() + 86400000 })
     this.runs.unshift(run)
+    this.completions.set(runId, setTimeout(() => this.finish(run, 'succeeded'), 3000))
     this.changed(jobId)
     return cloneRun(run)
   }
@@ -446,7 +449,7 @@ export class MockCronAdapter implements CronAdapter {
     return this.runs
       .filter((run) => run.jobId === jobId)
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-      .slice(0, limit)
+      .slice(0, Math.min(limit, 50))
       .map(cloneRun)
   }
 
@@ -471,15 +474,33 @@ export class MockCronAdapter implements CronAdapter {
     if (run.status !== 'running') {
       throw new Error('该执行记录已结束，无法中止')
     }
+    const accepted = cloneRun(run)
+    queueMicrotask(() => this.finish(run, 'cancelled'))
+    return accepted
+  }
+
+  private finish(run: MockStoredRun, status: 'cancelled' | 'succeeded') {
+    if (run.status !== 'running') return
+    const { id: runId, jobId } = run
+    clearTimeout(this.completions.get(runId))
+    this.completions.delete(runId)
     const finishedAt = this.now().toISOString()
-    run.status = 'cancelled'
+    run.status = status
+    run.exitCode = status === 'succeeded' ? 0 : null
     run.finishedAt = finishedAt
     run.durationMs = Math.max(0, Date.parse(finishedAt) - Date.parse(run.startedAt))
-    run.errorSummary = '已由用户中止'
+    run.errorSummary = status === 'cancelled' ? '已由用户中止' : null
     const lines = this.logs[runId] ?? []
-    lines.push(`[${finishedAt}] 收到中止信号，演示执行已取消`)
+    lines.push(`[${finishedAt}] ${status === 'cancelled' ? '收到中止信号，演示执行已取消' : '演示执行成功'}`)
     this.logs[runId] = lines
     run.logBytes = byteLength(lines)
-    return cloneRun(run)
+    // 保留窗口外仍在运行的记录；请求表单独持有有效回执，裁剪不影响核实。
+    let count = 0
+    this.runs = this.runs.filter(item => {
+      if (item.jobId !== jobId || ++count <= 50 || item.status === 'running') return true
+      delete this.logs[item.id]
+      return false
+    })
+    this.changed(jobId)
   }
 }

@@ -173,6 +173,7 @@ export function parseScheduledJob(value: unknown): ScheduledJob {
     overlapPolicy: oneOf<CronOverlapPolicy>(row.overlapPolicy, CRON_OVERLAP_POLICIES, '定时任务防重叠策略响应无效'),
     env: row.env.map(parseCronEnvView),
     nextRunAt: asStringOrNull(row.nextRunAt, '定时任务下次运行时间响应无效'),
+    ...(row.activeRuns === undefined ? {} : { activeRuns: parseScheduledRunsList({ runs: row.activeRuns }) }),
     lastRun: row.lastRun === null ? null : parseScheduledRunSummary(row.lastRun),
     createdAt: asString(row.createdAt, '定时任务创建时间响应无效'),
     updatedAt: asString(row.updatedAt, '定时任务更新时间响应无效'),

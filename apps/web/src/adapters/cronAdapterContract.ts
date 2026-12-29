@@ -246,7 +246,8 @@ export function runCronAdapterContract(name: string, make: () => CronAdapter): v
       await expect(adapter.readRunLogs(created.id, run.id, -1)).rejects.toThrow()
 
       const cancelled = await adapter.cancelRun(created.id, run.id)
-      expect(cancelled.status).toBe('cancelled')
+      expect(cancelled.status).toBe('running')
+      expect((await adapter.listRuns(created.id))[0]?.status).toBe('cancelled')
 
       // 已结束记录不可再次中止
       await expect(adapter.cancelRun(created.id, run.id)).rejects.toThrow()

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { runCronAdapterContract } from './cronAdapterContract'
 import { MockCronAdapter } from './mock/cronMockAdapter'
 import { createSeedCronLogs, parseMockCronExpression } from './mock/cronData'
@@ -149,4 +149,28 @@ describe('MockCronAdapter 演示种子与分页', () => {
     })
     expect(removed.env).toEqual([])
   })
+})
+
+it('演示并发执行自动结算，活动记录可超出 50 条窗口', async () => {
+  vi.useFakeTimers()
+  try {
+    const adapter = new MockCronAdapter()
+    const job = await adapter.createJob({
+      name: '演示并发', enabled: false, schedule: '0 3 * * *', overlapPolicy: 'allow',
+      payload: { mode: 'inline', runtime: 'sh', content: 'echo demo' },
+    })
+    const first = await adapter.runNow(job.id, 'initial')
+    for (let i = 0; i < 50; i++) {
+      const run = await adapter.runNow(job.id)
+      await adapter.cancelRun(job.id, run.id)
+    }
+    expect((await adapter.getJob(job.id)).activeRuns).toEqual([first])
+    expect(await adapter.listRuns(job.id, 100)).toHaveLength(50)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect((await adapter.getJob(job.id)).activeRuns).toEqual([])
+    await expect(adapter.readRunLogs(job.id, first.id)).rejects.toThrow('执行记录不存在')
+    expect(await adapter.lookupRun(job.id, 'initial')).toMatchObject({ id: first.id, status: 'succeeded' })
+  } finally {
+    vi.useRealTimers()
+  }
 })
