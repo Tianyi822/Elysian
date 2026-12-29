@@ -537,7 +537,7 @@ func TestScheduledAdmissionFreezesOriginalConfig(t *testing.T) {
 	input := baseInlineInput()
 	input.Payload.Content = "echo updated"
 	input.Schedule = "0 3 * * *"
-	if _, err := svc.Update(t.Context(), job.ID, input, false); err != nil {
+	if _, err := svc.Update(t.Context(), job.ID, input, nil); err != nil {
 		t.Fatal(err)
 	}
 	if sched.startScheduledRun(entry, entry.next) {
@@ -551,6 +551,118 @@ func TestScheduledAdmissionFreezesOriginalConfig(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("运行未回读")
+	}
+}
+
+func TestCronCloseDeadlineKeepsStoreUntilDrained(t *testing.T) {
+	release := make(chan struct{})
+	runner := newFakeRunner(func(ctx context.Context, _ StoredJob, _, _ string, _ func(int64, bool)) RunResult {
+		<-ctx.Done()
+		<-release
+		return RunResult{Status: "cancelled"}
+	})
+	stack, _, _ := newTestStack(t, func(d *Deps) { d.runner = runner })
+	job, err := stack.service.Create(t.Context(), baseInlineInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stack.service.RunNow(t.Context(), job.ID, "manual", ""); err != nil {
+		t.Fatal(err)
+	}
+	<-runner.started
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if stack.Close(ctx) == nil {
+		t.Error("排空未完成却返回成功")
+	}
+	store := stack.service.store
+	store.mu.Lock()
+	closed := store.db == nil
+	store.mu.Unlock()
+	if closed {
+		t.Fatal("在途执行结束前数据库已关闭")
+	}
+	close(release)
+	if err := stack.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if store.db != nil {
+		t.Fatal("排空后数据库未关闭")
+	}
+}
+
+func TestCronRetryOnlyTerminalResult(t *testing.T) {
+	runner := newFakeRunner(nil)
+	stack, _, _ := newTestStack(t, func(d *Deps) { d.runner = runner })
+	svc := stack.service
+	db := svc.store
+	in := baseInlineInput()
+	in.OverlapPolicy = "allow"
+	job, err := svc.Create(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.Exec("CREATE TRIGGER fail_save BEFORE UPDATE OF status ON cron_runs BEGIN SELECT RAISE(ABORT,'fixture'); END"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := svc.RunNow(t.Context(), job.ID, "manual", "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, 2*time.Second, "等待执行退出", func() bool { return !svc.sched.IsRunning(job.ID) })
+	if _, err := svc.RunNow(t.Context(), job.ID, "manual", "new"); err == nil || !strings.Contains(err.Error(), "待保存") {
+		t.Fatal("应拦截新执行", err)
+	}
+	if _, err := svc.CancelRun(t.Context(), job.ID, first.ID); err == nil || !strings.Contains(err.Error(), "待保存") {
+		t.Fatal("待保存结果无法中止", err)
+	}
+	if err := svc.Delete(t.Context(), job.ID); err == nil {
+		t.Fatal("删除了待保存的任务")
+	}
+	replay, err := svc.RunNow(t.Context(), job.ID, "manual", "original")
+	if err != nil || replay.ID != first.ID || !replay.ResultPending {
+		t.Fatal(replay, err)
+	}
+	lookup, err := svc.LookupRun(job.ID, "original")
+	if err != nil || lookup == nil || !lookup.ResultPending {
+		t.Fatal(lookup, err)
+	}
+	detail, err := svc.Get(t.Context(), job.ID)
+	if err != nil || detail.LastRun == nil || !detail.LastRun.ResultPending || len(detail.ActiveRuns) != 1 || !detail.ActiveRuns[0].ResultPending {
+		t.Fatal(detail, err)
+	}
+	summary := SummarizeJob(detail)
+	if summary.ActiveCount != 0 || summary.PendingCount != 1 {
+		t.Fatal(summary)
+	}
+	logs, err := stack.Agent.RunLogs(t.Context(), job.ID, first.ID, 0)
+	if err != nil || !logs.ResultPending {
+		t.Fatal(logs, err)
+	}
+	for _, tool := range []string{"cron_delete", "cron_run_cancel", "cron_run_now"} {
+		raw := `{"id":"` + job.ID + `"`
+		if tool == "cron_run_cancel" {
+			raw += `,"runId":"` + first.ID + `"`
+		}
+		if _, err := stack.Agent.PreparePlan(t.Context(), tool, []byte(raw+"}")); err == nil || !strings.Contains(err.Error(), "待保存") {
+			t.Fatal(tool, err)
+		}
+	}
+	if _, err := stack.Agent.PreparePlan(t.Context(), "cron_run_now", []byte(`{"id":"`+job.ID+`","requestId":"original"}`)); err != nil {
+		t.Fatal("原请求应允许核实", err)
+	}
+	if _, err := db.db.Exec("DROP TRIGGER fail_save"); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, 4*time.Second, "原记录重试保存", func() bool {
+		r, _, _ := db.GetRun(job.ID, first.ID)
+		return r.Status == "succeeded" && r.ExitCode != nil && *r.ExitCode == 0
+	})
+	if len(runner.started) != 1 {
+		t.Fatal("重试重复执行")
+	}
+	if _, err := svc.RunNow(t.Context(), job.ID, "manual", "new"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -616,5 +728,91 @@ func TestWallTimerRearmAndClose(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("墙钟定时器未唤醒")
+	}
+}
+
+func TestPendingResultReleasesSlotAndDrainsOnClose(t *testing.T) {
+	now := time.Now()
+	store, _ := openSchedulerTestStore(t, nil)
+	job := newTestJob("pending-job", true, "allow", now)
+	other := newTestJob("unrelated-job", false, "skip", now)
+	for _, j := range []StoredJob{job, other} {
+		if err := store.CreateJob(j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.db.Exec("CREATE TRIGGER unavailable BEFORE UPDATE OF status ON cron_runs WHEN OLD.job_id='pending-job' BEGIN SELECT RAISE(ABORT,'fixture'); END"); err != nil {
+		t.Fatal(err)
+	}
+	runner := newFakeRunner(func(context.Context, StoredJob, string, string, func(int64, bool)) RunResult {
+		summary := "测试错误"
+		return RunResult{Status: "failed", ExitCode: intPtr(13), ErrorSummary: &summary, LogBytes: 31, LogTruncated: true}
+	})
+	sched := NewScheduler(store, runner, nil, SchedulerOptions{MaxConcurrent: 1})
+	defer sched.Close(context.Background())
+	changes, leave := store.events.subscribe()
+	defer leave()
+	first, err := sched.TriggerManual(t.Context(), job.ID, "manual", "failed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, time.Second, "等待保存失败", func() bool { return store.hasPending(job.ID) })
+	if len(changes) != 1 {
+		t.Fatal("写库失败产生了多余的完成事件")
+	}
+	entries, _ := sched.recomputeEntries(now, nil)
+	sched.startScheduledRun(entries[job.ID], now.Add(time.Minute))
+	runs, err := store.ListRuns(job.ID, 2)
+	if err != nil || len(runs) != 2 || runs[0].Status != "skipped" || !runs[1].ResultPending {
+		t.Fatal(runs, err)
+	}
+	if _, err := sched.TriggerManual(t.Context(), other.ID, "manual", "other"); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, time.Second, "其他任务正常结算", func() bool { return !sched.IsRunning(other.ID) })
+	if _, err := store.db.Exec("DROP TRIGGER unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sched.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	final, ok, err := store.GetRun(job.ID, first.ID)
+	if err != nil || !ok || final.ResultPending || final.Status != "failed" || final.ExitCode == nil || *final.ExitCode != 13 || final.ErrorSummary == nil || *final.ErrorSummary != "测试错误" || final.LogBytes != 31 || !final.LogTruncated || len(runner.started) != 2 {
+		t.Fatal(final, err)
+	}
+}
+
+func TestPendingResultFailedFinalSaveRecoversInterrupted(t *testing.T) {
+	store, logs := openSchedulerTestStore(t, nil)
+	job := newTestJob("unsaved-run", false, "allow", time.Now())
+	if err := store.CreateJob(job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec("CREATE TEMP TRIGGER fail_save BEFORE UPDATE OF status ON cron_runs BEGIN SELECT RAISE(ABORT,'private-detail'); END"); err != nil {
+		t.Fatal(err)
+	}
+	sched := NewScheduler(store, newFakeRunner(nil), nil, SchedulerOptions{})
+	run, err := sched.TriggerManual(t.Context(), job.ID, "manual", "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, time.Second, "等待写入失败", func() bool { return store.hasPending(job.ID) })
+	if err := sched.Close(t.Context()); err == nil || !strings.Contains(err.Error(), run.ID) || strings.Contains(err.Error(), "private-detail") {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenStore(store.dbPath, logs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if count, err := reopened.RecoverInterrupted(); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+	original, found, err := reopened.LookupRun(job.ID, "original")
+	if err != nil || !found || original.ID != run.ID || original.Status != "interrupted" || original.ResultPending {
+		t.Fatal(original, err)
 	}
 }
