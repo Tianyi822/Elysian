@@ -270,12 +270,17 @@ export class MockCronAdapter implements CronAdapter {
     const name = input.name.trim()
     if (!name) throw new Error('任务名称不能为空')
     if (Array.from(name).length > 80) throw new Error('任务名称不能超过 80 个字符')
+    if (/[\0\r\n]/.test(name)) throw new Error('任务名称不能包含换行或空字符')
     const description = (input.description ?? '').trim()
+    if (description.includes('\0')) throw new Error('任务备注不能包含空字符')
     if (Array.from(description).length > 500) throw new Error('任务备注不能超过 500 个字符')
     const parsedSchedule = parseMockCronExpression(input.schedule)
     const payload = validatePayload(input.payload)
     const runAs = (input.runAs ?? 'root').trim() || 'root'
+    if (/[\0\r\n \t]/.test(runAs)) throw new Error('执行账号名称非法')
+    if (['ely-agent', 'elysian-sqlite', 'elysian-build'].includes(runAs)) throw new Error('禁止使用面板或系统专用账号执行定时任务')
     const workingDir = input.workingDir ?? ''
+    if (/[\0\r\n]/.test(workingDir)) throw new Error('工作目录不能包含换行或空字符')
     if (workingDir && !workingDir.startsWith('/')) {
       throw new Error('工作目录必须是绝对路径')
     }
