@@ -162,14 +162,21 @@ export type ScheduledJob = {
   env: readonly CronEnvView[]
   nextRunAt: string | null
   lastRun: ScheduledRunSummary | null
+  /** 全部运行中的执行，独立于最近一条及历史窗口。 */
+  activeRuns?: readonly ScheduledRun[]
   createdAt: string
   updatedAt: string
 }
 
 /** 任务列表响应。 */
 export type ScheduledJobListReport = {
+  serverNow?: string
   jobs: readonly ScheduledJob[]
   timezone: string
+}
+
+export function activeCronRuns(job: ScheduledJob): readonly ScheduledRunSummary[] {
+  return job.activeRuns ?? (job.lastRun?.status === 'running' ? [job.lastRun] : [])
 }
 
 /** 新建或更新定时任务的请求输入。 */
