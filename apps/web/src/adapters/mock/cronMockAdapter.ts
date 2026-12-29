@@ -277,6 +277,7 @@ export class MockCronAdapter implements CronAdapter {
     if (description.includes('\0')) throw new Error('任务备注不能包含空字符')
     if (Array.from(description).length > 500) throw new Error('任务备注不能超过 500 个字符')
     const parsedSchedule = parseMockCronExpression(input.schedule)
+    computeNextMockRuns(parsedSchedule.expression, this.now(), 1)
     const payload = validatePayload(input.payload)
     const runAs = (input.runAs ?? 'root').trim() || 'root'
     if (/[\0\r\n \t]/.test(runAs)) throw new Error('执行账号名称非法')
@@ -330,9 +331,10 @@ export class MockCronAdapter implements CronAdapter {
       createdAt: ts,
       updatedAt: ts,
     }
+    const view = this.viewOf(created)
     this.jobs.push(created)
     this.changed(created.id)
-    return this.viewOf(created)
+    return view
   }
 
   async updateJob(jobId: string, input: ScheduledJobInput): Promise<ScheduledJob> {
@@ -346,9 +348,10 @@ export class MockCronAdapter implements CronAdapter {
       ...normalized,
       updatedAt: nextMonotonicTimestamp(existing.updatedAt, this.now()),
     }
+    const view = this.viewOf(updated)
     this.jobs = this.jobs.map((item) => (item.id === jobId ? updated : item))
     this.changed(jobId)
-    return this.viewOf(updated)
+    return view
   }
 
   async setEnabled(jobId: string, enabled: boolean): Promise<ScheduledJob> {
@@ -358,9 +361,10 @@ export class MockCronAdapter implements CronAdapter {
       enabled,
       updatedAt: nextMonotonicTimestamp(existing.updatedAt, this.now()),
     }
+    const view = this.viewOf(updated)
     this.jobs = this.jobs.map((item) => (item.id === jobId ? updated : item))
     this.changed(jobId)
-    return this.viewOf(updated)
+    return view
   }
 
   async deleteJob(jobId: string): Promise<void> {

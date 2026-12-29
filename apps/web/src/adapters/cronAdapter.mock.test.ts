@@ -175,6 +175,23 @@ it('演示并发执行自动结算，活动记录可超出 50 条窗口', async 
   }
 })
 
+it('不可达规则和新增空敏感变量在写入及发送事件前被拒绝', async () => {
+  const adapter = new MockCronAdapter({ now: () => new Date('2026-12-28T05:00:00Z') })
+  const before = await adapter.listJobs()
+  const job = before.jobs[0]!
+  const changed = vi.fn()
+  const leave = adapter.subscribeChanges(changed)
+  const input = { name: '无效规则', schedule: '0 0 30 2 *', payload: job.payload }
+  for (const enabled of [true, false]) {
+    await expect(adapter.createJob({ ...input, enabled })).rejects.toThrow(/5 年/)
+    await expect(adapter.updateJob(job.id, { ...input, enabled })).rejects.toThrow(/5 年/)
+  }
+  await expect(adapter.updateJob(job.id, { ...input, enabled: job.enabled, schedule: job.schedule, env: [{ key: 'NEW', secret: true }] })).rejects.toThrow(/不能为空/)
+  expect(await adapter.listJobs()).toEqual(before)
+  expect(changed).not.toHaveBeenCalled()
+  leave()
+})
+
 it('按通配步长取日和星期交集，每个闰日独立计算五年窗口', async () => {
   const adapter = new MockCronAdapter({ now: () => new Date('2026-12-01T00:00:00+08:00') })
   for (const step of [1, 2]) {
