@@ -293,3 +293,39 @@ describe('agentChatGovernance 解析 operation.cronPlan', () => {
     })).toThrow('Agent 权限响应格式无效')
   })
 })
+
+it('事件流首次连接、重连均核对快照，取消订阅后停止重试', async () => {
+  vi.useFakeTimers()
+  try {
+    const connections: FakeStream[] = []
+    class FakeStream {
+      static CLOSED = 2
+      readyState = 2
+      onopen?: () => void
+      onmessage?: (event: { data: string }) => void
+      onerror?: () => void
+      close = vi.fn()
+      constructor(readonly url: string) { connections.push(this) }
+    }
+    vi.stubGlobal('EventSource', FakeStream)
+    const change = vi.fn()
+    const leave = createHttpCronAdapter().subscribeChanges(change)
+    const first = connections[0]!
+    expect(first.url).toBe('/api/cron/events')
+    first.onopen!()
+    first.onmessage!({ data: JSON.stringify({ jobId: 'job-1', kind: 'finished' }) })
+    first.onerror!()
+    await vi.advanceTimersByTimeAsync(5000)
+    const second = connections[1]!
+    second.onopen!()
+    expect(change.mock.calls).toEqual([[], ['job-1'], []])
+    second.onerror!()
+    leave()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(second.close).toHaveBeenCalledOnce()
+    expect(connections).toHaveLength(2)
+  } finally {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})

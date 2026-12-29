@@ -266,6 +266,30 @@ export function createHttpCronAdapter(baseUrl = '/api/cron'): CronAdapter {
     })
 
   return {
+    subscribeChanges(onChange) {
+      if (typeof EventSource === 'undefined') return () => {}
+      let source: EventSource
+      let retry: ReturnType<typeof setTimeout> | undefined
+      const connect = () => {
+        source = new EventSource(`${baseUrl}/events`)
+        source.onopen = () => onChange()
+        source.onmessage = ({ data }) => {
+          let jobId: unknown
+          try { jobId = JSON.parse(data).jobId } catch { /* 无法定位时核对完整快照 */ }
+          onChange(typeof jobId === 'string' ? jobId : undefined)
+        }
+        source.onerror = () => {
+          if (source.readyState === EventSource.CLOSED) retry = setTimeout(connect, 5000)
+        }
+      }
+      connect()
+      return () => {
+        clearTimeout(retry)
+        source.onopen = source.onmessage = source.onerror = null
+        source.close()
+      }
+    },
+
     async listJobs(signal) {
       return parseScheduledJobListReport(await requestJson('/jobs', { signal }))
     },

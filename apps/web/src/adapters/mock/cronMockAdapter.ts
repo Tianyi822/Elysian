@@ -201,6 +201,17 @@ function readByteOffsetPage(lines: readonly string[], offset: number, windowByte
 
 /** 定时任务本地演示适配器：每个实例独立持有克隆种子状态，支持完整 CRUD、运行与偏移分页日志。 */
 export class MockCronAdapter implements CronAdapter {
+  private readonly listeners = new Set<(id?: string) => void>()
+
+  subscribeChanges(onChange: (id?: string) => void) {
+    this.listeners.add(onChange)
+    return () => { this.listeners.delete(onChange) }
+  }
+
+  private changed(jobId: string) {
+    this.listeners.forEach(listener => listener(jobId))
+  }
+
   private jobs: MockStoredJob[]
   private runs: MockStoredRun[]
   private logs: Record<string, string[]>
@@ -312,6 +323,7 @@ export class MockCronAdapter implements CronAdapter {
       updatedAt: ts,
     }
     this.jobs.push(created)
+    this.changed(created.id)
     return this.viewOf(created)
   }
 
@@ -327,6 +339,7 @@ export class MockCronAdapter implements CronAdapter {
       updatedAt: nextMonotonicTimestamp(existing.updatedAt, this.now()),
     }
     this.jobs = this.jobs.map((item) => (item.id === jobId ? updated : item))
+    this.changed(jobId)
     return this.viewOf(updated)
   }
 
@@ -338,6 +351,7 @@ export class MockCronAdapter implements CronAdapter {
       updatedAt: nextMonotonicTimestamp(existing.updatedAt, this.now()),
     }
     this.jobs = this.jobs.map((item) => (item.id === jobId ? updated : item))
+    this.changed(jobId)
     return this.viewOf(updated)
   }
 
@@ -353,6 +367,7 @@ export class MockCronAdapter implements CronAdapter {
       if (request.runId && removed.has(request.runId)) delete request.runId
     }
     this.runs = this.runs.filter((run) => run.jobId !== jobId)
+    this.changed(jobId)
   }
 
   async previewSchedule(expression: string): Promise<CronPreviewReport> {
@@ -404,6 +419,7 @@ export class MockCronAdapter implements CronAdapter {
     }
     if (requestId !== undefined) this.requests.set(requestId, { runId, expiresAt: now.getTime() + 86400000 })
     this.runs.unshift(run)
+    this.changed(jobId)
     return cloneRun(run)
   }
 

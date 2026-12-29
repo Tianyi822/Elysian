@@ -465,6 +465,8 @@ export interface WebsitesAdapter {
 
 /** 定时任务区适配接口：真实运行时走同源 /api/cron，本地演示走内存模拟。 */
 export interface CronAdapter {
+  /** 不指定任务表示首次连接或重连，需要核对完整快照。 */
+  subscribeChanges(onChange: (jobId?: string) => void): () => void
   listJobs(signal?: AbortSignal): Promise<ScheduledJobListReport>
   getJob(jobId: string, signal?: AbortSignal): Promise<ScheduledJob>
   createJob(input: ScheduledJobInput): Promise<ScheduledJob>
