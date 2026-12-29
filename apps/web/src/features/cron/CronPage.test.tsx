@@ -426,6 +426,22 @@ describe('到点自动同步', () => {
     }
   })
 
+  it('浏览器快五秒仍按服务器时间核对触发', async () => {
+    vi.useFakeTimers({ now: start + 5000 })
+    try {
+      const listJobs = vi.fn(async () => ({
+        ...report({ ...job, nextRunAt: Date.now() >= start + 10000 ? next : due }),
+        serverNow: new Date(Date.now() - 5000).toISOString(),
+      }))
+      renderApp('/cron', { gateway: gatewayWithCron({ listJobs }) })
+      await advance(0)
+      await advance(5000)
+      expect(useCronStore.getState().jobs[0]?.nextRunAt).toBe(next)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('首屏列表到达时已经跨过触发点会核对，不持续轮询过期快照', async () => {
     vi.useFakeTimers({ now: start + 5100 })
     try {

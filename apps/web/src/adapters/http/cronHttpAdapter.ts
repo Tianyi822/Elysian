@@ -187,6 +187,7 @@ export function parseScheduledJobListReport(body: unknown): ScheduledJobListRepo
   }
   return {
     jobs: row.jobs.map(parseScheduledJob),
+    ...(row.serverNow === undefined ? {} : { serverNow: asString(row.serverNow, '调度时间响应无效') }),
     timezone: asString(row.timezone, '定时任务时区响应无效'),
   }
 }

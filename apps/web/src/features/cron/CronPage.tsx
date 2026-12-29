@@ -22,6 +22,8 @@ const CronDetailSheet = deferredView(() => import('./CronDetailSheet').then((m) 
  */
 export function CronPage() {
   const gateway = useGateway()
+  const clockOffset = useCronStore(s => s.clockOffset)
+  const watch = useCronStore(s => s.watch)
   const status = useCronStore((s) => s.status)
   const jobs = useCronStore((s) => s.jobs)
   const timezone = useCronStore((s) => s.timezone)
@@ -49,6 +51,8 @@ export function CronPage() {
     void load(gateway, { silent: true })
   }, [gateway, load])
 
+  useEffect(() => watch(gateway), [gateway, watch])
+
   const hasRunning = jobs.some((job) => job.lastRun?.status === 'running')
   const deadlines = useRef(new Map<string, { at: number; version: string; retryAt?: number }>())
   useEffect(() => {
@@ -56,7 +60,7 @@ export function CronPage() {
     deadlines.current = new Map()
     if (status !== 'ready') return
 
-    const now = Date.now()
+    const now = Date.now() + clockOffset
     let wakeAt = Infinity
     for (const job of jobs) {
       if (!job.enabled || !job.nextRunAt) continue
@@ -82,7 +86,6 @@ export function CronPage() {
     }
     if (hasRunning) return
 
-    let resumed = document.visibilityState === 'hidden'
     return subscribeWhileVisible(() => {
       let timer: ReturnType<typeof setTimeout>
       let active = true
@@ -93,20 +96,18 @@ export function CronPage() {
         }
       }
       const arm = () => {
-        const delay = wakeAt - Date.now()
+        const delay = wakeAt - Date.now() - clockOffset
         timer = delay > 2_147_483_647
           ? setTimeout(arm, 2_147_483_647)
           : setTimeout(read, Math.max(0, delay))
       }
-      if (resumed) void read()
-      else if (Number.isFinite(wakeAt)) arm()
-      resumed = true
+      if (Number.isFinite(wakeAt)) arm()
       return () => {
         active = false
         clearTimeout(timer)
       }
     })
-  }, [gateway, hasRunning, jobs, load, status])
+  }, [clockOffset, gateway, hasRunning, jobs, load, status])
 
   useSilentPolling(
     async () => {

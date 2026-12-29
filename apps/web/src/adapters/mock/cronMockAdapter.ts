@@ -311,6 +311,7 @@ export class MockCronAdapter implements CronAdapter {
 
   async listJobs(): Promise<ScheduledJobListReport> {
     return {
+      serverNow: this.now().toISOString(),
       jobs: this.jobs.map((job) => this.viewOf(job)),
       timezone: MOCK_CRON_TIMEZONE,
     }

@@ -5,7 +5,9 @@ import type {
   ScheduledRun,
   ScheduledRunSummary,
 } from '@elysian/contracts'
+import { activeCronRuns } from '@elysian/contracts'
 import { create } from 'zustand'
+import { subscribeWhileVisible } from '../adapters/subscribeWhileVisible'
 import type { ElysianGateway } from '../contracts/adapters'
 import { captureAuthGeneration } from '../utils/authGeneration'
 import { messageOf } from '../utils/errorMessage'
@@ -38,6 +40,9 @@ export type CronBatchReceipt = {
 
 type CronState = {
   jobs: readonly ScheduledJob[]
+  clockOffset: number
+  syncVersion: number
+  watch: (gateway: ElysianGateway) => () => void
   timezone: string
   status: CronStoreStatus
   refreshing: boolean
@@ -103,6 +108,8 @@ function withoutJobRuns(runsByJob: Readonly<Record<string, readonly ScheduledRun
 
 const initialDisplay = {
   jobs: [] as readonly ScheduledJob[],
+  clockOffset: 0,
+  syncVersion: 0,
   timezone: '',
   status: 'idle' as CronStoreStatus,
   refreshing: false,
@@ -121,7 +128,9 @@ export const useCronStore = create<CronState>((set, get) => {
   const runsSeqByJob = new Map<string, number>()
   // 保留最近请求的任务归属，历史列表翻页或裁剪后仍能回收日志。
   const logRequests = new Map<string, { jobId: string }>()
-  let pendingLoad: { gateway: ElysianGateway; auth: number; promise: Promise<void> } | undefined
+  let stopWatching: (() => void) | undefined
+  let recheck: (() => void) | undefined
+  let pendingLoad: { stale?: boolean; gateway: ElysianGateway; auth: number; promise: Promise<void> } | undefined
 
   function advanceRunsSequence(jobId: string) {
     const seq = (runsSeqByJob.get(jobId) ?? 0) + 1
@@ -131,23 +140,28 @@ export const useCronStore = create<CronState>((set, get) => {
 
   // 写入回执生效后，之前的列表快照不能再提交或供后续刷新复用。
   function commitJobs(update: (state: CronState) => Partial<CronState>, changedHistory?: string) {
+    if (pendingLoad) recheck?.()
     pendingLoad = undefined
     if (changedHistory) advanceRunsSequence(changedHistory)
     set((state) => ({ ...update(state), refreshing: false }))
   }
 
-  function commitDeletion(jobId: string) {
+  function commitDeletion(jobId: string, fromList = false) {
     const logPagesByRun = { ...get().logPagesByRun }
     for (const [runId, request] of logRequests) {
       if (request.jobId !== jobId) continue
       logRequests.delete(runId)
       delete logPagesByRun[runId]
     }
-    commitJobs((state) => ({
+    const update = (state: CronState) => ({
       jobs: state.jobs.filter((job) => job.id !== jobId),
       runsByJob: withoutJobRuns(state.runsByJob, jobId),
       logPagesByRun,
-    }), jobId)
+    })
+    if (fromList) {
+      advanceRunsSequence(jobId)
+      set(update)
+    } else commitJobs(update, jobId)
   }
 
   function freezeTargets(jobIds: readonly string[]): { id: string; name: string }[] {
@@ -248,7 +262,63 @@ export const useCronStore = create<CronState>((set, get) => {
   return {
     ...initialDisplay,
 
+    watch(gateway) {
+      stopWatching?.()
+      const current = mutations.capture()
+      let resumed = document.visibilityState === 'hidden'
+      const unsubscribe = subscribeWhileVisible(() => {
+        let live = true
+        let timer: ReturnType<typeof setTimeout> | undefined
+        // 读取期间再收到通知时，等本轮结束后补读，避免并发刷新覆盖事实。
+        const schedule = () => {
+          if (timer || !live || !current()) return
+          timer = setTimeout(async () => {
+            const pending = pendingLoad
+            if (pending) await pending.promise
+            timer = undefined
+            if (!live || !current()) return
+            if (pendingLoad) { schedule(); return }
+            set(state => ({ syncVersion: state.syncVersion + 1 }))
+            await get().load(gateway, { silent: true })
+            if (live && current() && get().errorMessage && !timer) {
+              timer = setTimeout(() => { timer = undefined; schedule() }, 5000)
+            }
+          }, 40)
+        }
+        recheck = schedule
+        const leave = gateway.cron.subscribeChanges(id => {
+          if (!live || !current()) return
+          if (pendingLoad) pendingLoad.stale = true
+          if (id) advanceRunsSequence(id)
+          else for (const key of runsSeqByJob.keys()) advanceRunsSequence(key)
+          schedule()
+        })
+        if (resumed) {
+          set(state => ({ syncVersion: state.syncVersion + 1 }))
+          if (pendingLoad) schedule()
+          // 运行中的任务由页面两秒轮询在恢复时立即补读。
+          else if (!get().jobs.some(job => activeCronRuns(job).length)) {
+            void get().load(gateway, { silent: true })
+          }
+        }
+        resumed = true
+        return () => {
+          live = false
+          clearTimeout(timer)
+          leave()
+          recheck = undefined
+        }
+      })
+      const stop = () => {
+        unsubscribe()
+        if (stopWatching === stop) stopWatching = undefined
+      }
+      stopWatching = stop
+      return stop
+    },
+
     clearDisplay() {
+      stopWatching?.()
       mutations.invalidate()
       runsGuard.invalidate()
       logsGuard.invalidate()
@@ -269,9 +339,9 @@ export const useCronStore = create<CronState>((set, get) => {
         return pendingLoad.promise
       }
       const hadData = get().status === 'ready'
-      const operation = { gateway, auth, promise: Promise.resolve() }
+      const operation = { gateway, auth, promise: Promise.resolve(), stale: false }
       pendingLoad = operation
-      const current = () => pendingLoad === operation && auth === captureAuthGeneration()
+      const current = () => pendingLoad === operation && !operation.stale && auth === captureAuthGeneration()
       set({
         status: hadData ? 'ready' : 'loading',
         refreshing: !options?.silent,
@@ -282,7 +352,13 @@ export const useCronStore = create<CronState>((set, get) => {
         try {
           const report = await gateway.cron.listJobs()
           if (!current()) return
+          const ids = new Set(report.jobs.map(job => job.id))
+          for (const job of get().jobs) {
+            if (!ids.has(job.id)) commitDeletion(job.id, true)
+          }
+          const serverNow = Date.parse(report.serverNow ?? '')
           set({
+            clockOffset: Number.isFinite(serverNow) ? serverNow - Date.now() : 0,
             jobs: report.jobs,
             timezone: report.timezone,
             status: 'ready',

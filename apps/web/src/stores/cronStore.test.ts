@@ -484,3 +484,44 @@ describe('列表回读与已确认写入的顺序', () => {
     expect(useCronStore.getState()).toMatchObject({ jobs, refreshing: false })
   })
 })
+
+it('订阅合并通知，读取中有新事件时补读，清理后丢弃回调', async () => {
+  vi.useFakeTimers()
+  try {
+    let change!: (jobId?: string) => void
+    const leave = vi.fn()
+    const first = deferred<ScheduledJobListReport>()
+    const latest = makeJob('j', '短任务已结束')
+    const listJobs = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue({ jobs: [latest], timezone: 'UTC' })
+    const gateway = gatewayWithCron({ listJobs, subscribeChanges: fn => { change = fn; return leave } })
+    useCronStore.getState().watch(gateway)
+    change()
+    change('j')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(listJobs).toHaveBeenCalledTimes(1)
+    change('j')
+    first.resolve({ jobs: [makeJob('j', '旧状态')], timezone: 'UTC' })
+    await vi.advanceTimersByTimeAsync(60)
+    expect(listJobs).toHaveBeenCalledTimes(2)
+    expect(useCronStore.getState().jobs).toEqual([latest])
+    clearPrivateDisplays()
+    expect(leave).toHaveBeenCalledOnce()
+    change('j')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(listJobs).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('隐藏时退订，清理后恢复可见不会再次注册旧网关', () => {
+  const leave = vi.fn()
+  const subscribeChanges = vi.fn(() => leave)
+  const gateway = gatewayWithCron({ subscribeChanges })
+  useCronStore.getState().watch(gateway)
+  window.dispatchEvent(new Event('pagehide'))
+  expect(leave).toHaveBeenCalledOnce()
+  clearPrivateDisplays()
+  window.dispatchEvent(new Event('pageshow'))
+  expect(subscribeChanges).toHaveBeenCalledOnce()
+})
