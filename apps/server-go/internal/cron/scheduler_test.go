@@ -400,7 +400,7 @@ func TestSchedulerStartScheduledRunKeepsEntryWhileDeleting(t *testing.T) {
 	sched.deletingJobs[job.ID] = true
 	sched.mu.Unlock()
 
-	if keep := sched.startScheduledRun(job.ID, now); !keep {
+	if keep := sched.startScheduledRun(scheduleEntry{jobID: job.ID, revision: job.UpdatedAt}, now); !keep {
 		t.Fatal("expected startScheduledRun to return true while deleting so entry stays scheduled on failure")
 	}
 	runs, err := store.ListRuns(job.ID, 10)
@@ -413,7 +413,7 @@ func TestSchedulerStartScheduledRunKeepsEntryWhileDeleting(t *testing.T) {
 	delete(sched.deletingJobs, job.ID)
 	sched.mu.Unlock()
 
-	if keep := sched.startScheduledRun(job.ID, now.Add(time.Minute)); !keep {
+	if keep := sched.startScheduledRun(scheduleEntry{jobID: job.ID, revision: job.UpdatedAt}, now.Add(time.Minute)); !keep {
 		t.Fatal("expected startScheduledRun to keep enabled job after deleting flag cleared")
 	}
 	select {
@@ -444,6 +444,61 @@ func TestScheduledRevisionChangedBeforeAdmission(t *testing.T) {
 	s.startScheduledRun(old, old.next)
 	if runs, err := store.ListRuns(job.ID, 1); err != nil || len(runs) != 0 {
 		t.Fatalf("旧调度条目受理了更新后的任务: %+v %v", runs, err)
+	}
+}
+
+func TestCronChangesAndActiveRuns(t *testing.T) {
+	now := time.Now()
+	s, _ := openSchedulerTestStore(t, nil)
+	ch, leave := s.events.subscribe()
+	defer leave()
+	job := newTestJob("active-test", true, "allow", now)
+	if err := s.CreateJob(job); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateJob(job); err == nil {
+		t.Fatal("重复创建没有失败")
+	}
+	r := StoredRun{ID: "old", JobID: job.ID, Trigger: "manual", StartedAt: formatTimestamp(now), Status: "running"}
+	if _, _, err := s.CreateRun(r, "request"); err != nil {
+		t.Fatal(err)
+	}
+	if _, replayed, err := s.CreateRun(r, "request"); err != nil || !replayed {
+		t.Fatal("没有回放", err)
+	}
+	if len(ch) != 2 {
+		t.Fatalf("失败或回放产生事件：%d", len(ch))
+	}
+	for range 2 {
+		frame := <-ch
+		if strings.Contains(frame, "echo") || !strings.Contains(frame, job.ID) {
+			t.Fatal(frame)
+		}
+	}
+	for i := 1; i <= 51; i++ {
+		if _, _, err := s.CreateRun(StoredRun{JobID: job.ID, Trigger: "scheduled", Status: "skipped", StartedAt: formatTimestamp(now.Add(time.Duration(i) * time.Minute))}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for len(ch) > 0 {
+		<-ch
+	}
+	select {
+	case _, ok := <-ch:
+		if ok {
+			t.Fatal("慢订阅未关闭")
+		}
+	default:
+		t.Fatal("慢订阅未断开")
+	}
+	svc := &service{store: s, now: time.Now}
+	v, err := svc.Get(t.Context(), job.ID)
+	if err != nil || v.LastRun.Status != "skipped" || len(v.ActiveRuns) != 1 || v.ActiveRuns[0].ID != "old" {
+		t.Fatal(v, err)
+	}
+	s.events.close()
+	if ch, _ := s.events.subscribe(); ch != nil {
+		t.Fatal("关闭后仍接受订阅")
 	}
 }
 

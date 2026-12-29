@@ -45,9 +45,10 @@ type Deps struct {
 
 // Stack 暴露装配后的 HTTP 子路由器、Agent 门面与统一关闭入口。
 type Stack struct {
-	Router http.Handler
-	Agent  *AgentFacade
-	Close  func(context.Context) error
+	Router      http.Handler
+	Agent       *AgentFacade
+	CloseEvents func()
+	Close       func(context.Context) error
 
 	service *service
 }
@@ -99,10 +100,11 @@ func Assemble(deps Deps) (*Stack, error) {
 		authorize: deps.AgentAuthorize,
 	}
 	return &Stack{
-		Router:  newRouter(svc, true),
-		Agent:   agent,
-		Close:   svc.Close,
-		service: svc,
+		Router:      newRouter(svc, true),
+		Agent:       agent,
+		CloseEvents: store.events.close,
+		Close:       svc.Close,
+		service:     svc,
 	}, nil
 }
 
@@ -124,6 +126,7 @@ type service struct {
 // Close 先停止调度器并等待在途进程组退出，再关闭底层 SQLite 数据库。
 func (s *service) Close(ctx context.Context) error {
 	s.closeOnce.Do(func() {
+		s.store.events.close()
 		schedErr := s.sched.Close(ctx)
 		storeErr := s.store.Close()
 		s.closeErr = errors.Join(schedErr, storeErr)

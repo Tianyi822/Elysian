@@ -257,6 +257,7 @@ type Store struct {
 	db      *sql.DB
 	dbPath  string
 	logsDir string
+	events  changeHub
 	now     func() time.Time
 	mu      sync.Mutex
 }
@@ -477,6 +478,9 @@ func (s *Store) CreateJob(job StoredJob) error {
 		job.RunAs, job.WorkingDir, job.TimeoutSeconds, job.OverlapPolicy, envJSON,
 		job.CreatedAt, job.UpdatedAt,
 	)
+	if err == nil {
+		s.events.publish(job.ID, "created")
+	}
 	return err
 }
 
@@ -511,6 +515,7 @@ func (s *Store) UpdateJob(job StoredJob, expectedUpdatedAt string) error {
 		return err
 	}
 	if affected > 0 {
+		s.events.publish(job.ID, "updated")
 		return nil
 	}
 	var exists int
@@ -544,6 +549,7 @@ func (s *Store) SetEnabled(id string, enabled bool, updatedAt string) (StoredJob
 	if affected == 0 {
 		return StoredJob{}, ErrNotFound
 	}
+	s.events.publish(id, "updated")
 	row := s.db.QueryRow(`
 		SELECT id, name, description, enabled, schedule, payload_json,
 		       run_as, working_dir, timeout_seconds, overlap_policy, env_json,
@@ -570,6 +576,7 @@ func (s *Store) DeleteJob(id string) error {
 	if affected == 0 {
 		return ErrNotFound
 	}
+	s.events.publish(id, "deleted")
 	s.cleanupLogsLocked(id)
 	return nil
 }
@@ -663,6 +670,7 @@ func (s *Store) createRun(run StoredRun, requestID string, admit func() error) (
 	if err := tx.Commit(); err != nil {
 		return StoredRun{}, false, err
 	}
+	s.events.publish(run.JobID, run.Status)
 	return run, false, nil
 }
 
@@ -691,6 +699,7 @@ func (s *Store) FinishRun(run StoredRun) error {
 	if affected == 0 {
 		return ErrRunNotFound
 	}
+	s.events.publish(run.JobID, "finished")
 	return nil
 }
 

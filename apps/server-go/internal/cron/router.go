@@ -72,6 +72,7 @@ func newRouter(svc *service, available bool) chi.Router {
 	r.Use(middleware.EndpointErrorHandler)
 	r.Use(middleware.SameOriginGuard())
 
+	r.Get("/events", svc.store.events.serve)
 	r.Get("/jobs", middleware.HandleError(func(w http.ResponseWriter, req *http.Request) error {
 		report, err := seam.PanelAction(req.Context(), "cron_list", nil, func() (contract.ScheduledJobListReport, error) {
 			return svc.List(req.Context())
