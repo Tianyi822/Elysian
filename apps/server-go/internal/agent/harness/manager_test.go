@@ -750,3 +750,19 @@ func TestLegacyDispatchBindsRunIdentity(t *testing.T) {
 		t.Fatal("旧批次未派发")
 	}
 }
+
+type projectedTestResult string
+
+func (r projectedTestResult) ProjectToolResult(limit int) (any, bool) {
+	return map[string]any{"truncated": true, "value": string(r), "limit": limit}, true
+}
+func TestProjectResultNestedBudget(t *testing.T) {
+	raw, cut, err := projectResult(projectedTestResult("摘要"), 128)
+	var result map[string]any
+	if err != nil || !cut || json.Unmarshal(raw, &result) != nil || result["truncated"] != true || result["limit"] != float64(128) {
+		t.Fatalf("嵌套回执 %s %v %v", raw, cut, err)
+	}
+	if _, _, err := projectResult(projectedTestResult("超限"), 8); err == nil {
+		t.Fatal("投影后仍须检查预算")
+	}
+}

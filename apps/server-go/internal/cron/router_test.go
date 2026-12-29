@@ -557,6 +557,11 @@ func TestAgentFacadeBoundsAndRedaction(t *testing.T) {
 		t.Fatalf("expected 200 truncated jobs, got len=%d truncated=%v", len(listed.Jobs), listed.Truncated)
 	}
 
+	rawList, _ := json.Marshal(listed)
+	if bytes.Contains(rawList, []byte("echo ok")) || bytes.Contains(rawList, []byte("TOKEN")) {
+		t.Fatal("列表不应携带脚本或环境变量")
+	}
+
 	// Filter query returns subset without truncation.
 	enabledTrue := true
 	filtered, err := stack.Agent.List(ctx, AgentListQuery{Enabled: &enabledTrue, Query: "job-002"})
@@ -1155,5 +1160,36 @@ func TestCronUnnamedLocalZone(t *testing.T) {
 	time.Local = time.FixedZone("CST", 8*3600)
 	if localTimezone() != "Local" || ToContractRun(run).StartedAt != "2026-11-01T13:30:00+08:00" {
 		t.Fatal("含糊的缩写应由服务器提供逐时刻偏移")
+	}
+}
+
+func TestAgentJobProjectionBudget(t *testing.T) {
+	job := contract.ScheduledJob{ID: "j1", Name: "测试 <&>", Enabled: true, Payload: contract.CronPayload{Mode: "file", Args: []string{strings.Repeat("\x01", 64<<10)}}}
+	item := SummarizeJob(job)
+	list := AgentListResult{Jobs: []AgentJobSummary{item, item}, Timezone: "+08:00"}
+	all, _ := json.Marshal(list)
+	for _, test := range []struct {
+		budget, count int
+		cut           bool
+	}{{len(all), 2, false}, {len(all) - 1, 1, true}, {80, 0, true}} {
+		out, cut := list.ProjectToolResult(test.budget)
+		b, err := json.Marshal(out)
+		var result AgentListResult
+		if err != nil || len(b) > test.budget || json.Unmarshal(b, &result) != nil || len(result.Jobs) != test.count || result.Truncated != test.cut || cut != test.cut {
+			t.Fatalf("预算 %d 返回 %d 字节，截断 %v，条数 %d", test.budget, len(b), cut, len(result.Jobs))
+		}
+	}
+	list.Truncated = true
+	if _, cut := list.ProjectToolResult(256 << 10); !cut {
+		t.Fatal("条数截断未传递")
+	}
+	detail := AgentJobDetail{Job: job}
+	out, cut := detail.ProjectToolResult(256 << 10)
+	raw, _ := json.Marshal(out)
+	if !cut || !bytes.Contains(raw, []byte(`"truncated":true`)) || !bytes.Contains(raw, []byte(`"id":"j1"`)) || len(raw) > 256<<10 {
+		t.Fatal("超大详情未返回可识别的摘要")
+	}
+	if _, cut := item.ProjectToolResult(512); cut {
+		t.Fatal("大文件参数不应影响写入摘要")
 	}
 }
