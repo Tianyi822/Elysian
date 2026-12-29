@@ -593,3 +593,24 @@ it.each([false, true])('中止受理按执行标识追踪，终态先到：%s', 
   expect(useCronStore.getState().pendingStops).toEqual([])
   expect(useCronStore.getState().jobs[0]?.activeRuns).toEqual([b])
 })
+
+it('无订阅时在配置回执与列表交错后补读运行事实', async () => {
+  vi.useFakeTimers()
+  try {
+    const job = makeJob('late', '任务')
+    const run = makeRun('new', job.id)
+    const latest = { ...job, updatedAt: '2026-12-28T01:00:00.000Z', lastRun: run, activeRuns: [run] }
+    const late = deferred<ScheduledJob>()
+    const listJobs = vi.fn().mockResolvedValueOnce({ jobs: [{ ...job }], timezone: 'UTC' }).mockResolvedValue({ jobs: [latest], timezone: 'UTC' })
+    const gateway = gatewayWithCron({ listJobs, updateJob: () => late.promise })
+    useCronStore.setState({ jobs: [job], status: 'ready' })
+    const store = useCronStore.getState()
+    const update = store.updateJob(gateway, job.id, { ...job, env: [] })
+    await store.load(gateway)
+    late.resolve(latest)
+    await update
+    await vi.advanceTimersByTimeAsync(60)
+    expect(listJobs).toHaveBeenCalledTimes(2)
+    expect(useCronStore.getState().jobs[0]?.activeRuns).toEqual([run])
+  } finally { vi.useRealTimers() }
+})

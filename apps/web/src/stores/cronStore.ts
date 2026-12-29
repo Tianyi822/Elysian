@@ -38,6 +38,8 @@ export type CronBatchReceipt = {
   stoppedEarly: boolean
 }
 
+type ReadOptions = { silent?: boolean; throwOnError?: boolean }
+
 type CronState = {
   jobs: readonly ScheduledJob[]
   clockOffset: number
@@ -65,8 +67,8 @@ type CronState = {
   deleteJob: (gateway: ElysianGateway, jobId: string) => Promise<boolean>
   runNow: (gateway: ElysianGateway, jobId: string, requestId?: string) => Promise<ScheduledRun | undefined>
   cancelRun: (gateway: ElysianGateway, jobId: string, runId: string) => Promise<ScheduledRun | undefined>
-  loadRuns: (gateway: ElysianGateway, jobId: string, limit?: number, options?: { silent?: boolean }) => Promise<readonly ScheduledRun[] | undefined>
-  loadRunLogs: (gateway: ElysianGateway, jobId: string, runId: string, offset?: number, options?: { silent?: boolean }) => Promise<CronRunLogsPage | undefined>
+  loadRuns: (gateway: ElysianGateway, jobId: string, limit?: number, options?: ReadOptions) => Promise<readonly ScheduledRun[] | undefined>
+  loadRunLogs: (gateway: ElysianGateway, jobId: string, runId: string, offset?: number, options?: ReadOptions) => Promise<CronRunLogsPage | undefined>
   batchSetEnabled: (gateway: ElysianGateway, jobIds: readonly string[], enabled: boolean, options?: { notify?: boolean }) => Promise<CronBatchReceipt>
   batchDelete: (gateway: ElysianGateway, jobIds: readonly string[], options?: { notify?: boolean }) => Promise<CronBatchReceipt>
 }
@@ -157,18 +159,29 @@ export const useCronStore = create<CronState>((set, get) => {
     }
   }
 
+  let fallbackTimer: ReturnType<typeof setTimeout> | undefined
+
+  function reconcile(gateway: ElysianGateway) {
+    if (recheck) return recheck()
+    if (fallbackTimer || document.visibilityState === 'hidden') return
+    const current = mutations.capture()
+    fallbackTimer = setTimeout(() => {
+      fallbackTimer = undefined
+      if (!current() || document.visibilityState === 'hidden') return
+      if (recheck) recheck()
+      else void get().load(gateway, { silent: true })
+    }, 40)
+  }
+
   // 配置版本不代表执行顺序。请求发出后已读到新快照时，仅合并确定更新的配置。
-  function commitConfiguration(updated: ScheduledJob, before?: ScheduledJob) {
+  function commitConfiguration(gateway: ElysianGateway, updated: ScheduledJob, before?: ScheduledJob) {
     const latest = get().jobs.find(job => job.id === updated.id)
     if (!latest) return
     let merged = updated
     if (latest !== before) {
-      if (latest.updatedAt >= updated.updatedAt) {
-        recheck?.()
-        return
-      }
+      reconcile(gateway)
+      if (latest.updatedAt >= updated.updatedAt) return
       merged = { ...updated, lastRun: latest.lastRun, activeRuns: latest.activeRuns }
-      recheck?.()
     }
     commitJobs(state => ({ jobs: state.jobs.map(job => job.id === updated.id ? merged : job) }))
   }
@@ -362,6 +375,8 @@ export const useCronStore = create<CronState>((set, get) => {
 
     clearDisplay() {
       stopWatching?.()
+      clearTimeout(fallbackTimer)
+      fallbackTimer = undefined
       mutations.invalidate()
       runsGuard.invalidate()
       logsGuard.invalidate()
@@ -458,7 +473,7 @@ export const useCronStore = create<CronState>((set, get) => {
       const before = get().jobs.find(job => job.id === jobId)
       const updated = await gateway.cron.updateJob(jobId, input)
       if (!current()) return undefined
-      commitConfiguration(updated, before)
+      commitConfiguration(gateway, updated, before)
       notify(`定时任务「${updated.name}」已更新`)
       return updated
     },
@@ -472,7 +487,7 @@ export const useCronStore = create<CronState>((set, get) => {
         const before = get().jobs.find(job => job.id === jobId)
         const updated = await gateway.cron.setEnabled(jobId, enabled)
         if (!current()) return undefined
-        commitConfiguration(updated, before)
+        commitConfiguration(gateway, updated, before)
         notify(`定时任务「${updated.name}」已${enabled ? '启用' : '停用'}`)
         return updated
       } catch (error) {
@@ -627,7 +642,9 @@ export const useCronStore = create<CronState>((set, get) => {
         if (job) settleStops(job, runs)
         return runs
       } catch (error) {
-        if (!options?.silent && isActive() && runsSeqByJob.get(jobId) === seq) {
+        if (!isActive() || runsSeqByJob.get(jobId) !== seq) return
+        if (options?.throwOnError) throw error
+        if (!options?.silent) {
           notify(messageOf(error, '读取执行历史失败'), 'danger')
         }
         return undefined
@@ -654,7 +671,9 @@ export const useCronStore = create<CronState>((set, get) => {
         })
         return page
       } catch (error) {
-        if (!options?.silent && current()) {
+        if (!current()) return
+        if (options?.throwOnError) throw error
+        if (!options?.silent) {
           notify(messageOf(error, '读取执行日志失败'), 'danger')
         }
         return undefined
@@ -665,7 +684,7 @@ export const useCronStore = create<CronState>((set, get) => {
       return runBatch(enabled ? 'enable' : 'disable', jobIds, 'togglingIds', async (id) => {
         const before = get().jobs.find(job => job.id === id)
         const updated = await gateway.cron.setEnabled(id, enabled)
-        return () => commitConfiguration(updated, before)
+        return () => commitConfiguration(gateway, updated, before)
       }, options)
     },
 
