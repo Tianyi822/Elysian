@@ -301,6 +301,14 @@ func TestValidateJobInputEnvAndSecretSemantics(t *testing.T) {
 		},
 	}
 
+	t.Run("已有敏感键即使提交了新值也必须明确动作", func(t *testing.T) {
+		in := baseInlineInput()
+		in.Env = []contract.CronEnvInput{{Key: "API_TOKEN", Secret: true, Value: "changed"}}
+		if _, err := ValidateJobInput(context.Background(), in, existing, testAccounts(), fakeLookupBin); err == nil {
+			t.Fatal("缺少 replace 不得覆盖已有敏感值")
+		}
+	})
+
 	t.Run("web update keep replace remove semantics", func(t *testing.T) {
 		in := baseInlineInput()
 		in.Env = []contract.CronEnvInput{
