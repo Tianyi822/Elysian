@@ -32,9 +32,10 @@ type activeRun struct {
 }
 
 type scheduleEntry struct {
-	jobID string
-	sched *Schedule
-	next  time.Time
+	jobID    string
+	revision string
+	sched    *Schedule
+	next     time.Time
 }
 
 // Scheduler 维护零轮询的单 Timer 调度循环、防重叠策略、并发上限与优雅排空。
@@ -274,7 +275,7 @@ func (s *Scheduler) loop() {
 				if entry.next.After(fireNow) {
 					continue
 				}
-				if keep := s.startScheduledRun(id, fireNow); !keep {
+				if keep := s.startScheduledRun(entry, fireNow); !keep {
 					delete(entries, id)
 					continue
 				}
@@ -317,15 +318,17 @@ func (s *Scheduler) recomputeEntries(now time.Time) (map[string]scheduleEntry, t
 			continue
 		}
 		entries[job.ID] = scheduleEntry{
-			jobID: job.ID,
-			sched: sched,
-			next:  next,
+			jobID:    job.ID,
+			revision: job.UpdatedAt,
+			sched:    sched,
+			next:     next,
 		}
 	}
 	return entries, time.Time{}
 }
 
-func (s *Scheduler) startScheduledRun(jobID string, now time.Time) bool {
+func (s *Scheduler) startScheduledRun(entry scheduleEntry, now time.Time) bool {
+	jobID := entry.jobID
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -343,19 +346,19 @@ func (s *Scheduler) startScheduledRun(jobID string, now time.Time) bool {
 		s.logRuntime("error", fmt.Sprintf("读取定时任务 %s 失败，跳过本次触发", jobID))
 		return true
 	}
-	if !ok || !job.Enabled {
+	if !ok || !job.Enabled || job.UpdatedAt != entry.revision {
 		s.mu.Unlock()
 		return false
 	}
 
 	if len(s.activeRuns) >= s.maxConcurrent {
-		s.mu.Unlock()
 		s.recordSkipped(job.ID, now, "达到全局并发上限，已跳过本次执行")
+		s.mu.Unlock()
 		return true
 	}
 	if job.OverlapPolicy == "skip" && s.runningByJob[job.ID] > 0 {
-		s.mu.Unlock()
 		s.recordSkipped(job.ID, now, "前一次执行尚未结束，已跳过本次触发")
+		s.mu.Unlock()
 		return true
 	}
 

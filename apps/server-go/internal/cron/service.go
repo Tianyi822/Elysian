@@ -253,7 +253,11 @@ func (s *service) Update(ctx context.Context, id string, input JobMutationInput,
 		CreatedAt:      existing.CreatedAt,
 		UpdatedAt:      nextTimestamp(existing.UpdatedAt, now),
 	}
-	if err := s.store.UpdateJob(updated, expected); err != nil {
+	// 配置提交与调度器校验修订、受理执行互斥。耗时的输入校验在调度锁外完成。
+	s.sched.mu.Lock()
+	err = s.store.UpdateJob(updated, expected)
+	s.sched.mu.Unlock()
+	if err != nil {
 		if requireExpectedUpdatedAt && errors.Is(err, ErrConflict) {
 			return contract.ScheduledJob{}, shared.Conflict(errApprovalDrift)
 		}
@@ -287,7 +291,9 @@ func (s *service) toggle(_ context.Context, id string, enabled bool, expectedUpd
 		return contract.ScheduledJob{}, shared.Conflict(errApprovalDrift)
 	}
 	now := s.now()
+	s.sched.mu.Lock()
 	updated, err := s.store.SetEnabled(jobID, enabled, nextTimestamp(existing.UpdatedAt, now))
+	s.sched.mu.Unlock()
 	if err != nil {
 		return contract.ScheduledJob{}, err
 	}

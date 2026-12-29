@@ -422,3 +422,79 @@ func TestSchedulerStartScheduledRunKeepsEntryWhileDeleting(t *testing.T) {
 		t.Fatal("expected job to run once deleting flag cleared")
 	}
 }
+
+func TestScheduledRevisionChangedBeforeAdmission(t *testing.T) {
+	now := time.Now()
+	store, _ := openSchedulerTestStore(t, nil)
+	job := newTestJob("revision-test", true, "skip", now)
+	if err := store.CreateJob(job); err != nil {
+		t.Fatal(err)
+	}
+	s := NewScheduler(store, newFakeRunner(nil), nil, SchedulerOptions{})
+	defer s.Close(context.Background())
+	entries, _ := s.recomputeEntries(now)
+	old := entries[job.ID]
+	before := job.UpdatedAt
+	job.UpdatedAt = nextTimestamp(before, now)
+	job.Schedule = "0 0 1 * *"
+	job.Payload.Content = "echo changed"
+	if err := store.UpdateJob(job, before); err != nil {
+		t.Fatal(err)
+	}
+	s.startScheduledRun(old, old.next)
+	if runs, err := store.ListRuns(job.ID, 1); err != nil || len(runs) != 0 {
+		t.Fatalf("旧调度条目受理了更新后的任务: %+v %v", runs, err)
+	}
+}
+
+func TestScheduledAdmissionFreezesOriginalConfig(t *testing.T) {
+	now := time.Now()
+	store, _ := openSchedulerTestStore(t, nil)
+	job := newTestJob("revision-first", true, "allow", now)
+	if err := store.CreateJob(job); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	observed := make(chan string, 1)
+	runner := newFakeRunner(func(ctx context.Context, snapshot StoredJob, _ string, _ string, _ func(int64, bool)) RunResult {
+		close(entered)
+		select {
+		case <-ctx.Done():
+			return RunResult{Status: "cancelled"}
+		case <-release:
+		}
+		observed <- snapshot.Payload.Content
+		return RunResult{Status: "succeeded"}
+	})
+	sched := NewScheduler(store, runner, nil, SchedulerOptions{})
+	defer sched.Close(t.Context())
+	entries, _ := sched.recomputeEntries(now)
+	entry := entries[job.ID]
+	if !sched.startScheduledRun(entry, entry.next) {
+		t.Fatal("有效修订未受理")
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("未启动")
+	}
+	svc := &service{store: store, sched: sched, now: func() time.Time { return now }, lookupBin: fakeLookupBin}
+	input := baseInlineInput()
+	input.Payload.Content = "echo updated"
+	input.Schedule = "0 3 * * *"
+	if _, err := svc.Update(t.Context(), job.ID, input, false); err != nil {
+		t.Fatal(err)
+	}
+	if sched.startScheduledRun(entry, entry.next) {
+		t.Fatal("旧修订不能再次受理")
+	}
+	close(release)
+	select {
+	case got := <-observed:
+		if got != job.Payload.Content {
+			t.Fatal("已受理的执行使用了变更后的脚本")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("运行未回读")
+	}
+}
