@@ -174,3 +174,13 @@ it('演示并发执行自动结算，活动记录可超出 50 条窗口', async 
     vi.useRealTimers()
   }
 })
+
+it('按通配步长取日和星期交集，每个闰日独立计算五年窗口', async () => {
+  const adapter = new MockCronAdapter({ now: () => new Date('2026-12-01T00:00:00+08:00') })
+  for (const step of [1, 2]) {
+    const preview = await adapter.previewSchedule(`0 9 */${step} * 1`)
+    expect(preview.nextRuns[0]).toBe('2026-12-07T09:00:00+08:00')
+    expect(preview.nextRuns[1]).toContain(step === 1 ? '12-14' : '12-21')
+  }
+  expect((await adapter.previewSchedule('0 0 29 2 *')).nextRuns.map(t => t.slice(0, 4))).toEqual(['2028', '2032', '2036'])
+})

@@ -76,7 +76,7 @@ function parseField(raw: string, min: number, max: number, label: string, mapSev
     }
   }
   if (values.size === 0) throw new Error(`Cron 表达式 ${label} 字段没有有效取值`)
-  return { values, wildcard: false }
+  return { values, wildcard: token.startsWith('*') }
 }
 
 export type ParsedMockCron = {
@@ -124,11 +124,12 @@ export function computeNextMockRuns(expression: string, from: Date, count: numbe
   const results: string[] = []
   // 向上取整到下一整分钟（按固定 UTC+8 计算墙钟字段）。
   let cursorMs = (Math.floor(from.getTime() / 60_000) + 1) * 60_000
-  const maxYear = new Date(cursorMs + MOCK_OFFSET_MS).getUTCFullYear() + 5
+  const limit = new Date(from.getTime() + MOCK_OFFSET_MS)
+  limit.setUTCFullYear(limit.getUTCFullYear() + 5)
 
   while (results.length < count) {
     const wall = new Date(cursorMs + MOCK_OFFSET_MS)
-    if (wall.getUTCFullYear() > maxYear) {
+    if (wall > limit) {
       throw new Error('Cron 表达式在未来 5 年内没有可触发时间')
     }
     const month = wall.getUTCMonth() + 1
@@ -153,6 +154,8 @@ export function computeNextMockRuns(expression: string, from: Date, count: numbe
     const minute = wall.getUTCMinutes()
     if (schedule.minute.values.has(minute)) {
       results.push(formatMockIso(cursorMs))
+      limit.setTime(wall.getTime())
+      limit.setUTCFullYear(wall.getUTCFullYear() + 5)
     }
     cursorMs += 60_000
   }

@@ -65,8 +65,8 @@ func ParseSchedule(expr string) (*Schedule, error) {
 		dom:     uint32(dom),
 		month:   uint16(month),
 		dow:     uint8(dow),
-		domWild: fields[2] == "*",
-		dowWild: fields[4] == "*",
+		domWild: strings.HasPrefix(fields[2], "*"),
+		dowWild: strings.HasPrefix(fields[4], "*"),
 	}, nil
 }
 
@@ -118,14 +118,9 @@ func advancePast(current, next time.Time) time.Time {
 func (s *Schedule) dayMatches(t time.Time) bool {
 	domMatch := s.dom&(uint32(1)<<uint(t.Day())) != 0
 	dowMatch := s.dow&(uint8(1)<<uint(t.Weekday())) != 0
-	if s.domWild && s.dowWild {
-		return true
-	}
-	if s.domWild {
-		return dowMatch
-	}
-	if s.dowWild {
-		return domMatch
+	// 以 * 开头的字段（含 */n）按交集判断，不能忽略步长。
+	if s.domWild || s.dowWild {
+		return domMatch && dowMatch
 	}
 	// Vixie 标准语义：日与周均非通配符时取并集。
 	return domMatch || dowMatch

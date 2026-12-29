@@ -257,3 +257,13 @@ func TestParseScheduleDOWStepAndSevenSemantics(t *testing.T) {
 		})
 	}
 }
+
+func TestVixieSteppedDayWildcard(t *testing.T) {
+	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for rule, day := range map[string]int{"0 9 */1 * 1": 7, "0 9 */2 * 1": 7, "0 9 3 * */2": 3, "0 9 2 * 1": 2, "0 9 * * 5/2": 4, "0 9 * * 7/2": 1} {
+		times, err := PreviewSchedule(rule, from, 1)
+		if err != nil || times[0].Day() != day {
+			t.Errorf("%s 得到 %v，预期 %d 日，%v", rule, times, day, err)
+		}
+	}
+}
