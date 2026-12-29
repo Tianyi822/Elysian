@@ -170,6 +170,15 @@ describe('定时任务新建/编辑弹窗', () => {
     expect('content' in submitted.payload).toBe(false)
   })
 
+  it.each([[['  a  ', '', 'b', '']], [['a\r\nb']], [['']], [[]]])('编辑文件任务保留参数 %j', async (args) => {
+    const job: ScheduledJob = { ...makeSecretJob(), payload: { mode: 'file', filePath: '/bin/sh', args } }
+    const updateJob = vi.fn<ElysianGateway['cron']['updateJob']>(async () => job)
+    renderDialog(job, { updateJob })
+    await userEvent.click(screen.getByRole('button', { name: '保存修改' }))
+    await waitFor(() => expect(updateJob).toHaveBeenCalledOnce())
+    expect(updateJob.mock.calls[0]![1].payload.args).toEqual(args)
+  })
+
   it('编辑含 secret 变量任务时不显示原值，默认保持原值，支持替换和移除', async () => {
     const user = userEvent.setup()
     const updateJob = vi.fn<ElysianGateway['cron']['updateJob']>(async (_id, input: ScheduledJobInput) => ({

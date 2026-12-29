@@ -272,7 +272,7 @@ function CronDetailContent({
                     <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-3 py-1.5">
                       <dt className="text-fg-muted">启动参数</dt>
                       <dd className="font-mono text-fg [overflow-wrap:anywhere]">
-                        {job.payload.args.join(' ')}
+                        {JSON.stringify(job.payload.args)}
                       </dd>
                     </div>
                   )}

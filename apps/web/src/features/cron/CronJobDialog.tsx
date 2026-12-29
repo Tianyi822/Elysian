@@ -227,7 +227,13 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
   const [content, setContent] = useState(() => job?.payload.content ?? '')
   const [filePath, setFilePath] = useState(() => job?.payload.filePath ?? '')
   const [interpreter, setInterpreter] = useState<CronRuntime | ''>(() => job?.payload.interpreter ?? '')
-  const [argsText, setArgsText] = useState(() => job?.payload.args?.join('\n') ?? '')
+  const [argsJson, setArgsJson] = useState(() => {
+    const args = job?.payload.args ?? []
+    return (args.length === 1 && args[0] === '') || args.some((arg) => /[\r\n]/.test(arg))
+  })
+  const [argsText, setArgsText] = useState(() => argsJson
+    ? JSON.stringify(job?.payload.args ?? [])
+    : job?.payload.args?.join('\n') ?? '')
 
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [runAs, setRunAs] = useState(() => job?.runAs ?? 'root')
@@ -418,10 +424,19 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
       if (!trimmedPath || !trimmedPath.startsWith('/')) {
         return { error: '脚本文件路径必须是绝对路径（以 / 开头）' }
       }
-      const args = argsText
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0)
+      let args: string[] = []
+      if (argsJson) {
+        const error = '启动参数须为 JSON 字符串数组，例如 ["--name", ""]'
+        try {
+          const parsed: unknown = JSON.parse(argsText)
+          if (!Array.isArray(parsed) || !parsed.every((arg) => typeof arg === 'string')) return { error }
+          args = parsed
+        } catch {
+          return { error }
+        }
+      } else if (argsText !== '') {
+        args = argsText.split('\n')
+      }
       payload = {
         mode: 'file',
         filePath: trimmedPath,
@@ -683,9 +698,18 @@ export function CronJobDialog({ job, onClose, onSaved }: CronJobDialogProps) {
                         fullWidth onSelect={setInterpreter} />
                     </div>
                     <div className="sm:col-span-2">
-                      <label htmlFor={argsId} className={DIALOG_FORM_LABEL_CLASS}>启动参数（可选，每行一个）</label>
+                      <label htmlFor={argsId} className={DIALOG_FORM_LABEL_CLASS}>启动参数（{argsJson ? 'JSON 字符串数组' : '可选，每行一个，保留空行和空格'}）</label>
                       <Textarea id={argsId} rows={3} value={argsText} onChange={(e) => setArgsText(e.target.value)}
-                        placeholder={'--compress\n--retain=7'} className="block h-24 font-mono text-xs" />
+                        placeholder={argsJson ? '["--compress", ""]' : '--compress\n--retain=7'} className="block h-24 font-mono text-xs" />
+                      {!argsJson && (
+                        <Button unstyled type="button" className="mt-1 text-xs text-accent hover:underline"
+                          onClick={() => {
+                            setArgsText(JSON.stringify(argsText === '' ? [] : argsText.split('\n')))
+                            setArgsJson(true)
+                          }}>
+                          用 JSON 编辑含换行或空字符串的参数
+                        </Button>
+                      )}
                     </div>
                   </div>
                 )}
