@@ -827,7 +827,7 @@ func TestAgentFacadePreparePlanAndDriftProtection(t *testing.T) {
 		"name":     "新任务",
 		"schedule": "*/30 * * * *",
 		"payload":  map[string]any{"mode": "inline", "runtime": "sh", "content": "echo v2"},
-		"env":      []map[string]any{{"key": "FLAG", "value": "on", "secret": false}},
+		"env":      []map[string]any{{"key": "FLAG", "value": "on"}},
 	})
 	updatePlan, err := stack.Agent.PreparePlan(ctx, "cron_update", updateArgs)
 	if err != nil {
@@ -884,13 +884,11 @@ func TestAgentFacadePreparePlanAndDriftProtection(t *testing.T) {
 	}
 
 	// 4. Applying Agent.Update with matching ExpectedUpdatedAt succeeds and preserves secret env.
-	updated, err := stack.Agent.Update(ctx, created.ID, JobMutationInput{
-		Name:              "新任务",
-		Schedule:          "*/30 * * * *",
-		Payload:           contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo v2"},
-		Env:               []contract.CronEnvInput{{Key: "FLAG", Value: "on", Secret: false}},
-		ExpectedUpdatedAt: updatePlan.ExpectedUpdatedAt,
-	})
+	patch, err := DecodeAgentUpdate(updateArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := stack.Agent.Update(ctx, patch, updatePlan.ExpectedUpdatedAt)
 	if err != nil {
 		t.Fatalf("Agent.Update with valid expectedUpdatedAt failed: %v", err)
 	}
@@ -912,12 +910,7 @@ func TestAgentFacadePreparePlanAndDriftProtection(t *testing.T) {
 	}
 
 	// 5. Drift rejection: stale expectedUpdatedAt must fail closed with exact Chinese message.
-	_, err = stack.Agent.Update(ctx, created.ID, JobMutationInput{
-		Name:              "漂移修改",
-		Schedule:          "*/30 * * * *",
-		Payload:           contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo drift"},
-		ExpectedUpdatedAt: updatePlan.ExpectedUpdatedAt,
-	})
+	_, err = stack.Agent.Update(ctx, patch, updatePlan.ExpectedUpdatedAt)
 	if err == nil || !strings.Contains(err.Error(), "定时任务在审批期间已被修改，本次变更未执行") {
 		t.Fatalf("expected drift conflict error, got: %v", err)
 	}
@@ -1019,7 +1012,7 @@ func TestAgentFacadeDeniedWithoutAuthorize(t *testing.T) {
 			if _, err := stack.Agent.Create(ctx, JobMutationInput{}); err == nil {
 				t.Error("Create should fail")
 			}
-			if _, err := stack.Agent.Update(ctx, "id", JobMutationInput{}); err == nil {
+			if _, err := stack.Agent.Update(ctx, AgentUpdate{ID: "id"}, ""); err == nil {
 				t.Error("Update should fail")
 			}
 			if _, err := stack.Agent.Toggle(ctx, "id", true); err == nil {
@@ -1205,5 +1198,57 @@ func TestAgentJobProjectionBudget(t *testing.T) {
 	}
 	if _, cut := item.ProjectToolResult(512); cut {
 		t.Fatal("大文件参数不应影响写入摘要")
+	}
+}
+
+func TestAgentPartialUpdate(t *testing.T) {
+	stack, _, _ := newTestStack(t, nil)
+	ctx := t.Context()
+	in := baseInlineInput()
+	timeout := 123
+	in.TimeoutSeconds = &timeout
+	in.OverlapPolicy = "allow"
+	in.WorkingDir = "/tmp"
+	in.Description = "原备注"
+	in.Env = []contract.CronEnvInput{{Key: "A", Value: "one"}, {Key: "B", Value: "two"}, {Key: "TOKEN", Secret: true, Value: "sensitive-fixture"}}
+	job, err := stack.service.Create(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := `{"id":"` + job.ID + `"`
+	for _, raw := range []string{`}`, `,"enabled":null}`, `,"runAs":""}`, `,"name":"a","name":"b"}`, `,"other":true}`, `,"payload":{"mode":"inline"}}`, `,"env":[{"key":"TOKEN","action":"remove"}]}`, `,"env":[{"key":"A"}]}`, `,"env":[{"key":"A","value":null}]}`, `,"env":[{"key":"A","action":"remove","value":"1"}]}`, `,"env":[{"key":"A","value":"1"},{"key":"A","value":"2"}]}`, `,"description":"原备注"}`} {
+		if _, err := stack.Agent.PreparePlan(ctx, "cron_update", []byte(prefix+raw)); err == nil {
+			t.Errorf("意外接受 %s", raw)
+		}
+	}
+	raw := []byte(prefix + `,"name":"只改名称"}`)
+	plan, err := stack.Agent.PreparePlan(ctx, "cron_update", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Diffs) != 1 || plan.Diffs[0].Field != "name" || len(plan.Env) != 2 || plan.RunAs != job.RunAs || plan.TimeoutSeconds != timeout || plan.WorkingDir != "/tmp" || plan.OverlapPolicy != "allow" {
+		t.Fatal(plan)
+	}
+	raw = []byte(prefix + `,"env":[{"key":"A","value":"one\nB=two"},{"key":"B","action":"remove"}]}`)
+	plan, err = stack.Agent.PreparePlan(ctx, "cron_update", raw)
+	if err != nil || len(plan.Diffs) != 1 || plan.Diffs[0].Field != "env" || strings.Contains(plan.Diffs[0].After, "\n") || len(plan.Env) != 1 {
+		t.Fatal(plan, err)
+	}
+	data, _ := json.Marshal(plan)
+	if strings.Contains(string(data), "sensitive-fixture") {
+		t.Fatal("审批计划含密钥")
+	}
+}
+
+func TestCronDisabledCreatePlanBindsDescription(t *testing.T) {
+	stack, _, _ := newTestStack(t, nil)
+	raw := []byte(`{"name":"备份","enabled":false,"description":"仅手动","schedule":"0 0 * * *","payload":{"mode":"inline","runtime":"sh","content":"echo ok"}}`)
+	plan, err := stack.Agent.PreparePlan(t.Context(), "cron_create", raw)
+	if err != nil || len(plan.NextRuns) != 0 || plan.Description != "仅手动" {
+		t.Fatal(plan, err)
+	}
+	plan.Description = ""
+	if recomputeDigestForTest(t, plan) == plan.Digest {
+		t.Fatal("备注没有绑定到审批摘要")
 	}
 }
