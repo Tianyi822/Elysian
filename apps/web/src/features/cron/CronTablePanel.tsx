@@ -13,6 +13,7 @@ import { StatusTag, type StatusTone } from '../../components/StatusTag'
 import { TableBatchActions, type TableBatchOutcome } from '../../components/TableBatchActions'
 import { TableCreateButton } from '../../components/TableCreateButton'
 import { ToggleSwitch } from '../../components/ToggleSwitch'
+import { Badge } from '../../components/easyui/Badge'
 import { PillNavigation, type PillNavigationItem } from '../../components/easyui/PillNavigation'
 import { cronTimezoneLabel, formatCronTime } from '../../utils/cronTime'
 import { Pencil, Play, ScrollText, Square, Trash2 } from '../../components/icons'
@@ -32,9 +33,11 @@ export const CRON_RUN_STATUS_TONES: Record<CronRunStatus, StatusTone> = {
 export function formatCronDuration(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms)) return '—'
   if (ms < 1000) return `${Math.round(ms)} ms`
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} 秒`
-  const minutes = Math.floor(ms / 60_000)
-  const seconds = Math.round((ms % 60_000) / 1000)
+  const tenths = Math.round(ms / 100)
+  if (tenths < 600) return `${(tenths / 10).toFixed(1)} 秒`
+  const totalSeconds = Math.round(ms / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
   return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分`
 }
 
@@ -43,7 +46,7 @@ function payloadSummary(job: ScheduledJob): string {
     const runtime = job.payload.runtime ? CRON_RUNTIME_LABELS[job.payload.runtime] : '内联脚本'
     return `${runtime} · 内联`
   }
-  return job.payload.filePath ?? '宿主机文件'
+  return '宿主机文件'
 }
 
 function toBatchOutcome(receipt: CronBatchReceipt): TableBatchOutcome {
@@ -204,12 +207,15 @@ export function CronTablePanel({
               >
                 {job.name}
               </Button>
-              <span
-                className="max-w-full truncate text-xs font-normal text-fg-muted"
-                title={job.description || payloadSummary(job)}
-              >
-                {job.description || payloadSummary(job)}
+              <span className="flex max-w-full items-center gap-1.5 text-xs font-normal text-fg-muted">
+                <Badge animateChanges={false} title={job.payload.filePath}>{payloadSummary(job)}</Badge>
+                <span className="min-w-0 truncate font-mono" title={job.runAs}>{job.runAs}</span>
               </span>
+              {job.description && (
+                <span className="max-w-full truncate text-xs font-normal text-fg-muted" title={job.description}>
+                  {job.description}
+                </span>
+              )}
             </div>
           ),
         },
@@ -250,6 +256,9 @@ export function CronTablePanel({
                 <span className="max-w-full whitespace-normal text-xs tabular-nums text-fg-muted">
                   {formatCronTime(job.lastRun.startedAt, timezone)}
                 </span>
+                {job.lastRun.durationMs != null && (
+                  <span className="text-xs tabular-nums text-fg-muted">耗时：{formatCronDuration(job.lastRun.durationMs)}</span>
+                )}
               </div>
             )
           },
