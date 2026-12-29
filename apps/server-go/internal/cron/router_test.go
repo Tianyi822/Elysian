@@ -879,7 +879,7 @@ func TestAgentFacadePreparePlanAndDriftProtection(t *testing.T) {
 	}
 	cancelArgs, _ := json.Marshal(map[string]any{"id": created.ID, "runId": seededRun.ID})
 	cancelPlan, err := stack.Agent.PreparePlan(ctx, "cron_run_cancel", cancelArgs)
-	if err != nil || cancelPlan.Action != "cron_run_cancel" || cancelPlan.RunID != seededRun.ID || cancelPlan.Digest != recomputeDigestForTest(t, cancelPlan) {
+	if err != nil || cancelPlan.Action != "cron_run_cancel" || cancelPlan.RunID != seededRun.ID || cancelPlan.PayloadMode == "" || cancelPlan.TimeoutSeconds == 0 || cancelPlan.OverlapPolicy == "" || cancelPlan.Digest != recomputeDigestForTest(t, cancelPlan) {
 		t.Fatalf("PreparePlan(cron_run_cancel) invalid: %+v (%v)", cancelPlan, err)
 	}
 

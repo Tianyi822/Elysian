@@ -666,17 +666,23 @@ func (f *AgentFacade) PreparePlan(ctx context.Context, toolName string, rawArgs 
 		if run.Status != "running" {
 			return nil, shared.Conflict("该执行记录已结束，无法中止")
 		}
+		nextRuns := []string{}
+		if existing.Enabled {
+			nextRuns, err = previewNextRuns(existing.Schedule, nowLocal, 3)
+			if err != nil {
+				return nil, err
+			}
+		}
 		plan = contract.CronPlan{
-			Action:   toolName,
-			JobID:    existing.ID,
-			JobName:  existing.Name,
-			Schedule: existing.Schedule,
-			NextRuns: []string{},
-			Args:     []string{},
-			RunAs:    existing.RunAs,
-			RunID:    run.ID,
-			Diffs:    []contract.CronPlanDiff{},
-			Impact:   fmt.Sprintf("将向定时任务「%s」的执行实例 %s 发送终止信号并回收其进程组。", existing.Name, run.ID),
+			Action: toolName, JobID: existing.ID, JobName: existing.Name, RunID: run.ID,
+			Schedule: existing.Schedule, NextRuns: nextRuns,
+			PayloadMode: existing.Payload.Mode, Runtime: existing.Payload.Runtime,
+			Content: existing.Payload.Content, FilePath: existing.Payload.FilePath,
+			Interpreter: existing.Payload.Interpreter, Args: nonNilStrings(existing.Payload.Args),
+			RunAs: existing.RunAs, WorkingDir: existing.WorkingDir,
+			TimeoutSeconds: existing.TimeoutSeconds, OverlapPolicy: existing.OverlapPolicy,
+			Diffs:  []contract.CronPlanDiff{},
+			Impact: fmt.Sprintf("仅请求中止定时任务「%s」的执行 %s。所列配置为审批时的任务配置，可能与该次启动配置不同。进程退出后才能确认结果。", existing.Name, run.ID),
 		}
 
 	default:
