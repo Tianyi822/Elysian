@@ -257,6 +257,11 @@ func (m *Manager) invoke(ctx context.Context, run Run, index int, name string, a
 
 // projectResult 在完整 JSON 条目边界截断，避免把非法 JSON 或无界结果写进数据库。
 func projectResult(value any, max int) (json.RawMessage, bool, error) {
+	// 嵌套列表由结果类型裁剪，仍须通过下方统一 JSON 校验与上限检查。
+	var projected bool
+	if result, ok := value.(interface{ ProjectToolResult(int) (any, bool) }); ok {
+		value, projected = result.ProjectToolResult(max)
+	}
 	v := reflect.ValueOf(value)
 	if v.IsValid() && (v.Kind() == reflect.Slice || v.Kind() == reflect.Array) {
 		out := make([]json.RawMessage, 0)
@@ -283,7 +288,7 @@ func projectResult(value any, max int) (json.RawMessage, bool, error) {
 			size += extra
 		}
 		b, err := json.Marshal(out)
-		return b, truncated, err
+		return b, truncated || projected, err
 	}
 	b, err := json.Marshal(value)
 	if err != nil {
@@ -292,5 +297,5 @@ func projectResult(value any, max int) (json.RawMessage, bool, error) {
 	if len(b) > max {
 		return nil, false, &Error{Status: 500, Code: "result-too-large", Message: fmt.Sprintf("工具结果超过 %d 字节限制", max)}
 	}
-	return b, false, nil
+	return b, projected, nil
 }

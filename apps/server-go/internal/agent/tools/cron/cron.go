@@ -128,7 +128,7 @@ func (s *Service) descriptors() []tools.Descriptor {
 			"name":           {Type: tools.SchemaString, Description: "任务名称（1–80 字符）"},
 			"description":    {Type: tools.SchemaString, Description: "任务备注（不超过 500 字符）"},
 			"enabled":        {Type: tools.SchemaBoolean, Description: "是否启用调度"},
-			"schedule":       {Type: tools.SchemaString, Description: "标准 5 段 Cron 表达式或 @daily 等预设"},
+			"schedule":       {Type: tools.SchemaString, Description: "标准 5 段 Cron 表达式（分 时 日 月 周）"},
 			"payload":        payloadSchema,
 			"runAs":          {Type: tools.SchemaString, Description: "执行账号（默认 root，或 UID 1000–60000 普通宿主账号）"},
 			"workingDir":     {Type: tools.SchemaString, Description: "可选工作目录（绝对路径）"},
@@ -150,7 +150,7 @@ func (s *Service) descriptors() []tools.Descriptor {
 		switch action {
 		case "run_now":
 			version = "3"
-		case "run_logs":
+		case "run_logs", "list", "get", "create", "update", "toggle", "delete", "run_cancel":
 			version = "2"
 		}
 		return tools.Metadata{
@@ -171,7 +171,7 @@ func (s *Service) descriptors() []tools.Descriptor {
 	return []tools.Descriptor{
 		{
 			Name:        "cron_list",
-			Description: "列出定时任务配置及最近运行摘要；不返回敏感环境变量值。",
+			Description: "列出定时任务及运行摘要，最多 200 条；超过条数或字节预算时标记 truncated。脚本和参数请查详情。",
 			Parameters: tools.Schema{
 				Type: tools.SchemaObject,
 				Properties: map[string]tools.Schema{
@@ -184,7 +184,7 @@ func (s *Service) descriptors() []tools.Descriptor {
 		},
 		{
 			Name:        "cron_get",
-			Description: "读取指定定时任务详情；敏感环境变量仅返回键名列表。",
+			Description: "读取指定定时任务详情；敏感环境变量仅返回键名列表。超出字节预算时返回摘要并标记 truncated。",
 			Parameters: tools.Schema{
 				Type:       tools.SchemaObject,
 				Required:   []string{"id"},
@@ -272,7 +272,7 @@ func (s *Service) descriptors() []tools.Descriptor {
 		},
 		{
 			Name:        "cron_run_cancel",
-			Description: "经面板用户逐次批准后中止指定运行中的定时任务实例及其进程组。",
+			Description: "经面板用户逐次批准后请求中止指定的定时任务执行及其进程组；返回 running 表示请求已受理，请查询执行记录确认终态。",
 			Parameters: tools.Schema{
 				Type:       tools.SchemaObject,
 				Required:   []string{"id", "runId"},
@@ -380,7 +380,7 @@ func (s *Service) handleCreate(access *kardia.Context, args tools.Arguments) (an
 		return nil, err
 	}
 	job, err := s.deps.Facade.Create(ctx, input)
-	return job, mapAgentError(err)
+	return domain.SummarizeJob(job), mapAgentError(err)
 }
 
 func (s *Service) handleUpdate(access *kardia.Context, args tools.Arguments) (any, error) {
@@ -401,7 +401,7 @@ func (s *Service) handleUpdate(access *kardia.Context, args tools.Arguments) (an
 	}
 	input.ExpectedUpdatedAt = plan.ExpectedUpdatedAt
 	job, err := s.deps.Facade.Update(ctx, id, input)
-	return job, mapAgentError(err)
+	return domain.SummarizeJob(job), mapAgentError(err)
 }
 
 func (s *Service) handleToggle(access *kardia.Context, args tools.Arguments) (any, error) {
@@ -428,7 +428,7 @@ func (s *Service) handleToggle(access *kardia.Context, args tools.Arguments) (an
 		return nil, cronPreflightError("cron-plan-invalid", "启用状态与审批计划不符")
 	}
 	job, err := s.deps.Facade.ToggleIfUnchanged(ctx, id, enabled, plan.ExpectedUpdatedAt)
-	return job, mapAgentError(err)
+	return domain.SummarizeJob(job), mapAgentError(err)
 }
 
 func (s *Service) handleDelete(access *kardia.Context, args tools.Arguments) (any, error) {

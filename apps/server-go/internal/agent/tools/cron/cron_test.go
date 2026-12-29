@@ -102,7 +102,7 @@ func TestDescriptorsAndSchemas(t *testing.T) {
 		switch s.Name {
 		case "cron_run_now":
 			version = "3"
-		case "cron_run_logs":
+		case "cron_run_logs", "cron_list", "cron_get", "cron_create", "cron_update", "cron_toggle", "cron_delete", "cron_run_cancel":
 			version = "2"
 		}
 		if s.Metadata.Domain != "cron" || s.Metadata.Exposure != "agent" || s.Metadata.Version != version || !s.Metadata.Default || s.Metadata.Async {
@@ -205,7 +205,7 @@ func TestAgentUpdateToggleDeleteRejectDriftedPlan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cron_create 失败：%v", err)
 	}
-	created := createdVal.(contract.ScheduledJob)
+	created := createdVal.(domain.AgentJobSummary)
 
 	updateRaw, _ := json.Marshal(map[string]any{
 		"id":       created.ID,

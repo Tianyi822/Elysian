@@ -22,7 +22,7 @@
     }
   },
   "cron_create": {
-    "digest": "3acbd29f24ab1465e997523e2e78dbbc968e6ef342da8b390fc282ece5247950",
+    "digest": "1dddb19db57b9df3a99f4fd6050ade825fdaccd980882e12a1138dfb51e9e57b",
     "schema": {
       "name": "cron_create",
       "description": "经面板用户逐次批准后创建定时任务；禁止提交敏感环境变量。",
@@ -125,7 +125,7 @@
             "type": "string"
           },
           "schedule": {
-            "description": "标准 5 段 Cron 表达式或 @daily 等预设",
+            "description": "标准 5 段 Cron 表达式（分 时 日 月 周）",
             "type": "string"
           },
           "timeoutSeconds": {
@@ -151,14 +151,14 @@
         "exposure": "agent",
         "resourceType": "cron",
         "backend": "domain",
-        "version": "1",
+        "version": "2",
         "readOnly": false,
         "default": true
       }
     }
   },
   "cron_delete": {
-    "digest": "87875862461ad72bbc8112a09880fcf0f935dfdd7432b9162a3225a9bdde1542",
+    "digest": "d4cb8cee3d8d5227d917e68998d35edfc6d41e4e534b9fcaca67801e7f7990e8",
     "schema": {
       "name": "cron_delete",
       "description": "经面板用户逐次批准后永久删除指定定时任务及历史日志（运行中拒绝）。",
@@ -182,17 +182,17 @@
         "resourceType": "cron",
         "resourceKeyArgument": "id",
         "backend": "domain",
-        "version": "1",
+        "version": "2",
         "readOnly": false,
         "default": true
       }
     }
   },
   "cron_get": {
-    "digest": "ef66e5500e5bf4d0bacce2cf2e696a753bb24690e9aa9d40661cc9af2bc31dc0",
+    "digest": "564a87fedb841b0ffc45d4acf324c840c53f0393a0b884fb28d32701c03459bd",
     "schema": {
       "name": "cron_get",
-      "description": "读取指定定时任务详情；敏感环境变量仅返回键名列表。",
+      "description": "读取指定定时任务详情；敏感环境变量仅返回键名列表。超出字节预算时返回摘要并标记 truncated。",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -213,17 +213,17 @@
         "resourceType": "cron",
         "resourceKeyArgument": "id",
         "backend": "domain",
-        "version": "1",
+        "version": "2",
         "readOnly": true,
         "default": true
       }
     }
   },
   "cron_list": {
-    "digest": "681437fcd5b0104bda0464e1e08ff0f149b592634010a29eee00927bb52d0843",
+    "digest": "15d878dbe8e9ba0f999a0eeb966c5cff6297d619a6a5a2d1efe79f599f3e3058",
     "schema": {
       "name": "cron_list",
-      "description": "列出定时任务配置及最近运行摘要；不返回敏感环境变量值。",
+      "description": "列出定时任务及运行摘要，最多 200 条；超过条数或字节预算时标记 truncated。脚本和参数请查详情。",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -243,17 +243,17 @@
         "exposure": "agent",
         "resourceType": "cron",
         "backend": "domain",
-        "version": "1",
+        "version": "2",
         "readOnly": true,
         "default": true
       }
     }
   },
   "cron_run_cancel": {
-    "digest": "dfdda278524589ff7251ea4ea507a97677bf6063ddfe22dbc1d1f94e1685b9ba",
+    "digest": "a7b3f869f66782b18a09403cfa1f0369c984ef011b6708b7de88fb818c57a1e4",
     "schema": {
       "name": "cron_run_cancel",
-      "description": "经面板用户逐次批准后中止指定运行中的定时任务实例及其进程组。",
+      "description": "经面板用户逐次批准后请求中止指定的定时任务执行及其进程组；返回 running 表示请求已受理，请查询执行记录确认终态。",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -278,7 +278,7 @@
         "resourceType": "cron",
         "resourceKeyArgument": "id",
         "backend": "domain",
-        "version": "1",
+        "version": "2",
         "readOnly": false,
         "default": true
       }
@@ -391,7 +391,7 @@
     }
   },
   "cron_toggle": {
-    "digest": "e6a1ec6dd2bd3aadfbfc696219a2096c7b4daf5ff5371886bd3e5e749c7f03d6",
+    "digest": "ec3bf6600269b5878029b724bf26a6aa92a86e8f2f8e01c31f07c2a1d390e3ed",
     "schema": {
       "name": "cron_toggle",
       "description": "经面板用户逐次批准后启用或停用指定定时任务。",
@@ -419,14 +419,14 @@
         "resourceType": "cron",
         "resourceKeyArgument": "id",
         "backend": "domain",
-        "version": "1",
+        "version": "2",
         "readOnly": false,
         "default": true
       }
     }
   },
   "cron_update": {
-    "digest": "4c6d818fe4f0795f6774e9e195c8fe6c66f021c2dbafd26fd5823201ffed8dbf",
+    "digest": "f33ef445a6561726021788c9ff632beaea1e7c5b66fda0399abaa56ba91877a4",
     "schema": {
       "name": "cron_update",
       "description": "经面板用户逐次批准后修改定时任务；执行前严格核对版本未漂移并保留原敏感环境变量。",
@@ -543,7 +543,7 @@
             "type": "string"
           },
           "schedule": {
-            "description": "标准 5 段 Cron 表达式或 @daily 等预设",
+            "description": "标准 5 段 Cron 表达式（分 时 日 月 周）",
             "type": "string"
           },
           "timeoutSeconds": {
@@ -571,7 +571,7 @@
         "resourceType": "cron",
         "resourceKeyArgument": "id",
         "backend": "domain",
-        "version": "1",
+        "version": "2",
         "readOnly": false,
         "default": true
       }

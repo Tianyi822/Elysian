@@ -30,17 +30,78 @@ type AgentListQuery struct {
 	Query   string `json:"query,omitempty"`
 }
 
+// AgentJobSummary 用于列表和变更回执；脚本、启动参数及环境变量只在详情中提供。
+type AgentJobSummary struct {
+	ID          string                        `json:"id"`
+	Name        string                        `json:"name"`
+	Enabled     bool                          `json:"enabled"`
+	Schedule    string                        `json:"schedule"`
+	RunAs       string                        `json:"runAs"`
+	PayloadMode string                        `json:"payloadMode"`
+	NextRunAt   *string                       `json:"nextRunAt"`
+	LastRun     *contract.ScheduledRunSummary `json:"lastRun"`
+	ActiveCount int                           `json:"activeCount"`
+	UpdatedAt   string                        `json:"updatedAt"`
+}
+
+func SummarizeJob(job contract.ScheduledJob) AgentJobSummary {
+	return AgentJobSummary{
+		ID: job.ID, Name: job.Name, Enabled: job.Enabled, Schedule: job.Schedule, RunAs: job.RunAs,
+		PayloadMode: job.Payload.Mode, NextRunAt: job.NextRunAt, LastRun: job.LastRun,
+		ActiveCount: len(job.ActiveRuns), UpdatedAt: job.UpdatedAt,
+	}
+}
+
 // AgentListResult 供 Ely 消费的有界定时任务列表回执。
 type AgentListResult struct {
-	Jobs      []contract.ScheduledJob `json:"jobs"`
-	Timezone  string                  `json:"timezone"`
-	Truncated bool                    `json:"truncated"`
+	Jobs      []AgentJobSummary `json:"jobs"`
+	Timezone  string            `json:"timezone"`
+	Truncated bool              `json:"truncated"`
 }
 
 // AgentJobDetail 供 Ely 消费的单个任务详情回执；敏感环境变量仅以键名列表暴露。
 type AgentJobDetail struct {
 	Job           contract.ScheduledJob `json:"job"`
 	SecretEnvKeys []string              `json:"secretEnvKeys"`
+}
+
+// ProjectToolResult 按本次调用的字节预算保留完整条目，计入外壳、分隔符和转义。
+// 最后一条恰好可容纳时还要计入 false 相比 true 多的一字节。
+func (r AgentListResult) ProjectToolResult(maxBytes int) (any, bool) {
+	jobs := r.Jobs
+	alreadyTruncated := r.Truncated
+	r.Jobs, r.Truncated = jobs[:0], true
+	header, _ := json.Marshal(r)
+	size := len(header)
+	for i, job := range jobs {
+		raw, _ := json.Marshal(job)
+		size += len(raw)
+		if i > 0 {
+			size++
+		}
+		if size > maxBytes || (size == maxBytes && i == len(jobs)-1 && !alreadyTruncated) {
+			return r, true
+		}
+		r.Jobs = jobs[:i+1]
+	}
+	r.Truncated = alreadyTruncated
+	return r, r.Truncated
+}
+
+func (r AgentJobDetail) ProjectToolResult(maxBytes int) (any, bool) {
+	if raw, _ := json.Marshal(r); len(raw) <= maxBytes {
+		return r, false
+	}
+	summary, _ := SummarizeJob(r.Job).ProjectToolResult(maxBytes - len(`{"job":,"truncated":true}`))
+	return map[string]any{"job": summary, "truncated": true}, true
+}
+
+// 超长规则等也不应让已落库的变更因回执超限而报错。
+func (r AgentJobSummary) ProjectToolResult(maxBytes int) (any, bool) {
+	if raw, _ := json.Marshal(r); len(raw) <= maxBytes {
+		return r, false
+	}
+	return map[string]any{"id": r.ID, "enabled": r.Enabled, "truncated": true}, true
 }
 
 // AgentRunsResult 供 Ely 消费的定时执行历史回执。
@@ -100,7 +161,7 @@ func (f *AgentFacade) List(ctx context.Context, query AgentListQuery) (AgentList
 		return AgentListResult{}, err
 	}
 	q := strings.ToLower(strings.TrimSpace(query.Query))
-	matched := make([]contract.ScheduledJob, 0, len(report.Jobs))
+	matched := make([]AgentJobSummary, 0, min(AgentMaxListJobs, len(report.Jobs)))
 	truncated := false
 	for _, job := range report.Jobs {
 		if query.Enabled != nil && job.Enabled != *query.Enabled {
@@ -113,7 +174,7 @@ func (f *AgentFacade) List(ctx context.Context, query AgentListQuery) (AgentList
 			truncated = true
 			break
 		}
-		matched = append(matched, job)
+		matched = append(matched, SummarizeJob(job))
 	}
 	return AgentListResult{
 		Jobs:      matched,
