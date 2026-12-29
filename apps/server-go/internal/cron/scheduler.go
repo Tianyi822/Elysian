@@ -170,6 +170,10 @@ func (s *Scheduler) CancelRun(jobID, runID string) error {
 // DeleteJobSafe 原子校验任务未在运行且与启动互斥后删除任务与日志目录。
 func (s *Scheduler) DeleteJobSafe(jobID string) error {
 	s.mu.Lock()
+	if s.store.hasPending(jobID) {
+		s.mu.Unlock()
+		return shared.Conflict(pendingMessage)
+	}
 	if s.runningByJob[jobID] > 0 {
 		s.mu.Unlock()
 		return shared.Conflict("该任务正在运行中，请先停止后再删除")
@@ -210,37 +214,35 @@ func (s *Scheduler) IsRunning(jobID string) bool {
 
 // Close 停止接收新触发、取消全部在途进程组并等待退出（受 ctx 约束）。
 func (s *Scheduler) Close(ctx context.Context) error {
-	s.mu.Lock()
-	if !s.closed {
-		s.closed = true
-		close(s.stopCh)
-	}
-	cancels := make([]context.CancelFunc, 0, len(s.activeRuns))
-	for _, ar := range s.activeRuns {
-		cancels = append(cancels, ar.cancel)
-	}
-	s.mu.Unlock()
-
-	for _, cancel := range cancels {
-		cancel()
-	}
-
-	done := make(chan struct{})
-	go func() {
-		s.wg.Wait()
-		close(done)
-	}()
-
+	s.stop()
 	if ctx == nil {
-		<-done
-		return nil
+		<-s.done
+		return s.closeErr
 	}
 	select {
-	case <-done:
-		return nil
+	case <-s.done:
+		return s.closeErr
 	case <-ctx.Done():
 		return fmt.Errorf("等待定时任务排空超时：%w", ctx.Err())
 	}
+}
+
+func (s *Scheduler) stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.closed = true
+	close(s.stopCh)
+	for _, ar := range s.activeRuns {
+		ar.cancel()
+	}
+	go func() {
+		defer close(s.done)
+		s.wg.Wait()
+		s.closeErr = s.retryPending(true)
+	}()
 }
 
 func (s *Scheduler) loop() {
@@ -388,6 +390,11 @@ func (s *Scheduler) startScheduledRun(entry scheduleEntry, now time.Time) bool {
 		return false
 	}
 
+	if s.store.hasPending(jobID) {
+		s.recordSkipped(job.ID, now, pendingMessage)
+		s.mu.Unlock()
+		return true
+	}
 	if len(s.activeRuns) >= s.maxConcurrent {
 		s.recordSkipped(job.ID, now, "达到全局并发上限，已跳过本次执行")
 		s.mu.Unlock()
@@ -459,15 +466,9 @@ func (s *Scheduler) executeRun(job StoredJob, run StoredRun, runCtx context.Cont
 	run.LogBytes = res.LogBytes
 	run.LogTruncated = res.LogTruncated
 
-	if err := s.store.FinishRun(run); err != nil {
-		s.logRuntime("error", fmt.Sprintf("保存定时任务 %s 执行结果失败", job.ID))
-	}
-	if err := s.store.PruneRuns(job.ID); err != nil {
-		s.logRuntime("warning", fmt.Sprintf("裁剪定时任务 %s 历史记录失败", job.ID))
-	}
-
-	// 先完成终态落库，再释放 running 计数，确保 DeleteJobSafe 放行时 DB 已不再处于 running。
 	s.mu.Lock()
+	err := s.store.FinishRun(run)
+
 	delete(s.activeRuns, run.ID)
 	if s.runningByJob[job.ID] <= 1 {
 		delete(s.runningByJob, job.ID)
@@ -476,6 +477,18 @@ func (s *Scheduler) executeRun(job StoredJob, run StoredRun, runCtx context.Cont
 	}
 	s.mu.Unlock()
 
+	if err != nil {
+		s.logRuntime("error", fmt.Sprintf("定时任务 %s 执行 %s 结果待保存，暂停新执行", job.ID, run.ID))
+		s.retryOnce.Do(func() { s.wg.Add(1); go s.retryLoop() })
+		select {
+		case s.retryWake <- struct{}{}:
+		default:
+		}
+		return
+	}
+	if err := s.store.PruneRuns(job.ID); err != nil {
+		s.logRuntime("warning", fmt.Sprintf("裁剪定时任务 %s 历史记录失败", job.ID))
+	}
 	level := "info"
 	if res.Status == "failed" || res.Status == "timed_out" {
 		level = "error"

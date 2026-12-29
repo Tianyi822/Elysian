@@ -447,7 +447,10 @@ func assemble(cfg *config.Config, appLogs seam.Logs, terminal *hostexec.Service,
 	}
 	runtime.closeFuncs = append(runtime.closeFuncs, bridge.Close)
 	if cronStack.Close != nil {
-		runtime.closeFuncs = append(runtime.closeFuncs, cronStack.Close)
+		// 运行时自身对调用者限时。后续日志资源要等定时任务最后一次结算完成。
+		runtime.closeFuncs = append(runtime.closeFuncs, func(ctx context.Context) error {
+			return cronStack.Close(context.WithoutCancel(ctx))
+		})
 	}
 	if containerFirewall != nil {
 		runtime.closeFuncs = append(runtime.closeFuncs, firewall.WatchContainerFirewall(containerFirewall, func(err error) {

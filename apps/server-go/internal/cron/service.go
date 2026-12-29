@@ -122,17 +122,30 @@ type service struct {
 	mu        sync.Mutex
 	closeOnce sync.Once
 	closeErr  error
+	closeDone chan struct{}
 }
 
 // Close 先停止调度器并等待在途进程组退出，再关闭底层 SQLite 数据库。
 func (s *service) Close(ctx context.Context) error {
 	s.closeOnce.Do(func() {
+		s.closeDone = make(chan struct{})
+		s.sched.stop()
 		s.store.events.close()
-		schedErr := s.sched.Close(ctx)
-		storeErr := s.store.Close()
-		s.closeErr = errors.Join(schedErr, storeErr)
+		go func() {
+			defer close(s.closeDone)
+			s.closeErr = errors.Join(s.sched.Close(nil), s.store.Close())
+		}()
 	})
-	return s.closeErr
+	if ctx == nil {
+		<-s.closeDone
+		return s.closeErr
+	}
+	select {
+	case <-s.closeDone:
+		return s.closeErr
+	case <-ctx.Done():
+		return fmt.Errorf("等待定时任务排空超时：%w", ctx.Err())
+	}
 }
 
 func (s *service) List(_ context.Context) (contract.ScheduledJobListReport, error) {
@@ -442,18 +455,19 @@ func (s *service) RunLogs(_ context.Context, jobID, runID string, offset, window
 	if err != nil {
 		return contract.CronRunLogsPage{}, err
 	}
-	if page.Next < page.Total || run.Status == "running" {
+	if page.Next < page.Total || run.Status == "running" && !run.ResultPending {
 		deferIncompleteRune(&page)
 	}
 	for i, line := range page.Lines {
 		page.Lines[i] = strings.ToValidUTF8(line, "�")
 	}
 	return contract.CronRunLogsPage{
-		Lines:     page.Lines,
-		Next:      page.Next,
-		Total:     page.Total,
-		Truncated: run.LogTruncated,
-		Status:    run.Status,
+		Lines:         page.Lines,
+		Next:          page.Next,
+		Total:         page.Total,
+		Truncated:     run.LogTruncated,
+		Status:        run.Status,
+		ResultPending: run.ResultPending,
 	}, nil
 }
 
@@ -491,12 +505,20 @@ func (s *service) CancelRun(_ context.Context, jobID, runID string) (contract.Sc
 	if !ok {
 		return contract.ScheduledRun{}, ErrRunNotFound
 	}
+	if run.ResultPending {
+		return contract.ScheduledRun{}, shared.Conflict(pendingCancelMessage)
+	}
 	if run.Status != "running" {
 		return contract.ScheduledRun{}, shared.Conflict("该执行记录已结束，无法中止")
 	}
 	if err := s.sched.CancelRun(jobID, runID); err != nil {
-		if latest, found, getErr := s.store.GetRun(jobID, runID); getErr == nil && found && latest.Status != "running" {
-			return contract.ScheduledRun{}, shared.Conflict("该执行记录已结束，无法中止")
+		if latest, found, getErr := s.store.GetRun(jobID, runID); getErr == nil && found {
+			if latest.ResultPending {
+				return contract.ScheduledRun{}, shared.Conflict(pendingCancelMessage)
+			}
+			if latest.Status != "running" {
+				return contract.ScheduledRun{}, shared.Conflict("该执行记录已结束，无法中止")
+			}
 		}
 		return contract.ScheduledRun{}, err
 	}
