@@ -17,7 +17,8 @@ import (
 	"elysian/server/internal/shared"
 )
 
-// maxCronJSONBodyBytes 限定在 128 KiB（高于 64 KiB 内联脚本上限，且低于审计采集器 256 KiB 缓冲）。
+// 创建和编辑的总预算含环境变量、路径及 JSON 转义；64 个 4 KiB 参数最坏转义需 1.5 MiB。
+const maxCronJobBodyBytes int64 = 2 << 20
 const maxCronJSONBodyBytes int64 = 128 * 1024
 
 type jobRequestBody struct {
@@ -282,7 +283,7 @@ func newRouter(svc *service, available bool) chi.Router {
 }
 
 func decodeJobBody(w http.ResponseWriter, req *http.Request, dst *jobRequestBody) error {
-	return middleware.DecodeJSONBody(w, req, dst, maxCronJSONBodyBytes, middleware.DecodeJSONOptions{
+	return middleware.DecodeJSONBody(w, req, dst, maxCronJobBodyBytes, middleware.DecodeJSONOptions{
 		DisallowUnknownFields: true,
 		InvalidFieldsMessage:  "定时任务请求参数无效",
 		NonObjectMessage:      "定时任务请求体必须是 JSON 对象",

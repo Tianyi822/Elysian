@@ -383,7 +383,7 @@ func TestRouterGuardsBodyLimitAndNotFound(t *testing.T) {
 		t.Fatalf("expected 403 for cross-origin POST, got %d %s", rec.Code, rec.Body.String())
 	}
 
-	// Oversized request body (> 128 KiB) rejected with 413.
+	// 新建和编辑允许更大的载体，其他端点仍受小请求预算约束。
 	huge := map[string]any{
 		"name":     "too-big",
 		"schedule": "* * * * *",
@@ -393,7 +393,7 @@ func TestRouterGuardsBodyLimitAndNotFound(t *testing.T) {
 			"content": strings.Repeat("a", 130*1024),
 		},
 	}
-	rec = doJSONRequest(stack.Router, http.MethodPost, "/jobs", huge)
+	rec = doJSONRequest(stack.Router, http.MethodPost, "/preview", huge)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("expected 413 for >128KiB body, got %d %s", rec.Code, rec.Body.String())
 	}

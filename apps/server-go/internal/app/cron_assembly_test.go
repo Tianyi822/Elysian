@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	goruntime "runtime"
 	"strconv"
@@ -689,5 +690,45 @@ func TestCronAssemblyElyApprovalFlow(t *testing.T) {
 	runtime.ServeHTTP(retry, cronAdminRequest("GET", "/api/cron/events", "", session.ID))
 	if retry.Code != 503 {
 		t.Fatalf("排空时仍接收订阅：%d", retry.Code)
+	}
+}
+
+func TestCronAssemblyLargeJobBodies(t *testing.T) {
+	rt, session, _ := newCronAssemblyFixture(t, true)
+	args := make([]string, 64)
+	for i := range args {
+		args[i] = strings.Repeat("\x01", 4096)
+	}
+	for i, payload := range []contract.CronPayload{
+		{Mode: "file", FilePath: "/bin/sh", Args: args},
+		{Mode: "inline", Runtime: "sh", Content: "echo " + strings.Repeat("\x01", 65531)},
+	} {
+		raw, err := json.Marshal(map[string]any{"name": fmt.Sprintf("大任务%d", i), "schedule": "0 4 * * *", "enabled": false, "payload": payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := string(raw) + strings.Repeat(" ", (2<<20)-len(raw))
+		req := cronAdminRequest(http.MethodPost, "/api/cron/jobs", body, session)
+		if i == 1 {
+			req.ContentLength = -1
+		}
+		rec := httptest.NewRecorder()
+		rt.ServeHTTP(rec, req)
+		if rec.Code != 201 {
+			t.Fatalf("第%d个任务在预算内返回 %d：%.140s", i, rec.Code, rec.Body.String())
+		}
+		var got contract.ScheduledJob
+		if json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Payload.Content != payload.Content || !reflect.DeepEqual(got.Payload.Args, payload.Args) {
+			t.Fatal("载体未完整回读")
+		}
+		req = cronAdminRequest(http.MethodPut, "/api/cron/jobs/"+got.ID, body+" ", session)
+		if i == 1 {
+			req.ContentLength = -1
+		}
+		rec = httptest.NewRecorder()
+		rt.ServeHTTP(rec, req)
+		if rec.Code != 413 {
+			t.Fatalf("任务超过上限一字节：%d", rec.Code)
+		}
 	}
 }

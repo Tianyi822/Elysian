@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/go-chi/chi/v5"
 
@@ -951,5 +953,28 @@ func TestCronOperationDescriptors(t *testing.T) {
 	}
 	if strPtr(ops[1].Target) != "job-1" {
 		t.Errorf("PUT 对象应为 job-1，得 %q", strPtr(ops[1].Target))
+	}
+}
+
+type trackedAuditBody struct {
+	io.Reader
+	closed bool
+}
+
+func (b *trackedAuditBody) Close() error { b.closed = true; return nil }
+
+func TestAuditBodyPreservesReadErrorAndClose(t *testing.T) {
+	body := &trackedAuditBody{Reader: io.MultiReader(strings.NewReader("{}"), iotest.ErrReader(io.ErrUnexpectedEOF))}
+	req := httptest.NewRequest("POST", "/api/cron/jobs", body)
+	sink := &sinkService{}
+	OperationAuditMiddleware(sink)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		buf, err := io.ReadAll(r.Body)
+		if string(buf) != "{}" || err != io.ErrUnexpectedEOF {
+			t.Fatalf("预读改变业务层收到的数据或错误：%q %v", buf, err)
+		}
+		_ = r.Body.Close()
+	})).ServeHTTP(httptest.NewRecorder(), req)
+	if !body.closed || firstOp(t, sink).Summary != nil {
+		t.Fatal("须关闭原始请求体，损坏的请求不记摘要")
 	}
 }

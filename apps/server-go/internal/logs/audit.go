@@ -32,8 +32,10 @@ import (
 // operationSummaryBodyMaxBytes 摘要读体上限：超限即摘要退化为 null。
 const operationSummaryBodyMaxBytes = 8 * 1024
 
-// auditBodyBufferMax 采集器为「重放给 handler + 摘要解析」缓冲请求体的上限。
-const auditBodyBufferMax = 256 * 1024
+// 预读遇到错误时，业务处理器在读完相同前缀后也必须收到该错误。
+type auditReadError struct{ err error }
+
+func (e auditReadError) Read([]byte) (int, error) { return 0, e.err }
 
 // operationLogSource 运行日志里「一次操作」镜像的来源标识。
 const operationLogSource = "logs.operation"
@@ -179,15 +181,19 @@ func OperationAuditMiddleware(svc seam.Logs) func(http.Handler) http.Handler {
 			key, descriptor, params, matched := shadowMatch(method, r.URL.Path)
 			var bodyBytes []byte
 			if matched && descriptor.summarize != nil && r.Body != nil {
-				// 缓冲上限 256 KiB：覆盖各域读体守卫的最大申报上限（64 KiB，websites
-				// 256 KiB），超限体（申报超长的先被守卫 413）不无限进内存。
-				buffered, err := io.ReadAll(io.LimitReader(r.Body, auditBodyBufferMax))
-				if err != nil && len(buffered) == 0 {
-					buffered = nil
+				// 只预读摘要上限加一字节。业务端点独立限制总量，分块请求也要完整重放。
+				original := r.Body
+				prefix, err := io.ReadAll(io.LimitReader(original, operationSummaryBodyMaxBytes+1))
+				var rest io.Reader = original
+				if err != nil {
+					rest = auditReadError{err}
+				} else if len(prefix) <= operationSummaryBodyMaxBytes {
+					bodyBytes = prefix
 				}
-				bodyBytes = buffered
-				// 重置请求体：读出只为重放给 handler 与摘要解析（单次读的 Go 语义）。
-				r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+				r.Body = struct {
+					io.Reader
+					io.Closer
+				}{io.MultiReader(bytes.NewReader(prefix), rest), original}
 			}
 
 			recorder := &statusRecorder{ResponseWriter: w}
