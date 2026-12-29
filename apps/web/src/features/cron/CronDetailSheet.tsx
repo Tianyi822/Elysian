@@ -47,6 +47,7 @@ function CronDetailContent({
   const gateway = useGateway()
   const runs = useCronStore((s) => s.runsByJob[job.id] ?? EMPTY_RUNS)
   const runningActionIds = useCronStore((s) => s.runningActionIds)
+  const syncVersion = useCronStore(s => s.syncVersion)
   const loadRuns = useCronStore((s) => s.loadRuns)
   const loadRunLogs = useCronStore((s) => s.loadRunLogs)
   const runNow = useCronStore((s) => s.runNow)
@@ -86,7 +87,7 @@ function CronDetailContent({
       })
     })
     return () => { active = false }
-  }, [gateway, job.id, job.lastRun?.id, loadRuns, open])
+  }, [gateway, job.id, job.lastRun?.id, loadRuns, open, syncVersion])
 
   // 选中运行记录变化时从头读取输出日志
   useEffect(() => {
