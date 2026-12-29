@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { activeCronRuns, type ScheduledJob } from '@elysian/contracts'
+import { unsettledCronRuns, type ScheduledJob } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { subscribeWhileVisible } from '../../adapters/subscribeWhileVisible'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
@@ -56,7 +56,7 @@ export function CronPage() {
 
   useEffect(() => watch(gateway), [gateway, watch])
 
-  const hasRunning = pendingStops.length > 0 || jobs.some(job => activeCronRuns(job).length > 0)
+  const hasRunning = pendingStops.length > 0 || jobs.some(job => unsettledCronRuns(job).length > 0)
   const deadlines = useRef(new Map<string, { at: number; version: string; retryAt?: number }>())
   useEffect(() => {
     const previous = deadlines.current

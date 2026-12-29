@@ -1,7 +1,8 @@
 import { type ReactNode, useMemo, useState } from 'react'
 import {
   activeCronRuns,
-  CRON_RUN_STATUS_LABELS,
+  cronRunStatusLabel,
+  hasPendingCronResult,
   CRON_RUNTIME_LABELS,
   type CronRunStatus,
   type ScheduledJob,
@@ -251,15 +252,19 @@ export function CronTablePanel({
           accessor: (job) => job.lastRun?.startedAt ?? '',
           width: 'minmax(150px, 1.2fr)',
           cell: (job) => {
+            const activeCount = activeCronRuns(job).length
             if (!job.lastRun) return <span className="text-xs text-fg-subtle">尚未执行</span>
             return (
               <div className="flex min-w-0 flex-col items-start gap-1">
                 <StatusTag
-                  label={CRON_RUN_STATUS_LABELS[job.lastRun.status]}
-                  tone={CRON_RUN_STATUS_TONES[job.lastRun.status]}
+                  label={cronRunStatusLabel(job.lastRun)}
+                  tone={job.lastRun.resultPending ? 'warning' : CRON_RUN_STATUS_TONES[job.lastRun.status]}
                 />
-                {activeCronRuns(job).length > 0 && (job.lastRun.status !== 'running' || activeCronRuns(job).length > 1) && (
-                  <span className="text-xs text-fg-muted">运行中 {activeCronRuns(job).length} 次</span>
+                {hasPendingCronResult(job) && !job.lastRun.resultPending && (
+                  <StatusTag label="结果待保存" tone="warning" />
+                )}
+                {activeCount > 0 && (job.lastRun.resultPending || job.lastRun.status !== 'running' || activeCount > 1) && (
+                  <span className="text-xs text-fg-muted">运行中 {activeCount} 次</span>
                 )}
                 <span className="max-w-full whitespace-normal text-xs tabular-nums text-fg-muted">
                   {formatCronTime(job.lastRun.startedAt, timezone)}
@@ -322,7 +327,7 @@ export function CronTablePanel({
                   <IconButton
                     label={`立即执行 ${job.name}`}
                     variant="ghost"
-                    disabled={actionBusy || Boolean(unknownRequests[job.id])}
+                    disabled={actionBusy || hasPendingCronResult(job) || Boolean(unknownRequests[job.id])}
                     busy={actionBusy}
                     onPress={() => onRunNow(job)}
                   >
@@ -348,7 +353,7 @@ export function CronTablePanel({
                   label={`删除 ${job.name}`}
                   variant="ghost"
                   tone="danger-hover"
-                  disabled={actionBusy}
+                  disabled={actionBusy || hasPendingCronResult(job)}
                   onPress={() => onDelete(job)}
                 >
                   <Trash2 aria-hidden size={14} />
@@ -381,6 +386,8 @@ export function CronTablePanel({
             {
               key: 'delete',
               label: '批量删除',
+              eligible: job => hasPendingCronResult(job) ? '执行结果待保存，暂时不能删除' : undefined,
+              showSkippedResult: true,
               danger: true,
               description: '依次删除所选定时任务及其历史记录；若某项正在运行或失败，将立即停止后续项并保留待处理任务。',
               execute: async (rows) => toBatchOutcome(await onBatchDelete([rows[0]!.id])),

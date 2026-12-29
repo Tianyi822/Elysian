@@ -355,6 +355,27 @@ it('两次执行并发时只中止用户选中且仍在运行的那次', async (
   expect(listRuns).toHaveBeenCalledWith('job-detail-1', 50)
 })
 
+it('待保存时禁止新增、删除和中止该次，仍能选择同任务的其他运行', async () => {
+  const pending = makeRun({ resultPending: true, trigger: 'agent', startedAt: '2026-12-28T05:01:00Z' })
+  const live = makeRun({ id: 'live' })
+  const job = makeJob({ lastRun: pending, activeRuns: [pending, live], overlapPolicy: 'allow' })
+  const cancelRun = vi.fn(async () => live)
+  renderSheet(job, {
+    listRuns: async () => [live], cancelRun,
+    readRunLogs: async (_, id) => ({ lines: [id], next: 0, total: 0, truncated: false, status: 'running', resultPending: id === pending.id }),
+  })
+  const first = await screen.findByRole('button', { name: /结果待保存/ })
+  const second = screen.getByRole('button', { name: /手动/ })
+  expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(screen.getByRole('button', { name: '立即执行' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '删除' })).toBeDisabled()
+  fireEvent.click(first)
+  expect(screen.queryByRole('button', { name: '停止运行' })).toBeNull()
+  fireEvent.click(second)
+  fireEvent.click(await screen.findByRole('button', { name: '停止运行' }))
+  await waitFor(() => expect(cancelRun).toHaveBeenCalledWith(job.id, live.id))
+})
+
 it('轮询被新历史读取取代时不告警，下一轮真实失败才显示重试提示', async () => {
   vi.useFakeTimers()
   try {

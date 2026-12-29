@@ -538,3 +538,26 @@ describe('到点自动同步', () => {
     }
   })
 })
+
+it('待保存的执行保持可见轮询并禁用触发和删除，终态确认后恢复', async () => {
+  vi.useFakeTimers()
+  try {
+    const run = { id: 'pending', jobId: 'job', status: 'running' as const, trigger: 'manual' as const,
+      resultPending: true, startedAt: '2026-12-28T05:00:00Z', finishedAt: null, durationMs: null,
+      exitCode: null, errorSummary: null, logBytes: 1, logTruncated: false }
+    const job = makeJob({ id: run.jobId, name: '待落库', enabled: false, nextRunAt: null, lastRun: run, activeRuns: [run] })
+    const done = { ...job, activeRuns: [], lastRun: { ...run, status: 'succeeded' as const, resultPending: false } }
+    const listJobs = vi.fn<ElysianGateway['cron']['listJobs']>()
+      .mockResolvedValueOnce({ jobs: [job], timezone: 'UTC' })
+      .mockResolvedValue({ jobs: [done], timezone: 'UTC' })
+    renderApp('/cron', { gateway: gatewayWithCron({ listJobs }) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText('结果待保存')).toBeVisible()
+    expect(screen.getByRole('button', { name: '立即执行 待落库' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '删除 待落库' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '停止运行 待落库' })).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(screen.getByRole('button', { name: '立即执行 待落库' })).toBeEnabled()
+    expect(screen.getByText('成功')).toBeVisible()
+  } finally { vi.useRealTimers() }
+})

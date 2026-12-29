@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  activeCronRuns,
+  cronRunStatusLabel,
+  hasPendingCronResult,
   CRON_OVERLAP_POLICY_LABELS,
   CRON_RUN_STATUS_LABELS,
   CRON_RUN_TRIGGER_LABELS,
@@ -47,9 +50,16 @@ function CronDetailContent({
 }) {
   const gateway = useGateway()
   const history = useCronStore(s => s.runsByJob[job.id] ?? EMPTY_RUNS)
-  const outside = job.activeRuns?.filter(active => !history.some(run => run.id === active.id)) ?? []
-  const runs = [...history, ...outside]
-  const multiple = (job.activeRuns?.length ?? 0) > 1
+  const byId = new Map(history.map(run => [run.id, run]))
+  for (const run of job.activeRuns ?? []) {
+    const known = byId.get(run.id)
+    if (!known || (known.status === 'running' && run.resultPending)) byId.set(run.id, run)
+  }
+  const runs = [...byId.values()].sort((a, b) =>
+    Date.parse(b.startedAt) - Date.parse(a.startedAt) || b.id.localeCompare(a.id))
+  const active = activeCronRuns(job)
+  const multiple = active.length > 1
+  const pending = hasPendingCronResult(job) || runs.some(run => run.resultPending)
   const pendingStops = useCronStore(s => s.pendingStops)
   const unknownRequests = useCronStore(s => s.unknownRequests)
   const runningActionIds = useCronStore((s) => s.runningActionIds)
@@ -59,7 +69,7 @@ function CronDetailContent({
   const runNow = useCronStore((s) => s.runNow)
   const cancelRun = useCronStore((s) => s.cancelRun)
 
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(multiple ? null : job.activeRuns?.[0]?.id ?? job.lastRun?.id ?? null)
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(multiple ? null : active[0]?.id ?? job.activeRuns?.[0]?.id ?? job.lastRun?.id ?? null)
   // 仅在打开时尚无任何记录的情况下允许首次自动选中。
   const initialSelection = useRef(!multiple && !selectedRunId)
   const [runsLoading, setRunsLoading] = useState(false)
@@ -72,12 +82,12 @@ function CronDetailContent({
   const logPage = useCronStore((s) => (selectedRunId ? s.logPagesByRun[selectedRunId] : undefined))
 
   const selectedRun = runs.find((run) => run.id === selectedRunId) ?? null
-  const canStop = selectedRun?.status === 'running' &&
-    (!job.activeRuns || job.activeRuns.some(run => run.id === selectedRunId))
+  const canStop = selectedRun?.status === 'running' && !selectedRun.resultPending && !logPage?.resultPending &&
+    (!job.activeRuns || active.some(run => run.id === selectedRunId))
   const stopping = pendingStops.some(stop => stop.runId === selectedRunId)
   const activeRunningRun =
-    runs.find((run) => run.status === 'running') ??
-    (job.lastRun?.status === 'running' && !runs.some((run) => run.id === job.lastRun?.id)
+    runs.find((run) => run.status === 'running' && !run.resultPending && (!job.activeRuns || active.some(item => item.id === run.id))) ??
+    (job.lastRun?.status === 'running' && !job.lastRun.resultPending && !runs.some((run) => run.id === job.lastRun?.id)
       ? job.lastRun
       : null)
 
@@ -91,7 +101,7 @@ function CronDetailContent({
       if (!active) return
       setRunsLoading(false)
       if (!loaded) return
-      const canSelectFirst = initialSelection.current && !multiple && loaded.filter(run => run.status === 'running').length <= 1
+      const canSelectFirst = initialSelection.current && !multiple && loaded.filter(run => run.status === 'running' && !run.resultPending).length <= 1
       initialSelection.current = false
       setSelectedRunId((current) => {
         if (current) {
@@ -102,7 +112,7 @@ function CronDetailContent({
       })
     })
     return () => { active = false }
-  }, [gateway, job.id, job.lastRun?.id, job.lastRun?.status, loadRuns, open, syncVersion])
+  }, [gateway, job.id, job.lastRun?.id, job.lastRun?.status, job.lastRun?.resultPending, loadRuns, open, syncVersion])
 
   // 选中运行记录变化时从头读取输出日志
   useEffect(() => {
@@ -122,7 +132,7 @@ function CronDetailContent({
       (!selectedRun && activeRunningRun?.id === selectedRunId)
     ),
   )
-  const shouldPoll = Boolean(activeRunningRun || shouldPollLogs)
+  const shouldPoll = Boolean(activeRunningRun || pending || shouldPollLogs)
 
   useSilentPolling(
     async () => {
@@ -217,7 +227,8 @@ function CronDetailContent({
       <ScrollArea label="定时任务详情正文" className="min-h-0 flex-1">
         <div className="space-y-5 px-4 py-4 sm:px-5">
           {unknownRequests[job.id] && <CronRequestNotice job={job} />}
-          {activeRunningRun && selectedRun?.status !== 'running' && (
+          {pending && <p className="text-sm text-warning">执行已结束，结果待保存。保存成功后可再次执行或删除任务。</p>}
+          {activeRunningRun && !canStop && (
             <p className="text-sm text-fg-muted">请在执行历史中选择要停止的运行记录。</p>
           )}
           <div className="flex flex-wrap items-center gap-2">
@@ -239,7 +250,7 @@ function CronDetailContent({
               type="button"
               variant="primary"
               size="sm"
-              disabled={busy || Boolean(unknownRequests[job.id]) || Boolean(activeRunningRun && job.overlapPolicy === 'skip')}
+              disabled={busy || pending || Boolean(unknownRequests[job.id]) || Boolean(activeRunningRun && job.overlapPolicy === 'skip')}
               leftIcon={<Play aria-hidden size={13} />}
               onClick={() => void handleRunNow()}
             >
@@ -371,12 +382,12 @@ function CronDetailContent({
                       >
                         <div className="flex flex-wrap items-center gap-2">
                           <StatusTag
-                            label={CRON_RUN_STATUS_LABELS[run.status]}
-                            tone={CRON_RUN_STATUS_TONES[run.status]}
+                            label={cronRunStatusLabel(run)}
+                            tone={run.resultPending ? 'warning' : CRON_RUN_STATUS_TONES[run.status]}
                           />
                           <span className="text-fg-muted">{CRON_RUN_TRIGGER_LABELS[run.trigger]}</span>
-                          {pendingStops.some(stop => stop.runId === run.id) && <span>已请求中止</span>}
-                          {multiple && run.status === 'running' && <code className="break-all">{run.id}</code>}
+                          {!run.resultPending && pendingStops.some(stop => stop.runId === run.id) && <span>已请求中止</span>}
+                          {multiple && !run.resultPending && run.status === 'running' && <code className="break-all">{run.id}</code>}
                           <span className="ml-auto tabular-nums text-fg-muted">
                             {formatCronTime(run.startedAt, timezone)}
                           </span>
@@ -456,7 +467,7 @@ function CronDetailContent({
           type="button"
           variant="destructive"
           size="sm"
-          disabled={busy}
+          disabled={busy || pending}
           leftIcon={<Trash2 aria-hidden size={13} />}
           onClick={() => onDelete(job)}
         >
