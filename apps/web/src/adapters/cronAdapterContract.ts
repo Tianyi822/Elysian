@@ -28,8 +28,10 @@ export function runCronAdapterContract(name: string, make: () => CronAdapter): v
       for (const key of ['request-1', ' request-1 ', max]) {
         const run = await adapter.runNow(job.id, key)
         expect((await adapter.runNow(job.id, key)).id).toBe(run.id)
+        expect((await adapter.lookupRun(job.id, key))?.id).toBe(run.id)
         ids.add(run.id)
       }
+      expect(await adapter.lookupRun(job.id, 'not-received')).toBeNull()
       expect(ids.size).toBe(3)
       expect(await adapter.listRuns(job.id)).toHaveLength(3)
     })

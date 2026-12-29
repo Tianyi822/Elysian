@@ -475,6 +475,7 @@ export interface CronAdapter {
   deleteJob(jobId: string): Promise<void>
   previewSchedule(expression: string, signal?: AbortSignal): Promise<CronPreviewReport>
   runNow(jobId: string, requestId?: string): Promise<ScheduledRun>
+  lookupRun(jobId: string, requestId: string): Promise<ScheduledRun | null>
   listRuns(jobId: string, limit?: number, signal?: AbortSignal): Promise<readonly ScheduledRun[]>
   readRunLogs(jobId: string, runId: string, offset?: number, signal?: AbortSignal): Promise<CronRunLogsPage>
   cancelRun(jobId: string, runId: string): Promise<ScheduledRun>

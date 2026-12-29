@@ -265,6 +265,16 @@ export function createHttpCronAdapter(baseUrl = '/api/cron'): CronAdapter {
       ...(signal === undefined ? {} : { signal }),
     })
 
+  async function requestRun(path: string, payload?: Record<string, unknown>) {
+    try {
+      return parseScheduledRun(await sendJson(path, 'POST', payload))
+    } catch (error) {
+      const status = error instanceof Error && 'status' in error ? Number(error.status) : 0
+      if (status >= 400 && status < 500 && status !== 408) throw error
+      throw Object.assign(new Error('操作结果尚未确认，请核实原执行'), { uncertain: true })
+    }
+  }
+
   return {
     subscribeChanges(onChange) {
       if (typeof EventSource === 'undefined') return () => {}
@@ -328,7 +338,18 @@ export function createHttpCronAdapter(baseUrl = '/api/cron'): CronAdapter {
     async runNow(jobId, requestId) {
       validateCronRequestId(requestId)
       const payload = requestId === undefined ? {} : { requestId }
-      return parseScheduledRun(await sendJson(`/jobs/${encodeURIComponent(jobId)}/run`, 'POST', payload))
+      return requestRun(`/jobs/${encodeURIComponent(jobId)}/run`, payload)
+    },
+
+    async lookupRun(jobId, requestId) {
+      validateCronRequestId(requestId)
+      const body = asObject(await requestJson(
+        `/jobs/${encodeURIComponent(jobId)}/run-request?requestId=${encodeURIComponent(requestId)}`,
+      ), '核实执行响应无效')
+      if (body.run === null) return null
+      const run = parseScheduledRun(body.run)
+      if (run.jobId !== jobId) throw new Error('执行记录与定时任务不符')
+      return run
     },
 
     async listRuns(jobId, limit, signal) {
@@ -347,9 +368,7 @@ export function createHttpCronAdapter(baseUrl = '/api/cron'): CronAdapter {
     },
 
     async cancelRun(jobId, runId) {
-      return parseScheduledRun(
-        await sendJson(`/jobs/${encodeURIComponent(jobId)}/runs/${encodeURIComponent(runId)}/cancel`, 'POST'),
-      )
+      return requestRun(`/jobs/${encodeURIComponent(jobId)}/runs/${encodeURIComponent(runId)}/cancel`)
     },
   }
 }

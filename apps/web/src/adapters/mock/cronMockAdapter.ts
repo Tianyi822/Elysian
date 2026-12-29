@@ -215,7 +215,7 @@ export class MockCronAdapter implements CronAdapter {
   private jobs: MockStoredJob[]
   private runs: MockStoredRun[]
   private logs: Record<string, string[]>
-  private readonly requests = new Map<string, { runId?: string; expiresAt: number }>()
+  private readonly requests = new Map<string, { run?: MockStoredRun; expiresAt: number }>()
   private jobSeq = 1
   private runSeq = 1
   private readonly now: () => Date
@@ -369,7 +369,7 @@ export class MockCronAdapter implements CronAdapter {
     const removed = new Set(this.runs.filter(run => run.jobId === jobId).map(run => run.id))
     for (const id of removed) delete this.logs[id]
     for (const request of this.requests.values()) {
-      if (request.runId && removed.has(request.runId)) delete request.runId
+      if (request.run?.jobId === jobId) delete request.run
     }
     this.runs = this.runs.filter((run) => run.jobId !== jobId)
     this.changed(jobId)
@@ -384,6 +384,16 @@ export class MockCronAdapter implements CronAdapter {
     }
   }
 
+  async lookupRun(jobId: string, requestId: string) {
+    validateCronRequestId(requestId)
+    this.requireJob(jobId)
+    const request = this.requests.get(requestId)
+    if (!request || request.expiresAt <= this.now().getTime()) return null
+    const run = request.run
+    if (run?.jobId !== jobId) throw new Error('请求标识已用于其他定时任务')
+    return cloneRun(run)
+  }
+
   async runNow(jobId: string, requestId?: string): Promise<ScheduledRun> {
     validateCronRequestId(requestId)
     const job = this.requireJob(jobId)
@@ -394,7 +404,7 @@ export class MockCronAdapter implements CronAdapter {
       }
       const request = this.requests.get(requestId)
       if (request) {
-        const run = this.runs.find(item => item.id === request.runId)
+        const run = request.run
         if (run?.jobId !== jobId) throw new Error('请求标识已用于其他定时任务')
         return cloneRun(run)
       }
@@ -422,7 +432,7 @@ export class MockCronAdapter implements CronAdapter {
       logBytes: byteLength(lines),
       logTruncated: false,
     }
-    if (requestId !== undefined) this.requests.set(requestId, { runId, expiresAt: now.getTime() + 86400000 })
+    if (requestId !== undefined) this.requests.set(requestId, { run, expiresAt: now.getTime() + 86400000 })
     this.runs.unshift(run)
     this.changed(jobId)
     return cloneRun(run)

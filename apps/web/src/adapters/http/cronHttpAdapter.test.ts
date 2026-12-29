@@ -36,6 +36,10 @@ function createFakeCronBackend() {
       if (method === 'PATCH' && toggleMatch) {
         return jsonResponse(await backend.setEnabled(decodeURIComponent(toggleMatch[1]!), Boolean(body?.enabled)))
       }
+      const lookupMatch = path.match(/^\/api\/cron\/jobs\/([^/]+)\/run-request$/)
+      if (method === 'GET' && lookupMatch) {
+        return jsonResponse({ run: await backend.lookupRun(decodeURIComponent(lookupMatch[1]!), url.searchParams.get('requestId')!) })
+      }
       const runMatch = path.match(/^\/api\/cron\/jobs\/([^/]+)\/run$/)
       if (method === 'POST' && runMatch) {
         return jsonResponse(await backend.runNow(decodeURIComponent(runMatch[1]!), body?.requestId), 202)
@@ -326,6 +330,25 @@ it('事件流首次连接、重连均核对快照，取消订阅后停止重试'
     expect(connections).toHaveLength(2)
   } finally {
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('触发请求区分明确拒绝与不确定的传输或响应错误', async () => {
+  const send = vi.fn()
+    .mockResolvedValueOnce(jsonResponse({ error: '有任务在运行' }, 409))
+    .mockRejectedValueOnce(new Error('断线'))
+    .mockResolvedValueOnce(jsonResponse({}, 202))
+    .mockResolvedValueOnce(jsonResponse({}, 502))
+  vi.stubGlobal('fetch', send)
+  try {
+    const adapter = createHttpCronAdapter()
+    await expect(adapter.runNow('job', 'key')).rejects.toMatchObject({ status: 409 })
+    for (const id of ['failed', 'invalid', 'gateway']) {
+      await expect(adapter.runNow('job', id)).rejects.toMatchObject({ uncertain: true })
+    }
+    expect(send).toHaveBeenCalledTimes(4)
+  } finally {
     vi.unstubAllGlobals()
   }
 })

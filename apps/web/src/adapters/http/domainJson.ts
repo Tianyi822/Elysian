@@ -27,9 +27,9 @@ export function createDomainJsonClient(label: string, policy: DomainJsonPolicy =
       throw new Error(policy.networkError ?? `${label}请求网络失败`)
     }
     if (!response.ok) {
-      if (reportUnauthorized(response)) throw new Error('登录状态已失效，请重新登录')
+      if (reportUnauthorized(response)) throw Object.assign(new Error('登录状态已失效，请重新登录'), { status: response.status })
       const detail = policy.httpError ?? await readDomainErrorDetail(response, policy.formatError)
-      throw new Error(detail ?? `${label}请求失败：HTTP ${response.status}`)
+      throw Object.assign(new Error(detail ?? `${label}请求失败：HTTP ${response.status}`), { status: response.status })
     }
     return response
   }
