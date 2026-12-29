@@ -34,6 +34,23 @@ export function runCronAdapterContract(name: string, make: () => CronAdapter): v
       expect(await adapter.listRuns(job.id)).toHaveLength(3)
     })
 
+    it('保留文件参数原值并按字节、数量和受保护变量校验', async () => {
+      const adapter = make()
+      const args = ['  空格  ', '', '两\n行', '中'.repeat(1365) + 'a']
+      const payload = { mode: 'file' as const, filePath: '/bin/sh', args }
+      const input = { name: '文件参数', enabled: false, schedule: '0 3 * * *', payload }
+      const job = await adapter.createJob({ ...input, env: [{ key: 'TOKEN', secret: true, value: 'original' }] })
+      expect(job.payload.args).toEqual(args)
+      await expect(adapter.updateJob(job.id, {
+        ...input, env: [{ key: 'TOKEN', secret: true, value: 'new' }],
+      })).rejects.toThrow('明确指定')
+      for (const bad of [Array<string>(65).fill('a'), ['中'.repeat(1366)], ['a\0']]) {
+        await expect(adapter.createJob({ ...input, payload: { ...payload, args: bad } })).rejects.toThrow('参数')
+      }
+      await expect(adapter.createJob({ ...input, name: 'a\nb' })).rejects.toThrow('名称')
+      await expect(adapter.createJob({ ...input, env: [{ key: 'HOME', value: '/', secret: false }] })).rejects.toThrow('保护')
+    })
+
     it('listJobs 返回时区与结构合法的任务列表，且敏感环境变量绝不回显明文', async () => {
       const adapter = make()
       const report = await adapter.listJobs()

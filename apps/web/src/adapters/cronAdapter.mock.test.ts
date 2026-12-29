@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { runCronAdapterContract } from './cronAdapterContract'
 import { MockCronAdapter } from './mock/cronMockAdapter'
-import { createSeedCronLogs } from './mock/cronData'
+import { createSeedCronLogs, parseMockCronExpression } from './mock/cronData'
 import { createMockGateway } from './mock/gateway'
 
 runCronAdapterContract('MockCronAdapter', () => new MockCronAdapter({
@@ -9,6 +9,12 @@ runCronAdapterContract('MockCronAdapter', () => new MockCronAdapter({
 }))
 
 describe('MockCronAdapter 演示种子与分页', () => {
+  it('单值带步长延展到字段上界，星期 7 起步按星期日计算', () => {
+    expect([...parseMockCronExpression('0 0 * * 1/2').dayOfWeek.values]).toEqual([1, 3, 5])
+    expect([...parseMockCronExpression('0 0 * * 7/2').dayOfWeek.values]).toEqual([0, 2, 4, 6])
+    expect([...parseMockCronExpression('53/3 0 * * *').minute.values]).toEqual([53, 56, 59])
+  })
+
   it('短窗口跨越多字节字符时只返回完整字符并按原始字节数续读', async () => {
     const adapter = new MockCronAdapter({ logWindowBytes: 4, now: () => new Date('2026-12-28T05:00:00Z') })
     const job = await adapter.createJob({

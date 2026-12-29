@@ -78,6 +78,7 @@ function validatePayload(payload: CronPayload): CronPayload {
     if (!payload.content || payload.content.trim().length === 0) {
       throw new Error('内联脚本内容不能为空')
     }
+    if (payload.content.includes('\0')) throw new Error('内联脚本内容不能包含空字符')
     if (encoder.encode(payload.content).byteLength > 64 * 1024) {
       throw new Error('内联脚本内容不能超过 64 KiB')
     }
@@ -89,6 +90,12 @@ function validatePayload(payload: CronPayload): CronPayload {
   if (!payload.filePath || !payload.filePath.startsWith('/')) {
     throw new Error('文件路径必须是绝对路径')
   }
+  if (/[\0\r\n]/.test(payload.filePath)) throw new Error('文件路径不能包含换行或空字符')
+  if ((payload.args?.length ?? 0) > 64) throw new Error('文件参数不能超过 64 项')
+  for (const arg of payload.args ?? []) {
+    if (encoder.encode(arg).byteLength > 4096) throw new Error('单个文件参数长度不能超过 4 KiB')
+    if (arg.includes('\0')) throw new Error('文件参数不能包含空字符')
+  }
   if (payload.interpreter && !(CRON_RUNTIMES as readonly string[]).includes(payload.interpreter)) {
     throw new Error('文件解释器仅支持 bash、sh、python3 或 node')
   }
@@ -99,6 +106,11 @@ function validatePayload(payload: CronPayload): CronPayload {
     args: payload.args ? [...payload.args] : [],
   }
 }
+
+const PROTECTED_ENV_KEYS = new Set([
+  'HOME', 'USER', 'LOGNAME', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT',
+  'BASH_ENV', 'ENV', 'NODE_OPTIONS', 'PYTHONPATH', 'PYTHONSTARTUP',
+])
 
 function validateEnv(inputs: readonly CronEnvPatch[] | undefined, existing: MockStoredJob | undefined): MockStoredEnv[] {
   const existingSecrets = new Map<string, MockStoredEnv>()
@@ -118,6 +130,7 @@ function validateEnv(inputs: readonly CronEnvPatch[] | undefined, existing: Mock
     if (seen.has(item.key)) {
       throw new Error(`环境变量键名重复：${item.key}`)
     }
+    if (PROTECTED_ENV_KEYS.has(item.key)) throw new Error('禁止覆盖受保护的运行时环境变量：' + item.key)
     seen.add(item.key)
 
     const action = item.action
@@ -146,10 +159,11 @@ function validateEnv(inputs: readonly CronEnvPatch[] | undefined, existing: Mock
       throw new Error(`不可将敏感环境变量降级为普通变量，请明确指定 remove 或保留敏感标记：${item.key}`)
     }
     const value = item.value ?? ''
+    if (value.includes('\0')) throw new Error('环境变量值不能包含空字符：' + item.key)
     if (item.secret) {
       if (!existing && value.length === 0) throw new Error(`敏感环境变量值不能为空：${item.key}`)
       if (action === 'replace' && value.length === 0) throw new Error(`敏感环境变量替换值不能为空：${item.key}`)
-      if (existing && origSecret && action === undefined && value.length === 0) {
+      if (origSecret && action === undefined) {
         throw new Error(`更新敏感环境变量须明确指定 keep、replace 或 remove：${item.key}`)
       }
     }

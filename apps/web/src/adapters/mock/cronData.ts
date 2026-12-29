@@ -63,6 +63,10 @@ function parseField(raw: string, min: number, max: number, label: string, mapSev
       const bounds = rangeExpr.split('-').map(Number)
       start = bounds[0]!
       end = bounds.length === 2 ? bounds[1]! : start
+      if (bounds.length === 1 && match[2] !== undefined) {
+        if (mapSevenToZero && start === 7) start = 0
+        end = mapSevenToZero ? 6 : max
+      }
       if (start < min || end > max || start > end) {
         throw new Error(`Cron 表达式 ${label} 取值越界：${part}`)
       }
