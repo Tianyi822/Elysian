@@ -98,12 +98,12 @@ func TestDescriptorsAndSchemas(t *testing.T) {
 	gotNames := make([]string, 0, len(schemas))
 	for _, s := range schemas {
 		gotNames = append(gotNames, s.Name)
-		version := "1"
+		version := "2"
 		switch s.Name {
 		case "cron_run_now":
-			version = "3"
+			version = "4"
 		case "cron_run_logs", "cron_list", "cron_get", "cron_create", "cron_update", "cron_toggle", "cron_delete", "cron_run_cancel":
-			version = "2"
+			version = "3"
 		}
 		if s.Metadata.Domain != "cron" || s.Metadata.Exposure != "agent" || s.Metadata.Version != version || !s.Metadata.Default || s.Metadata.Async {
 			t.Fatalf("工具 %s 元数据不符：%+v", s.Name, s.Metadata)
@@ -601,5 +601,41 @@ func TestPanelAndAgentReturnTypesMatchRouterContract(t *testing.T) {
 		t.Fatalf("panel cron_run_cancel 失败：%v", err)
 	} else if _, ok := got.(contract.ScheduledRun); !ok {
 		t.Fatalf("panel cron_run_cancel 返回类型不符：%T", got)
+	}
+}
+
+func TestCronPatchDispatch(t *testing.T) {
+	ctx := t.Context()
+	facade, _, cleanup := newTestCronFacade(t, func(context.Context) error { return nil })
+	defer cleanup()
+	var plan *contract.CronPlan
+	root, registry := installPlugin(t, Deps{Facade: facade, ExpectedPlan: func(context.Context) *contract.CronPlan { return plan }})
+	job, err := facade.Create(ctx, domain.JobMutationInput{Name: "示例", Description: "备注", Schedule: "0 0 * * *", WorkingDir: "/tmp", Payload: contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo ok"}, Env: []contract.CronEnvInput{{Key: "A", Value: "1"}, {Key: "B", Value: "2"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := tools.Arguments{"id": job.ID, "enabled": false, "workingDir": "", "description": "", "env": []any{map[string]any{"key": "B", "value": ""}}}
+	raw, _ := json.Marshal(args)
+	plan, err = facade.PreparePlan(ctx, "cron_update", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Execute(root, "cron_update", args); err != nil {
+		t.Fatal(err)
+	}
+	got, err := facade.Get(ctx, job.ID)
+	if err != nil || got.Job.Enabled || got.Job.Description != "" || got.Job.WorkingDir != "" || got.Job.Schedule != job.Schedule || len(got.Job.Env) != 2 {
+		t.Fatal(got, err)
+	}
+	for _, v := range got.Job.Env {
+		if v.Value == nil || *v.Value != map[string]string{"A": "1", "B": ""}[v.Key] {
+			t.Fatal(v)
+		}
+	}
+	if result, err := registry.Execute(root, "cron_update", args); err == nil || result != nil {
+		t.Fatal("旧审批必须拒绝且无结果", result, err)
+	}
+	if result, err := registry.Execute(root, "cron_get", tools.Arguments{"id": "missing"}); err == nil || result != nil {
+		t.Fatal("失败查询不应带结果", result, err)
 	}
 }

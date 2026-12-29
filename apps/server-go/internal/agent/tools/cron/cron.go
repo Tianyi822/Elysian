@@ -111,7 +111,7 @@ func (s *Service) descriptors() []tools.Descriptor {
 	}
 	updateEnvSchema := tools.Schema{
 		Type:        tools.SchemaArray,
-		Description: "可选非敏感环境变量变更列表；未提及的敏感变量会自动保留",
+		Description: "按键更新普通环境变量。提供 value 可设为空字符串，单独使用 action=remove 删除。未提及的键保留，禁止操作敏感键。",
 		Items: &tools.Schema{
 			Type:     tools.SchemaObject,
 			Required: []string{"key"},
@@ -146,12 +146,12 @@ func (s *Service) descriptors() []tools.Descriptor {
 	}
 
 	meta := func(action, effect string, readOnly bool, keyArg string) tools.Metadata {
-		version := "1"
+		version := "2"
 		switch action {
 		case "run_now":
-			version = "3"
+			version = "4"
 		case "run_logs", "list", "get", "create", "update", "toggle", "delete", "run_cancel":
-			version = "2"
+			version = "3"
 		}
 		return tools.Metadata{
 			Domain:              "cron",
@@ -171,7 +171,7 @@ func (s *Service) descriptors() []tools.Descriptor {
 	return []tools.Descriptor{
 		{
 			Name:        "cron_list",
-			Description: "列出定时任务及运行摘要，最多 200 条；超过条数或字节预算时标记 truncated。脚本和参数请查详情。",
+			Description: "列出定时任务及运行摘要，activeCount 统计运行中，pendingCount 统计已结束待保存，最多 200 条；超过条数或字节预算时标记 truncated。脚本和参数请查详情。",
 			Parameters: tools.Schema{
 				Type: tools.SchemaObject,
 				Properties: map[string]tools.Schema{
@@ -195,7 +195,7 @@ func (s *Service) descriptors() []tools.Descriptor {
 		},
 		{
 			Name:        "cron_runs_list",
-			Description: "查询指定定时任务的历史执行记录（最多 50 条）。",
+			Description: "查询指定定时任务的历史执行记录（最多 50 条）。resultPending 表示执行已结束，结果待保存。",
 			Parameters: tools.Schema{
 				Type:       tools.SchemaObject,
 				Required:   []string{"id"},
@@ -228,10 +228,10 @@ func (s *Service) descriptors() []tools.Descriptor {
 		},
 		{
 			Name:        "cron_update",
-			Description: "经面板用户逐次批准后修改定时任务；执行前严格核对版本未漂移并保留原敏感环境变量。",
+			Description: "逐次批准后按字段修改定时任务，至少改一项。省略的配置保留，payload 整体替换，备注与工作目录可用空字符串清除。派发前核对版本。",
 			Parameters: tools.Schema{
 				Type:       tools.SchemaObject,
-				Required:   []string{"id", "name", "schedule", "payload"},
+				Required:   []string{"id"},
 				Properties: jobProps(true),
 			},
 			Metadata: meta("update", "write", false, "id"),
@@ -387,33 +387,39 @@ func (s *Service) handleCreate(access *kardia.Context, args tools.Arguments) (an
 	if _, err := s.requirePlan(ctx, "cron_create", ""); err != nil {
 		return nil, err
 	}
-	input, _, err := decodeAgentMutationInput(args, false)
+	input, err := decodeAgentCreate(args)
 	if err != nil {
 		return nil, err
 	}
 	job, err := s.deps.Facade.Create(ctx, input)
-	return domain.SummarizeJob(job), mapAgentError(err)
+	if err != nil {
+		return nil, mapAgentError(err)
+	}
+	return domain.SummarizeJob(job), nil
 }
 
 func (s *Service) handleUpdate(access *kardia.Context, args tools.Arguments) (any, error) {
 	ctx := tools.Lifetime(access)
-	input, id, err := decodeAgentMutationInput(args, true)
+	raw, err := json.Marshal(args)
 	if err != nil {
-		return nil, err
+		return nil, cronPreflightError("cron-rejected", "定时任务工具参数无效")
 	}
-	plan, err := s.requirePlan(ctx, "cron_update", id)
+	patch, err := domain.DecodeAgentUpdate(raw)
+	if err != nil {
+		return nil, mapAgentError(err)
+	}
+	plan, err := s.requirePlan(ctx, "cron_update", patch.ID)
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(plan.ExpectedUpdatedAt) == "" {
 		return nil, cronPreflightError("cron-approval-drift", "缺少审批计划修订版本，本次变更未执行")
 	}
-	if rawExpected := strings.TrimSpace(input.ExpectedUpdatedAt); rawExpected != "" && rawExpected != plan.ExpectedUpdatedAt {
-		return nil, cronPreflightError("cron-approval-drift", errApprovalDriftText)
+	job, err := s.deps.Facade.Update(ctx, patch, plan.ExpectedUpdatedAt)
+	if err != nil {
+		return nil, mapAgentError(err)
 	}
-	input.ExpectedUpdatedAt = plan.ExpectedUpdatedAt
-	job, err := s.deps.Facade.Update(ctx, id, input)
-	return domain.SummarizeJob(job), mapAgentError(err)
+	return domain.SummarizeJob(job), nil
 }
 
 func (s *Service) handleToggle(access *kardia.Context, args tools.Arguments) (any, error) {
@@ -507,11 +513,12 @@ func (s *Service) handleRunNow(access *kardia.Context, args tools.Arguments) (an
 		return nil, mapAgentError(err)
 	}
 	return map[string]any{
-		"runId":     run.ID,
-		"jobId":     run.JobID,
-		"status":    run.Status,
-		"trigger":   run.Trigger,
-		"startedAt": run.StartedAt,
+		"resultPending": run.ResultPending,
+		"runId":         run.ID,
+		"jobId":         run.JobID,
+		"status":        run.Status,
+		"trigger":       run.Trigger,
+		"startedAt":     run.StartedAt,
 	}, nil
 }
 
@@ -556,58 +563,17 @@ func (s *Service) requirePlan(ctx context.Context, toolName, jobID string) (*con
 	return plan, nil
 }
 
-func decodeAgentMutationInput(args tools.Arguments, isUpdate bool) (domain.JobMutationInput, string, error) {
+func decodeAgentCreate(args tools.Arguments) (domain.JobMutationInput, error) {
 	raw, err := json.Marshal(args)
 	if err != nil {
-		return domain.JobMutationInput{}, "", cronPreflightError("cron-rejected", "定时任务工具参数无效")
+		return domain.JobMutationInput{}, cronPreflightError("cron-rejected", "定时任务工具参数无效")
 	}
 	type envItem struct {
-		Key    string `json:"key"`
-		Value  string `json:"value"`
-		Action string `json:"action"`
+		Key   string `json:"key"`
+		Value string `json:"value"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if isUpdate {
-		var body struct {
-			ID                string               `json:"id"`
-			Name              string               `json:"name"`
-			Description       string               `json:"description"`
-			Enabled           *bool                `json:"enabled"`
-			Schedule          string               `json:"schedule"`
-			Payload           contract.CronPayload `json:"payload"`
-			RunAs             string               `json:"runAs"`
-			WorkingDir        string               `json:"workingDir"`
-			TimeoutSeconds    *int                 `json:"timeoutSeconds"`
-			OverlapPolicy     string               `json:"overlapPolicy"`
-			Env               []envItem            `json:"env"`
-			ExpectedUpdatedAt string               `json:"expectedUpdatedAt"`
-		}
-		if err := dec.Decode(&body); err != nil {
-			return domain.JobMutationInput{}, "", cronPreflightError("cron-rejected", "定时任务工具参数无效")
-		}
-		if err := dec.Decode(&struct{}{}); err != io.EOF {
-			return domain.JobMutationInput{}, "", cronPreflightError("cron-rejected", "定时任务工具参数无效")
-		}
-		envs := make([]contract.CronEnvInput, 0, len(body.Env))
-		for _, item := range body.Env {
-			envs = append(envs, contract.CronEnvInput{Key: item.Key, Value: item.Value, Action: item.Action})
-		}
-		return domain.JobMutationInput{
-			Name:              body.Name,
-			Description:       body.Description,
-			Enabled:           body.Enabled,
-			Schedule:          body.Schedule,
-			Payload:           body.Payload,
-			RunAs:             body.RunAs,
-			WorkingDir:        body.WorkingDir,
-			TimeoutSeconds:    body.TimeoutSeconds,
-			OverlapPolicy:     body.OverlapPolicy,
-			Env:               envs,
-			ExpectedUpdatedAt: body.ExpectedUpdatedAt,
-			ForAgent:          true,
-		}, body.ID, nil
-	}
 
 	var body struct {
 		Name           string               `json:"name"`
@@ -622,10 +588,10 @@ func decodeAgentMutationInput(args tools.Arguments, isUpdate bool) (domain.JobMu
 		Env            []envItem            `json:"env"`
 	}
 	if err := dec.Decode(&body); err != nil {
-		return domain.JobMutationInput{}, "", cronPreflightError("cron-rejected", "定时任务工具参数无效")
+		return domain.JobMutationInput{}, cronPreflightError("cron-rejected", "定时任务工具参数无效")
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return domain.JobMutationInput{}, "", cronPreflightError("cron-rejected", "定时任务工具参数无效")
+		return domain.JobMutationInput{}, cronPreflightError("cron-rejected", "定时任务工具参数无效")
 	}
 	envs := make([]contract.CronEnvInput, 0, len(body.Env))
 	for _, item := range body.Env {
@@ -643,7 +609,7 @@ func decodeAgentMutationInput(args tools.Arguments, isUpdate bool) (domain.JobMu
 		OverlapPolicy:  body.OverlapPolicy,
 		Env:            envs,
 		ForAgent:       true,
-	}, "", nil
+	}, nil
 }
 
 func badArgErr(ctx context.Context, msg string) error {
