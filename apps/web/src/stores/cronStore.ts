@@ -157,6 +157,22 @@ export const useCronStore = create<CronState>((set, get) => {
     }
   }
 
+  // 配置版本不代表执行顺序。请求发出后已读到新快照时，仅合并确定更新的配置。
+  function commitConfiguration(updated: ScheduledJob, before?: ScheduledJob) {
+    const latest = get().jobs.find(job => job.id === updated.id)
+    if (!latest) return
+    let merged = updated
+    if (latest !== before) {
+      if (latest.updatedAt >= updated.updatedAt) {
+        recheck?.()
+        return
+      }
+      merged = { ...updated, lastRun: latest.lastRun, activeRuns: latest.activeRuns }
+      recheck?.()
+    }
+    commitJobs(state => ({ jobs: state.jobs.map(job => job.id === updated.id ? merged : job) }))
+  }
+
   // 写入回执生效后，之前的列表快照不能再提交或供后续刷新复用。
   function commitJobs(update: (state: CronState) => Partial<CronState>, changedHistory?: string) {
     if (pendingLoad) recheck?.()
@@ -439,11 +455,10 @@ export const useCronStore = create<CronState>((set, get) => {
 
     async updateJob(gateway, jobId, input) {
       const current = mutations.capture()
+      const before = get().jobs.find(job => job.id === jobId)
       const updated = await gateway.cron.updateJob(jobId, input)
       if (!current()) return undefined
-      commitJobs((state) => ({
-        jobs: state.jobs.map((job) => (job.id === updated.id ? updated : job)),
-      }))
+      commitConfiguration(updated, before)
       notify(`定时任务「${updated.name}」已更新`)
       return updated
     },
@@ -454,11 +469,10 @@ export const useCronStore = create<CronState>((set, get) => {
       const current = mutations.capture()
       set({ togglingIds: nextBusy })
       try {
+        const before = get().jobs.find(job => job.id === jobId)
         const updated = await gateway.cron.setEnabled(jobId, enabled)
         if (!current()) return undefined
-        commitJobs((state) => ({
-          jobs: state.jobs.map((job) => (job.id === updated.id ? updated : job)),
-        }))
+        commitConfiguration(updated, before)
         notify(`定时任务「${updated.name}」已${enabled ? '启用' : '停用'}`)
         return updated
       } catch (error) {
@@ -649,10 +663,9 @@ export const useCronStore = create<CronState>((set, get) => {
 
     batchSetEnabled(gateway, jobIds, enabled, options) {
       return runBatch(enabled ? 'enable' : 'disable', jobIds, 'togglingIds', async (id) => {
+        const before = get().jobs.find(job => job.id === id)
         const updated = await gateway.cron.setEnabled(id, enabled)
-        return () => commitJobs((state) => ({
-          jobs: state.jobs.map((job) => (job.id === updated.id ? updated : job)),
-        }))
+        return () => commitConfiguration(updated, before)
       }, options)
     },
 

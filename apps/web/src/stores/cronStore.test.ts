@@ -487,6 +487,24 @@ describe('列表回读与已确认写入的顺序', () => {
   })
 })
 
+it.each(['单项启停', '批量启停', '编辑'])('%s 的迟到回执不能覆盖运行事实', async action => {
+  const job = makeJob('late', '任务')
+  const late = deferred<ScheduledJob>()
+  const latest = { ...job, enabled: false, nextRunAt: null, lastRun: makeRun('r', job.id) }
+  const gateway = gatewayWithCron({
+    listJobs: async () => ({ jobs: [latest], timezone: 'UTC' }),
+    setEnabled: () => late.promise, updateJob: () => late.promise,
+  })
+  useCronStore.setState({ jobs: [job], status: 'ready' })
+  const store = useCronStore.getState()
+  const actionDone = action === '编辑' ? store.updateJob(gateway, job.id, { ...job, env: [] })
+    : action === '批量启停' ? store.batchSetEnabled(gateway, [job.id], false) : store.setEnabled(gateway, job.id, false)
+  await store.load(gateway)
+  late.resolve({ ...latest, lastRun: null })
+  await actionDone
+  expect(useCronStore.getState().jobs[0]?.lastRun?.id).toBe('r')
+})
+
 it('订阅合并通知，读取中有新事件时补读，清理后丢弃回调', async () => {
   vi.useFakeTimers()
   try {
