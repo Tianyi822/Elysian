@@ -305,7 +305,10 @@ func (s *Service) handleList(access *kardia.Context, args tools.Arguments) (any,
 		query.Query = q
 	}
 	res, err := s.deps.Facade.List(ctx, query)
-	return res, mapAgentError(err)
+	if err != nil {
+		return nil, mapAgentError(err)
+	}
+	return res, nil
 }
 
 func (s *Service) handleGet(access *kardia.Context, args tools.Arguments) (any, error) {
@@ -318,7 +321,10 @@ func (s *Service) handleGet(access *kardia.Context, args tools.Arguments) (any, 
 		return s.deps.Facade.PanelGet(ctx, id)
 	}
 	detail, err := s.deps.Facade.Get(ctx, id)
-	return detail, mapAgentError(err)
+	if err != nil {
+		return nil, mapAgentError(err)
+	}
+	return detail, nil
 }
 
 func (s *Service) handleRunsList(access *kardia.Context, args tools.Arguments) (any, error) {
@@ -342,7 +348,10 @@ func (s *Service) handleRunsList(access *kardia.Context, args tools.Arguments) (
 		return s.deps.Facade.PanelRunsList(ctx, id, limit)
 	}
 	res, err := s.deps.Facade.RunsList(ctx, id, limit)
-	return res, mapAgentError(err)
+	if err != nil {
+		return nil, mapAgentError(err)
+	}
+	return res, nil
 }
 
 func (s *Service) handleRunLogs(access *kardia.Context, args tools.Arguments) (any, error) {
@@ -367,7 +376,10 @@ func (s *Service) handleRunLogs(access *kardia.Context, args tools.Arguments) (a
 		return s.deps.Facade.PanelRunLogs(ctx, id, runID, offset)
 	}
 	res, err := s.deps.Facade.RunLogs(ctx, id, runID, offset)
-	return res, mapAgentError(err)
+	if err != nil {
+		return nil, mapAgentError(err)
+	}
+	return res, nil
 }
 
 func (s *Service) handleCreate(access *kardia.Context, args tools.Arguments) (any, error) {
@@ -428,7 +440,10 @@ func (s *Service) handleToggle(access *kardia.Context, args tools.Arguments) (an
 		return nil, cronPreflightError("cron-plan-invalid", "启用状态与审批计划不符")
 	}
 	job, err := s.deps.Facade.ToggleIfUnchanged(ctx, id, enabled, plan.ExpectedUpdatedAt)
-	return domain.SummarizeJob(job), mapAgentError(err)
+	if err != nil {
+		return nil, mapAgentError(err)
+	}
+	return domain.SummarizeJob(job), nil
 }
 
 func (s *Service) handleDelete(access *kardia.Context, args tools.Arguments) (any, error) {
@@ -521,7 +536,10 @@ func (s *Service) handleRunCancel(access *kardia.Context, args tools.Arguments) 
 		return nil, cronPreflightError("cron-plan-invalid", "执行记录标识与审批计划不符")
 	}
 	run, err := s.deps.Facade.RunCancel(ctx, id, runID)
-	return run, mapAgentError(err)
+	if err != nil {
+		return nil, mapAgentError(err)
+	}
+	return run, nil
 }
 
 func (s *Service) requirePlan(ctx context.Context, toolName, jobID string) (*contract.CronPlan, error) {
