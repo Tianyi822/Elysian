@@ -8,6 +8,7 @@ import { deferredView } from '../../components/deferredView'
 import { ErrorState, LoadingState } from '../../components/states/StateViews'
 import { StaleDataBanner } from '../../components/states/StaleDataBanner'
 import { useSilentPolling } from '../../components/useSilentPolling'
+import { CronRequestNotice } from './CronRequestNotice'
 import { useCronStore } from '../../stores/cronStore'
 import { cronTimezoneLabel } from '../../utils/cronTime'
 import { isDockerRuntime } from '../../utils/isDockerRuntime'
@@ -32,6 +33,7 @@ export function CronPage() {
   const filter = useCronStore((s) => s.filter)
   const togglingIds = useCronStore((s) => s.togglingIds)
   const pendingStops = useCronStore(s => s.pendingStops)
+  const unknownRequests = useCronStore(s => s.unknownRequests)
   const runningActionIds = useCronStore((s) => s.runningActionIds)
 
   const load = useCronStore((s) => s.load)
@@ -146,6 +148,7 @@ export function CronPage() {
       <CronTablePanel
         afterToolbar={
           <>
+            {jobs.filter(job => unknownRequests[job.id]).map(job => <CronRequestNotice key={job.id} job={job} />)}
             {errorMessage ? (
               <StaleDataBanner error={errorMessage} onRetry={() => void load(gateway)} />
             ) : null}
@@ -167,6 +170,7 @@ export function CronPage() {
         togglingIds={togglingIds}
         runningActionIds={runningActionIds}
         cancellingIds={pendingStops.map(stop => stop.runId)}
+        unknownRequests={unknownRequests}
         onRefresh={() => void load(gateway)}
         onCreate={() => setDialogTarget(null)}
         onEdit={(job) => {

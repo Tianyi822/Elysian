@@ -72,6 +72,7 @@ export interface CronTablePanelProps {
   togglingIds: readonly string[]
   runningActionIds: readonly string[]
   cancellingIds?: readonly string[]
+  unknownRequests?: Readonly<Record<string, string>>
   onRefresh: () => void
   onCreate: () => void
   onEdit: (job: ScheduledJob) => void
@@ -94,6 +95,7 @@ export function CronTablePanel({
   togglingIds,
   runningActionIds,
   cancellingIds = [],
+  unknownRequests = {},
   onRefresh,
   onCreate,
   onEdit,
@@ -320,7 +322,7 @@ export function CronTablePanel({
                   <IconButton
                     label={`立即执行 ${job.name}`}
                     variant="ghost"
-                    disabled={actionBusy}
+                    disabled={actionBusy || Boolean(unknownRequests[job.id])}
                     busy={actionBusy}
                     onPress={() => onRunNow(job)}
                   >

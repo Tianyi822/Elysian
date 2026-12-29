@@ -15,6 +15,7 @@ import { StatusTag } from '../../components/StatusTag'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../../components/easyui/Sheet'
 import { Pencil, Play, Square, Trash2, X } from '../../components/icons'
 import { useSilentPolling } from '../../components/useSilentPolling'
+import { CronRequestNotice } from './CronRequestNotice'
 import { useCronStore } from '../../stores/cronStore'
 import { cronTimezoneLabel, formatCronTime } from '../../utils/cronTime'
 import { CRON_RUN_STATUS_TONES, formatCronDuration } from './CronTablePanel'
@@ -50,6 +51,7 @@ function CronDetailContent({
   const runs = [...history, ...outside]
   const multiple = (job.activeRuns?.length ?? 0) > 1
   const pendingStops = useCronStore(s => s.pendingStops)
+  const unknownRequests = useCronStore(s => s.unknownRequests)
   const runningActionIds = useCronStore((s) => s.runningActionIds)
   const syncVersion = useCronStore(s => s.syncVersion)
   const loadRuns = useCronStore((s) => s.loadRuns)
@@ -211,6 +213,7 @@ function CronDetailContent({
 
       <ScrollArea label="定时任务详情正文" className="min-h-0 flex-1">
         <div className="space-y-5 px-4 py-4 sm:px-5">
+          {unknownRequests[job.id] && <CronRequestNotice job={job} />}
           {activeRunningRun && selectedRun?.status !== 'running' && (
             <p className="text-sm text-fg-muted">请在执行历史中选择要停止的运行记录。</p>
           )}
@@ -233,7 +236,7 @@ function CronDetailContent({
               type="button"
               variant="primary"
               size="sm"
-              disabled={busy || Boolean(activeRunningRun && job.overlapPolicy === 'skip')}
+              disabled={busy || Boolean(unknownRequests[job.id]) || Boolean(activeRunningRun && job.overlapPolicy === 'skip')}
               leftIcon={<Play aria-hidden size={13} />}
               onClick={() => void handleRunNow()}
             >
