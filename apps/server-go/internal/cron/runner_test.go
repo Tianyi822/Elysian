@@ -431,6 +431,62 @@ func TestHostRunnerContextCancelledOrTimedOutBeforeStart(t *testing.T) {
 	})
 }
 
+func TestRunnerWaitsForGroup(t *testing.T) {
+	for _, tc := range []struct {
+		name, script, status string
+		cancel               bool
+		timeout              int
+	}{
+		{"后台持有管道超过原 WaitDelay", "(sleep 1.4; echo done) &\nexit 0", "succeeded", false, 10},
+		{"后台独立输出", "(sleep 0.3; echo done >done) >/dev/null 2>&1 &\nexit 7", "failed", false, 10},
+		{"只让后代忽略终止", "(trap '' TERM; touch ready; sleep 0.6; touch leaked) </dev/null >/dev/null 2>&1 &\nwait", "cancelled", true, 10},
+		{"主进程已退出后超时", "(trap '' TERM; sleep 1.4; touch leaked) </dev/null >/dev/null 2>&1 &\nexit 0", "timed_out", false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			job := newTestJob("group-job", true, "skip", time.Now())
+			job.WorkingDir = dir
+			job.Payload.Content = tc.script + "\n"
+			job.TimeoutSeconds = tc.timeout
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancel {
+				go func() {
+					for ctx.Err() == nil {
+						if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
+							cancel()
+							return
+						}
+						time.Sleep(5 * time.Millisecond)
+					}
+				}()
+			}
+			r := &HostRunner{accounts: testRootAccounts(), cancelGrace: 80 * time.Millisecond, maxLogBytes: MaxRunLogBytes}
+			logPath := filepath.Join(dir, "run.log")
+			result := r.Execute(ctx, job, "run", logPath, nil)
+			if result.Status != tc.status {
+				t.Fatalf("状态 %s，预期 %s", result.Status, tc.status)
+			}
+			if tc.status == "succeeded" || tc.status == "failed" {
+				path, code := logPath, 0
+				if tc.status == "failed" {
+					path = filepath.Join(dir, "done")
+					code = 7
+				}
+				if data, err := os.ReadFile(path); err != nil || string(data) != "done\n" || result.ExitCode == nil || *result.ExitCode != code {
+					t.Fatalf("后台未排空或退出码错误 %+v %q %v", result, data, err)
+				}
+			} else {
+				time.Sleep(700 * time.Millisecond)
+				if _, err := os.Stat(filepath.Join(dir, "leaked")); !os.IsNotExist(err) {
+					t.Fatal("返回后仍有同组进程写文件")
+				}
+			}
+		})
+	}
+}
+
 func TestRunnerGroupLookup(t *testing.T) {
 	accounts := testAccounts()
 	rec := accounts.records["ops"]

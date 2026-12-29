@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -92,7 +91,7 @@ func (r *HostRunner) Execute(
 		return failedResult(err.Error(), 0, false)
 	}
 
-	cmd, err := buildCommand(execCtx, job.Payload)
+	cmd, err := buildCommand(context.WithoutCancel(execCtx), job.Payload)
 	if err != nil {
 		return failedResult(err.Error(), 0, false)
 	}
@@ -112,39 +111,8 @@ func (r *HostRunner) Execute(
 	}
 	cmd.SysProcAttr = sysAttr
 
-	var (
-		killMu    sync.Mutex
-		killTimer *time.Timer
-		waitDone  bool
-	)
-	grace := r.cancelGrace
-	if grace <= 0 {
-		grace = defaultCancelGrace
-	}
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
-		pid := cmd.Process.Pid
-		killMu.Lock()
-		if !waitDone && killTimer == nil {
-			killTimer = time.AfterFunc(grace, func() {
-				killMu.Lock()
-				defer killMu.Unlock()
-				if waitDone {
-					return
-				}
-				_ = syscall.Kill(-pid, syscall.SIGKILL)
-			})
-		}
-		killMu.Unlock()
-		err := syscall.Kill(-pid, syscall.SIGTERM)
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		return err
-	}
-	cmd.WaitDelay = grace + time.Second
+	// 组长退出后仍须保留组身份，取消和升级信号由 waitProcessGroup 统一管理。
+	cmd.WaitDelay = time.Second
 
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
 		return failedResult("创建执行日志目录失败", 0, false)
@@ -159,6 +127,9 @@ func (r *HostRunner) Execute(
 	cmd.Stdout = logWriter
 	cmd.Stderr = logWriter
 
+	if res, done := contextEndResult(execCtx, 0, false); done {
+		return res
+	}
 	if err := cmd.Start(); err != nil {
 		_ = logWriter.Flush()
 		logBytes := logWriter.WrittenBytes()
@@ -195,14 +166,8 @@ func (r *HostRunner) Execute(
 		}()
 	}
 
+	groupErr := waitProcessGroup(execCtx, cmd.Process.Pid, r.cancelGrace)
 	waitErr := cmd.Wait()
-
-	killMu.Lock()
-	waitDone = true
-	if killTimer != nil {
-		killTimer.Stop()
-	}
-	killMu.Unlock()
 
 	close(progressStop)
 	if progressDone != nil {
@@ -217,6 +182,12 @@ func (r *HostRunner) Execute(
 		return res
 	}
 
+	if groupErr != nil {
+		return failedResult("无法核实执行进程组状态", logBytes, logTruncated)
+	}
+	if errors.Is(waitErr, exec.ErrWaitDelay) {
+		return failedResult("进程组已退出，输出管道未按时关闭", logBytes, true)
+	}
 	if waitErr == nil {
 		if flushErr != nil {
 			return failedResult("写入执行日志失败", logBytes, logTruncated)
