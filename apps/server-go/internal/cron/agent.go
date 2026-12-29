@@ -138,7 +138,10 @@ func (f *AgentFacade) Get(ctx context.Context, id string) (AgentJobDetail, error
 	if !ok {
 		return AgentJobDetail{}, ErrNotFound
 	}
-	view := f.service.buildJobView(stored, f.service.now().In(time.Local))
+	view, err := f.service.buildJobView(stored, f.service.now().In(time.Local))
+	if err != nil {
+		return AgentJobDetail{}, err
+	}
 	plainEnv := make([]contract.CronEnvView, 0, len(view.Env))
 	secretKeys := make([]string, 0)
 	for _, item := range view.Env {

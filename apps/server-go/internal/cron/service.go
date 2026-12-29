@@ -139,11 +139,16 @@ func (s *service) List(_ context.Context) (contract.ScheduledJobListReport, erro
 	nowLocal := s.now().In(time.Local)
 	out := make([]contract.ScheduledJob, 0, len(jobs))
 	for _, job := range jobs {
-		out = append(out, s.buildJobView(job, nowLocal))
+		view, err := s.buildJobView(job, nowLocal)
+		if err != nil {
+			return contract.ScheduledJobListReport{}, err
+		}
+		out = append(out, view)
 	}
 	return contract.ScheduledJobListReport{
-		Jobs:     out,
-		Timezone: localTimezone(),
+		Jobs:      out,
+		ServerNow: formatTimestamp(nowLocal),
+		Timezone:  localTimezone(),
 	}, nil
 }
 
@@ -159,7 +164,7 @@ func (s *service) Get(_ context.Context, id string) (contract.ScheduledJob, erro
 	if !ok {
 		return contract.ScheduledJob{}, ErrNotFound
 	}
-	return s.buildJobView(job, s.now().In(time.Local)), nil
+	return s.buildJobView(job, s.now().In(time.Local))
 }
 
 func (s *service) Create(ctx context.Context, input JobMutationInput) (contract.ScheduledJob, error) {
@@ -191,7 +196,7 @@ func (s *service) Create(ctx context.Context, input JobMutationInput) (contract.
 		return contract.ScheduledJob{}, err
 	}
 	s.sched.NotifyChanged()
-	return s.buildJobView(job, now.In(time.Local)), nil
+	return s.buildJobView(job, now.In(time.Local))
 }
 
 func (s *service) Update(ctx context.Context, id string, input JobMutationInput, requireExpectedUpdatedAt bool) (contract.ScheduledJob, error) {
@@ -255,7 +260,7 @@ func (s *service) Update(ctx context.Context, id string, input JobMutationInput,
 		return contract.ScheduledJob{}, err
 	}
 	s.sched.NotifyChanged()
-	return s.buildJobView(updated, now.In(time.Local)), nil
+	return s.buildJobView(updated, now.In(time.Local))
 }
 
 func (s *service) Toggle(ctx context.Context, id string, enabled bool) (contract.ScheduledJob, error) {
@@ -287,7 +292,7 @@ func (s *service) toggle(_ context.Context, id string, enabled bool, expectedUpd
 		return contract.ScheduledJob{}, err
 	}
 	s.sched.NotifyChanged()
-	return s.buildJobView(updated, now.In(time.Local)), nil
+	return s.buildJobView(updated, now.In(time.Local))
 }
 
 func (s *service) Delete(ctx context.Context, id string) error {
@@ -472,7 +477,7 @@ func (s *service) CancelRun(_ context.Context, jobID, runID string) (contract.Sc
 	return ToContractRun(run), nil
 }
 
-func (s *service) buildJobView(job StoredJob, nowLocal time.Time) contract.ScheduledJob {
+func (s *service) buildJobView(job StoredJob, nowLocal time.Time) (contract.ScheduledJob, error) {
 	var nextRunAt *string
 	if job.Enabled {
 		if sched, err := ParseSchedule(job.Schedule); err == nil {
@@ -482,11 +487,22 @@ func (s *service) buildJobView(job StoredJob, nowLocal time.Time) contract.Sched
 			}
 		}
 	}
+	runs, err := s.store.currentRuns(job.ID)
+	if err != nil {
+		return contract.ScheduledJob{}, err
+	}
 	var lastRun *StoredRun
-	if runs, err := s.store.ListRuns(job.ID, 1); err == nil && len(runs) > 0 {
+	if len(runs) > 0 {
 		lastRun = &runs[0]
 	}
-	return ToContractJob(job, nextRunAt, lastRun)
+	view := ToContractJob(job, nextRunAt, lastRun)
+	view.ActiveRuns = []contract.ScheduledRun{}
+	for _, r := range runs {
+		if r.Status == "running" {
+			view.ActiveRuns = append(view.ActiveRuns, ToContractRun(r))
+		}
+	}
+	return view, nil
 }
 
 func previewNextRuns(expr string, nowLocal time.Time, count int) ([]string, error) {

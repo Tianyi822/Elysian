@@ -67,6 +67,7 @@ type ScheduledJob struct {
 	OverlapPolicy  string               `json:"overlapPolicy"`
 	Env            []CronEnvView        `json:"env"`
 	NextRunAt      *string              `json:"nextRunAt"`
+	ActiveRuns     []ScheduledRun       `json:"activeRuns"`
 	LastRun        *ScheduledRunSummary `json:"lastRun"`
 	CreatedAt      string               `json:"createdAt"`
 	UpdatedAt      string               `json:"updatedAt"`
@@ -74,8 +75,9 @@ type ScheduledJob struct {
 
 // ScheduledJobListReport 定时任务列表响应。
 type ScheduledJobListReport struct {
-	Jobs     []ScheduledJob `json:"jobs"`
-	Timezone string         `json:"timezone"`
+	ServerNow string         `json:"serverNow"`
+	Jobs      []ScheduledJob `json:"jobs"`
+	Timezone  string         `json:"timezone"`
 }
 
 // CronPreviewReport Cron 表达式未来触发时间预览响应。

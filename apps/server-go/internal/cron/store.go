@@ -727,14 +727,21 @@ func (s *Store) ListRuns(jobID string, limit int) ([]StoredRun, error) {
 	if limit > MaxRunsPerJob {
 		limit = MaxRunsPerJob
 	}
-	rows, err := s.db.Query(`
-		SELECT id, job_id, trigger, status, started_at, finished_at,
-		       duration_ms, exit_code, error_summary, log_bytes, log_truncated
-		FROM cron_runs
-		WHERE job_id = ?
-		ORDER BY started_at DESC, id DESC
-		LIMIT ?
-	`, jobID, limit)
+	return s.queryRunsLocked("WHERE job_id = ? ORDER BY started_at DESC, id DESC LIMIT ?", jobID, limit)
+}
+
+// 同一次查询读取最近记录和所有未结束的执行，不受历史窗口限制。
+func (s *Store) currentRuns(jobID string) ([]StoredRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.queryRunsLocked(`WHERE job_id=? AND (status='running' OR id=(
+		SELECT id FROM cron_runs WHERE job_id=? ORDER BY started_at DESC,id DESC LIMIT 1
+	)) ORDER BY started_at DESC,id DESC`, jobID, jobID)
+}
+
+func (s *Store) queryRunsLocked(clause string, args ...any) ([]StoredRun, error) {
+	rows, err := s.db.Query(`SELECT id, job_id, trigger, status, started_at, finished_at,
+		duration_ms, exit_code, error_summary, log_bytes, log_truncated FROM cron_runs `+clause, args...)
 	if err != nil {
 		return nil, err
 	}
