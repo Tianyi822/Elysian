@@ -51,7 +51,7 @@ func testRootAccounts() seam.SystemAccounts {
 func TestHostRunnerInlineCleanEnvAndRedaction(t *testing.T) {
 	t.Setenv("ELYSIAN_PANEL_LEAK_TEST", "should-not-leak")
 	logPath := filepath.Join(t.TempDir(), "runs", "run-1.log")
-	runner := NewHostRunner(testRootAccounts())
+	runner := NewHostRunner(testRootAccounts(), nil)
 
 	job := StoredJob{
 		ID:             "job-1",
@@ -123,7 +123,7 @@ func TestHostRunnerFileArgsNoShellExpansion(t *testing.T) {
 	}
 
 	logPath := filepath.Join(dir, "run.log")
-	runner := NewHostRunner(testRootAccounts())
+	runner := NewHostRunner(testRootAccounts(), nil)
 
 	evilArg := "hello world; touch " + markerPath + " $(id)"
 	quotedArg := "it's \"quoted\" $HOME"
@@ -168,7 +168,7 @@ func TestHostRunnerFileWithInterpreter(t *testing.T) {
 		t.Fatalf("write script: %v", err)
 	}
 	logPath := filepath.Join(dir, "run.log")
-	runner := NewHostRunner(testRootAccounts())
+	runner := NewHostRunner(testRootAccounts(), nil)
 	job := StoredJob{
 		ID:             "job-interp",
 		Payload:        contract.CronPayload{Mode: "file", FilePath: scriptPath, Interpreter: "sh", Args: []string{"arg with space"}},
@@ -215,7 +215,7 @@ func TestHostRunnerKillsGrandchildProcessGroupOnCancelAndTimeout(t *testing.T) {
 			logPath := filepath.Join(dir, "run.log")
 			content := strings.ReplaceAll(tc.script, "%PIDFILE%", pidFile)
 
-			runner := NewHostRunner(testRootAccounts())
+			runner := NewHostRunner(testRootAccounts(), nil)
 			job := StoredJob{
 				ID:             "job-pgid",
 				Payload:        contract.CronPayload{Mode: "inline", Runtime: "sh", Content: content},
@@ -289,7 +289,7 @@ func TestHostRunnerRejectsReservedAndMissingAccount(t *testing.T) {
 			"ely-agent": {Name: "ely-agent", UID: 1001, GID: 1001, Home: "/var/lib/ely-agent", Shell: "/usr/sbin/nologin"},
 		},
 	}
-	runner := NewHostRunner(accounts)
+	runner := NewHostRunner(accounts, nil)
 
 	for _, runAs := range []string{"ely-agent", "missing-user"} {
 		job := StoredJob{
@@ -307,7 +307,7 @@ func TestHostRunnerRejectsReservedAndMissingAccount(t *testing.T) {
 
 func TestHostRunnerNonZeroExitCode(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "run.log")
-	runner := NewHostRunner(testRootAccounts())
+	runner := NewHostRunner(testRootAccounts(), nil)
 	job := StoredJob{
 		ID:             "job-exit",
 		Payload:        contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo oops; exit 42"},
@@ -326,7 +326,7 @@ func TestHostRunnerNonZeroExitCode(t *testing.T) {
 
 func TestHostRunnerSanitizesPasswdLookupError(t *testing.T) {
 	const rawDetail = "getent failed: /etc/nsswitch.conf permission denied"
-	runner := NewHostRunner(&stubAccounts{err: errors.New(rawDetail)})
+	runner := NewHostRunner(&stubAccounts{err: errors.New(rawDetail)}, nil)
 	logPath := filepath.Join(t.TempDir(), "run.log")
 
 	for _, runAs := range []string{"root", "ops"} {
@@ -354,7 +354,7 @@ func TestHostRunnerContextCancelledOrTimedOutBeforeStart(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		logPath := filepath.Join(t.TempDir(), "run.log")
-		runner := NewHostRunner(testRootAccounts())
+		runner := NewHostRunner(testRootAccounts(), nil)
 		job := StoredJob{
 			ID:             "job-precancel",
 			Payload:        contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo hi"},
@@ -374,7 +374,7 @@ func TestHostRunnerContextCancelledOrTimedOutBeforeStart(t *testing.T) {
 		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 		defer cancel()
 		logPath := filepath.Join(t.TempDir(), "run.log")
-		runner := NewHostRunner(testRootAccounts())
+		runner := NewHostRunner(testRootAccounts(), nil)
 		job := StoredJob{
 			ID:             "job-pretimeout",
 			Payload:        contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo hi"},
@@ -395,7 +395,7 @@ func TestHostRunnerContextCancelledOrTimedOutBeforeStart(t *testing.T) {
 				return nil, errors.New("interrupted lookup")
 			},
 		}
-		runner := NewHostRunner(accounts)
+		runner := NewHostRunner(accounts, nil)
 		job := StoredJob{
 			ID:             "job-cancel-lookup",
 			Payload:        contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo hi"},
@@ -417,7 +417,7 @@ func TestHostRunnerContextCancelledOrTimedOutBeforeStart(t *testing.T) {
 				return nil, lookupCtx.Err()
 			},
 		}
-		runner := NewHostRunner(accounts)
+		runner := NewHostRunner(accounts, nil)
 		job := StoredJob{
 			ID:             "job-timeout-lookup",
 			Payload:        contract.CronPayload{Mode: "inline", Runtime: "sh", Content: "echo hi"},
@@ -429,4 +429,33 @@ func TestHostRunnerContextCancelledOrTimedOutBeforeStart(t *testing.T) {
 			t.Fatalf("got status=%s exit=%v err=%v, want timed_out/nil", res.Status, res.ExitCode, res.ErrorSummary)
 		}
 	})
+}
+
+func TestRunnerGroupLookup(t *testing.T) {
+	accounts := testAccounts()
+	rec := accounts.records["ops"]
+	groups := []uint32{1001, 2100}
+	runner := &HostRunner{accounts: accounts, groupIDs: func(_ context.Context, name string) ([]uint32, error) {
+		if name != "ops" {
+			t.Fatal(name)
+		}
+		return groups, nil
+	}}
+	cred, err := runner.buildCredential(t.Context(), &rec)
+	if err != nil || len(cred.Groups) != 2 || cred.Groups[1] != 2100 {
+		t.Fatal(cred, err)
+	}
+	groups = []uint32{2000}
+	if _, err := runner.buildCredential(t.Context(), &rec); err == nil {
+		t.Fatal("主组不符")
+	}
+	groups = []uint32{1001}
+	delete(accounts.records, "ops")
+	if _, err := runner.buildCredential(t.Context(), &rec); err == nil {
+		t.Fatal("账号已删除")
+	}
+	runner.groupIDs = func(context.Context, string) ([]uint32, error) { return nil, errors.New("private detail") }
+	if _, err := runner.buildCredential(t.Context(), &rec); err == nil || strings.Contains(err.Error(), "private detail") {
+		t.Fatal(err)
+	}
 }

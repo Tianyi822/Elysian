@@ -222,7 +222,7 @@ func TestConcurrentRequest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sched := NewScheduler(s, NewHostRunner(nil), nil, SchedulerOptions{Now: func() time.Time { return now }})
+	sched := NewScheduler(s, NewHostRunner(nil, nil), nil, SchedulerOptions{Now: func() time.Time { return now }})
 	defer sched.Close(nil)
 	var group sync.WaitGroup
 	ids := make(chan string, 12)

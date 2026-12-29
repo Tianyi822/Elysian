@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -47,14 +45,16 @@ type Runner interface {
 // HostRunner 在宿主机上通过独立进程组与干净环境变量执行定时任务。
 type HostRunner struct {
 	accounts    seam.SystemAccounts
+	groupIDs    func(context.Context, string) ([]uint32, error)
 	cancelGrace time.Duration
 	maxLogBytes int64
 }
 
 // NewHostRunner 构造宿主定时任务执行器。
-func NewHostRunner(accounts seam.SystemAccounts) Runner {
+func NewHostRunner(accounts seam.SystemAccounts, groupIDs func(context.Context, string) ([]uint32, error)) Runner {
 	return &HostRunner{
 		accounts:    accounts,
+		groupIDs:    groupIDs,
 		cancelGrace: defaultCancelGrace,
 		maxLogBytes: MaxRunLogBytes,
 	}
@@ -101,8 +101,11 @@ func (r *HostRunner) Execute(
 
 	sysAttr := &syscall.SysProcAttr{Setpgid: true}
 	if rec.UID != os.Geteuid() {
-		cred, err := buildCredential(rec)
+		cred, err := r.buildCredential(execCtx, rec)
 		if err != nil {
+			if res, done := contextEndResult(execCtx, 0, false); done {
+				return res
+			}
 			return failedResult(err.Error(), 0, false)
 		}
 		sysAttr.Credential = cred
@@ -254,6 +257,9 @@ func (r *HostRunner) resolveAccount(ctx context.Context, raw string) (*seam.Pass
 				return nil, errors.New("核验执行账号失败")
 			}
 			if rec != nil {
+				if rec.Name != DefaultRunAs || rec.UID != 0 || rec.GID != 0 {
+					return nil, errors.New("执行账号身份不符")
+				}
 				return rec, nil
 			}
 		}
@@ -276,6 +282,9 @@ func (r *HostRunner) resolveAccount(ctx context.Context, raw string) (*seam.Pass
 	if rec == nil {
 		return nil, shared.InvalidRequest("执行账号不存在：" + runAs)
 	}
+	if rec.Name != runAs {
+		return nil, errors.New("执行账号身份不符")
+	}
 	if runAs == "elysian" && (filepath.Clean(rec.Home) == "/var/lib/elysian" || isNoLoginShell(rec.Shell)) {
 		return nil, shared.InvalidRequest("禁止使用面板专用账号执行定时任务：elysian")
 	}
@@ -285,27 +294,23 @@ func (r *HostRunner) resolveAccount(ctx context.Context, raw string) (*seam.Pass
 	return rec, nil
 }
 
-func buildCredential(rec *seam.PasswdRecord) (*syscall.Credential, error) {
-	if rec.UID < 0 || rec.GID < 0 {
+func (r *HostRunner) buildCredential(ctx context.Context, rec *seam.PasswdRecord) (*syscall.Credential, error) {
+	if rec.UID < 0 || rec.GID < 0 || uint64(rec.GID) >= 1<<32-1 {
 		return nil, shared.InvalidRequest("执行账号 UID/GID 非法")
 	}
-	cred := &syscall.Credential{
-		Uid: uint32(rec.UID),
-		Gid: uint32(rec.GID),
+	if r.groupIDs == nil {
+		return nil, errors.New("宿主账号组校验通道不可用")
 	}
-	u, err := user.LookupId(strconv.Itoa(rec.UID))
-	if err == nil && u != nil {
-		if groupIDs, gErr := u.GroupIds(); gErr == nil {
-			groups := make([]uint32, 0, len(groupIDs))
-			for _, g := range groupIDs {
-				if gid, pErr := strconv.ParseUint(g, 10, 32); pErr == nil {
-					groups = append(groups, uint32(gid))
-				}
-			}
-			cred.Groups = groups
-		}
+	groups, err := r.groupIDs(ctx, rec.Name)
+	if err != nil || len(groups) == 0 || groups[0] != uint32(rec.GID) {
+		return nil, errors.New("核验执行账号所属组失败")
 	}
-	return cred, nil
+	// 两次 NSS 查询之间账号可能已被重新创建。
+	current, err := r.accounts.PasswdByName(ctx, rec.Name)
+	if err != nil || current == nil || current.Name != rec.Name || current.UID != rec.UID || current.GID != rec.GID {
+		return nil, errors.New("执行账号身份已变化")
+	}
+	return &syscall.Credential{Uid: uint32(rec.UID), Gid: uint32(rec.GID), Groups: groups}, nil
 }
 
 func resolveWorkingDir(raw, home string) (string, error) {

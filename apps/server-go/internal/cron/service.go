@@ -83,7 +83,7 @@ func Assemble(deps Deps) (*Stack, error) {
 
 	runner := deps.runner
 	if runner == nil {
-		runner = NewHostRunner(deps.Accounts)
+		runner = NewHostRunner(deps.Accounts, deps.GroupIDs)
 	}
 	sched := NewScheduler(store, runner, deps.Logs, SchedulerOptions{Now: nowFn})
 	sched.Start()

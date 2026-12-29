@@ -242,7 +242,7 @@ func TestValidateJobInputRunAs(t *testing.T) {
 		if _, err := ValidateJobInput(context.Background(), in, nil, accounts, fakeLookupBin); err == nil {
 			t.Fatal("expected bare-metal elysian with trailing slash home to be rejected")
 		}
-		runner := NewHostRunner(accounts).(*HostRunner)
+		runner := NewHostRunner(accounts, nil).(*HostRunner)
 		if _, err := runner.resolveAccount(context.Background(), "elysian"); err == nil {
 			t.Fatal("expected HostRunner.resolveAccount to reject bare-metal elysian with trailing slash home")
 		}

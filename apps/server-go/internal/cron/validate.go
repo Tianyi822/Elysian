@@ -324,6 +324,9 @@ func validateRunAs(ctx context.Context, raw string, accounts seam.SystemAccounts
 		return "", shared.InvalidRequest("执行账号不存在：" + runAs)
 	}
 	// 裸机环境下的 elysian 面板专用账号禁止执行定时任务；开发容器普通登录账号 elysian 仍需通过 UID 与家目录检查。
+	if rec.Name != runAs {
+		return "", shared.InvalidRequest("执行账号身份不符")
+	}
 	if runAs == "elysian" && (filepath.Clean(rec.Home) == "/var/lib/elysian" || isNoLoginShell(rec.Shell)) {
 		return "", shared.InvalidRequest("禁止使用面板专用账号执行定时任务：elysian")
 	}
