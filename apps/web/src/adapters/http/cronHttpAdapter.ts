@@ -131,11 +131,19 @@ export function parseCronEnvView(value: unknown): CronEnvView {
   }
 }
 
+function parsePendingResult(row: Record<string, unknown>) {
+  if (row.resultPending === undefined) return {}
+  const resultPending = asBoolean(row.resultPending, '定时任务结果待保存标记无效')
+  if (resultPending && row.status !== 'running') throw new Error('定时任务结果待保存状态无效')
+  return { resultPending }
+}
+
 export function parseScheduledRunSummary(value: unknown): ScheduledRunSummary {
   const row = asObject(value, '定时任务执行摘要响应无效')
   return {
     id: asNonEmptyString(row.id, '定时任务执行标识响应无效'),
     trigger: oneOf<CronRunTrigger>(row.trigger, CRON_RUN_TRIGGERS, '定时任务触发来源响应无效'),
+    ...parsePendingResult(row),
     status: oneOf<CronRunStatus>(row.status, CRON_RUN_STATUSES, '定时任务执行状态响应无效'),
     startedAt: asString(row.startedAt, '定时任务开始时间响应无效'),
     finishedAt: asStringOrNull(row.finishedAt, '定时任务结束时间响应无效'),
@@ -216,6 +224,7 @@ export function parseCronRunLogsPage(body: unknown): CronRunLogsPage {
     next: asNonNegativeInt(row.next, '定时任务执行日志游标无效'),
     total: asNonNegativeInt(row.total, '定时任务执行日志总字节无效'),
     truncated: asBoolean(row.truncated, '定时任务执行日志截断标记无效'),
+    ...parsePendingResult(row),
     status: oneOf<CronRunStatus>(row.status, CRON_RUN_STATUSES, '定时任务执行日志状态无效'),
   }
 }

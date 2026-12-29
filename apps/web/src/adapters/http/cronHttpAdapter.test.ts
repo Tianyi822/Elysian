@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runCronAdapterContract } from '../cronAdapterContract'
 import { MockCronAdapter } from '../mock/cronMockAdapter'
 import { parseApproval } from './agent/agentChatGovernance'
-import { createHttpCronAdapter } from './cronHttpAdapter'
+import { createHttpCronAdapter, parseScheduledRun, parseCronRunLogsPage } from './cronHttpAdapter'
 import { setUnauthorizedListener } from './unauthorized'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -352,4 +352,15 @@ it('触发请求区分明确拒绝与不确定的传输或响应错误', async (
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('运行和日志只在未结算时接受布尔型待保存标记', () => {
+  const run = { id: 'r', jobId: 'j', trigger: 'manual', status: 'running', resultPending: true,
+    startedAt: '2026-12-28T05:00:00Z', finishedAt: null, durationMs: null, exitCode: null,
+    errorSummary: null, logBytes: 0, logTruncated: false }
+  const page = { lines: [], next: 0, total: 0, truncated: false, status: 'running', resultPending: true }
+  expect(parseScheduledRun(run)).toEqual(run)
+  expect(parseCronRunLogsPage(page)).toEqual(page)
+  expect(() => parseScheduledRun({ ...run, resultPending: 'true' })).toThrow(/待保存/)
+  expect(() => parseCronRunLogsPage({ ...page, status: 'cancelled' })).toThrow(/待保存/)
 })
