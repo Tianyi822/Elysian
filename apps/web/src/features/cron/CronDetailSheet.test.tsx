@@ -337,3 +337,19 @@ describe('定时任务详情抽屉', () => {
     expect(within(dialog).queryByText(/仅保留尾部内容/)).not.toBeInTheDocument()
   })
 })
+
+it('两次执行并发时只中止用户选中且仍在运行的那次', async () => {
+  const a = makeRun({ id: 'older', trigger: 'manual', status: 'running' })
+  const b = makeRun({ id: 'newer', trigger: 'scheduled', status: 'running' })
+  const cancelRun = vi.fn(async () => a)
+  const listRuns = vi.fn(async () => [b,a])
+  renderSheet(makeJob({ lastRun: b, activeRuns: [b,a], overlapPolicy: 'allow' }), {
+    listRuns, cancelRun,
+    readRunLogs: async (_,id) => ({ lines: [id], status: 'running', next: 5, total: 5, truncated: false }),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /手动/ }))
+  expect(await screen.findByText('older')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '停止运行' }))
+  await waitFor(() => expect(cancelRun).toHaveBeenCalledWith('job-detail-1','older'))
+  expect(listRuns).toHaveBeenCalledWith('job-detail-1', 50)
+})

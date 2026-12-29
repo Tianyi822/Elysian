@@ -45,7 +45,11 @@ function CronDetailContent({
   onDelete: (job: ScheduledJob) => void
 }) {
   const gateway = useGateway()
-  const runs = useCronStore((s) => s.runsByJob[job.id] ?? EMPTY_RUNS)
+  const history = useCronStore(s => s.runsByJob[job.id] ?? EMPTY_RUNS)
+  const outside = job.activeRuns?.filter(active => !history.some(run => run.id === active.id)) ?? []
+  const runs = [...history, ...outside]
+  const multiple = (job.activeRuns?.length ?? 0) > 1
+  const pendingStops = useCronStore(s => s.pendingStops)
   const runningActionIds = useCronStore((s) => s.runningActionIds)
   const syncVersion = useCronStore(s => s.syncVersion)
   const loadRuns = useCronStore((s) => s.loadRuns)
@@ -53,7 +57,9 @@ function CronDetailContent({
   const runNow = useCronStore((s) => s.runNow)
   const cancelRun = useCronStore((s) => s.cancelRun)
 
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(job.lastRun?.id ?? null)
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(multiple ? null : job.activeRuns?.[0]?.id ?? job.lastRun?.id ?? null)
+  // 仅在打开时尚无任何记录的情况下允许首次自动选中。
+  const initialSelection = useRef(!multiple && !selectedRunId)
   const [runsLoading, setRunsLoading] = useState(false)
   const [logsLoading, setLogsLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -64,6 +70,9 @@ function CronDetailContent({
   const logPage = useCronStore((s) => (selectedRunId ? s.logPagesByRun[selectedRunId] : undefined))
 
   const selectedRun = runs.find((run) => run.id === selectedRunId) ?? null
+  const canStop = selectedRun?.status === 'running' &&
+    (!job.activeRuns || job.activeRuns.some(run => run.id === selectedRunId))
+  const stopping = pendingStops.some(stop => stop.runId === selectedRunId)
   const activeRunningRun =
     runs.find((run) => run.status === 'running') ??
     (job.lastRun?.status === 'running' && !runs.some((run) => run.id === job.lastRun?.id)
@@ -76,18 +85,22 @@ function CronDetailContent({
     let active = true
     setRunsLoading(true)
     setPollError(undefined)
-    void loadRuns(gateway, job.id).then((loaded) => {
+    void loadRuns(gateway, job.id, 50).then((loaded) => {
       if (!active) return
       setRunsLoading(false)
       if (!loaded) return
-      const firstId = loaded[0]?.id ?? job.lastRun?.id ?? null
+      const canSelectFirst = initialSelection.current && !multiple && loaded.filter(run => run.status === 'running').length <= 1
+      initialSelection.current = false
       setSelectedRunId((current) => {
-        if (current && loaded.some((run) => run.id === current)) return current
-        return firstId
+        if (current) {
+          // 原目标已被裁剪时清空选择，后续刷新也不能改停另一条记录。
+          return loaded.some(run => run.id === current) || job.activeRuns?.some(run => run.id === current) ? current : null
+        }
+        return canSelectFirst ? loaded[0]?.id ?? null : null
       })
     })
     return () => { active = false }
-  }, [gateway, job.id, job.lastRun?.id, loadRuns, open, syncVersion])
+  }, [gateway, job.id, job.lastRun?.id, job.lastRun?.status, loadRuns, open, syncVersion])
 
   // 选中运行记录变化时从头读取输出日志
   useEffect(() => {
@@ -111,7 +124,7 @@ function CronDetailContent({
 
   useSilentPolling(
     async () => {
-      const updatedRuns = await loadRuns(gateway, job.id, undefined, { silent: true })
+      const updatedRuns = await loadRuns(gateway, job.id, 50, { silent: true })
       if (!updatedRuns) {
         setPollError('执行状态同步失败，将自动重试')
         throw new Error('执行状态同步失败')
@@ -137,7 +150,7 @@ function CronDetailContent({
   const handleManualRefresh = () => {
     setRunsLoading(true)
     setPollError(undefined)
-    void loadRuns(gateway, job.id).then(() => setRunsLoading(false))
+    void loadRuns(gateway, job.id, 50).then(() => setRunsLoading(false))
     if (selectedRunId) {
       setLogsLoading(true)
       void loadRunLogs(gateway, job.id, selectedRunId, 0).then(() => setLogsLoading(false))
@@ -150,8 +163,8 @@ function CronDetailContent({
   }
 
   const handleCancel = async () => {
-    if (!activeRunningRun) return
-    await cancelRun(gateway, job.id, activeRunningRun.id)
+    if (!canStop || stopping) return
+    await cancelRun(gateway, job.id, selectedRun.id)
   }
 
   const handleLoadMore = async () => {
@@ -198,19 +211,22 @@ function CronDetailContent({
 
       <ScrollArea label="定时任务详情正文" className="min-h-0 flex-1">
         <div className="space-y-5 px-4 py-4 sm:px-5">
+          {activeRunningRun && selectedRun?.status !== 'running' && (
+            <p className="text-sm text-fg-muted">请在执行历史中选择要停止的运行记录。</p>
+          )}
           <div className="flex flex-wrap items-center gap-2">
-            {activeRunningRun ? (
+            {canStop ? (
               <Button
                 type="button"
                 variant="destructive"
                 size="sm"
-                disabled={busy}
+                disabled={busy || stopping}
                 isLoading={busy}
                 loadingText="停止中…"
                 leftIcon={<Square aria-hidden size={13} />}
                 onClick={() => void handleCancel()}
               >
-                停止运行
+                {stopping ? '已请求中止' : '停止运行'}
               </Button>
             ) : null}
             <Button
@@ -353,6 +369,8 @@ function CronDetailContent({
                             tone={CRON_RUN_STATUS_TONES[run.status]}
                           />
                           <span className="text-fg-muted">{CRON_RUN_TRIGGER_LABELS[run.trigger]}</span>
+                          {pendingStops.some(stop => stop.runId === run.id) && <span>已请求中止</span>}
+                          {multiple && run.status === 'running' && <code className="break-all">{run.id}</code>}
                           <span className="ml-auto tabular-nums text-fg-muted">
                             {formatCronTime(run.startedAt, timezone)}
                           </span>

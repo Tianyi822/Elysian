@@ -99,6 +99,35 @@ describe('定时任务页面', () => {
     expect(within(tableRegion).getByRole('switch', { name: '启用任务 日志与临时文件清理' })).toBeChecked()
   })
 
+  it('并行运行时列表只打开详情；选中目标先结束后不改停另一条记录', async () => {
+    const a = {
+      id: 'run-A', jobId: 'two', status: 'running' as const, trigger: 'manual' as const,
+      startedAt: '2026-12-28T00:00:00Z', finishedAt: null, durationMs: null,
+      errorSummary: null, exitCode: null, logBytes: 0, logTruncated: false,
+    }
+    const b = { ...a, id: 'run-B', trigger: 'agent' as const }
+    const job = makeJob({ name: '同时执行', id: 'two', lastRun: b, activeRuns: [b, a], overlapPolicy: 'allow' })
+    const cancelRun = vi.fn()
+    let change!: (id: string) => void
+    const listJobs = vi.fn().mockResolvedValueOnce({ jobs: [job], timezone: 'UTC' })
+      .mockResolvedValue({ jobs: [{ ...job, activeRuns: [b] }], timezone: 'UTC' })
+    const listRuns = vi.fn().mockResolvedValueOnce([b, a])
+      .mockResolvedValue([b, { ...a, status: 'succeeded', durationMs: 119999 }])
+    renderApp('/cron', { gateway: gatewayWithCron({
+      listJobs, listRuns, cancelRun, subscribeChanges: fn => { change = fn; return () => {} },
+      readRunLogs: async () => ({ lines: [], status: 'succeeded', next: 0, total: 0, truncated: false }),
+    }) })
+    fireEvent.click(await screen.findByRole('button', { name: '选择要停止的执行 同时执行' }))
+    const dialog = within(await screen.findByRole('dialog', { name: /同时执行/ }))
+    expect(dialog.queryByRole('button', { name: '停止运行' })).toBeNull()
+    fireEvent.click(await dialog.findByRole('button', { name: /run-A/ }))
+    expect(dialog.getByRole('button', { name: '停止运行' })).toBeEnabled()
+    act(() => change('two'))
+    expect(await dialog.findByText('耗时：2 分')).toBeVisible()
+    expect(dialog.queryByRole('button', { name: '停止运行' })).toBeNull()
+    expect(cancelRun).not.toHaveBeenCalled()
+  })
+
   it('无权限访问 /cron 时渲染 NoPermissionState', async () => {
     const base = createMockGateway({ eventStream: 'memory', eventIntervalMs: 60_000 })
     vi.spyOn(base.session, 'canView').mockImplementation(async (area) => area !== 'cron')

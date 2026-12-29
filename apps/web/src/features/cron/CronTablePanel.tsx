@@ -1,5 +1,6 @@
 import { type ReactNode, useMemo, useState } from 'react'
 import {
+  activeCronRuns,
   CRON_RUN_STATUS_LABELS,
   CRON_RUNTIME_LABELS,
   type CronRunStatus,
@@ -70,6 +71,7 @@ export interface CronTablePanelProps {
   refreshing: boolean
   togglingIds: readonly string[]
   runningActionIds: readonly string[]
+  cancellingIds?: readonly string[]
   onRefresh: () => void
   onCreate: () => void
   onEdit: (job: ScheduledJob) => void
@@ -91,6 +93,7 @@ export function CronTablePanel({
   refreshing,
   togglingIds,
   runningActionIds,
+  cancellingIds = [],
   onRefresh,
   onCreate,
   onEdit,
@@ -253,6 +256,9 @@ export function CronTablePanel({
                   label={CRON_RUN_STATUS_LABELS[job.lastRun.status]}
                   tone={CRON_RUN_STATUS_TONES[job.lastRun.status]}
                 />
+                {activeCronRuns(job).length > 0 && (job.lastRun.status !== 'running' || activeCronRuns(job).length > 1) && (
+                  <span className="text-xs text-fg-muted">运行中 {activeCronRuns(job).length} 次</span>
+                )}
                 <span className="max-w-full whitespace-normal text-xs tabular-nums text-fg-muted">
                   {formatCronTime(job.lastRun.startedAt, timezone)}
                 </span>
@@ -293,17 +299,20 @@ export function CronTablePanel({
           width: 'minmax(148px, 0.9fr)',
           cell: (job) => {
             const actionBusy = runningActionIds.includes(job.id)
-            const runningRun = job.lastRun?.status === 'running' ? job.lastRun : undefined
+            const active = activeCronRuns(job)
+            const runningRun = active[0]
+            const multiple = active.length > 1
+            const stopping = !multiple && runningRun && cancellingIds.includes(runningRun.id)
             return (
               <div className="flex items-center gap-1">
                 {runningRun ? (
                   <IconButton
-                    label={`停止运行 ${job.name}`}
+                    label={`${multiple ? '选择要停止的执行' : stopping ? '已请求中止' : '停止运行'} ${job.name}`}
                     variant="ghost"
                     tone="danger-hover"
-                    disabled={actionBusy}
+                    disabled={actionBusy || Boolean(stopping)}
                     busy={actionBusy}
-                    onPress={() => onCancelRun(job, runningRun.id)}
+                    onPress={() => multiple ? onViewDetail(job) : onCancelRun(job, runningRun.id)}
                   >
                     <Square aria-hidden size={14} />
                   </IconButton>

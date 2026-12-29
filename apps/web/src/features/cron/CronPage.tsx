@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ScheduledJob } from '@elysian/contracts'
+import { activeCronRuns, type ScheduledJob } from '@elysian/contracts'
 import { useGateway } from '../../adapters/GatewayProvider'
 import { subscribeWhileVisible } from '../../adapters/subscribeWhileVisible'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
@@ -31,6 +31,7 @@ export function CronPage() {
   const errorMessage = useCronStore((s) => s.errorMessage)
   const filter = useCronStore((s) => s.filter)
   const togglingIds = useCronStore((s) => s.togglingIds)
+  const pendingStops = useCronStore(s => s.pendingStops)
   const runningActionIds = useCronStore((s) => s.runningActionIds)
 
   const load = useCronStore((s) => s.load)
@@ -53,7 +54,7 @@ export function CronPage() {
 
   useEffect(() => watch(gateway), [gateway, watch])
 
-  const hasRunning = jobs.some((job) => job.lastRun?.status === 'running')
+  const hasRunning = pendingStops.length > 0 || jobs.some(job => activeCronRuns(job).length > 0)
   const deadlines = useRef(new Map<string, { at: number; version: string; retryAt?: number }>())
   useEffect(() => {
     const previous = deadlines.current
@@ -165,6 +166,7 @@ export function CronPage() {
         refreshing={refreshing}
         togglingIds={togglingIds}
         runningActionIds={runningActionIds}
+        cancellingIds={pendingStops.map(stop => stop.runId)}
         onRefresh={() => void load(gateway)}
         onCreate={() => setDialogTarget(null)}
         onEdit={(job) => {
