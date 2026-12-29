@@ -116,6 +116,7 @@ type CronPlanEnv struct {
 type CronPlan struct {
 	Action            string         `json:"action"`
 	JobID             string         `json:"jobId,omitempty"`
+	Description       string         `json:"description,omitempty"`
 	JobName           string         `json:"jobName,omitempty"`
 	Schedule          string         `json:"schedule,omitempty"`
 	Timezone          string         `json:"timezone,omitempty"`

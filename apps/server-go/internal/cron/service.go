@@ -216,7 +216,7 @@ func (s *service) Create(ctx context.Context, input JobMutationInput) (contract.
 	return s.buildJobView(job, now.In(time.Local))
 }
 
-func (s *service) Update(ctx context.Context, id string, input JobMutationInput, requireExpectedUpdatedAt bool) (contract.ScheduledJob, error) {
+func (s *service) Update(ctx context.Context, id string, input JobMutationInput, patch *AgentUpdate) (contract.ScheduledJob, error) {
 	jobID, err := requireJobID(id)
 	if err != nil {
 		return contract.ScheduledJob{}, err
@@ -234,7 +234,7 @@ func (s *service) Update(ctx context.Context, id string, input JobMutationInput,
 	}
 
 	expected := strings.TrimSpace(input.ExpectedUpdatedAt)
-	if requireExpectedUpdatedAt {
+	if patch != nil {
 		if expected == "" {
 			return contract.ScheduledJob{}, shared.Conflict("缺少审批计划修订版本，本次变更未执行")
 		}
@@ -249,7 +249,12 @@ func (s *service) Update(ctx context.Context, id string, input JobMutationInput,
 		expected = existing.UpdatedAt
 	}
 
-	validated, err := ValidateJobInput(ctx, input, &existing, s.accounts, s.lookupBin)
+	var validated ValidatedJob
+	if patch != nil {
+		validated, _, err = s.validateAgentUpdate(ctx, existing, *patch)
+	} else {
+		validated, err = ValidateJobInput(ctx, input, &existing, s.accounts, s.lookupBin)
+	}
 	if err != nil {
 		return contract.ScheduledJob{}, err
 	}
@@ -275,7 +280,7 @@ func (s *service) Update(ctx context.Context, id string, input JobMutationInput,
 	err = s.store.UpdateJob(updated, expected)
 	s.sched.mu.Unlock()
 	if err != nil {
-		if requireExpectedUpdatedAt && errors.Is(err, ErrConflict) {
+		if patch != nil && errors.Is(err, ErrConflict) {
 			return contract.ScheduledJob{}, shared.Conflict(errApprovalDrift)
 		}
 		return contract.ScheduledJob{}, err

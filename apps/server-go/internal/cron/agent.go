@@ -273,12 +273,14 @@ func (f *AgentFacade) Create(ctx context.Context, input JobMutationInput) (contr
 }
 
 // Update 由 Ely 经审批后更新定时任务；强制校验 expectedUpdatedAt 防漂移并自动保留原敏感环境变量。
-func (f *AgentFacade) Update(ctx context.Context, id string, input JobMutationInput) (contract.ScheduledJob, error) {
+func (f *AgentFacade) Update(ctx context.Context, patch AgentUpdate, expected string) (contract.ScheduledJob, error) {
 	if err := f.check(ctx); err != nil {
 		return contract.ScheduledJob{}, err
 	}
-	input.ForAgent = true
-	return f.service.Update(ctx, id, input, true)
+	if v := strings.TrimSpace(patch.ExpectedUpdatedAt); v != "" && v != expected {
+		return contract.ScheduledJob{}, shared.Conflict(errApprovalDrift)
+	}
+	return f.service.Update(ctx, patch.ID, JobMutationInput{ExpectedUpdatedAt: expected}, &patch)
 }
 
 // PanelList 供面板 HTTP 适配器经统一工具通道读取完整任务列表（不截断、保留视图结构）。
@@ -387,14 +389,18 @@ func (f *AgentFacade) PreparePlan(ctx context.Context, toolName string, rawArgs 
 		if err != nil {
 			return nil, err
 		}
-		nextRuns, err := previewNextRuns(validated.Schedule, nowLocal, 3)
-		if err != nil {
-			return nil, err
+		nextRuns := []string{}
+		if validated.Enabled {
+			nextRuns, err = previewNextRuns(validated.Schedule, nowLocal, 3)
+			if err != nil {
+				return nil, err
+			}
 		}
 		enabled := validated.Enabled
 		plan = contract.CronPlan{
 			Action:         toolName,
 			JobName:        validated.Name,
+			Description:    validated.Description,
 			Schedule:       validated.Schedule,
 			NextRuns:       nextRuns,
 			PayloadMode:    validated.Payload.Mode,
@@ -414,27 +420,11 @@ func (f *AgentFacade) PreparePlan(ctx context.Context, toolName string, rawArgs 
 		}
 
 	case "cron_update":
-		var body struct {
-			ID                string                  `json:"id"`
-			Name              string                  `json:"name"`
-			Description       string                  `json:"description"`
-			Enabled           *bool                   `json:"enabled"`
-			Schedule          string                  `json:"schedule"`
-			Payload           contract.CronPayload    `json:"payload"`
-			RunAs             string                  `json:"runAs"`
-			WorkingDir        string                  `json:"workingDir"`
-			TimeoutSeconds    *int                    `json:"timeoutSeconds"`
-			OverlapPolicy     string                  `json:"overlapPolicy"`
-			Env               []contract.CronEnvInput `json:"env"`
-			ExpectedUpdatedAt string                  `json:"expectedUpdatedAt"`
-		}
-		if err := decodeStrictArgs(rawArgs, &body); err != nil {
-			return nil, err
-		}
-		jobID, err := requireJobID(body.ID)
+		body, err := DecodeAgentUpdate(rawArgs)
 		if err != nil {
 			return nil, err
 		}
+		jobID := body.ID
 		existing, ok, err := f.service.store.GetJob(jobID)
 		if err != nil {
 			return nil, err
@@ -445,20 +435,7 @@ func (f *AgentFacade) PreparePlan(ctx context.Context, toolName string, rawArgs 
 		if expected := strings.TrimSpace(body.ExpectedUpdatedAt); expected != "" && expected != existing.UpdatedAt {
 			return nil, shared.Conflict(errApprovalDrift)
 		}
-		input := JobMutationInput{
-			Name:           body.Name,
-			Description:    body.Description,
-			Enabled:        body.Enabled,
-			Schedule:       body.Schedule,
-			Payload:        body.Payload,
-			RunAs:          body.RunAs,
-			WorkingDir:     body.WorkingDir,
-			TimeoutSeconds: body.TimeoutSeconds,
-			OverlapPolicy:  body.OverlapPolicy,
-			Env:            body.Env,
-			ForAgent:       true,
-		}
-		validated, err := ValidateJobInput(ctx, input, &existing, f.service.accounts, f.service.lookupBin)
+		validated, diffs, err := f.service.validateAgentUpdate(ctx, existing, body)
 		if err != nil {
 			return nil, err
 		}
@@ -469,12 +446,14 @@ func (f *AgentFacade) PreparePlan(ctx context.Context, toolName string, rawArgs 
 				return nil, err
 			}
 		}
-		diffs := diffCronJobs(existing, validated)
+
 		enabled := validated.Enabled
 		plan = contract.CronPlan{
 			Action:            toolName,
 			JobID:             existing.ID,
 			JobName:           validated.Name,
+			Description:       validated.Description,
+			Env:               nonSecretPlanEnv(validated.Env),
 			Schedule:          validated.Schedule,
 			NextRuns:          nextRuns,
 			PayloadMode:       validated.Payload.Mode,
@@ -811,15 +790,12 @@ func nonSecretPlanEnv(envs []StoredEnv) []contract.CronPlanEnv {
 
 // nonSecretEnvSignature 仅对非敏感环境变量构造稳定比对文本，杜绝密钥进入审批计划差异。
 func nonSecretEnvSignature(envs []StoredEnv) string {
-	pairs := make([]string, 0, len(envs))
-	for _, item := range envs {
-		if item.Secret {
-			continue
-		}
-		pairs = append(pairs, item.Key+"="+item.Value)
+	items := nonSecretPlanEnv(envs)
+	if len(items) == 0 {
+		return "[]"
 	}
-	sort.Strings(pairs)
-	return strings.Join(pairs, "\n")
+	raw, _ := json.Marshal(items)
+	return string(raw)
 }
 
 func enabledLabel(enabled bool) string {

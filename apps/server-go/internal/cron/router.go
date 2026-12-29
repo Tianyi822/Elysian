@@ -122,7 +122,7 @@ func newRouter(svc *service, available bool) chi.Router {
 		if err := decodeJobBody(w, req, &body); err != nil {
 			return err
 		}
-		job, err := svc.Update(req.Context(), chi.URLParam(req, "id"), body.toMutationInput(false), false)
+		job, err := svc.Update(req.Context(), chi.URLParam(req, "id"), body.toMutationInput(false), nil)
 		if err != nil {
 			return err
 		}
